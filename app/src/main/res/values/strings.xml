@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FlipAFK Hub</string>
+    <string name="accessibility_label">FlipAFK Quick Control</string>
+    <string name="accessibility_desc">Hỗ trợ thanh điều hướng nhanh (Back, Home, Recents, Quick Panel, Khóa màn hình) trên Flex Window và DeX Mode.</string>
+</resources>
