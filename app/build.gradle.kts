@@ -12,11 +12,23 @@ android {
         applicationId = "com.flipafk.hub"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0-OneUI9"
+        versionCode = 3
+        versionName = "3.0-OneUI9-BigUpdate"
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val ks = file("release.jks")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("KEYSTORE_PASS") ?: "flipafk2026"
+                keyAlias = System.getenv("KEY_ALIAS") ?: "flipafk"
+                keyPassword = System.getenv("KEY_PASS") ?: "flipafk2026"
+            }
         }
     }
 
@@ -24,8 +36,12 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            val ks = file("release.jks")
+            if (ks.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
+                getDefaultProguardFile("proguard-rules.pro"),
                 "proguard-rules.pro"
             )
         }

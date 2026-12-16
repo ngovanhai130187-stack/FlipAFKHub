@@ -13,7 +13,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Không xử lý sự kiện liên tục để tiết kiệm 100% CPU khi AFK
+        // Không xử lý event nền để đảm bảo 0% CPU overhead khi AFK
     }
 
     override fun onInterrupt() {}
@@ -40,6 +40,19 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         fun performQuickSettings(): Boolean =
             instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS) ?: false
+
+        fun performNotifications(): Boolean =
+            instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) ?: false
+
+        fun performPowerDialog(): Boolean =
+            instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG) ?: false
+
+        fun performTakeScreenshot(): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT) ?: false
+            } else {
+                false
+            }
 
         fun performLockScreen(): Boolean =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

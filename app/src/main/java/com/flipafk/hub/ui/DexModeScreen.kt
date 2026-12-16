@@ -24,10 +24,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.R
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.AppItem
@@ -47,8 +49,10 @@ fun DexModeScreen(
     afkState: AfkSessionState,
     dexConfig: DexCustomization,
     toggleState: SystemToggleState,
+    enabledTiles: Set<String>,
     quickActions: QuickActionsController,
     onRefreshToggles: () -> Unit,
+    onOpenThemeAndTiles: () -> Unit,
     pinnedApps: List<AppItem>,
     recentApps: List<AppItem>,
     isExternalConnected: Boolean,
@@ -89,7 +93,6 @@ fun DexModeScreen(
                 Brush.linearGradient(dexConfig.wallpaperPreset.colors.map { Color(it) })
             )
     ) {
-        // Hình nền tùy chọn từ thư viện nếu người dùng đã chọn
         if (customBgBitmap != null) {
             Image(
                 bitmap = customBgBitmap,
@@ -101,7 +104,7 @@ fun DexModeScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Thanh trạng thái DeX One UI 9 + Nút Cài đặt Hình nền/Tiện ích luôn truy cập được
+            // 1. Thanh trạng thái DeX One UI 9 có Avatar + Nút Đổi màu + Cài đặt DeX
             Surface(color = Color(0xCC0A0F1A)) {
                 Row(
                     modifier = Modifier
@@ -111,6 +114,12 @@ fun DexModeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Image(
+                            painter = painterResource(id = R.drawable.app_avatar),
+                            contentDescription = "Avatar",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(22.dp).clip(CircleShape)
+                        )
                         Text(
                             text = when (displayProfile.mode) {
                                 DisplayMode.FLEX_COVER -> "One UI 9 DeX • Flex"
@@ -127,12 +136,14 @@ fun DexModeScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // Luôn cho phép mở Cài đặt DeX (Hình nền & Tiện ích)
-                        IconButton(onClick = onOpenDexSettings, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.Wallpaper, contentDescription = "Cài đặt DeX", tint = Color.White, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = onOpenThemeAndTiles, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Palette, contentDescription = "Đổi màu", tint = Color.White, modifier = Modifier.size(15.dp))
                         }
-                        IconButton(onClick = onEnterMouseModeNow, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.Mouse, contentDescription = "Chế độ Chuột", tint = Color.White, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = onOpenDexSettings, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Wallpaper, contentDescription = "Cài đặt DeX", tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
+                        IconButton(onClick = onEnterMouseModeNow, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Mouse, contentDescription = "Chế độ Chuột", tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                         TextButton(
                             onClick = onExitDexMode,
@@ -145,10 +156,10 @@ fun DexModeScreen(
                 }
             }
 
-            // 2. Banner đếm ngược 5 giây chuyển sang Chế độ Chuột sau khi kết nối màn hình ngoài/TV
+            // 2. Banner đếm ngược 5 giây chuyển sang Chế độ Chuột
             if (mouseCountdownSeconds != null) {
                 Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -157,7 +168,7 @@ fun DexModeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Đã kết nối $connectedTargetName • Chuyển sang Chuột sau ${mouseCountdownSeconds}s",
+                            text = "Đã kết nối $connectedTargetName • Chuột sau ${mouseCountdownSeconds}s",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -174,13 +185,13 @@ fun DexModeScreen(
                 }
             }
 
-            // 3. Khu vực Workspace DeX: Kết nối nhanh (Cáp / TV) + Tiện ích (Widgets) + Ứng dụng Desktop
+            // 3. Khu vực Workspace DeX
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
-                // Thanh Kết nối nhanh Cáp / Phản chiếu TV
+                // Kết nối nhanh Cáp / Phản chiếu TV
                 item(key = "dex_connect_bar") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -209,7 +220,7 @@ fun DexModeScreen(
                     }
                 }
 
-                // Widget Đồng hồ + Pin/Nhiệt độ One UI 9
+                // Widget Đồng hồ + Pin/Nhiệt độ
                 if (dexConfig.showClockWidget || dexConfig.showBatteryTempWidget) {
                     item(key = "dex_clock_battery_widget") {
                         Row(
@@ -235,7 +246,8 @@ fun DexModeScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
-                                        Text("${toggleState.batteryPercent}% Pin", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                                        val chargeTag = if (toggleState.isCharging) " ⚡" else ""
+                                        Text("${toggleState.batteryPercent}%$chargeTag", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
                                         Text("Nhiệt độ: ${"%.1f".format(toggleState.batteryTempC)}°C", fontSize = 10.sp, color = Color(0xFFCBD5E1))
                                     }
                                 }
@@ -244,7 +256,7 @@ fun DexModeScreen(
                     }
                 }
 
-                // Widget AFK Mini trên DeX
+                // Widget AFK Mini
                 if (dexConfig.showAfkWidget) {
                     item(key = "dex_afk_widget") {
                         Surface(
@@ -279,13 +291,15 @@ fun DexModeScreen(
                     }
                 }
 
-                // Widget Bảng Tác vụ nhanh ngay trên DeX
+                // Widget Bảng Tác vụ nhanh One UI 9 ngay trên DeX
                 if (dexConfig.showQuickTogglesWidget) {
                     item(key = "dex_quick_toggles_widget") {
                         OneUi9QuickTogglesPanel(
                             quickActions = quickActions,
                             toggleState = toggleState,
+                            enabledTiles = enabledTiles,
                             onRefreshState = onRefreshToggles,
+                            onCustomizeTiles = onOpenThemeAndTiles,
                             compact = true
                         )
                     }
@@ -309,7 +323,7 @@ fun DexModeScreen(
                     }
                 }
 
-                // Hàng Ứng dụng ghim trên Desktop DeX
+                // Ứng dụng ghim trên Desktop DeX
                 item(key = "dex_desktop_apps") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -354,7 +368,7 @@ fun DexModeScreen(
                 }
             }
 
-            // 4. Thanh Taskbar / Dock Samsung DeX ở cạnh dưới
+            // 4. Thanh Taskbar / Dock Samsung DeX
             Surface(
                 color = Color(0xE60D1320),
                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),

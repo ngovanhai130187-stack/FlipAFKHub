@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,7 +21,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.dex.DexExternalPresentation
+import com.flipafk.hub.model.AppItem
+import com.flipafk.hub.model.DexCustomization
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.ThemeConfig
 import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.ui.FlipHubApp
 import com.flipafk.hub.ui.theme.FlipTheme
@@ -32,15 +37,17 @@ class MainActivity : ComponentActivity() {
     private lateinit var quickActions: QuickActionsController
     private lateinit var displayManager: DisplayManager
     private val displayProfileState = mutableStateOf<DisplayProfile?>(null)
+    private val themeConfigState = mutableStateOf(ThemeConfig())
+    private var dexPresentation: DexExternalPresentation? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = refreshDisplayProfile()
-        override fun onDisplayRemoved(displayId: Int) = refreshDisplayProfile()
-        override fun onDisplayChanged(displayId: Int) = refreshDisplayProfile()
+        override fun onDisplayAdded(displayId: Int) = refreshDisplayAndPresentation()
+        override fun onDisplayRemoved(displayId: Int) = refreshDisplayAndPresentation()
+        override fun onDisplayChanged(displayId: Int) = refreshDisplayAndPresentation()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,7 +57,9 @@ class MainActivity : ComponentActivity() {
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        refreshDisplayProfile()
+        themeConfigState.value = appRepository.loadThemeConfig()
+
+        refreshDisplayAndPresentation()
         requestNotificationPermissionIfNeeded()
 
         lifecycleScope.launch {
@@ -65,11 +74,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val afkState by AfkForegroundService.state.collectAsState()
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
+            val themeConfig = themeConfigState.value
 
-            FlipTheme(ecoAmoled = afkState.ecoSmoothMode) {
+            FlipTheme(
+                themeConfig = themeConfig,
+                forceAmoledEco = afkState.isRunning && afkState.ecoSmoothMode
+            ) {
                 FlipHubApp(
                     displayProfile = profile,
                     afkState = afkState,
+                    themeConfig = themeConfig,
+                    onUpdateThemeConfig = { updated ->
+                        themeConfigState.value = updated
+                        appRepository.saveThemeConfig(updated)
+                    },
                     appRepository = appRepository,
                     quickActions = quickActions,
                     onStartAfk = { sendServiceAction(AfkForegroundService.ACTION_START) },
@@ -82,7 +100,16 @@ class MainActivity : ComponentActivity() {
                         }
                         startService(i)
                     },
-                    onWindowBrightnessStep = { delta -> adjustWindowBrightness(delta) }
+                    onWindowBrightnessStep = { delta -> adjustWindowBrightness(delta) },
+                    onSyncExternalDex = { dexConfig, batteryPct, tempC, afkText, pinned ->
+                        syncPresentationVisuals(dexConfig, batteryPct, tempC, afkText, pinned)
+                    },
+                    onExternalCursorMove = { x, y ->
+                        dexPresentation?.updateCursorPosition(x, y)
+                    },
+                    onExternalCursorClick = {
+                        dexPresentation?.performCursorClick()
+                    }
                 )
             }
         }
@@ -91,12 +118,18 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, null)
-        refreshDisplayProfile()
+        refreshDisplayAndPresentation()
     }
 
     override fun onStop() {
         displayManager.unregisterDisplayListener(displayListener)
+        dismissExternalPresentation()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        dismissExternalPresentation()
+        super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -104,8 +137,36 @@ class MainActivity : ComponentActivity() {
         displayProfileState.value = DisplayProfile.from(this, newConfig)
     }
 
-    private fun refreshDisplayProfile() {
-        displayProfileState.value = DisplayProfile.from(this, resources.configuration)
+    private fun refreshDisplayAndPresentation() {
+        val profile = DisplayProfile.from(this, resources.configuration)
+        displayProfileState.value = profile
+
+        val extId = profile.externalDisplayId
+        if (extId != null && extId != Display.DEFAULT_DISPLAY && extId != profile.displayId) {
+            val extDisplay = displayManager.getDisplay(extId)
+            if (extDisplay != null && dexPresentation == null) {
+                runCatching {
+                    dexPresentation = DexExternalPresentation(this, extDisplay).apply { show() }
+                }
+            }
+        } else {
+            dismissExternalPresentation()
+        }
+    }
+
+    private fun syncPresentationVisuals(
+        dexConfig: DexCustomization,
+        batteryPct: Int,
+        tempC: Float,
+        afkText: String,
+        pinned: List<AppItem>
+    ) {
+        dexPresentation?.updateVisuals(dexConfig, batteryPct, tempC, afkText, pinned)
+    }
+
+    private fun dismissExternalPresentation() {
+        runCatching { dexPresentation?.dismiss() }
+        dexPresentation = null
     }
 
     private fun applyWindowAfkFlags(keepScreenOn: Boolean, dimLevel: Float) {

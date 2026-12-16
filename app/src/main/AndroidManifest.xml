@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Quyền giữ tiến trình AFK, đèn pin, mạng, Bluetooth & hệ thống -->
+    <!-- Quyền giữ tiến trình AFK, đèn pin, mạng, Bluetooth, DND & hệ thống -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
@@ -25,12 +26,14 @@
 
     <application
         android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:resizeableActivity="true"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
-        <!-- Metadata tối ưu cho Samsung One UI (bao gồm One UI 7/8/9 Flex Window & Multi-Display) -->
+        <!-- Metadata tối ưu cho Samsung One UI (One UI 7/8/9 Flex Window & Multi-Display) -->
         <meta-data
             android:name="com.samsung.android.keepalive.density"
             android:value="true" />
@@ -56,6 +59,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Widget mở nhanh FlipAFK Hub trên Flex Window & Màn hình chính -->
+        <receiver
+            android:name=".widget.FlipCoverWidgetProvider"
+            android:exported="true"
+            android:label="FlipAFK Flex Launcher">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/flip_cover_widget_info" />
+        </receiver>
+
         <!-- Foreground Service giữ AFK ổn định khi gập máy -->
         <service
             android:name=".service.AfkForegroundService"
@@ -66,7 +82,7 @@
                 android:value="Keep device session awake and monitor AFK timer on foldable cover display" />
         </service>
 
-        <!-- Accessibility Service cho thanh điều hướng & điều khiển toàn hệ thống -->
+        <!-- Accessibility Service cho thanh điều hướng, chụp MH & điều khiển toàn hệ thống -->
         <service
             android:name=".service.FlipControlAccessibilityService"
             android:exported="false"
