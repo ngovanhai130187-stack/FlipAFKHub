@@ -407,13 +407,13 @@ fun DexDesktopScreen(
                 // Tác vụ nhanh Wi-Fi / Bluetooth / Đèn pin / Dữ liệu
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TrayQuickChip("Wi-Fi", toggleState.wifiConnected, Modifier.weight(1f)) {
-                        quickActions.toggleWifiDirect { toggleState = quickActions.readState() }
+                        quickActions.toggleWifiDirect(onRefreshed = { toggleState = quickActions.readState() })
                     }
                     TrayQuickChip("Bluetooth", toggleState.bluetoothEnabled, Modifier.weight(1f)) {
-                        quickActions.toggleBluetoothDirect { toggleState = quickActions.readState() }
+                        quickActions.toggleBluetoothDirect(onRefreshed = { toggleState = quickActions.readState() })
                     }
                     TrayQuickChip("Dữ liệu", toggleState.mobileDataConnected, Modifier.weight(1f)) {
-                        quickActions.toggleMobileDataDirect { toggleState = quickActions.readState() }
+                        quickActions.toggleMobileDataDirect(onRefreshed = { toggleState = quickActions.readState() })
                     }
                 }
 
