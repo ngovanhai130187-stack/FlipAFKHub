@@ -1,5 +1,12 @@
 package com.flipafk.hub.ui.pixdesk
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,16 +30,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.flipafk.hub.BuildConfig
 import com.flipafk.hub.R
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
+import java.io.File
 
 /**
  * Trung tâm Cài đặt Pixdesk đầy đủ (khớp 5 ảnh mẫu cài đặt mới):
@@ -57,6 +68,7 @@ fun PixdeskFullControlScreen(
     onOpenPermissionWizard: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val isDark = settings.wallpaperPreset.isDark
     val cardBg = PixdeskColors.cardSurface(isDark)
     val btnBg = PixdeskColors.softButtonSurface(isDark)
@@ -66,6 +78,34 @@ fun PixdeskFullControlScreen(
     val accentAmber = PixdeskColors.ToggleOnAmber
 
     var showConnectGuide by remember { mutableStateOf(false) }
+
+    // Trình chọn file .apk đã tải về trên máy để cập nhật đè trực tiếp không cần gỡ bản cũ
+    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(context, "Bật 'Cài đặt ứng dụng không xác định' cho Pixdesk để cập nhật trực tiếp", Toast.LENGTH_LONG).show()
+            val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(permIntent) }
+            return@rememberLauncherForActivityResult
+        }
+        runCatching {
+            val outFile = File(context.cacheDir, "pixdesk_update.apk")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            val apkUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+        }.onFailure {
+            Toast.makeText(context, "Không thể mở file APK cập nhật", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val coverAppCount = if (settings.coverAllowedPackages.isEmpty()) totalInstalledApps else settings.coverAllowedPackages.size
 
@@ -588,6 +628,41 @@ fun PixdeskFullControlScreen(
                     textMain = textMain,
                     textSub = accentBlue,
                     onCheckedChange = { onUpdateSettings(settings.copy(autoFitDesktopScreen = it)) }
+                )
+            }
+        }
+
+        // 10. Cập nhật trực tiếp không cần gỡ bản cũ (Cố định chữ ký + FileProvider)
+        item(key = "app_update_block") {
+            SectionTitle("Cập nhật Pixdesk (Giữ nguyên dữ liệu)", textSub)
+            Spacer(Modifier.height(6.dp))
+            SettingsGroupCard(cardBg) {
+                SettingsActionItem(
+                    icon = Icons.Outlined.SystemUpdate,
+                    iconBg = Color(0xFF10B981),
+                    title = "Phiên bản hiện tại: ${BuildConfig.VERSION_NAME}",
+                    subtitle = "Mã build: ${BuildConfig.VERSION_CODE} · Đã cố định chữ ký cập nhật đè không cần gỡ app cũ",
+                    textMain = textMain,
+                    textSub = Color(0xFF059669),
+                    onClick = {
+                        val urlIntent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/ngovanhai130187-stack/FlipAFKHub/actions")
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(urlIntent) }
+                    }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.Upgrade,
+                    iconBg = accentBlue,
+                    title = "Cập nhật ngay từ file APK đã tải",
+                    subtitle = "Chọn file .apk mới trong máy → tự động nâng cấp đè, giữ toàn bộ cài đặt & quyền Trợ năng",
+                    textMain = textMain,
+                    textSub = textSub,
+                    onClick = {
+                        apkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*"))
+                    }
                 )
             }
         }

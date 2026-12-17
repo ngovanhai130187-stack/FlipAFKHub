@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.flipafk.hub"
     compileSdk = 35
@@ -12,8 +14,9 @@ android {
         applicationId = "com.flipafk.hub"
         minSdk = 28
         targetSdk = 35
-        versionCode = 7
-        versionName = "7.0-Pixdesk-DeXPC"
+        // Tự động tăng versionCode mỗi lượt build GitHub Actions để Android luôn cho phép "Cập nhật" đè không cần gỡ app cũ!
+        versionCode = 10 + ciRunNumber
+        versionName = "7.$ciRunNumber-Pixdesk-DeXPC"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -21,13 +24,20 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            val ks = file("release.jks")
-            if (ks.exists()) {
-                storeFile = ks
-                storePassword = System.getenv("KEYSTORE_PASS")?.takeIf { it.isNotBlank() } ?: "flipafk2026"
-                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "flipafk"
-                keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: "flipafk2026"
+        create("pixdeskFixed") {
+            val jks = file("release.jks")
+            val p12 = file("pixdesk-signing.p12")
+            if (jks.exists()) {
+                storeFile = jks
+                storePassword = System.getenv("KEYSTORE_PASS")?.takeIf { it.isNotBlank() } ?: "pixdesk2026"
+                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "pixdesk"
+                keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: "pixdesk2026"
+            } else if (p12.exists()) {
+                storeFile = p12
+                storeType = "PKCS12"
+                storePassword = System.getenv("KEYSTORE_PASS")?.takeIf { it.isNotBlank() } ?: "pixdesk2026"
+                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "pixdesk"
+                keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: "pixdesk2026"
             }
         }
     }
@@ -36,9 +46,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            val ks = file("release.jks")
-            if (ks.exists()) {
-                signingConfig = signingConfigs.getByName("release")
+            val fixed = signingConfigs.getByName("pixdeskFixed")
+            if (fixed.storeFile != null) {
+                signingConfig = fixed
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -47,6 +57,11 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // Ký cả bản Debug bằng CÙNG chữ ký cố định để cập nhật qua lại giữa Debug & Release mà không phải xóa app cũ!
+            val fixed = signingConfigs.getByName("pixdeskFixed")
+            if (fixed.storeFile != null) {
+                signingConfig = fixed
+            }
         }
     }
 
@@ -66,6 +81,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
