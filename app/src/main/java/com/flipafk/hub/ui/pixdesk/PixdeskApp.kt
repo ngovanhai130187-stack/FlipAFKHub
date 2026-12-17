@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.flipafk.hub.R
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
+import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.*
 import com.flipafk.hub.service.AfkForegroundService
@@ -59,6 +60,8 @@ fun PixdeskApp(
     onStopAfk: () -> Unit,
     onSetWindowBrightness: (Float) -> Unit,
     onLaunchDexDesktop: (Int) -> Unit,
+    onOpenCoverWorkspace: () -> Unit,
+    onShowCoverPresentation: () -> Unit,
     onSyncExternalDex: (DexCustomization, Int, Float, List<AppItem>) -> Unit,
     onExternalCursorMove: (Float, Float) -> Unit,
     onExternalCursorClick: () -> String?
@@ -72,17 +75,8 @@ fun PixdeskApp(
 
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var toggleState by remember { mutableStateOf(quickActions.readState()) }
-    var sessions by remember {
-        mutableStateOf(
-            listOf(
-                WindowSessionCard(
-                    packageName = "com.flipafk.hub",
-                    label = "Pixdesk",
-                    locationLabel = if (displayProfile.isCompactCover) "Ở màn ngoài Flex" else "Ở màn trong"
-                )
-            )
-        )
-    }
+    val coverSharedState by CoverSessionStore.state.collectAsState()
+    val sessions = coverSharedState.sessions
 
     var localInnerLockOverlayVisible by remember { mutableStateOf(false) }
     var isMouseModeActive by remember { mutableStateOf(false) }
@@ -215,7 +209,7 @@ fun PixdeskApp(
                     else -> "Ở màn trong"
                 }
                 val newCard = WindowSessionCard(item.packageName, item.label, locLabel)
-                sessions = (listOf(newCard) + sessions.filterNot { it.packageName == item.packageName }).take(10)
+                CoverSessionStore.recordSession(newCard)
             }
         }
     }
@@ -354,6 +348,10 @@ fun PixdeskApp(
                                                     val targetId = displayProfile.externalDisplayId ?: displayProfile.displayId
                                                     onLaunchDexDesktop(targetId)
                                                 },
+                                                onOpenCoverWorkspace = onOpenCoverWorkspace,
+                                                onShowCoverPresentation = onShowCoverPresentation,
+                                                coverBlockNotice = coverSharedState.lastSystemBlockMessage,
+                                                isCoverServiceActive = coverSharedState.isCoverServiceActive,
                                                 onConnectTvMirror = { quickActions.openTvMirrorOrSmartView() },
                                                 onOpenAirMouse = { isMouseModeActive = true },
                                                 onCancelCountdown = { mouseCountdownSeconds = null },
@@ -394,8 +392,8 @@ fun PixdeskApp(
                                                     appsByPackage[card.packageName]?.let(launchTargetApp)
                                                 }
                                             },
-                                            onCloseSession = { pkg -> sessions = sessions.filterNot { it.packageName == pkg } },
-                                            onCloseAll = { sessions = emptyList() }
+                                            onCloseSession = { pkg -> CoverSessionStore.closeSession(pkg) },
+                                            onCloseAll = { CoverSessionStore.closeAllSessions() }
                                         )
 
                                         PixdeskTab.SETTINGS -> {

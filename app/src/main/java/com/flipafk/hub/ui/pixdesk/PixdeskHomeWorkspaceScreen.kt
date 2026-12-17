@@ -61,6 +61,10 @@ fun PixdeskHomeWorkspaceScreen(
     onStopAfk: () -> Unit,
     onEnableTouchLock: () -> Unit,
     onConnectCable: () -> Unit,
+    onOpenCoverWorkspace: () -> Unit,
+    onShowCoverPresentation: () -> Unit,
+    coverBlockNotice: String?,
+    isCoverServiceActive: Boolean,
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
     onCancelCountdown: () -> Unit,
@@ -250,6 +254,90 @@ fun PixdeskHomeWorkspaceScreen(
                             Text("Chuột Bay", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827), maxLines = 1)
                         }
                     }
+                }
+            }
+        }
+
+        // 1.5. Thẻ Chế độ Màn hình ngoài toàn diện (Z Flip 5 Flex Window Pro)
+        item(key = "home_cover_workspace_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(cardBg)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Màn hình ngoài Z Flip 5 (Flex Window)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textMain
+                        )
+                        Text(
+                            text = when {
+                                displayProfile.isCompactCover -> "Đang chạy trực tiếp trên Flex Window ✅"
+                                displayProfile.hasCoverDisplay -> "Đã phát hiện màn phụ #${displayProfile.coverDisplayId} • Sẵn sàng đẩy ra ngoài"
+                                else -> "Màn hình trong • Tự chuyển Cover Workspace khi gập máy"
+                            },
+                            fontSize = 10.sp,
+                            color = if (displayProfile.hasCoverDisplay || displayProfile.isCompactCover) Color(0xFF059669) else textSub
+                        )
+                    }
+                    Text(
+                        text = if (isCoverServiceActive) "Nền: BẬT" else "Nền: TẮT",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isCoverServiceActive) Color(0xFF059669) else textSub
+                    )
+                }
+
+                coverBlockNotice?.let { warn ->
+                    Text(
+                        text = warn,
+                        fontSize = 10.sp,
+                        color = Color(0xFFB45309),
+                        lineHeight = 14.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFEF3C7))
+                            .padding(8.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(PixdeskColors.ActiveGlowBrush)
+                            .clickable(onClick = onOpenCoverWorkspace)
+                            .padding(vertical = 8.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Outlined.Smartphone, null, Modifier.size(16.dp), tint = Color(0xFF111827))
+                            Text("Cover Workspace", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827), maxLines = 1)
+                        }
+                    }
+                    HomeActionPill(
+                        icon = Icons.Outlined.SmartDisplay,
+                        label = "Cover Presentation",
+                        bg = btnBg,
+                        fg = textMain,
+                        modifier = Modifier.weight(1f),
+                        onClick = onShowCoverPresentation
+                    )
                 }
             }
         }

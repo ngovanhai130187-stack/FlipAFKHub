@@ -61,6 +61,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Activity chuyên biệt chạy toàn diện trên Màn hình ngoài Flex Window (Z Flip 5) -->
+        <activity
+            android:name=".cover.CoverActivity"
+            android:exported="true"
+            android:label="Pixdesk Cover Workspace"
+            android:launchMode="singleTask"
+            android:taskAffinity=".cover_workspace"
+            android:resizeableActivity="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|keyboardHidden" />
+
         <!-- Activity Desktop PC chuẩn Samsung DeX chạy độc lập trên Màn hình rời (HDMI / USB-C / TV) -->
         <activity
             android:name=".dex.DexDesktopActivity"
@@ -104,6 +116,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keep device session awake and monitor AFK timer on foldable cover display" />
+        </service>
+
+        <!-- Foreground Service giữ phiên Cover Workspace ổn định trên Flex Window khi gập/mở Z Flip 5 -->
+        <service
+            android:name=".service.CoverWorkspaceService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Maintain foldable cover display workspace state and secondary display presentation across fold/unfold transitions" />
         </service>
 
         <!-- Accessibility Service cho bật/tắt Quick Tile trực tiếp, Chuột Bay & Thanh điều hướng -->
