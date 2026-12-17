@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
                         }
                         startService(i)
                     },
-                    onWindowBrightnessStep = { delta -> adjustWindowBrightness(delta) },
+                    onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
                     onSyncExternalDex = { dexConfig, batteryPct, tempC, afkText, pinned ->
                         syncPresentationVisuals(dexConfig, batteryPct, tempC, afkText, pinned)
                     },
@@ -182,10 +182,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun adjustWindowBrightness(delta: Float) {
+    private fun setWindowBrightness(fraction: Float) {
         val lp = window.attributes
-        val current = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
-        lp.screenBrightness = (current + delta).coerceIn(0.01f, 1.0f)
+        lp.screenBrightness = fraction.coerceIn(0.02f, 1.0f)
         window.attributes = lp
     }
 

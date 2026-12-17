@@ -12,8 +12,8 @@ android {
         applicationId = "com.flipafk.hub"
         minSdk = 28
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.0-OneUI9-BigUpdate"
+        versionCode = 4
+        versionName = "4.0-OneUI9-AirMouse"
 
         vectorDrawables {
             useSupportLibrary = true

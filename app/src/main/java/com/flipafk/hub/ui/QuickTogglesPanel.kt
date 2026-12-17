@@ -1,10 +1,9 @@
 package com.flipafk.hub.ui
 
-import android.content.Intent
 import android.media.AudioManager
-import android.provider.Settings
-import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -20,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,35 +33,27 @@ private data class TileSpec(
     val icon: ImageVector,
     val label: String,
     val active: Boolean,
-    val onClick: () -> Unit
+    val onClick: () -> Unit,
+    val onLongClick: () -> Unit = onClick
 )
 
 /**
- * Bảng Tác vụ nhanh One UI 9 toàn diện cho Z Flip 5:
- * - Hàng viên thuốc lớn (Wi-Fi / Bluetooth)
- * - Lưới đầy đủ các tác vụ máy Z Flip 5 (tùy chọn ẩn/hiện được): Dữ liệu, Điểm phát, Đèn pin (+ chỉnh độ sáng 5 mức),
- *   Âm thanh (Chuông/Rung/Im lặng), Tự xoay, Vị trí, Tiết kiệm pin, Không làm phiền, NFC, Máy bay, Chụp MH, Camera Flex,
- *   Smart View, Good Lock MultiStar, Hiển thị, Menu nguồn.
- * - Thanh kéo Âm lượng trực tiếp + Thanh điều hướng đầy đủ.
+ * Bảng Tác vụ nhanh One UI 9 v4.0:
+ * - Chạm 1 lần: BẬT / TẮT TRỰC TIẾP ngay tại chỗ (không nhảy qua Cài đặt!)
+ * - Nhấn giữ: Mở tùy chọn chi tiết của mục đó (chuẩn One UI 9)
+ * - Có thanh kéo Độ sáng hệ thống thực + Tự động sáng (A) + Âm lượng + Thanh điều hướng 6 nút
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OneUi9QuickTogglesPanel(
     quickActions: QuickActionsController,
     toggleState: SystemToggleState,
     enabledTiles: Set<String>,
     onRefreshState: () -> Unit,
+    onFallbackWindowBrightness: (Float) -> Unit,
     onCustomizeTiles: (() -> Unit)? = null,
     compact: Boolean = false
 ) {
-    val context = LocalContext.current
-
-    fun execNav(action: () -> Boolean) {
-        if (!action()) {
-            Toast.makeText(context, "Bật Trợ năng (FlipAFK Quick Control) để dùng nút hệ thống", Toast.LENGTH_SHORT).show()
-            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-    }
-
     val soundIcon = when (toggleState.ringerMode) {
         AudioManager.RINGER_MODE_VIBRATE -> Icons.Default.Vibration
         AudioManager.RINGER_MODE_SILENT -> Icons.Default.NotificationsOff
@@ -76,73 +66,165 @@ fun OneUi9QuickTogglesPanel(
     }
 
     val allGridTiles = listOf(
-        TileSpec(QuickTileId.MOBILE_DATA, Icons.Default.SwapVert, "Dữ liệu", toggleState.mobileDataConnected) {
-            quickActions.openMobileDataPanel(); onRefreshState()
-        },
-        TileSpec(QuickTileId.HOTSPOT, Icons.Default.WifiTethering, "Điểm phát", false) {
-            quickActions.openHotspotSettings()
-        },
         TileSpec(
-            QuickTileId.FLASHLIGHT,
-            if (toggleState.flashlightOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
-            if (toggleState.flashlightOn && toggleState.maxTorchStrength > 1) "Đèn M${toggleState.torchStrength}" else "Đèn pin",
-            toggleState.flashlightOn
-        ) {
-            quickActions.toggleFlashlight(); onRefreshState()
-        },
-        TileSpec(QuickTileId.SOUND_MODE, soundIcon, soundLabel, toggleState.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-            quickActions.cycleSoundMode(); onRefreshState()
-        },
-        TileSpec(QuickTileId.AUTO_ROTATE, Icons.Default.ScreenRotation, "Tự xoay", toggleState.autoRotateEnabled) {
-            quickActions.toggleAutoRotate(); onRefreshState()
-        },
-        TileSpec(QuickTileId.LOCATION, Icons.Default.LocationOn, "Vị trí", toggleState.locationEnabled) {
-            quickActions.openLocationSettings(); onRefreshState()
-        },
-        TileSpec(QuickTileId.POWER_SAVING, Icons.Default.BatterySaver, "Pin eco", toggleState.powerSaveEnabled) {
-            quickActions.openBatterySaverSettings(); onRefreshState()
-        },
-        TileSpec(QuickTileId.DND, Icons.Default.DoNotDisturbOn, "K.làm phiền", toggleState.dndEnabled) {
-            quickActions.toggleDnd(); onRefreshState()
-        },
-        TileSpec(QuickTileId.NFC, Icons.Default.Nfc, "NFC", toggleState.nfcEnabled) {
-            quickActions.openNfcSettings(); onRefreshState()
-        },
-        TileSpec(QuickTileId.AIRPLANE, Icons.Default.AirplanemodeActive, "Máy bay", toggleState.airplaneModeOn) {
-            quickActions.openAirplaneSettings(); onRefreshState()
-        },
-        TileSpec(QuickTileId.SCREENSHOT, Icons.Default.Screenshot, "Chụp MH", false) {
-            execNav { FlipControlAccessibilityService.performTakeScreenshot() }
-        },
-        TileSpec(QuickTileId.CAMERA_FLEX, Icons.Default.CameraAlt, "Camera", false) {
-            quickActions.openCameraFlex()
-        },
-        TileSpec(QuickTileId.SMART_VIEW, Icons.Default.Cast, "Smart View", false) {
-            quickActions.openTvMirrorOrSmartView()
-        },
-        TileSpec(QuickTileId.GOOD_LOCK, Icons.Default.Extension, "MultiStar", false) {
-            quickActions.openGoodLockOrLabs()
-        },
-        TileSpec(QuickTileId.DISPLAY_SETTINGS, Icons.Default.BrightnessMedium, "Hiển thị", false) {
-            quickActions.openDisplaySettings()
-        },
-        TileSpec(QuickTileId.POWER_MENU, Icons.Default.PowerSettingsNew, "Nguồn", false) {
-            execNav { FlipControlAccessibilityService.performPowerDialog() }
-        }
+            id = QuickTileId.MOBILE_DATA,
+            icon = Icons.Default.SwapVert,
+            label = "Dữ liệu",
+            active = toggleState.mobileDataConnected,
+            onClick = { quickActions.toggleMobileDataDirect(onRefreshState) },
+            onLongClick = { quickActions.openMobileDataDetail() }
+        ),
+        TileSpec(
+            id = QuickTileId.HOTSPOT,
+            icon = Icons.Default.WifiTethering,
+            label = "Điểm phát",
+            active = false,
+            onClick = { quickActions.toggleHotspotDirect(onRefreshState) },
+            onLongClick = { quickActions.openHotspotDetail() }
+        ),
+        TileSpec(
+            id = QuickTileId.FLASHLIGHT,
+            icon = if (toggleState.flashlightOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
+            label = if (toggleState.flashlightOn && toggleState.maxTorchStrength > 1) "Đèn M${toggleState.torchStrength}" else "Đèn pin",
+            active = toggleState.flashlightOn,
+            onClick = { quickActions.toggleFlashlight(); onRefreshState() }
+        ),
+        TileSpec(
+            id = QuickTileId.SOUND_MODE,
+            icon = soundIcon,
+            label = soundLabel,
+            active = toggleState.ringerMode == AudioManager.RINGER_MODE_NORMAL,
+            onClick = { quickActions.cycleSoundMode(); onRefreshState() },
+            onLongClick = { quickActions.openDndPolicySettings() }
+        ),
+        TileSpec(
+            id = QuickTileId.AUTO_ROTATE,
+            icon = Icons.Default.ScreenRotation,
+            label = "Tự xoay",
+            active = toggleState.autoRotateEnabled,
+            onClick = { quickActions.toggleAutoRotate(); onRefreshState() }
+        ),
+        TileSpec(
+            id = QuickTileId.LOCATION,
+            icon = Icons.Default.LocationOn,
+            label = "Vị trí",
+            active = toggleState.locationEnabled,
+            onClick = { quickActions.toggleLocationDirect(onRefreshState) },
+            onLongClick = { quickActions.openLocationDetail() }
+        ),
+        TileSpec(
+            id = QuickTileId.POWER_SAVING,
+            icon = Icons.Default.BatterySaver,
+            label = "Pin eco",
+            active = toggleState.powerSaveEnabled,
+            onClick = { quickActions.togglePowerSavingDirect(onRefreshState) },
+            onLongClick = { quickActions.openBatterySaverDetail() }
+        ),
+        TileSpec(
+            id = QuickTileId.DND,
+            icon = Icons.Default.DoNotDisturbOn,
+            label = "K.làm phiền",
+            active = toggleState.dndEnabled,
+            onClick = { quickActions.toggleDnd(); onRefreshState() },
+            onLongClick = { quickActions.openDndPolicySettings() }
+        ),
+        TileSpec(
+            id = QuickTileId.NFC,
+            icon = Icons.Default.Nfc,
+            label = "NFC",
+            active = toggleState.nfcEnabled,
+            onClick = { quickActions.toggleNfcDirect(onRefreshState) },
+            onLongClick = { quickActions.openNfcDetail() }
+        ),
+        TileSpec(
+            id = QuickTileId.AIRPLANE,
+            icon = Icons.Default.AirplanemodeActive,
+            label = "Máy bay",
+            active = toggleState.airplaneModeOn,
+            onClick = { quickActions.toggleAirplaneDirect(onRefreshState) },
+            onLongClick = { quickActions.openAirplaneDetail() }
+        ),
+        TileSpec(
+            id = QuickTileId.SCREENSHOT,
+            icon = Icons.Default.Screenshot,
+            label = "Chụp MH",
+            active = false,
+            onClick = { FlipControlAccessibilityService.performTakeScreenshot() }
+        ),
+        TileSpec(
+            id = QuickTileId.CAMERA_FLEX,
+            icon = Icons.Default.CameraAlt,
+            label = "Camera",
+            active = false,
+            onClick = { quickActions.openCameraFlex() }
+        ),
+        TileSpec(
+            id = QuickTileId.SMART_VIEW,
+            icon = Icons.Default.Cast,
+            label = "Smart View",
+            active = false,
+            onClick = { quickActions.openTvMirrorOrSmartView() }
+        ),
+        TileSpec(
+            id = QuickTileId.GOOD_LOCK,
+            icon = Icons.Default.Extension,
+            label = "MultiStar",
+            active = false,
+            onClick = { quickActions.openGoodLockOrLabs() }
+        ),
+        TileSpec(
+            id = QuickTileId.DISPLAY_SETTINGS,
+            icon = Icons.Default.BrightnessAuto,
+            label = if (toggleState.autoBrightnessEnabled) "Sáng Tự động" else "Sáng Tay",
+            active = toggleState.autoBrightnessEnabled,
+            onClick = { quickActions.toggleAutoBrightness(); onRefreshState() },
+            onLongClick = { quickActions.openDisplaySettings() }
+        ),
+        TileSpec(
+            id = QuickTileId.POWER_MENU,
+            icon = Icons.Default.PowerSettingsNew,
+            label = "Nguồn",
+            active = false,
+            onClick = { FlipControlAccessibilityService.performPowerDialog() }
+        )
     ).filter { it.id.id in enabledTiles }
 
     val columns = if (compact) 4 else 5
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)),
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(if (compact) 8.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(if (compact) 8.dp else 11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            // Tiêu đề nhỏ + nút tùy chỉnh tác vụ
+            // Nhắc nhẹ 1 chạm nếu chưa bật Trợ năng để bật/tắt trực tiếp không nhảy sang Cài đặt
+            if (!toggleState.accessibilityReady) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { quickActions.openAccessibilitySettings() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Bolt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Text(
+                            "Bật Trợ năng 'FlipAFK Quick Control' (1 lần) để bật/tắt trực tiếp Wi-Fi, 4G, Bluetooth & Chuột bay",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = 13.sp
+                        )
+                    }
+                }
+            }
+
             if (onCustomizeTiles != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -150,8 +232,8 @@ fun OneUi9QuickTogglesPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "One UI 9 Quick Panel",
-                        fontSize = 11.sp,
+                        "One UI 9 • Chạm: Bật/Tắt • Giữ: Chi tiết",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -167,7 +249,7 @@ fun OneUi9QuickTogglesPanel(
                 }
             }
 
-            // Hàng 1: 2 viên thuốc lớn Wi-Fi & Bluetooth kiểu One UI 9
+            // Hàng 1: 2 viên thuốc lớn Wi-Fi & Bluetooth (bật/tắt trực tiếp 1 chạm, giữ để chọn mạng/thiết bị)
             if (QuickTileId.WIFI.id in enabledTiles || QuickTileId.BLUETOOTH.id in enabledTiles) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -176,25 +258,27 @@ fun OneUi9QuickTogglesPanel(
                     if (QuickTileId.WIFI.id in enabledTiles) {
                         OneUiPillToggle(
                             icon = Icons.Default.Wifi,
-                            title = if (toggleState.wifiConnected) "Wi-Fi • Bật" else "Wi-Fi",
+                            title = if (toggleState.wifiConnected) "Wi-Fi • Bật" else "Wi-Fi • Tắt",
                             active = toggleState.wifiConnected,
                             modifier = Modifier.weight(1f),
-                            onClick = { quickActions.openWifiPanel(); onRefreshState() }
+                            onClick = { quickActions.toggleWifiDirect(onRefreshState) },
+                            onLongClick = { quickActions.openWifiDetail() }
                         )
                     }
                     if (QuickTileId.BLUETOOTH.id in enabledTiles) {
                         OneUiPillToggle(
                             icon = Icons.Default.Bluetooth,
-                            title = if (toggleState.bluetoothEnabled) "BT • Bật" else "Bluetooth",
+                            title = if (toggleState.bluetoothEnabled) "BT • Bật" else "BT • Tắt",
                             active = toggleState.bluetoothEnabled,
                             modifier = Modifier.weight(1f),
-                            onClick = { quickActions.openBluetoothSettings(); onRefreshState() }
+                            onClick = { quickActions.toggleBluetoothDirect(onRefreshState) },
+                            onLongClick = { quickActions.openBluetoothDetail() }
                         )
                     }
                 }
             }
 
-            // Hàng 2: Thanh chỉnh mức sáng Đèn pin (chỉ hiện khi đèn pin đang bật & Z Flip 5 hỗ trợ nhiều mức)
+            // Thanh chỉnh mức sáng Đèn pin (API 33+ Z Flip 5 hỗ trợ 5 mức)
             if (toggleState.flashlightOn && toggleState.maxTorchStrength > 1) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
@@ -202,12 +286,12 @@ fun OneUi9QuickTogglesPanel(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.FlashlightOn, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Mức ${toggleState.torchStrength}/${toggleState.maxTorchStrength}", fontSize = 10.sp)
+                        Text("Đèn ${toggleState.torchStrength}/${toggleState.maxTorchStrength}", fontSize = 10.sp)
                         Slider(
                             value = toggleState.torchStrength.toFloat(),
                             onValueChange = {
@@ -216,13 +300,13 @@ fun OneUi9QuickTogglesPanel(
                             },
                             valueRange = 1f..toggleState.maxTorchStrength.toFloat(),
                             steps = (toggleState.maxTorchStrength - 2).coerceAtLeast(0),
-                            modifier = Modifier.weight(1f).height(28.dp).padding(start = 6.dp)
+                            modifier = Modifier.weight(1f).height(26.dp).padding(start = 6.dp)
                         )
                     }
                 }
             }
 
-            // Hàng 3: Lưới tác vụ tròn One UI 9
+            // Lưới tác vụ tròn One UI 9
             val rows = allGridTiles.chunked(columns)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 rows.forEach { rowTiles ->
@@ -236,6 +320,7 @@ fun OneUi9QuickTogglesPanel(
                                 label = spec.label,
                                 active = spec.active,
                                 onClick = spec.onClick,
+                                onLongClick = spec.onLongClick,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -246,54 +331,77 @@ fun OneUi9QuickTogglesPanel(
                 }
             }
 
-            // Hàng 4: Thanh kéo Âm lượng Media kiểu One UI 9
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.AutoMirrored.Filled.VolumeUp, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                Slider(
-                    value = toggleState.mediaVolumeFraction,
-                    onValueChange = {
-                        quickActions.setMediaVolumeFraction(it)
-                        onRefreshState()
-                    },
-                    modifier = Modifier.weight(1f).height(30.dp).padding(horizontal = 6.dp)
-                )
-                Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 10.sp)
+            // Thanh kéo Độ sáng hệ thống trực tiếp + Thanh kéo Âm lượng Media kiểu One UI 9
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        .padding(horizontal = 10.dp, vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.BrightnessHigh, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Slider(
+                        value = toggleState.systemBrightnessFraction,
+                        onValueChange = { frac ->
+                            quickActions.setSystemBrightnessFraction(frac, onFallbackWindowBrightness)
+                            onRefreshState()
+                        },
+                        valueRange = 0.02f..1f,
+                        modifier = Modifier.weight(1f).height(28.dp).padding(horizontal = 6.dp)
+                    )
+                    Text("${(toggleState.systemBrightnessFraction * 100).toInt()}%", fontSize = 10.sp)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        .padding(horizontal = 10.dp, vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Slider(
+                        value = toggleState.mediaVolumeFraction,
+                        onValueChange = {
+                            quickActions.setMediaVolumeFraction(it)
+                            onRefreshState()
+                        },
+                        modifier = Modifier.weight(1f).height(28.dp).padding(horizontal = 6.dp)
+                    )
+                    Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 10.sp)
+                }
             }
 
-            // Hàng 5: Thanh điều hướng đầy đủ (Back / Home / Recents / Thông báo / Quick Panel / Khóa)
+            // Thanh điều hướng đầy đủ (Back / Home / Recents / Thông báo / Quick Panel / Khóa)
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { execNav { FlipControlAccessibilityService.performBack() } }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { FlipControlAccessibilityService.performBack() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Quay lại", Modifier.size(17.dp))
                     }
-                    IconButton(onClick = { execNav { FlipControlAccessibilityService.performHome() } }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { FlipControlAccessibilityService.performHome() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Home, "Trang chủ", Modifier.size(17.dp))
                     }
-                    IconButton(onClick = { execNav { FlipControlAccessibilityService.performRecents() } }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { FlipControlAccessibilityService.performRecents() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.ViewCarousel, "Đa nhiệm", Modifier.size(17.dp))
                     }
-                    IconButton(onClick = { execNav { FlipControlAccessibilityService.performNotifications() } }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { FlipControlAccessibilityService.performNotifications() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Notifications, "Thông báo", Modifier.size(16.dp))
                     }
-                    IconButton(onClick = { execNav { FlipControlAccessibilityService.performQuickSettings() } }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { FlipControlAccessibilityService.performQuickSettings() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Tune, "Bảng nhanh", Modifier.size(16.dp))
                     }
-                    IconButton(onClick = { execNav { FlipControlAccessibilityService.performLockScreen() } }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { FlipControlAccessibilityService.performLockScreen() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Lock, "Khóa", Modifier.size(16.dp))
                     }
                 }
@@ -302,13 +410,15 @@ fun OneUi9QuickTogglesPanel(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OneUiPillToggle(
     icon: ImageVector,
     title: String,
     active: Boolean,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val bg = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
     val fg = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
@@ -317,7 +427,7 @@ private fun OneUiPillToggle(
             .height(40.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(bg)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -334,12 +444,14 @@ private fun OneUiPillToggle(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OneUiCircleToggle(
     icon: ImageVector,
     label: String,
     active: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val bg = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
@@ -348,7 +460,7 @@ private fun OneUiCircleToggle(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 2.dp, horizontal = 2.dp)
     ) {
         Box(

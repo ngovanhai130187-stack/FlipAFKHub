@@ -8,10 +8,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BrightnessHigh
-import androidx.compose.material.icons.filled.BrightnessLow
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.data.FlexScaleMode
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.AppItem
@@ -31,51 +33,81 @@ import com.flipafk.hub.model.DisplayProfile
 fun ControlModeScreen(
     displayProfile: DisplayProfile,
     selectedTargetDisplayId: Int,
+    flexScaleMode: FlexScaleMode,
     onSelectTargetDisplayId: (Int) -> Unit,
+    onSelectFlexScaleMode: (FlexScaleMode) -> Unit,
     onMoveHubToTargetDisplay: () -> Unit,
+    onOpenAirMouseNow: () -> Unit,
     quickActions: QuickActionsController,
     toggleState: SystemToggleState,
     enabledTiles: Set<String>,
     onRefreshToggles: () -> Unit,
+    onFallbackWindowBrightness: (Float) -> Unit,
     onOpenThemeAndTiles: () -> Unit,
     pinnedApps: List<AppItem>,
     recentApps: List<AppItem>,
-    onBrightnessStep: (Float) -> Unit,
     onLaunchApp: (AppItem) -> Unit,
     onOpenAppPicker: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(bottom = 14.dp)
+        contentPadding = PaddingValues(bottom = 16.dp)
     ) {
-        // 1. Chọn màn hình đích để chuyển & chạy app (Flex Window / Màn hình rời / Màn hình chính)
-        if (displayProfile.availableDisplays.isNotEmpty()) {
-            item(key = "multi_display_bar") {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Đích chạy ứng dụng (Đa màn hình)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            if (selectedTargetDisplayId != displayProfile.displayId) {
-                                TextButton(
-                                    onClick = onMoveHubToTargetDisplay,
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(26.dp)
-                                ) {
-                                    Icon(Icons.Default.OpenInNew, null, Modifier.size(13.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("Đẩy Hub sang", fontSize = 10.sp)
-                                }
-                            }
+        // 1. Bảng Tác vụ nhanh One UI 9 v4.0 (Bật/tắt TRỰC TIẾP không nhảy sang Cài đặt!)
+        item(key = "oneui9_quick_panel") {
+            OneUi9QuickTogglesPanel(
+                quickActions = quickActions,
+                toggleState = toggleState,
+                enabledTiles = enabledTiles,
+                onRefreshState = onRefreshToggles,
+                onFallbackWindowBrightness = onFallbackWindowBrightness,
+                onCustomizeTiles = onOpenThemeAndTiles,
+                compact = displayProfile.isCompactCover
+            )
+        }
+
+        // 2. Trung tâm Màn hình ngoài Flex Window: Đưa App trong ra ngoài + Tỷ lệ khung hình + Nút nổi chuyển App
+        item(key = "flex_outer_hub_card") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Màn hình ngoài Flex (${displayProfile.widthDp}×${displayProfile.heightDp}dp)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                "Chọn đích & tỷ lệ để đưa app trong chạy mượt ở màn hình ngoài",
+                                fontSize = 9.sp,
+                                color = Color.Gray
+                            )
                         }
 
+                        if (selectedTargetDisplayId != displayProfile.displayId) {
+                            FilledTonalButton(
+                                onClick = onMoveHubToTargetDisplay,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Icon(Icons.Default.OpenInNew, null, Modifier.size(13.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("Ra ngoài", fontSize = 10.sp)
+                            }
+                        }
+                    }
+
+                    // Chọn màn hình đích
+                    if (displayProfile.availableDisplays.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(displayProfile.availableDisplays, key = { it.displayId }) { target ->
                                 FilterChip(
@@ -86,71 +118,81 @@ fun ControlModeScreen(
                             }
                         }
                     }
-                }
-            }
-        }
 
-        // 2. Bảng Tác vụ nhanh One UI 9 toàn diện cho Z Flip 5
-        item(key = "oneui9_quick_panel") {
-            OneUi9QuickTogglesPanel(
-                quickActions = quickActions,
-                toggleState = toggleState,
-                enabledTiles = enabledTiles,
-                onRefreshState = onRefreshToggles,
-                onCustomizeTiles = onOpenThemeAndTiles,
-                compact = displayProfile.isCompactCover
-            )
-        }
-
-        // 3. Độ sáng nhanh + Nút Đổi màu giao diện One UI 9
-        item(key = "bright_and_theme") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { onBrightnessStep(-0.15f) }) {
-                            Icon(Icons.Default.BrightnessLow, "Giảm sáng")
-                        }
-                        Text("Độ sáng", fontSize = 11.sp)
-                        IconButton(onClick = { onBrightnessStep(0.15f) }) {
-                            Icon(Icons.Default.BrightnessHigh, "Tăng sáng")
+                    // Chọn tỷ lệ kích thước app trên Flex Window (720x748 / Gọn tránh camera / Mặc định)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(FlexScaleMode.entries, key = { it.id }) { mode ->
+                            FilterChip(
+                                selected = flexScaleMode == mode,
+                                onClick = { onSelectFlexScaleMode(mode) },
+                                label = { Text(mode.label, fontSize = 10.sp, maxLines = 1) }
+                            )
                         }
                     }
 
-                    FilledTonalButton(
-                        onClick = onOpenThemeAndTiles,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier.height(34.dp)
+                    // Hàng tiện ích nhanh: Nút nổi Flex Edge Pill + Chuột Bay + Đổi màu
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.Palette, null, Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Đổi màu", fontSize = 11.sp)
+                        FilledTonalButton(
+                            onClick = {
+                                quickActions.toggleFlexEdgePill()
+                                onRefreshToggles()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Icon(Icons.Default.TouchApp, null, Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(if (toggleState.flexEdgePillOn) "Tắt Nút nổi" else "Nút nổi Flex", fontSize = 10.sp, maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenAirMouseNow,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Icon(Icons.Default.Mouse, null, Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Chuột Bay", fontSize = 10.sp, maxLines = 1)
+                        }
+                        FilledTonalIconButton(
+                            onClick = onOpenThemeAndTiles,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.Palette, "Đổi màu", Modifier.size(16.dp))
+                        }
                     }
                 }
             }
         }
 
-        // 4. App đã ghim mở 1 chạm lên màn hình đã chọn (Flex Window / External)
+        // 3. Kho App đưa từ Màn hình trong → ra Màn hình ngoài (Mở 1 chạm đúng kích thước Flex)
         item(key = "pinned_section") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Ghim mở nhanh lên màn hình ngoài", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = onOpenAppPicker) {
-                    Text("+ Quản lý", fontSize = 11.sp)
+                Text("App chạy trên màn hình ngoài", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                FilledTonalButton(
+                    onClick = onOpenAppPicker,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Icon(Icons.Default.Add, null, Modifier.size(14.dp))
+                    Text("Đưa App ra ngoài", fontSize = 10.sp)
                 }
             }
 
+            Spacer(Modifier.height(6.dp))
+
             if (pinnedApps.isEmpty()) {
-                Text("Chưa có app nào được ghim. Nhấn '+ Quản lý' để thêm.", fontSize = 11.sp, color = Color.Gray)
+                Text(
+                    "Bấm '+ Đưa App ra ngoài' để chọn Zalo, YouTube, Game AFK... từ màn hình trong và chạy ngay trên Flex Window.",
+                    fontSize = 11.sp,
+                    color = Color.Gray
+                )
             } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(pinnedApps, key = { it.packageName }) { app ->
@@ -159,14 +201,14 @@ fun ControlModeScreen(
                             shape = RoundedCornerShape(16.dp)
                         ) {
                             Column(
-                                modifier = Modifier.width(if (displayProfile.isCompactCover) 66.dp else 78.dp).padding(8.dp),
+                                modifier = Modifier.width(if (displayProfile.isCompactCover) 64.dp else 76.dp).padding(7.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 app.iconBitmap?.let {
                                     Image(
                                         bitmap = it.asImageBitmap(),
                                         contentDescription = app.label,
-                                        modifier = Modifier.size(30.dp).clip(CircleShape)
+                                        modifier = Modifier.size(32.dp).clip(CircleShape)
                                     )
                                 }
                                 Spacer(Modifier.height(4.dp))
@@ -180,7 +222,7 @@ fun ControlModeScreen(
 
         if (recentApps.isNotEmpty()) {
             item(key = "recent_switcher") {
-                Text("Chuyển nhanh app đang mở", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Chuyển nhanh app vừa chạy ngoài", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(recentApps, key = { "recent_${it.packageName}" }) { app ->

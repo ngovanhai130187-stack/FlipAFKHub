@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 
 class AppRepository(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences("flip_afk_oneui9_v3_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("flip_afk_oneui9_v4_prefs", Context.MODE_PRIVATE)
     private var cachedApps: List<AppItem>? = null
 
     fun getPinnedPackages(): Set<String> =
@@ -26,6 +26,13 @@ class AppRepository(private val context: Context) {
 
     fun getAfkPackages(): Set<String> =
         prefs.getStringSet(KEY_AFK, emptySet())?.toSet() ?: emptySet()
+
+    fun loadFlexScaleMode(): FlexScaleMode =
+        FlexScaleMode.fromId(prefs.getString(KEY_FLEX_SCALE, null))
+
+    fun saveFlexScaleMode(mode: FlexScaleMode) {
+        prefs.edit().putString(KEY_FLEX_SCALE, mode.id).apply()
+    }
 
     fun togglePinned(packageName: String): Set<String> {
         val updated = getPinnedPackages().toMutableSet()
@@ -69,7 +76,7 @@ class AppRepository(private val context: Context) {
             showQuickTogglesWidget = prefs.getBoolean(KEY_W_TOGGLES, true),
             showAfkWidget = prefs.getBoolean(KEY_W_AFK, true),
             showStickyNoteWidget = prefs.getBoolean(KEY_W_NOTE, false),
-            stickyNoteText = prefs.getString(KEY_NOTE_TEXT, "FlipAFK Hub v3 • One UI 9 DeX") ?: "",
+            stickyNoteText = prefs.getString(KEY_NOTE_TEXT, "FlipAFK Hub v4 • One UI 9 DeX") ?: "",
             autoMouseAfter5s = prefs.getBoolean(KEY_AUTO_MOUSE_5S, true)
         )
     }
@@ -143,6 +150,7 @@ class AppRepository(private val context: Context) {
     companion object {
         private const val KEY_PINNED = "pinned_packages"
         private const val KEY_AFK = "afk_packages"
+        private const val KEY_FLEX_SCALE = "flex_scale_mode"
         private const val KEY_THEME_PALETTE = "theme_palette"
         private const val KEY_THEME_SURFACE = "theme_surface"
         private const val KEY_QUICK_TILES = "enabled_quick_tiles"

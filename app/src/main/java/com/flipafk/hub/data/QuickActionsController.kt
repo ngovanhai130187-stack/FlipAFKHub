@@ -21,6 +21,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.runtime.Immutable
+import com.flipafk.hub.service.FlipControlAccessibilityService
 
 @Immutable
 data class SystemToggleState(
@@ -32,6 +33,8 @@ data class SystemToggleState(
     val maxTorchStrength: Int = 1,
     val ringerMode: Int = AudioManager.RINGER_MODE_NORMAL,
     val autoRotateEnabled: Boolean = false,
+    val autoBrightnessEnabled: Boolean = false,
+    val systemBrightnessFraction: Float = 0.5f,
     val locationEnabled: Boolean = false,
     val powerSaveEnabled: Boolean = false,
     val dndEnabled: Boolean = false,
@@ -40,7 +43,9 @@ data class SystemToggleState(
     val mediaVolumeFraction: Float = 0.5f,
     val batteryPercent: Int = 100,
     val batteryTempC: Float = 32.0f,
-    val isCharging: Boolean = false
+    val isCharging: Boolean = false,
+    val accessibilityReady: Boolean = false,
+    val flexEdgePillOn: Boolean = false
 )
 
 class QuickActionsController(private val context: Context) {
@@ -91,6 +96,15 @@ class QuickActionsController(private val context: Context) {
             Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         }.getOrDefault(false)
 
+        val autoBright = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) ==
+                Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        }.getOrDefault(false)
+
+        val sysBrightRaw = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        }.getOrDefault(128)
+
         val location = runCatching {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm.isLocationEnabled else true
@@ -106,6 +120,7 @@ class QuickActionsController(private val context: Context) {
         }.getOrDefault(false)
 
         val nfc = runCatching {
+            @Suppress("DEPRECATION")
             NfcAdapter.getDefaultAdapter(context)?.isEnabled == true
         }.getOrDefault(false)
 
@@ -133,6 +148,8 @@ class QuickActionsController(private val context: Context) {
             maxTorchStrength = maxTorchStrength,
             ringerMode = audioManager.ringerMode,
             autoRotateEnabled = autoRotate,
+            autoBrightnessEnabled = autoBright,
+            systemBrightnessFraction = (sysBrightRaw / 255f).coerceIn(0.02f, 1f),
             locationEnabled = location,
             powerSaveEnabled = powerSave,
             dndEnabled = dnd,
@@ -141,43 +158,119 @@ class QuickActionsController(private val context: Context) {
             mediaVolumeFraction = curVol.toFloat() / maxVol.toFloat(),
             batteryPercent = percent,
             batteryTempC = tempTenths / 10f,
-            isCharging = charging
+            isCharging = charging,
+            accessibilityReady = FlipControlAccessibilityService.isEnabled,
+            flexEdgePillOn = FlipControlAccessibilityService.isFlexEdgePillActive
         )
+    }
+
+    // =========================================================================
+    // BẬT / TẮT TRỰC TIẾP NGAY TẠI CHỖ (KHÔNG NHẢY QUA MÀN HÌNH CÀI ĐẶT)
+    // =========================================================================
+
+    fun toggleWifiDirect(onRefreshed: () -> Unit): Boolean =
+        toggleViaOneUiTile(listOf("wi-fi", "wifi", "wlan"), "Wi-Fi", onRefreshed)
+
+    fun toggleBluetoothDirect(onRefreshed: () -> Unit): Boolean =
+        toggleViaOneUiTile(listOf("bluetooth"), "Bluetooth", onRefreshed)
+
+    fun toggleMobileDataDirect(onRefreshed: () -> Unit): Boolean =
+        toggleViaOneUiTile(listOf("dữ liệu di động", "mobile data", "dữ liệu", "cellular"), "Dữ liệu di động", onRefreshed)
+
+    fun toggleHotspotDirect(onRefreshed: () -> Unit): Boolean =
+        toggleViaOneUiTile(listOf("điểm truy cập di động", "điểm truy cập", "mobile hotspot", "hotspot", "điểm phát"), "Điểm phát sóng", onRefreshed)
+
+    fun toggleLocationDirect(onRefreshed: () -> Unit): Boolean {
+        // Thử ghi thẳng qua WRITE_SECURE_SETTINGS trước (0ms nếu đã cấp ADB)
+        val directSilent = runCatching {
+            @Suppress("DEPRECATION")
+            val cur = Settings.Secure.getInt(context.contentResolver, Settings.Secure.LOCATION_MODE, 0)
+            @Suppress("DEPRECATION")
+            val next = if (cur == Settings.Secure.LOCATION_MODE_OFF) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY else Settings.Secure.LOCATION_MODE_OFF
+            @Suppress("DEPRECATION")
+            Settings.Secure.putInt(context.contentResolver, Settings.Secure.LOCATION_MODE, next)
+        }.getOrDefault(false)
+        if (directSilent) {
+            onRefreshed()
+            return true
+        }
+        return toggleViaOneUiTile(listOf("vị trí", "location", "gps"), "Vị trí", onRefreshed)
+    }
+
+    fun togglePowerSavingDirect(onRefreshed: () -> Unit): Boolean {
+        val directSilent = runCatching {
+            val cur = Settings.Global.getInt(context.contentResolver, "low_power", 0)
+            Settings.Global.putInt(context.contentResolver, "low_power", if (cur == 1) 0 else 1)
+        }.getOrDefault(false)
+        if (directSilent) {
+            onRefreshed()
+            return true
+        }
+        return toggleViaOneUiTile(listOf("tiết kiệm pin", "power saving", "battery saver"), "Tiết kiệm pin", onRefreshed)
+    }
+
+    fun toggleNfcDirect(onRefreshed: () -> Unit): Boolean =
+        toggleViaOneUiTile(listOf("nfc"), "NFC", onRefreshed)
+
+    fun toggleAirplaneDirect(onRefreshed: () -> Unit): Boolean =
+        toggleViaOneUiTile(listOf("chế độ máy bay", "máy bay", "airplane", "flight mode"), "Chế độ máy bay", onRefreshed)
+
+    private fun toggleViaOneUiTile(
+        keywords: List<String>,
+        friendlyName: String,
+        onRefreshed: () -> Unit
+    ): Boolean {
+        if (!FlipControlAccessibilityService.isEnabled) {
+            Toast.makeText(
+                context,
+                "Bật Trợ năng 'FlipAFK Quick Control' để bật/tắt nhanh $friendlyName ngay tại chỗ (không nhảy sang Cài đặt)",
+                Toast.LENGTH_SHORT
+            ).show()
+            return false
+        }
+        return FlipControlAccessibilityService.toggleOneUiQuickTile(keywords) { ok ->
+            if (!ok) {
+                Toast.makeText(context, "Chưa thấy ô '$friendlyName' trên Quick Panel One UI", Toast.LENGTH_SHORT).show()
+            }
+            onRefreshed()
+        }
+    }
+
+    fun setSystemBrightnessFraction(fraction: Float, onFallbackWindow: (Float) -> Unit) {
+        if (!Settings.System.canWrite(context)) {
+            onFallbackWindow(fraction)
+            return
+        }
+        runCatching {
+            Settings.System.putInt(
+                context.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            val val255 = (fraction.coerceIn(0.02f, 1f) * 255).toInt().coerceIn(5, 255)
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, val255)
+        }
+    }
+
+    fun toggleAutoBrightness(): Boolean {
+        if (!Settings.System.canWrite(context)) {
+            requestWriteSettingsPermission()
+            return false
+        }
+        val cur = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
+        val next = if (cur == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) {
+            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+        } else {
+            Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        }
+        Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, next)
+        return next == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
     }
 
     fun setMediaVolumeFraction(fraction: Float) {
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val target = (fraction.coerceIn(0f, 1f) * maxVol).toInt()
-        runCatching {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-        }
-    }
-
-    fun openWifiPanel() {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            Intent(Settings.Panel.ACTION_WIFI)
-        } else {
-            Intent(Settings.ACTION_WIFI_SETTINGS)
-        }
-        startSettingsSafe(intent, Settings.ACTION_WIFI_SETTINGS)
-    }
-
-    fun openBluetoothSettings() = startSettingsSafe(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-
-    fun openMobileDataPanel() {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-        } else {
-            Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
-        }
-        startSettingsSafe(intent, Settings.ACTION_DATA_ROAMING_SETTINGS)
-    }
-
-    fun openHotspotSettings() {
-        val samsungHotspot = Intent(Intent.ACTION_MAIN).apply {
-            component = ComponentName("com.android.settings", "com.android.settings.TetherSettings")
-        }
-        startSettingsSafe(samsungHotspot, Settings.ACTION_WIRELESS_SETTINGS)
+        runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
     }
 
     fun toggleFlashlight(): Boolean {
@@ -219,27 +312,16 @@ class QuickActionsController(private val context: Context) {
             else -> AudioManager.RINGER_MODE_NORMAL
         }
         if (next == AudioManager.RINGER_MODE_SILENT && !notificationManager.isNotificationPolicyAccessGranted) {
-            // Nếu chưa có quyền DND Policy thì chuyển thẳng về Chuông để tránh crash, đồng thời nhắc nhẹ
             audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
-            Toast.makeText(context, "Cấp quyền Không làm phiền để dùng chế độ Im lặng hoàn toàn", Toast.LENGTH_SHORT).show()
-            startSettingsSafe(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            Toast.makeText(context, "Đã chuyển Chuông (Cấp quyền K.làm phiền để dùng Im lặng)", Toast.LENGTH_SHORT).show()
             return
         }
-        runCatching {
-            audioManager.ringerMode = next
-            val name = when (next) {
-                AudioManager.RINGER_MODE_VIBRATE -> "Chế độ Rung"
-                AudioManager.RINGER_MODE_SILENT -> "Chế độ Im lặng"
-                else -> "Chế độ Chuông"
-            }
-            Toast.makeText(context, name, Toast.LENGTH_SHORT).show()
-        }
+        runCatching { audioManager.ringerMode = next }
     }
 
     fun toggleDnd() {
         if (!notificationManager.isNotificationPolicyAccessGranted) {
-            Toast.makeText(context, "Cấp quyền Không làm phiền cho FlipAFK Hub", Toast.LENGTH_SHORT).show()
-            startSettingsSafe(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            Toast.makeText(context, "Nhấn giữ ô này để cấp quyền Không làm phiền", Toast.LENGTH_SHORT).show()
             return
         }
         val isCurrentlyDnd = notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
@@ -251,12 +333,7 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleAutoRotate(): Boolean {
         if (!Settings.System.canWrite(context)) {
-            Toast.makeText(context, "Cấp quyền 'Sửa cài đặt hệ thống' để bật/tắt tự xoay", Toast.LENGTH_SHORT).show()
-            val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            requestWriteSettingsPermission()
             return false
         }
         val current = Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
@@ -265,17 +342,44 @@ class QuickActionsController(private val context: Context) {
         return next
     }
 
-    fun openLocationSettings() = startSettingsSafe(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-    fun openBatterySaverSettings() = startSettingsSafe(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS), Settings.ACTION_SETTINGS)
-    fun openNfcSettings() = startSettingsSafe(Intent(Settings.ACTION_NFC_SETTINGS), Settings.ACTION_WIRELESS_SETTINGS)
-    fun openAirplaneSettings() = startSettingsSafe(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
+    fun toggleFlexEdgePill(): Boolean {
+        if (!FlipControlAccessibilityService.isEnabled) {
+            Toast.makeText(context, "Bật Trợ năng 'FlipAFK Quick Control' để bật nút nổi chuyển app màn hình ngoài", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        val next = !FlipControlAccessibilityService.isFlexEdgePillActive
+        FlipControlAccessibilityService.setFlexEdgePillVisible(next)
+        return next
+    }
+
+    // =========================================================================
+    // MỞ CHI TIẾT KHI NGƯỜI DÙNG NHẤN GIỮ (LONG PRESS) GIỐNG ONE UI 9
+    // =========================================================================
+
+    fun openAccessibilitySettings() = startSettingsSafe(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    fun openDndPolicySettings() = startSettingsSafe(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+    fun openWifiDetail() = startSettingsSafe(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS),
+        Settings.ACTION_WIFI_SETTINGS
+    )
+    fun openBluetoothDetail() = startSettingsSafe(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    fun openMobileDataDetail() = startSettingsSafe(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY) else Intent(Settings.ACTION_DATA_ROAMING_SETTINGS),
+        Settings.ACTION_DATA_ROAMING_SETTINGS
+    )
+    fun openHotspotDetail() {
+        val samsungHotspot = Intent(Intent.ACTION_MAIN).apply {
+            component = ComponentName("com.android.settings", "com.android.settings.TetherSettings")
+        }
+        startSettingsSafe(samsungHotspot, Settings.ACTION_WIRELESS_SETTINGS)
+    }
+    fun openLocationDetail() = startSettingsSafe(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+    fun openBatterySaverDetail() = startSettingsSafe(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS), Settings.ACTION_SETTINGS)
+    fun openNfcDetail() = startSettingsSafe(Intent(Settings.ACTION_NFC_SETTINGS), Settings.ACTION_WIRELESS_SETTINGS)
+    fun openAirplaneDetail() = startSettingsSafe(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
     fun openDisplaySettings() = startSettingsSafe(Intent(Settings.ACTION_DISPLAY_SETTINGS))
     fun openExternalDisplaySettings() = startSettingsSafe(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-
-    fun openCameraFlex() {
-        val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-        startSettingsSafe(intent)
-    }
+    fun openCameraFlex() = startSettingsSafe(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
 
     fun openGoodLockOrLabs() {
         val multiStar = context.packageManager.getLaunchIntentForPackage("com.samsung.android.multistar")
@@ -283,12 +387,8 @@ class QuickActionsController(private val context: Context) {
         val target = multiStar ?: goodLock
         if (target != null) {
             target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching {
-                context.startActivity(target)
-                return
-            }
+            runCatching { context.startActivity(target); return }
         }
-        Toast.makeText(context, "Mở Cài đặt > Tính năng nâng cao > Labs", Toast.LENGTH_SHORT).show()
         startSettingsSafe(Intent(Settings.ACTION_SETTINGS))
     }
 
@@ -297,25 +397,25 @@ class QuickActionsController(private val context: Context) {
             .getLaunchIntentForPackage("com.samsung.android.smartmirroring")
         if (smartViewIntent != null) {
             smartViewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching {
-                context.startActivity(smartViewIntent)
-                return
-            }
+            runCatching { context.startActivity(smartViewIntent); return }
         }
         startSettingsSafe(Intent(Settings.ACTION_CAST_SETTINGS), Settings.ACTION_DISPLAY_SETTINGS)
     }
 
+    private fun requestWriteSettingsPermission() {
+        Toast.makeText(context, "Cấp quyền 'Sửa cài đặt hệ thống' 1 lần để chỉnh trực tiếp Độ sáng & Tự xoay", Toast.LENGTH_SHORT).show()
+        val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
     private fun startSettingsSafe(primary: Intent, fallbackAction: String? = null) {
         primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val ok = runCatching {
-            context.startActivity(primary)
-            true
-        }.getOrDefault(false)
-
+        val ok = runCatching { context.startActivity(primary); true }.getOrDefault(false)
         if (!ok && fallbackAction != null) {
-            runCatching {
-                context.startActivity(Intent(fallbackAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
+            runCatching { context.startActivity(Intent(fallbackAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }
 }

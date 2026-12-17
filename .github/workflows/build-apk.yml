@@ -1,4 +1,4 @@
-name: Build FlipAFK Hub APK (v3 Big Update)
+name: Build FlipAFK Hub APK (v4 Air Mouse & Direct Toggles)
 
 on:
   push:
@@ -33,11 +33,11 @@ jobs:
       - name: Upload Release APK (Khuyên dùng - Nhẹ & Mượt)
         uses: actions/upload-artifact@v4
         with:
-          name: FlipAFKHub-v3-OneUI9-release-apk
+          name: FlipAFKHub-v4-OneUI9-release-apk
           path: app/build/outputs/apk/release/app-release.apk
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: FlipAFKHub-v3-OneUI9-debug-apk
+          name: FlipAFKHub-v4-OneUI9-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk

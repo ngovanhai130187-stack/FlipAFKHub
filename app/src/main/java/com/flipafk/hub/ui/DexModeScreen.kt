@@ -52,6 +52,7 @@ fun DexModeScreen(
     enabledTiles: Set<String>,
     quickActions: QuickActionsController,
     onRefreshToggles: () -> Unit,
+    onFallbackWindowBrightness: (Float) -> Unit,
     onOpenThemeAndTiles: () -> Unit,
     pinnedApps: List<AppItem>,
     recentApps: List<AppItem>,
@@ -89,9 +90,7 @@ fun DexModeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(dexConfig.wallpaperPreset.colors.map { Color(it) })
-            )
+            .background(Brush.linearGradient(dexConfig.wallpaperPreset.colors.map { Color(it) }))
     ) {
         if (customBgBitmap != null) {
             Image(
@@ -104,7 +103,7 @@ fun DexModeScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Thanh trạng thái DeX One UI 9 có Avatar + Nút Đổi màu + Cài đặt DeX
+            // 1. Thanh trạng thái DeX One UI 9
             Surface(color = Color(0xCC0A0F1A)) {
                 Row(
                     modifier = Modifier
@@ -137,13 +136,13 @@ fun DexModeScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onOpenThemeAndTiles, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Palette, contentDescription = "Đổi màu", tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Palette, "Đổi màu", tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                         IconButton(onClick = onOpenDexSettings, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Wallpaper, contentDescription = "Cài đặt DeX", tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Wallpaper, "Cài đặt DeX", tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                         IconButton(onClick = onEnterMouseModeNow, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Mouse, contentDescription = "Chế độ Chuột", tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Mouse, "Chuột Bay DeX", tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                         TextButton(
                             onClick = onExitDexMode,
@@ -156,7 +155,7 @@ fun DexModeScreen(
                 }
             }
 
-            // 2. Banner đếm ngược 5 giây chuyển sang Chế độ Chuột
+            // 2. Banner đếm ngược 5 giây chuyển sang Chế độ Chuột Bay
             if (mouseCountdownSeconds != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
@@ -168,7 +167,7 @@ fun DexModeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Đã kết nối $connectedTargetName • Chuột sau ${mouseCountdownSeconds}s",
+                            text = "Đã kết nối $connectedTargetName • Chuột Bay sau ${mouseCountdownSeconds}s",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -185,37 +184,47 @@ fun DexModeScreen(
                 }
             }
 
-            // 3. Khu vực Workspace DeX
+            // 3. Workspace DeX
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
-                // Kết nối nhanh Cáp / Phản chiếu TV
+                // Kết nối nhanh Cáp / Phản chiếu TV / Mở Chuột Bay ngay
                 item(key = "dex_connect_bar") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         FilledTonalButton(
                             onClick = onConnectCable,
                             shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f).height(38.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f).height(36.dp)
                         ) {
-                            Icon(Icons.Default.Usb, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Cáp HDMI/C", fontSize = 11.sp, maxLines = 1)
+                            Icon(Icons.Default.Usb, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Cáp HDMI", fontSize = 10.sp, maxLines = 1)
                         }
                         FilledTonalButton(
                             onClick = onConnectTvMirror,
                             shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f).height(38.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f).height(36.dp)
                         ) {
-                            Icon(Icons.Default.Cast, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Phản chiếu TV", fontSize = 11.sp, maxLines = 1)
+                            Icon(Icons.Default.Cast, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Phản chiếu TV", fontSize = 10.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onEnterMouseModeNow,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Icon(Icons.Default.Mouse, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Chuột Bay", fontSize = 10.sp, maxLines = 1)
                         }
                     }
                 }
@@ -256,7 +265,6 @@ fun DexModeScreen(
                     }
                 }
 
-                // Widget AFK Mini
                 if (dexConfig.showAfkWidget) {
                     item(key = "dex_afk_widget") {
                         Surface(
@@ -291,7 +299,6 @@ fun DexModeScreen(
                     }
                 }
 
-                // Widget Bảng Tác vụ nhanh One UI 9 ngay trên DeX
                 if (dexConfig.showQuickTogglesWidget) {
                     item(key = "dex_quick_toggles_widget") {
                         OneUi9QuickTogglesPanel(
@@ -299,13 +306,13 @@ fun DexModeScreen(
                             toggleState = toggleState,
                             enabledTiles = enabledTiles,
                             onRefreshState = onRefreshToggles,
+                            onFallbackWindowBrightness = onFallbackWindowBrightness,
                             onCustomizeTiles = onOpenThemeAndTiles,
                             compact = true
                         )
                     }
                 }
 
-                // Widget Ghi chú nhanh
                 if (dexConfig.showStickyNoteWidget) {
                     item(key = "dex_note_widget") {
                         Surface(
@@ -323,14 +330,13 @@ fun DexModeScreen(
                     }
                 }
 
-                // Ứng dụng ghim trên Desktop DeX
                 item(key = "dex_desktop_apps") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Ứng dụng DeX", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text("Ứng dụng DeX / Màn hình ngoài", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         TextButton(onClick = onOpenDexSettings, contentPadding = PaddingValues(horizontal = 6.dp)) {
                             Text("Hình nền & Tiện ích", fontSize = 10.sp)
                         }
@@ -338,7 +344,7 @@ fun DexModeScreen(
 
                     if (pinnedApps.isEmpty()) {
                         OutlinedButton(onClick = onOpenAppDrawer, modifier = Modifier.fillMaxWidth()) {
-                            Text("+ Ghim ứng dụng lên DeX", fontSize = 11.sp)
+                            Text("+ Đưa ứng dụng lên DeX", fontSize = 11.sp)
                         }
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -368,7 +374,7 @@ fun DexModeScreen(
                 }
             }
 
-            // 4. Thanh Taskbar / Dock Samsung DeX
+            // 4. Taskbar / Dock DeX
             Surface(
                 color = Color(0xE60D1320),
                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
@@ -382,7 +388,7 @@ fun DexModeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onOpenAppDrawer, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Apps, contentDescription = "Tất cả ứng dụng", tint = Color.White)
+                        Icon(Icons.Default.Apps, "Tất cả ứng dụng", tint = Color.White)
                     }
 
                     LazyRow(

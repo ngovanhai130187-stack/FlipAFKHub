@@ -53,7 +53,7 @@ fun FlipHubApp(
     onTogglePauseAfk: () -> Unit,
     onStopAfk: () -> Unit,
     onToggleWakeLock: (Boolean) -> Unit,
-    onWindowBrightnessStep: (Float) -> Unit,
+    onSetWindowBrightness: (Float) -> Unit,
     onSyncExternalDex: (DexCustomization, Int, Float, String, List<AppItem>) -> Unit,
     onExternalCursorMove: (Float, Float) -> Unit,
     onExternalCursorClick: () -> String?
@@ -72,9 +72,10 @@ fun FlipHubApp(
     var apps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var recentLaunched by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var dexConfig by remember { mutableStateOf(appRepository.loadDexCustomization()) }
+    var flexScaleMode by remember { mutableStateOf(appRepository.loadFlexScaleMode()) }
     var toggleState by remember { mutableStateOf(quickActions.readState()) }
 
-    // Đích màn hình mặc định: ưu tiên màn hình rời -> màn hình ngoài Flex -> màn hình hiện tại
+    // Ưu tiên đích: Màn hình rời -> Màn hình ngoài Flex -> Màn hình hiện tại
     var selectedTargetDisplayId by remember(displayProfile.externalDisplayId, displayProfile.coverDisplayId, displayProfile.displayId) {
         mutableIntStateOf(
             displayProfile.externalDisplayId ?: displayProfile.coverDisplayId ?: displayProfile.displayId
@@ -86,14 +87,14 @@ fun FlipHubApp(
     var mouseCountdownSeconds by remember { mutableStateOf<Int?>(null) }
 
     val isExternalConnected = displayProfile.hasExternalDisplay || manualCastConnected
-    val connectedTargetName = displayProfile.externalDisplayName ?: if (manualCastConnected) "TV / Smart View" else "Màn hình rời"
+    val connectedTargetName = displayProfile.externalDisplayName ?: if (manualCastConnected) "TV / Smart View" else "Flex / Màn hình ngoài"
     val pinnedApps = remember(apps) { apps.filter { it.isPinned } }
 
     LaunchedEffect(Unit) {
         apps = appRepository.loadInstalledApps()
         while (true) {
             toggleState = quickActions.readState()
-            delay(4_000L)
+            delay(3_000L)
         }
     }
 
@@ -103,7 +104,7 @@ fun FlipHubApp(
         onSyncExternalDex(dexConfig, toggleState.batteryPercent, toggleState.batteryTempC, afkLabel, pinnedApps)
     }
 
-    // Khi kết nối màn hình ngoài bằng cáp hoặc phản chiếu TV -> tự chuyển DeX & đếm ngược 5s sang Chế độ Chuột
+    // Khi kết nối màn hình ngoài bằng cáp hoặc phản chiếu TV -> tự chuyển DeX & đếm ngược 5s sang Chế độ Chuột Bay
     LaunchedEffect(isExternalConnected, dexConfig.autoMouseAfter5s) {
         if (isExternalConnected) {
             activeTab = HubTab.DEX
@@ -117,17 +118,17 @@ fun FlipHubApp(
             }
         } else {
             mouseCountdownSeconds = null
-            isMouseModeActive = false
         }
     }
 
-    val launchTargetApp: (AppItem) -> Unit = remember(selectedTargetDisplayId, displayProfile.externalDisplayId) {
+    val launchTargetApp: (AppItem) -> Unit = remember(selectedTargetDisplayId, displayProfile.externalDisplayId, flexScaleMode) {
         { item ->
             val usePopup = displayProfile.externalDisplayId != null && selectedTargetDisplayId == displayProfile.externalDisplayId
             val ok = CoverAppLauncher.launchApp(
                 context = context,
                 packageName = item.packageName,
                 targetDisplayId = selectedTargetDisplayId,
+                flexScaleMode = flexScaleMode,
                 useFreeformPopup = usePopup
             )
             if (ok) {
@@ -146,11 +147,18 @@ fun FlipHubApp(
             TouchpadModeOverlay(
                 connectedTargetName = connectedTargetName,
                 pinnedApps = pinnedApps,
+                onOpenAccessibilitySettings = { quickActions.openAccessibilitySettings() },
                 onCursorMove = onExternalCursorMove,
                 onCursorClick = onExternalCursorClick,
                 onLaunchAppExternal = { app ->
                     val extId = displayProfile.externalDisplayId ?: selectedTargetDisplayId
-                    CoverAppLauncher.launchApp(context, app.packageName, extId, useFreeformPopup = true)
+                    CoverAppLauncher.launchApp(
+                        context = context,
+                        packageName = app.packageName,
+                        targetDisplayId = extId,
+                        flexScaleMode = flexScaleMode,
+                        useFreeformPopup = true
+                    )
                 },
                 onOpenDexSettings = { showDexSettings = true },
                 onExitMouseMode = {
@@ -186,21 +194,27 @@ fun FlipHubApp(
                         HubTab.CONTROL -> ControlModeScreen(
                             displayProfile = displayProfile,
                             selectedTargetDisplayId = selectedTargetDisplayId,
+                            flexScaleMode = flexScaleMode,
                             onSelectTargetDisplayId = { selectedTargetDisplayId = it },
+                            onSelectFlexScaleMode = { mode ->
+                                flexScaleMode = mode
+                                appRepository.saveFlexScaleMode(mode)
+                            },
                             onMoveHubToTargetDisplay = {
                                 val moved = CoverAppLauncher.moveHubToDisplay(context, selectedTargetDisplayId)
                                 if (!moved) {
-                                    Toast.makeText(context, "Mở Good Lock > MultiStar để cho phép đẩy app ra Flex Window", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Bật Good Lock > MultiStar để đẩy app ra Flex Window", Toast.LENGTH_SHORT).show()
                                 }
                             },
+                            onOpenAirMouseNow = { isMouseModeActive = true },
                             quickActions = quickActions,
                             toggleState = toggleState,
                             enabledTiles = themeConfig.enabledQuickTiles,
                             onRefreshToggles = { toggleState = quickActions.readState() },
+                            onFallbackWindowBrightness = onSetWindowBrightness,
                             onOpenThemeAndTiles = { showThemeAndTiles = true },
                             pinnedApps = pinnedApps,
                             recentApps = recentLaunched,
-                            onBrightnessStep = onWindowBrightnessStep,
                             onLaunchApp = launchTargetApp,
                             onOpenAppPicker = { showAppPicker = true }
                         )
@@ -213,6 +227,7 @@ fun FlipHubApp(
                             enabledTiles = themeConfig.enabledQuickTiles,
                             quickActions = quickActions,
                             onRefreshToggles = { toggleState = quickActions.readState() },
+                            onFallbackWindowBrightness = onSetWindowBrightness,
                             onOpenThemeAndTiles = { showThemeAndTiles = true },
                             pinnedApps = pinnedApps,
                             recentApps = recentLaunched,
@@ -308,7 +323,6 @@ private fun CompactOneUi9HeaderBar(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Avatar ứng dụng ngay thanh tiêu đề (bấm để đổi màu nhanh)
         Image(
             painter = painterResource(id = R.drawable.app_avatar),
             contentDescription = "FlipAFK Avatar",
@@ -343,7 +357,7 @@ private fun CompactOneUi9HeaderBar(
         }
 
         IconButton(onClick = onOpenThemeAndTiles, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Default.Palette, contentDescription = "Đổi màu giao diện", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(Icons.Default.Palette, "Đổi màu giao diện", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
