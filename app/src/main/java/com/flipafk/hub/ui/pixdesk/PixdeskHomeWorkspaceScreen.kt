@@ -157,7 +157,10 @@ fun PixdeskHomeWorkspaceScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(if (afkState.isRunning) PixdeskColors.ToggleOnAmber else PixdeskColors.ActiveGlowBrush)
+                                .then(
+                                    if (afkState.isRunning) Modifier.background(PixdeskColors.ToggleOnAmber)
+                                    else Modifier.background(PixdeskColors.ActiveGlowBrush)
+                                )
                                 .clickable {
                                     if (!afkState.isRunning) onStartAfk() else onTogglePauseAfk()
                                 }
@@ -304,7 +307,10 @@ fun PixdeskHomeWorkspaceScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(if (active) PixdeskColors.ActiveGlowBrush else btnBg)
+                                .then(
+                                    if (active) Modifier.background(PixdeskColors.ActiveGlowBrush)
+                                    else Modifier.background(btnBg)
+                                )
                                 .clickable { onSelectFlexScaleMode(mode) }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
