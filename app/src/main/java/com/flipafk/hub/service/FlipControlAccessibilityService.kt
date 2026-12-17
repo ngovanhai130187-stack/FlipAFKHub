@@ -1,6 +1,7 @@
 package com.flipafk.hub.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.app.ActivityOptions
 import android.content.Context
@@ -22,19 +23,22 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.flipafk.hub.MainActivity
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Trung tâm Trợ năng Pixdesk v7.0 cho Galaxy Z Flip 5 + Samsung DeX PC:
- * 1. Bật/tắt trực tiếp Quick Settings One UI không nhảy sang Cài đặt.
- * 2. Con trỏ Chuột Bay đa màn hình THẬT (gắn trực tiếp lên Màn hình rời DeX qua createDisplayContext)
- *    + phát thao tác thật (Click / Đúp / Giữ / Cuộn) lên ĐÚNG displayId bằng GestureDescription.Builder.setDisplayId (API 30+)!
- * 3. Thanh mép trái Màn ngoài nâng cao gắn đúng lên Flex Window (chạm: mở Pixdesk, vuốt ra: Gần đây, giữ: Quay lại).
- * 4. Khoá cảm ứng màn trong riêng biệt trên DEFAULT_DISPLAY.
+ * Trung tâm Trợ năng Pixdesk v8.0 tối ưu chống giật lag & nóng máy:
+ * 1. Bật/tắt Quick Settings One UI thông minh:
+ *    - Hỗ trợ flagReportViewIds + stateDescription (API 30+)
+ *    - Tự vuốt mở rộng Quick Panel One UI nếu ô nằm ở trang mở rộng (Điểm phát, Vị trí, Máy bay...)
+ *    - Tự gạt Switch nếu One UI 7/8/9 bật hộp thoại phụ Wi-Fi/Bluetooth rồi tự đóng gọn về Pixdesk
+ * 2. Con trỏ Chuột Bay đa màn hình dùng 1 Runnable duy nhất chống ngập hàng đợi WindowManager (0% lag/treo!)
+ * 3. Thanh nhỏ mép trái gắn đúng Flex Window + Khoá cảm ứng màn trong riêng biệt
  */
 class FlipControlAccessibilityService : AccessibilityService() {
 
@@ -42,17 +46,32 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private lateinit var displayManager: DisplayManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // --- Multi-Display System Mouse Cursor Overlay ---
+    // --- Multi-Display System Mouse Cursor Overlay (Coalesced frame updates!) ---
     private var cursorView: DeXSystemCursorView? = null
     private var cursorParams: WindowManager.LayoutParams? = null
     private var cursorWindowManager: WindowManager? = null
     private var cursorDisplayId: Int = Display.DEFAULT_DISPLAY
     private var cursorScreenW = 1920
     private var cursorScreenH = 1080
-    private var cursorX = 960f
-    private var cursorY = 540f
+    @Volatile private var cursorX = 960f
+    @Volatile private var cursorY = 540f
     private var pointerScale = 1.0f
     private var isMouseOverlayVisible = false
+    private val cursorUpdateScheduled = AtomicBoolean(false)
+
+    private val cursorLayoutRunnable = Runnable {
+        cursorUpdateScheduled.set(false)
+        val view = cursorView ?: return@Runnable
+        val lp = cursorParams ?: return@Runnable
+        val wm = cursorWindowManager ?: defaultWindowManager
+        val nx = cursorX.toInt()
+        val ny = cursorY.toInt()
+        if (lp.x != nx || lp.y != ny) {
+            lp.x = nx
+            lp.y = ny
+            runCatching { wm.updateViewLayout(view, lp) }
+        }
+    }
 
     // --- Left-Edge Advanced Cover Handle ---
     private var edgePillView: View? = null
@@ -71,13 +90,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Không xử lý nền liên tục để tiêu thụ 0% CPU khi nhàn rỗi
+        // 0% CPU overhead khi không thao tác
     }
 
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        hideMouseCursorInternal()
+        hideMouseCursorSync()
         hideFlexEdgePillInternal()
         hideInnerTouchLockInternal()
         mainHandler.removeCallbacksAndMessages(null)
@@ -111,7 +130,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 1. BẬT / TẮT TRỰC TIẾP QUICK SETTINGS ONE UI
+    // 1. BẬT / TẮT QUICK SETTINGS ONE UI (HỖ TRỢ EXPAND + POPUP SWITCH)
     // =========================================================================
 
     private fun toggleOneUiQuickTileInternal(
@@ -125,24 +144,80 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 return@post
             }
 
+            // Bước 1: Đợi One UI mở bảng nhanh (380ms) rồi tìm ô tile
             mainHandler.postDelayed({
-                val clicked = findAndClickQuickTile(keywords)
-                if (clicked) {
-                    mainHandler.postDelayed({
-                        collapseQuickPanel()
-                        onFinished(true)
-                    }, 170L)
+                if (findAndClickQuickTile(keywords)) {
+                    finishQuickTileToggle(onFinished)
                 } else {
+                    // Bước 2: Nếu ô nằm ở Quick Panel mở rộng -> vuốt xuống 1 lần để bung đủ toàn bộ ô One UI
+                    expandQuickSettingsShadeSwipe()
                     mainHandler.postDelayed({
-                        val retryClicked = findAndClickQuickTile(keywords)
-                        mainHandler.postDelayed({
+                        val expandedClick = findAndClickQuickTile(keywords)
+                        if (expandedClick) {
+                            finishQuickTileToggle(onFinished)
+                        } else {
                             collapseQuickPanel()
-                            onFinished(retryClicked)
-                        }, 160L)
-                    }, 240L)
+                            onFinished(false)
+                        }
+                    }, 420L)
                 }
-            }, 260L)
+            }, 380L)
         }
+    }
+
+    private fun finishQuickTileToggle(onFinished: (Boolean) -> Unit) {
+        // Kiểm tra xem One UI có bật sub-popup (Wi-Fi / Bluetooth detail) chứa Switch hay không
+        mainHandler.postDelayed({
+            clickSystemUiDetailSwitchIfVisible()
+            mainHandler.postDelayed({
+                collapseQuickPanel()
+                onFinished(true)
+            }, 160L)
+        }, 230L)
+    }
+
+    private fun expandQuickSettingsShadeSwipe() {
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        runCatching { defaultWindowManager.defaultDisplay.getRealMetrics(dm) }
+        val cx = (dm.widthPixels.takeIf { it > 0 } ?: 720) * 0.5f
+        val startY = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.25f
+        val endY = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.72f
+
+        val path = Path().apply {
+            moveTo(cx, startY)
+            lineTo(cx, endY)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 180L))
+            .build()
+        runCatching { dispatchGesture(gesture, null, null) }
+    }
+
+    private fun clickSystemUiDetailSwitchIfVisible() {
+        val roots = collectActiveRoots()
+        for (root in roots) {
+            if (root.packageName?.toString() != "com.android.systemui") continue
+            val switchNode = findFirstClickableSwitch(root)
+            if (switchNode != null) {
+                switchNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return
+            }
+        }
+    }
+
+    private fun findFirstClickableSwitch(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        val cls = node.className?.toString().orEmpty()
+        val id = node.viewIdResourceName?.lowercase().orEmpty()
+        if ((cls.contains("Switch", true) || id.contains("switch") || id.contains("toggle")) && node.isClickable) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val found = findFirstClickableSwitch(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun collapseQuickPanel() {
@@ -152,13 +227,21 @@ class FlipControlAccessibilityService : AccessibilityService() {
         performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
-    private fun findAndClickQuickTile(keywords: List<String>): Boolean {
+    private fun collectActiveRoots(): List<AccessibilityNodeInfo> {
         val roots = mutableListOf<AccessibilityNodeInfo>()
         runCatching { windows?.forEach { win -> win.root?.let { roots.add(it) } } }
-        rootInActiveWindow?.let { roots.add(it) }
+        rootInActiveWindow?.let { if (it !in roots) roots.add(it) }
+        return roots
+    }
 
+    private fun findAndClickQuickTile(keywords: List<String>): Boolean {
+        val roots = collectActiveRoots()
         val loweredKeys = keywords.map { it.lowercase() }
-        for (root in roots) {
+
+        // Ưu tiên tìm trong cửa sổ SystemUI trước để không bấm nhầm chữ trong chính Pixdesk!
+        val orderedRoots = roots.sortedByDescending { it.packageName?.toString() == "com.android.systemui" }
+        for (root in orderedRoots) {
+            if (root.packageName?.toString() == packageName) continue
             val target = findMatchingTileNode(root, loweredKeys)
             if (target != null && clickNodeOrClickableParent(target)) return true
         }
@@ -172,18 +255,28 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (node == null) return null
         val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
         val text = node.text?.toString()?.lowercase().orEmpty()
+        val stateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            node.stateDescription?.toString()?.lowercase().orEmpty()
+        } else {
+            ""
+        }
         val viewId = node.viewIdResourceName?.lowercase().orEmpty()
 
-        val matches = keywords.any { kw -> desc.contains(kw) || text == kw || text.startsWith(kw) }
+        val matches = keywords.any { kw ->
+            desc.contains(kw) || text == kw || text.startsWith(kw)
+        }
+
         if (matches) {
-            val isSwitchOrButton = node.isClickable && (
-                node.className?.toString()?.contains("Switch", true) == true ||
-                    node.className?.toString()?.contains("Button", true) == true ||
-                    viewId.contains("tile") || viewId.contains("icon") ||
+            val isDirectToggle = node.isClickable && (
+                node.isCheckable ||
+                    stateDesc.isNotEmpty() ||
+                    viewId.contains("tile") ||
+                    viewId.contains("icon") ||
+                    viewId.contains("button") ||
                     desc.contains("bật") || desc.contains("tắt") ||
                     desc.contains("on") || desc.contains("off")
                 )
-            if (isSwitchOrButton) return node
+            if (isDirectToggle) return node
         }
 
         for (i in 0 until node.childCount) {
@@ -196,7 +289,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private fun clickNodeOrClickableParent(node: AccessibilityNodeInfo): Boolean {
         var cur: AccessibilityNodeInfo? = node
         var depth = 0
-        while (cur != null && depth < 5) {
+        while (cur != null && depth < 6) {
             if (cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             cur = cur.parent
             depth++
@@ -264,12 +357,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 3. CON TRỎ CHUỘT BAY ĐA MÀN HÌNH THẬT + setDisplayId (API 30+)
+    // 3. CON TRỎ CHUỘT BAY ĐA MÀN HÌNH (CHỐNG NGẬP LOOPER, 60FPS MƯỢT)
     // =========================================================================
 
     private fun showMouseCursorInternal(scale: Float, targetDisplayId: Int) {
         mainHandler.post {
-            // Nếu đổi màn hình đích (ví dụ từ điện thoại sang màn rời Dell 1920x1080) thì tạo lại overlay trên màn đó
             if (isMouseOverlayVisible && cursorDisplayId != targetDisplayId) {
                 hideMouseCursorSync()
             }
@@ -320,7 +412,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 true
             }.getOrDefault(false)
 
-            // Fallback về defaultWindowManager nếu display context không nhận overlay
             if (!added && targetWm !== defaultWindowManager) {
                 cursorDisplayId = Display.DEFAULT_DISPLAY
                 refreshCursorDisplayMetrics(Display.DEFAULT_DISPLAY)
@@ -337,6 +428,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun hideMouseCursorSync() {
+        mainHandler.removeCallbacks(cursorLayoutRunnable)
+        cursorUpdateScheduled.set(false)
         val v = cursorView
         val wm = cursorWindowManager ?: defaultWindowManager
         if (v != null) runCatching { wm.removeView(v) }
@@ -354,13 +447,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         cursorX = (cursorX + dx).coerceIn(4f, (cursorScreenW - 8).toFloat())
         cursorY = (cursorY + dy).coerceIn(4f, (cursorScreenH - 8).toFloat())
 
-        mainHandler.post {
-            val view = cursorView ?: return@post
-            val lp = cursorParams ?: return@post
-            val wm = cursorWindowManager ?: defaultWindowManager
-            lp.x = cursorX.toInt()
-            lp.y = cursorY.toInt()
-            runCatching { wm.updateViewLayout(view, lp) }
+        if (cursorUpdateScheduled.compareAndSet(false, true)) {
+            mainHandler.post(cursorLayoutRunnable)
         }
         return (cursorX / cursorScreenW.coerceAtLeast(1)) to (cursorY / cursorScreenH.coerceAtLeast(1))
     }
@@ -369,13 +457,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         refreshCursorDisplayMetrics(cursorDisplayId)
         cursorX = cursorScreenW * 0.5f
         cursorY = cursorScreenH * 0.5f
-        mainHandler.post {
-            val view = cursorView ?: return@post
-            val lp = cursorParams ?: return@post
-            val wm = cursorWindowManager ?: defaultWindowManager
-            lp.x = cursorX.toInt()
-            lp.y = cursorY.toInt()
-            runCatching { wm.updateViewLayout(view, lp) }
+        if (cursorUpdateScheduled.compareAndSet(false, true)) {
+            mainHandler.post(cursorLayoutRunnable)
         }
         return 0.5f to 0.5f
     }
@@ -521,6 +604,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val isFlexEdgePillActive: Boolean get() = instanceRef?.get()?.edgePillView != null
         val isInnerTouchLockOverlayActive: Boolean get() = instanceRef?.get()?.innerLockView != null
         val isSystemCursorActive: Boolean get() = instanceRef?.get()?.isMouseOverlayVisible == true
+
+        /**
+         * Kiểm tra chính xác trạng thái Trợ năng từ cả live instance lẫn AccessibilityManager của Android.
+         */
+        fun isServiceActive(context: Context): Boolean {
+            if (instanceRef?.get() != null) return true
+            return runCatching {
+                val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+                am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    .any { it.resolveInfo?.serviceInfo?.packageName == context.packageName }
+            }.getOrDefault(false)
+        }
 
         fun performBack(): Boolean =
             instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false

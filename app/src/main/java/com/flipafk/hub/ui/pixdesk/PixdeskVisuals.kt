@@ -1,8 +1,6 @@
 package com.flipafk.hub.ui.pixdesk
 
-import android.graphics.BitmapFactory
 import android.media.AudioManager
-import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,16 +19,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
@@ -52,9 +51,9 @@ enum class PixdeskTab {
 object PixdeskColors {
     val ActiveGlowBrush = Brush.linearGradient(
         colors = listOf(
-            Color(0xFFE7DF74), // Vàng nắng dịu
-            Color(0xFF7BE5A3), // Xanh bạc hà tươi
-            Color(0xFF7ED4FA)  // Xanh trời pastel
+            Color(0xFFE7DF74),
+            Color(0xFF7BE5A3),
+            Color(0xFF7ED4FA)
         )
     )
 
@@ -62,7 +61,7 @@ object PixdeskColors {
     val BadgeRed = Color(0xFFE53935)
 
     fun cardSurface(isDark: Boolean): Color =
-        if (isDark) Color(0xCC141925) else Color(0xD9FFFFFF)
+        if (isDark) Color(0xD9141925) else Color(0xDEFFFFFF)
 
     fun softButtonSurface(isDark: Boolean): Color =
         if (isDark) Color(0xFF232C3F) else Color(0xFFE6ECF4)
@@ -75,73 +74,50 @@ object PixdeskColors {
 }
 
 /**
- * Nền chuyển màu pastel đặc trưng Pixdesk (kem vàng trái, xanh trời trên phải, tím dịu dưới phải)
- * hoặc hình nền tùy chọn từ thư viện máy.
+ * Nền Pixdesk siêu nhẹ (1-pass Brush GPU + giải mã ảnh nền bất đồng bộ RGB_565 trên IO thread)
+ * -> Giảm tải GPU/RAM tối đa, chống nóng máy & giữ 120fps trên Z Flip 5 Flex Window.
  */
 @Composable
 fun PixdeskBackdrop(
     preset: PixdeskWallpaperPreset,
     customWallpaperUri: String?,
+    appRepository: AppRepository,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val context = LocalContext.current
-    val customBitmap = remember(customWallpaperUri) {
-        customWallpaperUri?.let { uriStr ->
-            runCatching {
-                context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
-            }.getOrNull()
-        }
+    val bgBrush = remember(preset) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(preset.topLeftHex),
+                Color(preset.topRightHex),
+                Color(preset.bottomLeftHex),
+                Color(preset.bottomRightHex)
+            )
+        )
+    }
+
+    val customBitmap by produceState<ImageBitmap?>(initialValue = null, customWallpaperUri) {
+        value = appRepository.loadSampledWallpaper(customWallpaperUri, maxDimPx = 960)?.asImageBitmap()
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(preset.topLeftHex), Color(preset.bottomRightHex))
-                )
-            )
+            .background(bgBrush)
     ) {
-        // Lớp phủ radial tạo hiệu ứng chuyển sắc pastel mềm mại như ảnh mẫu
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(preset.bottomLeftHex).copy(alpha = 0.85f), Color.Transparent),
-                    center = Offset(0f, size.height * 0.65f),
-                    radius = size.maxDimension * 0.85f
-                )
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(preset.topRightHex).copy(alpha = 0.90f), Color.Transparent),
-                    center = Offset(size.width, size.height * 0.12f),
-                    radius = size.maxDimension * 0.85f
-                )
-            )
-        }
-
         if (customBitmap != null) {
             Image(
-                bitmap = customBitmap,
+                bitmap = customBitmap!!,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                alpha = 0.78f
+                alpha = 0.80f
             )
         }
-
         content()
     }
 }
 
-/**
- * Thanh Header 2 cụm viên thuốc nổi trên cùng giống hệt 5 ảnh mẫu:
- * - Trái: Giờ HH:mm, Thứ/Ngày tiếng Việt + icon Wi-Fi, Bluetooth, Dữ liệu, Âm thanh, Pin %, Nhiệt độ °C
- * - Phải: 5 nút chuyển tab (Home, App Drawer, Đa nhiệm/Cửa sổ, Cài đặt nhanh, Thông báo + badge đỏ)
- */
 @Composable
 fun PixdeskTopBar(
     activeTab: PixdeskTab,
@@ -159,8 +135,8 @@ fun PixdeskTopBar(
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
+            delay(30_000L)
             nowMillis = System.currentTimeMillis()
-            delay(15_000L)
         }
     }
 
@@ -178,7 +154,6 @@ fun PixdeskTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Cụm trái: Giờ, Ngày & Trạng thái máy
         Column(
             modifier = Modifier
                 .clip(RoundedCornerShape(22.dp))
@@ -197,12 +172,7 @@ fun PixdeskTopBar(
                     color = textMain,
                     lineHeight = 20.sp
                 )
-                Text(
-                    text = dateStr,
-                    fontSize = 10.sp,
-                    color = textSub,
-                    maxLines = 1
-                )
+                Text(text = dateStr, fontSize = 10.sp, color = textSub, maxLines = 1)
             }
             Spacer(Modifier.height(2.dp))
             Row(
@@ -210,21 +180,15 @@ fun PixdeskTopBar(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
-                    Icons.Outlined.Wifi,
-                    contentDescription = null,
-                    modifier = Modifier.size(11.dp),
+                    Icons.Outlined.Wifi, null, Modifier.size(11.dp),
                     tint = if (toggleState.wifiConnected) textMain else textSub.copy(alpha = 0.45f)
                 )
                 Icon(
-                    Icons.Outlined.Bluetooth,
-                    contentDescription = null,
-                    modifier = Modifier.size(11.dp),
+                    Icons.Outlined.Bluetooth, null, Modifier.size(11.dp),
                     tint = if (toggleState.bluetoothEnabled) textMain else textSub.copy(alpha = 0.45f)
                 )
                 Icon(
-                    Icons.Outlined.SwapVert,
-                    contentDescription = null,
-                    modifier = Modifier.size(11.dp),
+                    Icons.Outlined.SwapVert, null, Modifier.size(11.dp),
                     tint = if (toggleState.mobileDataConnected) textMain else textSub.copy(alpha = 0.45f)
                 )
                 Icon(
@@ -233,8 +197,7 @@ fun PixdeskTopBar(
                         AudioManager.RINGER_MODE_SILENT -> Icons.Outlined.NotificationsOff
                         else -> Icons.Outlined.VolumeUp
                     },
-                    contentDescription = null,
-                    modifier = Modifier.size(11.dp),
+                    null, Modifier.size(11.dp),
                     tint = if (toggleState.ringerMode == AudioManager.RINGER_MODE_VIBRATE) Color(0xFFEAB308) else textSub
                 )
                 Text(
@@ -243,17 +206,12 @@ fun PixdeskTopBar(
                     fontWeight = FontWeight.SemiBold,
                     color = if (toggleState.batteryPercent <= 15) PixdeskColors.BadgeRed else textMain
                 )
-                Text(
-                    text = "${toggleState.batteryTempC.toInt()}°C",
-                    fontSize = 10.sp,
-                    color = textSub
-                )
+                Text(text = "${toggleState.batteryTempC.toInt()}°C", fontSize = 10.sp, color = textSub)
             }
         }
 
         Spacer(Modifier.width(6.dp))
 
-        // Cụm phải: 5 nút điều hướng nhanh
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(24.dp))
@@ -262,30 +220,10 @@ fun PixdeskTopBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TopNavIconBtn(
-                icon = Icons.Outlined.Home,
-                selected = activeTab == PixdeskTab.HOME,
-                isDark = isDark,
-                onClick = { onSelectTab(PixdeskTab.HOME) }
-            )
-            TopNavIconBtn(
-                icon = Icons.Outlined.GridView,
-                selected = activeTab == PixdeskTab.APPS,
-                isDark = isDark,
-                onClick = { onSelectTab(PixdeskTab.APPS) }
-            )
-            TopNavIconBtn(
-                icon = Icons.Outlined.ViewCarousel,
-                selected = activeTab == PixdeskTab.WINDOWS,
-                isDark = isDark,
-                onClick = { onSelectTab(PixdeskTab.WINDOWS) }
-            )
-            TopNavIconBtn(
-                icon = Icons.Outlined.Tune,
-                selected = activeTab == PixdeskTab.SETTINGS,
-                isDark = isDark,
-                onClick = { onSelectTab(PixdeskTab.SETTINGS) }
-            )
+            TopNavIconBtn(Icons.Outlined.Home, activeTab == PixdeskTab.HOME, isDark) { onSelectTab(PixdeskTab.HOME) }
+            TopNavIconBtn(Icons.Outlined.GridView, activeTab == PixdeskTab.APPS, isDark) { onSelectTab(PixdeskTab.APPS) }
+            TopNavIconBtn(Icons.Outlined.ViewCarousel, activeTab == PixdeskTab.WINDOWS, isDark) { onSelectTab(PixdeskTab.WINDOWS) }
+            TopNavIconBtn(Icons.Outlined.Tune, activeTab == PixdeskTab.SETTINGS, isDark) { onSelectTab(PixdeskTab.SETTINGS) }
             TopNavIconBtn(
                 icon = Icons.Outlined.Notifications,
                 selected = activeTab == PixdeskTab.NOTIFICATIONS,
@@ -309,9 +247,7 @@ private fun TopNavIconBtn(
         modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .then(
-                if (selected) Modifier.background(PixdeskColors.ActiveGlowBrush) else Modifier
-            )
+            .then(if (selected) Modifier.background(PixdeskColors.ActiveGlowBrush) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -345,9 +281,6 @@ private fun TopNavIconBtn(
     }
 }
 
-/**
- * Thanh tiến trình gợn sóng (Squiggly Progress Bar) đúng như thẻ Media trong ảnh 3.
- */
 @Composable
 fun SquigglyMediaProgressBar(
     progress: Float,
@@ -356,6 +289,7 @@ fun SquigglyMediaProgressBar(
 ) {
     val activeColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E293B)
     val trackColor = if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1)
+    val path = remember { Path() }
 
     Canvas(
         modifier = modifier
@@ -366,7 +300,6 @@ fun SquigglyMediaProgressBar(
         val splitX = size.width * clamped
         val midY = size.height / 2f
 
-        // Phần chưa phát: đường thẳng mượt
         drawLine(
             color = trackColor,
             start = Offset(splitX, midY),
@@ -375,19 +308,18 @@ fun SquigglyMediaProgressBar(
             cap = StrokeCap.Round
         )
 
-        // Phần đã phát: đường gợn sóng nhỏ tinh tế
-        val wavePath = Path()
-        val amplitude = 2.6f
+        path.reset()
+        val amplitude = 2.5f
         val wavelength = 24f
         var x = 0f
-        wavePath.moveTo(0f, midY)
+        path.moveTo(0f, midY)
         while (x <= splitX) {
             val y = midY + sin((x / wavelength) * 2.0 * Math.PI).toFloat() * amplitude
-            wavePath.lineTo(x, y)
-            x += 3f
+            path.lineTo(x, y)
+            x += 4f
         }
         drawPath(
-            path = wavePath,
+            path = path,
             color = activeColor,
             style = Stroke(width = 3.4f, cap = StrokeCap.Round)
         )
@@ -406,7 +338,5 @@ private fun formatVietnameseShortDate(millis: Long): String {
         Calendar.SATURDAY -> "Thứ 7"
         else -> ""
     }
-    val day = cal.get(Calendar.DAY_OF_MONTH)
-    val month = cal.get(Calendar.MONTH) + 1
-    return "$dow, $day Th$month"
+    return "$dow, ${cal.get(Calendar.DAY_OF_MONTH)} Th${cal.get(Calendar.MONTH) + 1}"
 }

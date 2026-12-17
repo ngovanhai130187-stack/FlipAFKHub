@@ -72,13 +72,11 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val afkState by AfkForegroundService.state.collectAsState()
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
 
             MaterialTheme(colorScheme = lightColorScheme()) {
                 PixdeskApp(
                     displayProfile = profile,
-                    afkState = afkState,
                     appRepository = appRepository,
                     quickActions = quickActions,
                     onStartAfk = { sendServiceAction(AfkForegroundService.ACTION_START) },

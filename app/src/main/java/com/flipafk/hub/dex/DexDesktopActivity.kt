@@ -12,18 +12,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.QuickActionsController
-import com.flipafk.hub.service.AfkForegroundService
 
-/**
- * Activity Desktop PC thực thụ chạy độc lập trên Màn hình rời (HDMI / USB-C / TV DeX):
- * - Có taskAffinity riêng (".dex_desktop") & launchMode="singleTask"
- * - Không chặn các app khác (Chrome, YouTube, Zalo, CH Play...) mở lên trên giống Android Presentation
- * - Hỗ trợ đầy đủ chuột vật lý USB/Bluetooth LẪN Chuột Bay / Bàn di chuột từ Z Flip 5
- */
 class DexDesktopActivity : ComponentActivity() {
 
     private lateinit var appRepository: AppRepository
@@ -38,7 +29,6 @@ class DexDesktopActivity : ComponentActivity() {
         quickActions = QuickActionsController(applicationContext)
 
         setContent {
-            val afkState by AfkForegroundService.state.collectAsState()
             val currentDisplayId = display?.displayId ?: Display.DEFAULT_DISPLAY
 
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -46,7 +36,6 @@ class DexDesktopActivity : ComponentActivity() {
                     targetDisplayId = currentDisplayId,
                     appRepository = appRepository,
                     quickActions = quickActions,
-                    afkState = afkState,
                     onExitDesktop = { finish() }
                 )
             }

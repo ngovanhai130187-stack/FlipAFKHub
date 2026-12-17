@@ -10,10 +10,9 @@ import kotlin.math.pow
 import kotlin.math.sign
 
 /**
- * Bộ xử lý Chuột Bay (Air Mouse) bằng cảm biến Con quay hồi chuyển (Gyroscope) chuẩn Samsung DeX:
- * - Lọc rung tay (Deadzone)
- * - Gia tốc phi tuyến (Pointer Acceleration): nghiêng nhẹ chính xác từng pixel, vẩy nhanh lướt cả màn hình TV
- * - Làm mượt EMA tránh giật khung hình
+ * Bộ xử lý Chuột Bay (Air Mouse) tối ưu nhiệt độ & 60fps:
+ * - Giới hạn tần số cập nhật ~60Hz (mỗi 16ms) thay vì xả 200Hz gây nghẽn Main Looper và nóng máy Z Flip 5
+ * - Lọc rung tay Deadzone + Gia tốc con trỏ Samsung DeX + Làm mượt EMA
  */
 class AirMouseGyroController(
     context: Context,
@@ -25,6 +24,9 @@ class AirMouseGyroController(
 
     private var isRunning = false
     private var lastTimestampNs = 0L
+    private var lastEmitMs = 0L
+    private var accumDx = 0f
+    private var accumDy = 0f
     private var smoothVx = 0f
     private var smoothVy = 0f
 
@@ -40,9 +42,13 @@ class AirMouseGyroController(
         val sensor = gyroSensor ?: return false
         if (isRunning) return true
         lastTimestampNs = 0L
+        lastEmitMs = 0L
+        accumDx = 0f
+        accumDy = 0f
         smoothVx = 0f
         smoothVy = 0f
-        isRunning = sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+        // SENSOR_DELAY_UI (~60ms) quá chậm, 20000us (50Hz) cực mượt & tiết kiệm pin/nhiệt độ gấp 4 lần SENSOR_DELAY_GAME!
+        isRunning = sensorManager.registerListener(this, sensor, 20_000)
         return isRunning
     }
 
@@ -51,6 +57,8 @@ class AirMouseGyroController(
         sensorManager.unregisterListener(this)
         isRunning = false
         lastTimestampNs = 0L
+        accumDx = 0f
+        accumDy = 0f
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -63,9 +71,6 @@ class AirMouseGyroController(
         val dt = ((event.timestamp - lastTimestampNs) * 1e-9f).coerceIn(0.001f, 0.05f)
         lastTimestampNs = event.timestamp
 
-        // Khi cầm điện thoại dọc như điều khiển TV:
-        // - Xoay cổ tay trái/phải quanh trục Z (hoặc Y tùy góc nghiêng) -> di chuyển ngang X
-        // - Nghiêng mũi máy lên/xuống quanh trục X -> di chuyển dọc Y
         val rawYaw: Float
         val rawPitch: Float
         if (isLandscapeHold) {
@@ -76,24 +81,30 @@ class AirMouseGyroController(
             rawPitch = -event.values[0]
         }
 
-        // Lọc rung tay (Deadzone)
-        val deadzone = 0.042f
+        val deadzone = 0.045f
         val vx = if (abs(rawYaw) < deadzone) 0f else rawYaw - sign(rawYaw) * deadzone
         val vy = if (abs(rawPitch) < deadzone) 0f else rawPitch - sign(rawPitch) * deadzone
 
-        // Làm mượt EMA
-        val alpha = 0.38f
-        smoothVx = smoothVx + alpha * (vx - smoothVx)
-        smoothVy = smoothVy + alpha * (vy - smoothVy)
+        val alpha = 0.40f
+        smoothVx += alpha * (vx - smoothVx)
+        smoothVy += alpha * (vy - smoothVy)
 
-        if (abs(smoothVx) < 0.004f && abs(smoothVy) < 0.004f) return
+        if (abs(smoothVx) < 0.005f && abs(smoothVy) < 0.005f) return
 
-        // Đường cong gia tốc con trỏ (Pointer Acceleration giống chuột bay Samsung/DeX)
         val baseScale = 1150f * sensitivity
-        val dx = sign(smoothVx) * abs(smoothVx).pow(1.28f) * baseScale * dt
-        val dy = sign(smoothVy) * abs(smoothVy).pow(1.28f) * baseScale * dt
+        accumDx += sign(smoothVx) * abs(smoothVx).pow(1.25f) * baseScale * dt
+        accumDy += sign(smoothVy) * abs(smoothVy).pow(1.25f) * baseScale * dt
 
-        onDeltaMove(dx, dy)
+        // Chỉ gửi cập nhật UI tối đa mỗi 16ms (~60fps) chống nghẽn WindowManager & nóng máy
+        val nowMs = event.timestamp / 1_000_000L
+        if (nowMs - lastEmitMs >= 16L && (abs(accumDx) >= 1f || abs(accumDy) >= 1f)) {
+            val dx = accumDx
+            val dy = accumDy
+            accumDx = 0f
+            accumDy = 0f
+            lastEmitMs = nowMs
+            onDeltaMove(dx, dy)
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}

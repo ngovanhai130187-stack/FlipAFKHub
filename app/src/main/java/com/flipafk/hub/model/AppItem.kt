@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 @Immutable
 data class AppItem(
     val packageName: String,
+    val activityName: String? = null,
     val label: String,
     val iconBitmap: Bitmap?,
     val isPinned: Boolean = false,

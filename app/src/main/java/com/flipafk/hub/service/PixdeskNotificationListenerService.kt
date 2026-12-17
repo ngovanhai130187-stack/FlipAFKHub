@@ -17,20 +17,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 
 /**
- * Dịch vụ lắng nghe Thông báo & MediaSession chuẩn Android cho Pixdesk:
- * - Đọc danh sách thông báo thực tế + đếm số badge đỏ trên biểu tượng Chuông
- * - Cho phép xóa từng thông báo (X) hoặc Xoá tất cả
- * - Đọc trạng thái phát Media (thời gian, tiến trình, phát/tạm dừng) cho thẻ Media trên Quick Panel
+ * Notification Listener Service tối ưu chống nóng máy:
+ * Toàn bộ quét activeNotifications & PackageManager chạy trên single background thread (KHÔNG chặn Main UI Thread!)
  */
 class PixdeskNotificationListenerService : NotificationListenerService() {
+
+    private val worker = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var lastRefreshMs = 0L
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         instanceRef = WeakReference(this)
         _isConnected.value = true
-        refreshSnapshots()
+        scheduleRefresh(force = true)
     }
 
     override fun onListenerDisconnected() {
@@ -40,21 +43,35 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
         super.onListenerDisconnected()
     }
 
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        refreshSnapshots()
+        scheduleRefresh(force = false)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        refreshSnapshots()
+        scheduleRefresh(force = false)
     }
 
-    private fun refreshSnapshots() {
+    private fun scheduleRefresh(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastRefreshMs < 1500L) return
+        lastRefreshMs = now
+        runCatching {
+            worker.execute { refreshSnapshotsSync() }
+        }
+    }
+
+    private fun refreshSnapshotsSync() {
         val pm = packageManager
         val list = runCatching {
             activeNotifications
                 ?.filter { !it.isOngoing || it.packageName != packageName }
                 ?.sortedByDescending { it.postTime }
-                ?.take(30)
+                ?.take(25)
                 ?.mapNotNull { sbn ->
                     val extras = sbn.notification?.extras ?: return@mapNotNull null
                     val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
@@ -82,10 +99,10 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
         }.getOrDefault(emptyList())
 
         _notifications.value = list
-        refreshMediaSession()
+        refreshMediaSessionSync()
     }
 
-    private fun refreshMediaSession() {
+    private fun refreshMediaSessionSync() {
         runCatching {
             val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val controllers = msm.getActiveSessions(ComponentName(this, PixdeskNotificationListenerService::class.java))
@@ -129,19 +146,19 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
         val mediaSnapshot: StateFlow<MediaPlaybackSnapshot> = _mediaSnapshot.asStateFlow()
 
         fun refreshNow() {
-            instanceRef?.get()?.refreshSnapshots()
+            instanceRef?.get()?.scheduleRefresh(force = false)
         }
 
         fun dismissNotification(key: String) {
             val svc = instanceRef?.get() ?: return
             runCatching { svc.cancelNotification(key) }
-            svc.refreshSnapshots()
+            svc.scheduleRefresh(force = true)
         }
 
         fun dismissAllNotifications() {
             val svc = instanceRef?.get() ?: return
             runCatching { svc.cancelAllNotifications() }
-            svc.refreshSnapshots()
+            svc.scheduleRefresh(force = true)
         }
 
         fun sendMediaAction(context: Context, keyCode: Int) {
@@ -158,11 +175,10 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
                     KeyEvent.KEYCODE_MEDIA_NEXT -> ctrl.transportControls.skipToNext()
                     KeyEvent.KEYCODE_MEDIA_PREVIOUS -> ctrl.transportControls.skipToPrevious()
                 }
-                instanceRef?.get()?.refreshMediaSession()
+                instanceRef?.get()?.scheduleRefresh(force = true)
                 return
             }
 
-            // Fallback chuẩn Android AudioManager không cần NotificationListener
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
             am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))

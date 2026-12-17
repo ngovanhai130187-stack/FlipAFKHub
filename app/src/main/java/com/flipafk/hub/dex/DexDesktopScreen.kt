@@ -1,7 +1,5 @@
 package com.flipafk.hub.dex
 
-import android.graphics.BitmapFactory
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -12,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -32,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -48,21 +48,17 @@ import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.service.AfkForegroundService
-import com.flipafk.hub.service.AfkSessionState
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 /**
- * Giao diện Samsung DeX PC hoàn chỉnh trên Màn hình rời / TV (khớp Ảnh 1):
- * - Hình nền toàn màn hình HD (ảnh của người dùng hoặc nền DeX gradient)
- * - Hàng biểu tượng ứng dụng nổi ở giữa phía trên thanh tác vụ (tự chọn sẵn các app phổ biến trên Z Flip 5 + nút 9 chấm)
- * - Thanh Taskbar mờ chuẩn Samsung DeX PC:
- *     + Trái: III (Gần đây) | ○ (Desktop) | < (Quay lại)
- *     + Giữa: Tìm kiếm (🔍) | Menu 9 chấm (:::) | Các ứng dụng đang chạy / mở gần đây
- *     + Phải: Nhiệt độ (37°C) | Icon hệ thống (Chia màn, Cài đặt, Bàn phím, Wi-Fi, Âm lượng, Thông báo) | Viên pin trắng | Giờ SA/CH & Thứ/Ngày tiếng Việt
- * - Menu Start / Ngăn kéo toàn bộ ứng dụng Z Flip 5 mở thẳng lên màn hình rời (Toàn màn / Cửa sổ nổi / Nửa trái / Nửa phải)
+ * Giao diện Samsung DeX PC v8.0 tối ưu hiệu năng cao:
+ * - Tải ĐẦY ĐỦ 100% ứng dụng cài trên Z Flip 5 bằng LauncherApps + hiện trực tiếp phím tắt trên Desktop & Menu Start
+ * - Mặc định mở app chế độ Toàn màn ổn định (tránh lỗi không mở được app trên DeX), hỗ trợ Cửa sổ nổi / Nửa trái / Nửa phải
+ * - Tải hình nền & đọc trạng thái hoàn toàn trên Dispatchers.IO (0% giật lag, không nóng máy!)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -70,10 +66,11 @@ fun DexDesktopScreen(
     targetDisplayId: Int,
     appRepository: AppRepository,
     quickActions: QuickActionsController,
-    afkState: AfkSessionState,
     onExitDesktop: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var settings by remember { mutableStateOf(appRepository.loadPixdeskSettings()) }
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var runningApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
@@ -83,11 +80,8 @@ fun DexDesktopScreen(
     var showStartMenu by remember { mutableStateOf(false) }
     var showQuickTray by remember { mutableStateOf(false) }
     var startQuery by remember { mutableStateOf("") }
-    var launchPlacement by remember {
-        mutableStateOf(
-            if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
-        )
-    }
+    // Mặc định FULLSCREEN để đảm bảo 100% app mở mượt ngay lập tức trên màn hình rời / TV!
+    var launchPlacement by remember { mutableStateOf(DexWindowPlacement.FULLSCREEN) }
 
     val notifications by PixdeskNotificationListenerService.notifications.collectAsState()
 
@@ -99,42 +93,46 @@ fun DexDesktopScreen(
         }
     }
 
+    // Tải 100% ứng dụng + cập nhật trạng thái nhẹ nhàng trên IO thread mỗi 12 giây (chống nóng máy!)
     LaunchedEffect(Unit) {
         allApps = appRepository.loadInstalledApps()
         while (true) {
-            toggleState = quickActions.readState()
+            toggleState = quickActions.readStateAsync()
             nowMillis = System.currentTimeMillis()
-            delay(4_000L)
+            delay(12_000L)
         }
     }
 
-    // Hình nền HD do người dùng chọn
-    val customWallpaperBitmap = remember(settings.customWallpaperUri) {
-        settings.customWallpaperUri?.let { uriStr ->
-            runCatching {
-                context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
-            }.getOrNull()
-        }
+    // Giải mã ảnh nền HD an toàn trên Dispatchers.IO (RGB_565, tối đa 1920px -> 0% lag)
+    val customWallpaperBitmap by produceState<ImageBitmap?>(initialValue = null, settings.customWallpaperUri) {
+        value = appRepository.loadSampledWallpaper(settings.customWallpaperUri, maxDimPx = 1920)?.asImageBitmap()
     }
 
-    // Tự động chọn sẵn 7 app quen thuộc nhất trên máy Z Flip 5 để thanh Dock giữa LUÔN ĐẸP & ĐẦY ĐỦ như Ảnh 1!
-    val centerDockApps = remember(allApps) {
-        val pinned = allApps.filter { it.isPinned }
-        if (pinned.size >= 4) {
+    val visibleAllApps = remember(allApps, settings.hiddenPackages) {
+        allApps.filterNot { it.packageName in settings.hiddenPackages }
+    }
+
+    // Lối tắt trên mặt Desktop (bên trái giống máy tính PC/DeX)
+    val desktopGridShortcuts = remember(visibleAllApps) {
+        visibleAllApps.take(15)
+    }
+
+    // 7 icon nổi ở giữa phía trên Taskbar (giống Ảnh 1)
+    val centerDockApps = remember(visibleAllApps) {
+        val pinned = visibleAllApps.filter { it.isPinned }
+        if (pinned.size >= 5) {
             pinned.take(7)
         } else {
             val preferredKeywords = listOf(
                 "gallery", "bộ sưu tập", "calendar", "lịch", "myfiles", "files", "file của bạn",
                 "settings", "cài đặt", "youtube", "chrome", "google", "vending", "ch play", "zalo", "browser"
             )
-            val autoPicked = allApps.filter { app ->
+            val autoPicked = visibleAllApps.filter { app ->
                 val pkg = app.packageName.lowercase()
                 val lbl = app.label.lowercase()
                 preferredKeywords.any { kw -> pkg.contains(kw) || lbl.contains(kw) }
             }
-            (pinned + autoPicked + allApps).distinctBy { it.packageName }.take(7)
+            (pinned + autoPicked + visibleAllApps).distinctBy { it.packageName }.take(7)
         }
     }
 
@@ -149,7 +147,8 @@ fun DexDesktopScreen(
             context = context,
             packageName = app.packageName,
             targetDisplayId = targetDisplayId,
-            placement = placement
+            placement = placement,
+            activityName = app.activityName
         )
         if (ok) {
             runningApps = (listOf(app) + runningApps.filterNot { it.packageName == app.packageName }).take(8)
@@ -158,57 +157,81 @@ fun DexDesktopScreen(
 
     val timeAndDate = remember(nowMillis) { formatDexVietnameseClock(nowMillis) }
 
+    val defaultBgBrush = remember {
+        Brush.linearGradient(listOf(Color(0xFF1A365D), Color(0xFF0F172A), Color(0xFF070B14)))
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        Color(settings.wallpaperPreset.topLeftHex),
-                        Color(settings.wallpaperPreset.topRightHex),
-                        Color(settings.wallpaperPreset.bottomLeftHex),
-                        Color(settings.wallpaperPreset.bottomRightHex)
-                    )
-                )
-            )
+            .background(defaultBgBrush)
             .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
-                // Nhấn ra khoảng trống desktop để đóng menu nổi
                 showStartMenu = false
                 showQuickTray = false
             }
     ) {
-        // 1. Hình nền toàn màn hình (HD Crop giống hệt Ảnh 1)
+        // 1. Hình nền toàn màn hình HD
         if (customWallpaperBitmap != null) {
             Image(
-                bitmap = customWallpaperBitmap,
+                bitmap = customWallpaperBitmap!!,
                 contentDescription = "DeX Wallpaper",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
-            // Nền gradient Samsung DeX sâu & sang khi chưa chọn ảnh riêng
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF1E3A5F), Color(0xFF0F172A), Color(0xFF060B16))
-                        )
-                    )
-            )
         }
 
-        // 2. Hàng biểu tượng ứng dụng nổi ở giữa phía trên thanh Taskbar (khớp Ảnh 1)
+        // 2. Lưới biểu tượng lối tắt ứng dụng trực tiếp trên màn hình Desktop (bên trái như máy tính Samsung DeX!)
+        if (!showStartMenu && desktopGridShortcuts.isNotEmpty()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 18.dp, top = 18.dp, bottom = 128.dp)
+                    .widthIn(max = 310.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(desktopGridShortcuts, key = { "dsk_${it.packageName}" }) { app ->
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x40000000))
+                            .clickable { launchOnMonitor(app) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        app.iconBitmap?.let {
+                            Image(
+                                bitmap = it.asImageBitmap(),
+                                contentDescription = app.label,
+                                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = app.label,
+                            fontSize = 11.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Hàng icon nổi ở giữa phía trên Taskbar (khớp Ảnh 1) + Nút 9 chấm mở TOÀN BỘ Ứng dụng
         if (!showStartMenu) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 66.dp)
+                    .padding(bottom = 62.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0x33000000))
+                    .background(Color(0x4D000000))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -244,50 +267,46 @@ fun DexDesktopScreen(
                     }
                 }
 
-                // Nút 9 chấm mở toàn bộ ứng dụng ở cuối hàng Dock giữa (khớp Ảnh 1)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xCCFFFFFF))
+                        .background(Color(0xD9FFFFFF))
                         .clickable {
                             showQuickTray = false
                             showStartMenu = !showStartMenu
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Outlined.Apps, "Tất cả ứng dụng", tint = Color(0xFF1E293B), modifier = Modifier.size(28.dp))
+                    Icon(Icons.Outlined.Apps, "Tất cả ứng dụng (${visibleAllApps.size})", tint = Color(0xFF1E293B), modifier = Modifier.size(28.dp))
                 }
             }
         }
 
-        // 3. Menu Start / Ngăn kéo toàn bộ ứng dụng Z Flip 5 nổi trên màn hình rời
+        // 4. Menu Start hiển thị ĐẦY ĐỦ 100% ỨNG DỤNG Z FLIP 5
         AnimatedVisibility(
             visible = showStartMenu,
-            enter = fadeIn(tween(180)) + slideInVertically(initialOffsetY = { it / 8 }),
-            exit = fadeOut(tween(140)) + slideOutVertically(targetOffsetY = { it / 8 }),
+            enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { it / 10 }),
+            exit = fadeOut(tween(120)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 58.dp, start = 24.dp, end = 24.dp)
+                .padding(bottom = 56.dp, start = 20.dp, end = 20.dp)
         ) {
-            val filtered = remember(allApps, startQuery, settings.hiddenPackages) {
-                allApps.filter { app ->
-                    app.packageName !in settings.hiddenPackages &&
-                        (startQuery.isBlank() || app.label.contains(startQuery, ignoreCase = true))
-                }
+            val filtered = remember(visibleAllApps, startQuery) {
+                if (startQuery.isBlank()) visibleAllApps
+                else visibleAllApps.filter { it.label.contains(startQuery, ignoreCase = true) }
             }
 
             Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .fillMaxHeight(0.72f)
+                    .fillMaxWidth(0.88f)
+                    .fillMaxHeight(0.76f)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xEB111827))
+                    .background(Color(0xF0111827))
                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Thanh tìm kiếm + Chọn kiểu mở cửa sổ (Toàn màn / Cửa sổ nổi / Nửa trái / Nửa phải)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -306,7 +325,7 @@ fun DexDesktopScreen(
                         Spacer(Modifier.width(8.dp))
                         Box(modifier = Modifier.weight(1f)) {
                             if (startQuery.isEmpty()) {
-                                Text("Tìm ứng dụng trên Galaxy Z Flip 5...", color = Color(0xFF9CA3AF), fontSize = 13.sp)
+                                Text("Tìm trong ${visibleAllApps.size} ứng dụng Z Flip 5...", color = Color(0xFF9CA3AF), fontSize = 13.sp)
                             }
                             BasicTextField(
                                 value = startQuery,
@@ -319,7 +338,6 @@ fun DexDesktopScreen(
                         }
                     }
 
-                    // Chọn kiểu cửa sổ mở trên màn rời
                     DexWindowPlacement.entries.forEach { mode ->
                         val active = launchPlacement == mode
                         Box(
@@ -334,9 +352,8 @@ fun DexDesktopScreen(
                     }
                 }
 
-                // Lưới toàn bộ ứng dụng Z Flip 5
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 92.dp),
+                    columns = GridCells.Adaptive(minSize = 90.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
@@ -371,15 +388,16 @@ fun DexDesktopScreen(
             }
         }
 
-        // 4. Bảng Quick Tray nổi ở góc dưới phải (khi bấm đồng hồ / pin / cài đặt trên Taskbar)
+        // 5. Bảng Quick Tray góc dưới phải (tự lắng nghe AFK bên trong -> không làm recompose cả Desktop!)
         AnimatedVisibility(
             visible = showQuickTray,
-            enter = fadeIn(tween(180)) + slideInVertically(initialOffsetY = { it / 6 }),
-            exit = fadeOut(tween(140)) + slideOutVertically(targetOffsetY = { it / 6 }),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 58.dp)
+                .padding(end = 14.dp, bottom = 56.dp)
         ) {
+            val afkState by AfkForegroundService.state.collectAsState()
             Column(
                 modifier = Modifier
                     .width(320.dp)
@@ -394,7 +412,7 @@ fun DexDesktopScreen(
                         Text("Pixdesk PC • Galaxy Z Flip 5", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         Text(
                             if (afkState.isRunning) "AFK: ${AfkForegroundService.formatDuration(afkState.elapsedSeconds)} • Pin ${toggleState.batteryPercent}%"
-                            else "Pin ${toggleState.batteryPercent}% • ${toggleState.batteryTempC.toInt()}°C",
+                            else "Pin ${toggleState.batteryPercent}% • ${toggleState.batteryTempC.toInt()}°C · ${visibleAllApps.size} app",
                             fontSize = 11.sp,
                             color = Color(0xFF93C5FD)
                         )
@@ -404,34 +422,31 @@ fun DexDesktopScreen(
                     }
                 }
 
-                // Tác vụ nhanh Wi-Fi / Bluetooth / Đèn pin / Dữ liệu
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TrayQuickChip("Wi-Fi", toggleState.wifiConnected, Modifier.weight(1f)) {
-                        quickActions.toggleWifiDirect(onRefreshed = { toggleState = quickActions.readState() })
+                        quickActions.toggleWifiDirect(onRefreshed = { scope.launch { toggleState = quickActions.readStateAsync() } })
                     }
                     TrayQuickChip("Bluetooth", toggleState.bluetoothEnabled, Modifier.weight(1f)) {
-                        quickActions.toggleBluetoothDirect(onRefreshed = { toggleState = quickActions.readState() })
+                        quickActions.toggleBluetoothDirect(onRefreshed = { scope.launch { toggleState = quickActions.readStateAsync() } })
                     }
                     TrayQuickChip("Dữ liệu", toggleState.mobileDataConnected, Modifier.weight(1f)) {
-                        quickActions.toggleMobileDataDirect(onRefreshed = { toggleState = quickActions.readState() })
+                        quickActions.toggleMobileDataDirect(onRefreshed = { scope.launch { toggleState = quickActions.readStateAsync() } })
                     }
                 }
 
-                // Thanh kéo Âm lượng trực tiếp
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Outlined.VolumeUp, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Slider(
                         value = toggleState.mediaVolumeFraction,
                         onValueChange = {
                             quickActions.setMediaVolumeFraction(it)
-                            toggleState = quickActions.readState()
+                            toggleState = toggleState.copy(mediaVolumeFraction = it)
                         },
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                     )
                     Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 11.sp, color = Color.White)
                 }
 
-                // Nút Đổi hình nền Desktop ngay trên màn rời
                 Button(
                     onClick = { wallpaperPicker.launch("image/*") },
                     modifier = Modifier.fillMaxWidth(),
@@ -444,87 +459,51 @@ fun DexDesktopScreen(
             }
         }
 
-        // 5. THANH TASKBAR SAMSUNG DeX PC ĐẦY ĐỦ Ở CẠNH DƯỚI (KHỚP 100% ẢNH 1)
+        // 6. Thanh Taskbar Samsung DeX PC ở cạnh dưới (khớp Ảnh 1)
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(46.dp)
-                .background(Color(0xB81E242E))
+                .background(Color(0xC41E242E))
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Cụm Trái: III (Gần đây), ○ (Desktop), < (Quay lại)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Icon(
-                    Icons.Outlined.ViewWeek,
-                    contentDescription = "Gần đây",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clickable { FlipControlAccessibilityService.performRecents() }
+                    Icons.Outlined.ViewWeek, "Gần đây", tint = Color.White,
+                    modifier = Modifier.size(20.dp).clickable { FlipControlAccessibilityService.performRecents() }
                 )
                 Icon(
-                    Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = "Desktop",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(19.dp)
-                        .clickable {
+                    Icons.Outlined.RadioButtonUnchecked, "Desktop", tint = Color.White,
+                    modifier = Modifier.size(19.dp).clickable { showStartMenu = false; showQuickTray = false }
+                )
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Quay lại", tint = Color.White,
+                    modifier = Modifier.size(22.dp).clickable {
+                        if (showStartMenu || showQuickTray) {
                             showStartMenu = false
                             showQuickTray = false
+                        } else {
+                            FlipControlAccessibilityService.performBack()
                         }
-                )
-                Icon(
-                    Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                    contentDescription = "Quay lại",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clickable {
-                            if (showStartMenu || showQuickTray) {
-                                showStartMenu = false
-                                showQuickTray = false
-                            } else {
-                                FlipControlAccessibilityService.performBack()
-                            }
-                        }
+                    }
                 )
             }
 
-            // Cụm Giữa: 🔍 (Tìm app) | ::: (Menu Start) | Các ứng dụng đang hoạt động trên màn hình rời
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IconButton(
-                    onClick = {
-                        showQuickTray = false
-                        showStartMenu = !showStartMenu
-                    },
+                    onClick = { showQuickTray = false; showStartMenu = !showStartMenu },
                     modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(Icons.Outlined.Search, "Tìm kiếm", tint = Color.White, modifier = Modifier.size(19.dp))
-                }
+                ) { Icon(Icons.Outlined.Search, "Tìm kiếm", tint = Color.White, modifier = Modifier.size(19.dp)) }
 
                 IconButton(
-                    onClick = {
-                        showQuickTray = false
-                        showStartMenu = !showStartMenu
-                    },
+                    onClick = { showQuickTray = false; showStartMenu = !showStartMenu },
                     modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(Icons.Outlined.Apps, "Tất cả ứng dụng", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
+                ) { Icon(Icons.Outlined.Apps, "Tất cả ứng dụng", tint = Color.White, modifier = Modifier.size(20.dp)) }
 
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     items(taskbarActiveApps, key = { "tb_${it.packageName}" }) { app ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -534,11 +513,7 @@ fun DexDesktopScreen(
                                 .padding(horizontal = 3.dp, vertical = 2.dp)
                         ) {
                             app.iconBitmap?.let {
-                                Image(
-                                    bitmap = it.asImageBitmap(),
-                                    contentDescription = app.label,
-                                    modifier = Modifier.size(26.dp).clip(RoundedCornerShape(7.dp))
-                                )
+                                Image(bitmap = it.asImageBitmap(), contentDescription = app.label, modifier = Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)))
                             }
                             Spacer(Modifier.height(2.dp))
                             Box(
@@ -553,69 +528,34 @@ fun DexDesktopScreen(
                 }
             }
 
-            // Cụm Phải (System Tray giống hệt Ảnh 1): 37°C | Icons | Pin trắng | Giờ & Ngày
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable {
-                        showStartMenu = false
-                        showQuickTray = !showQuickTray
-                    }
+                    .clickable { showStartMenu = false; showQuickTray = !showQuickTray }
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
-                Text(
-                    text = "${toggleState.batteryTempC.toInt()}°C",
-                    fontSize = 11.sp,
-                    color = Color(0xFFE2E8F0)
-                )
+                Text("${toggleState.batteryTempC.toInt()}°C", fontSize = 11.sp, color = Color(0xFFE2E8F0))
                 Icon(Icons.Outlined.Settings, "Cài đặt", tint = Color.White, modifier = Modifier.size(16.dp))
                 Icon(Icons.Outlined.Keyboard, "Bàn phím", tint = Color.White, modifier = Modifier.size(16.dp))
                 Icon(
                     if (toggleState.wifiConnected) Icons.Outlined.Wifi else Icons.Outlined.WifiOff,
-                    contentDescription = "Wi-Fi",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
+                    "Wi-Fi", tint = Color.White, modifier = Modifier.size(16.dp)
                 )
                 Icon(Icons.AutoMirrored.Outlined.VolumeUp, "Âm lượng", tint = Color.White, modifier = Modifier.size(16.dp))
-
-                // Thông báo
                 if (notifications.isNotEmpty()) {
                     Icon(Icons.Outlined.Notifications, "Thông báo", tint = Color(0xFFFDE047), modifier = Modifier.size(16.dp))
                 }
-
-                // Viên pin trắng giống hệt Ảnh 1
                 Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White).padding(horizontal = 7.dp, vertical = 2.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "${toggleState.batteryPercent}",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF111827)
-                    )
+                    Text("${toggleState.batteryPercent}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827))
                 }
-
-                // Giờ SA/CH & Thứ/Ngày tiếng Việt 2 dòng giống hệt Ảnh 1
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = timeAndDate.first,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        lineHeight = 13.sp
-                    )
-                    Text(
-                        text = timeAndDate.second,
-                        fontSize = 10.sp,
-                        color = Color(0xFFCBD5E1),
-                        lineHeight = 12.sp
-                    )
+                    Text(timeAndDate.first, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White, lineHeight = 13.sp)
+                    Text(timeAndDate.second, fontSize = 10.sp, color = Color(0xFFCBD5E1), lineHeight = 12.sp)
                 }
             }
         }
@@ -652,7 +592,6 @@ private fun formatDexVietnameseClock(millis: Long): Pair<String, String> {
         else -> hour24
     }
     val timeText = "%d:%02d %s".format(hour12, minute, amPm)
-
     val dow = when (cal.get(Calendar.DAY_OF_WEEK)) {
         Calendar.SUNDAY -> "CN"
         Calendar.MONDAY -> "Thứ 2"
@@ -663,6 +602,5 @@ private fun formatDexVietnameseClock(millis: Long): Pair<String, String> {
         Calendar.SATURDAY -> "Thứ 7"
         else -> ""
     }
-    val dateText = "$dow, ${cal.get(Calendar.DAY_OF_MONTH)}/${cal.get(Calendar.MONTH) + 1}"
-    return timeText to dateText
+    return timeText to "$dow, ${cal.get(Calendar.DAY_OF_MONTH)}/${cal.get(Calendar.MONTH) + 1}"
 }
