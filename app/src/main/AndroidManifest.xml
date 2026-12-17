@@ -31,9 +31,9 @@
         android:label="@string/app_name"
         android:resizeableActivity="true"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
-        <!-- Metadata tối ưu cho Samsung One UI (One UI 7/8/9 Flex Window & Multi-Display) -->
+        <!-- Metadata tối ưu cho Samsung Galaxy Z Flip 5 Flex Window & Multi-Display -->
         <meta-data
             android:name="com.samsung.android.keepalive.density"
             android:value="true" />
@@ -59,11 +59,11 @@
             </intent-filter>
         </activity>
 
-        <!-- Widget mở nhanh FlipAFK Hub trên Flex Window & Màn hình chính -->
+        <!-- Widget mở nhanh Pixdesk trên Flex Window & Màn hình chính -->
         <receiver
             android:name=".widget.FlipCoverWidgetProvider"
             android:exported="true"
-            android:label="FlipAFK Flex Launcher">
+            android:label="Pixdesk Flex Launcher">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -82,7 +82,7 @@
                 android:value="Keep device session awake and monitor AFK timer on foldable cover display" />
         </service>
 
-        <!-- Accessibility Service cho thanh điều hướng, chụp MH & điều khiển toàn hệ thống -->
+        <!-- Accessibility Service cho bật/tắt Quick Tile trực tiếp, Chuột Bay & Thanh điều hướng -->
         <service
             android:name=".service.FlipControlAccessibilityService"
             android:exported="false"
@@ -94,6 +94,17 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Notification Listener Service cho Trung tâm thông báo, badge đỏ & MediaSession -->
+        <service
+            android:name=".service.PixdeskNotificationListenerService"
+            android:exported="true"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
     </application>
 </manifest>

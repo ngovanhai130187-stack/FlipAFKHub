@@ -7,10 +7,14 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import com.flipafk.hub.model.AppColorPalette
+import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.AppSurfaceMode
 import com.flipafk.hub.model.DexCustomization
 import com.flipafk.hub.model.DexWallpaperPreset
+import com.flipafk.hub.model.DockPinMode
+import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.model.QuickTileId
 import com.flipafk.hub.model.ThemeConfig
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +22,7 @@ import kotlinx.coroutines.withContext
 
 class AppRepository(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences("flip_afk_oneui9_v4_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("pixdesk_v5_prefs", Context.MODE_PRIVATE)
     private var cachedApps: List<AppItem>? = null
 
     fun getPinnedPackages(): Set<String> =
@@ -32,6 +36,56 @@ class AppRepository(private val context: Context) {
 
     fun saveFlexScaleMode(mode: FlexScaleMode) {
         prefs.edit().putString(KEY_FLEX_SCALE, mode.id).apply()
+    }
+
+    fun loadPixdeskSettings(): PixdeskSettings {
+        val hidden = prefs.getStringSet(KEY_HIDDEN_APPS, emptySet())?.toSet() ?: emptySet()
+        val rawFolders = prefs.getString(KEY_FOLDERS_RAW, "").orEmpty()
+        val folders = parseFolders(rawFolders)
+        return PixdeskSettings(
+            uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
+            iconScalePercent = prefs.getInt(KEY_ICON_SCALE, 90).coerceIn(70, 130),
+            keyboardHeightPercent = prefs.getInt(KEY_KB_HEIGHT, 32).coerceIn(20, 50),
+            showNotificationBadge = prefs.getBoolean(KEY_NOTIF_BADGE, true),
+            dockPinMode = DockPinMode.fromId(prefs.getString(KEY_DOCK_PIN, null)),
+            wallpaperPreset = PixdeskWallpaperPreset.fromId(prefs.getString(KEY_PIXDESK_WP, null)),
+            customWallpaperUri = prefs.getString(KEY_PIXDESK_CUSTOM_WP, null),
+            hiddenPackages = hidden,
+            folders = folders,
+            autoMouseAfter5s = prefs.getBoolean(KEY_AUTO_MOUSE_5S, true)
+        )
+    }
+
+    fun savePixdeskSettings(settings: PixdeskSettings) {
+        prefs.edit()
+            .putInt(KEY_UI_SCALE, settings.uiScalePercent)
+            .putInt(KEY_ICON_SCALE, settings.iconScalePercent)
+            .putInt(KEY_KB_HEIGHT, settings.keyboardHeightPercent)
+            .putBoolean(KEY_NOTIF_BADGE, settings.showNotificationBadge)
+            .putString(KEY_DOCK_PIN, settings.dockPinMode.id)
+            .putString(KEY_PIXDESK_WP, settings.wallpaperPreset.id)
+            .putString(KEY_PIXDESK_CUSTOM_WP, settings.customWallpaperUri)
+            .putStringSet(KEY_HIDDEN_APPS, settings.hiddenPackages)
+            .putString(KEY_FOLDERS_RAW, encodeFolders(settings.folders))
+            .putBoolean(KEY_AUTO_MOUSE_5S, settings.autoMouseAfter5s)
+            .apply()
+    }
+
+    private fun encodeFolders(folders: List<AppFolder>): String {
+        return folders.joinToString("\n") { folder ->
+            val safeName = folder.name.replace("|", " ").replace("\n", " ")
+            "${folder.id}|$safeName|${folder.packageNames.joinToString(",")}"
+        }
+    }
+
+    private fun parseFolders(raw: String): List<AppFolder> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lines().mapNotNull { line ->
+            val parts = line.split("|")
+            if (parts.size < 3) return@mapNotNull null
+            val pkgs = parts[2].split(",").filter { it.isNotBlank() }
+            AppFolder(id = parts[0], name = parts[1], packageNames = pkgs)
+        }
     }
 
     fun togglePinned(packageName: String): Set<String> {
@@ -76,7 +130,7 @@ class AppRepository(private val context: Context) {
             showQuickTogglesWidget = prefs.getBoolean(KEY_W_TOGGLES, true),
             showAfkWidget = prefs.getBoolean(KEY_W_AFK, true),
             showStickyNoteWidget = prefs.getBoolean(KEY_W_NOTE, false),
-            stickyNoteText = prefs.getString(KEY_NOTE_TEXT, "FlipAFK Hub v4 • One UI 9 DeX") ?: "",
+            stickyNoteText = prefs.getString(KEY_NOTE_TEXT, "Pixdesk • Samsung Z Flip 5 DeX") ?: "",
             autoMouseAfter5s = prefs.getBoolean(KEY_AUTO_MOUSE_5S, true)
         )
     }
@@ -123,7 +177,7 @@ class AppRepository(private val context: Context) {
                 .map { info ->
                     val pkg = info.activityInfo.packageName
                     val label = info.loadLabel(pm).toString()
-                    val bitmap = runCatching { drawableToSmallBitmap(info.loadIcon(pm), 72) }.getOrNull()
+                    val bitmap = runCatching { drawableToSmallBitmap(info.loadIcon(pm), 84) }.getOrNull()
                     AppItem(
                         packageName = pkg,
                         label = label,
@@ -151,6 +205,15 @@ class AppRepository(private val context: Context) {
         private const val KEY_PINNED = "pinned_packages"
         private const val KEY_AFK = "afk_packages"
         private const val KEY_FLEX_SCALE = "flex_scale_mode"
+        private const val KEY_UI_SCALE = "pixdesk_ui_scale"
+        private const val KEY_ICON_SCALE = "pixdesk_icon_scale"
+        private const val KEY_KB_HEIGHT = "pixdesk_kb_height"
+        private const val KEY_NOTIF_BADGE = "pixdesk_notif_badge"
+        private const val KEY_DOCK_PIN = "pixdesk_dock_pin"
+        private const val KEY_PIXDESK_WP = "pixdesk_wp_preset"
+        private const val KEY_PIXDESK_CUSTOM_WP = "pixdesk_custom_wp"
+        private const val KEY_HIDDEN_APPS = "pixdesk_hidden_apps"
+        private const val KEY_FOLDERS_RAW = "pixdesk_folders_raw"
         private const val KEY_THEME_PALETTE = "theme_palette"
         private const val KEY_THEME_SURFACE = "theme_surface"
         private const val KEY_QUICK_TILES = "enabled_quick_tiles"

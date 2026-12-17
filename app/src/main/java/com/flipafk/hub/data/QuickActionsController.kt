@@ -357,6 +357,8 @@ class QuickActionsController(private val context: Context) {
     // =========================================================================
 
     fun openAccessibilitySettings() = startSettingsSafe(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    fun openNotificationListenerSettings() = startSettingsSafe(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    fun openSoundOutputSettings() = startSettingsSafe(Intent(Settings.ACTION_SOUND_SETTINGS))
     fun openDndPolicySettings() = startSettingsSafe(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
     fun openWifiDetail() = startSettingsSafe(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS),

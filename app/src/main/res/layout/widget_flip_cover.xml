@@ -19,7 +19,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="FlipAFK Hub"
+        android:text="Pixdesk"
         android:textColor="#FFFFFF"
         android:textSize="13sp"
         android:textStyle="bold" />
@@ -27,7 +27,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="One UI 9 • Flex Window"
+        android:text="Z Flip 5 • Desktop"
         android:textColor="#93C5FD"
         android:textSize="10sp" />
 </LinearLayout>

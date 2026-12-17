@@ -14,6 +14,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,10 +27,8 @@ import com.flipafk.hub.dex.DexExternalPresentation
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DexCustomization
 import com.flipafk.hub.model.DisplayProfile
-import com.flipafk.hub.model.ThemeConfig
 import com.flipafk.hub.service.AfkForegroundService
-import com.flipafk.hub.ui.FlipHubApp
-import com.flipafk.hub.ui.theme.FlipTheme
+import com.flipafk.hub.ui.pixdesk.PixdeskApp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -37,7 +37,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var quickActions: QuickActionsController
     private lateinit var displayManager: DisplayManager
     private val displayProfileState = mutableStateOf<DisplayProfile?>(null)
-    private val themeConfigState = mutableStateOf(ThemeConfig())
     private var dexPresentation: DexExternalPresentation? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -57,7 +56,6 @@ class MainActivity : ComponentActivity() {
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        themeConfigState.value = appRepository.loadThemeConfig()
 
         refreshDisplayAndPresentation()
         requestNotificationPermissionIfNeeded()
@@ -74,32 +72,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val afkState by AfkForegroundService.state.collectAsState()
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
-            val themeConfig = themeConfigState.value
 
-            FlipTheme(
-                themeConfig = themeConfig,
-                forceAmoledEco = afkState.isRunning && afkState.ecoSmoothMode
-            ) {
-                FlipHubApp(
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                PixdeskApp(
                     displayProfile = profile,
                     afkState = afkState,
-                    themeConfig = themeConfig,
-                    onUpdateThemeConfig = { updated ->
-                        themeConfigState.value = updated
-                        appRepository.saveThemeConfig(updated)
-                    },
                     appRepository = appRepository,
                     quickActions = quickActions,
                     onStartAfk = { sendServiceAction(AfkForegroundService.ACTION_START) },
                     onTogglePauseAfk = { sendServiceAction(AfkForegroundService.ACTION_TOGGLE_PAUSE) },
                     onStopAfk = { sendServiceAction(AfkForegroundService.ACTION_STOP) },
-                    onToggleWakeLock = { enabled ->
-                        val i = Intent(this, AfkForegroundService::class.java).apply {
-                            action = AfkForegroundService.ACTION_UPDATE_CONFIG
-                            putExtra(AfkForegroundService.EXTRA_WAKELOCK, enabled)
-                        }
-                        startService(i)
-                    },
                     onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
                     onSyncExternalDex = { dexConfig, batteryPct, tempC, afkText, pinned ->
                         syncPresentationVisuals(dexConfig, batteryPct, tempC, afkText, pinned)

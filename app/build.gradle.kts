@@ -12,8 +12,8 @@ android {
         applicationId = "com.flipafk.hub"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "4.0-OneUI9-AirMouse"
+        versionCode = 5
+        versionName = "5.0-Pixdesk-ZFlip5"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -25,9 +25,9 @@ android {
             val ks = file("release.jks")
             if (ks.exists()) {
                 storeFile = ks
-                storePassword = System.getenv("KEYSTORE_PASS") ?: "flipafk2026"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "flipafk"
-                keyPassword = System.getenv("KEY_PASS") ?: "flipafk2026"
+                storePassword = System.getenv("KEYSTORE_PASS")?.takeIf { it.isNotBlank() } ?: "flipafk2026"
+                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "flipafk"
+                keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: "flipafk2026"
             }
         }
     }

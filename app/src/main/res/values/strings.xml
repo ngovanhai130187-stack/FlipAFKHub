@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">FlipAFK Hub</string>
-    <string name="accessibility_label">FlipAFK Quick Control</string>
-    <string name="accessibility_desc">Hỗ trợ thanh điều hướng nhanh (Back, Home, Recents, Quick Panel, Khóa màn hình) trên Flex Window và DeX Mode.</string>
+    <string name="app_name">Pixdesk</string>
+    <string name="accessibility_label">Pixdesk Quick Control</string>
+    <string name="notification_listener_label">Pixdesk Thông báo &amp; Media</string>
+    <string name="accessibility_desc">Hỗ trợ bật/tắt trực tiếp tác vụ nhanh One UI, Chuột Bay DeX và thanh điều hướng trên Galaxy Z Flip 5.</string>
 </resources>
