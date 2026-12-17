@@ -27,15 +27,14 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import com.flipafk.hub.MainActivity
 import java.lang.ref.WeakReference
-import kotlin.math.abs
 
 /**
- * Trung tâm Trợ năng Pixdesk v6.0 cho Galaxy Z Flip 5:
+ * Trung tâm Trợ năng Pixdesk v7.0 cho Galaxy Z Flip 5 + Samsung DeX PC:
  * 1. Bật/tắt trực tiếp Quick Settings One UI không nhảy sang Cài đặt.
- * 2. Hỗ trợ đa màn hình thật (createDisplayContext):
- *    - Thanh mép trái Màn ngoài nâng cao gắn đúng lên Flex Window (chạm: mở Pixdesk, vuốt ra: Gần đây, giữ: Quay lại)
- *    - Khoá cảm ứng màn trong (gắn riêng lên màn trong DEFAULT_DISPLAY, tắt/bật dứt khoát không dính AFK!)
- * 3. Con trỏ Chuột Bay toàn hệ thống + hỗ trợ chỉnh kích cỡ con trỏ + phát cử chỉ thật (Click / Đúp / Giữ / Cuộn / 3 ngón).
+ * 2. Con trỏ Chuột Bay đa màn hình THẬT (gắn trực tiếp lên Màn hình rời DeX qua createDisplayContext)
+ *    + phát thao tác thật (Click / Đúp / Giữ / Cuộn) lên ĐÚNG displayId bằng GestureDescription.Builder.setDisplayId (API 30+)!
+ * 3. Thanh mép trái Màn ngoài nâng cao gắn đúng lên Flex Window (chạm: mở Pixdesk, vuốt ra: Gần đây, giữ: Quay lại).
+ * 4. Khoá cảm ứng màn trong riêng biệt trên DEFAULT_DISPLAY.
  */
 class FlipControlAccessibilityService : AccessibilityService() {
 
@@ -43,34 +42,36 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private lateinit var displayManager: DisplayManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // --- System-wide Mouse Cursor Overlay ---
+    // --- Multi-Display System Mouse Cursor Overlay ---
     private var cursorView: DeXSystemCursorView? = null
     private var cursorParams: WindowManager.LayoutParams? = null
-    private var screenW = 1080
-    private var screenH = 2400
-    private var cursorX = 540f
-    private var cursorY = 1200f
+    private var cursorWindowManager: WindowManager? = null
+    private var cursorDisplayId: Int = Display.DEFAULT_DISPLAY
+    private var cursorScreenW = 1920
+    private var cursorScreenH = 1080
+    private var cursorX = 960f
+    private var cursorY = 540f
     private var pointerScale = 1.0f
     private var isMouseOverlayVisible = false
 
-    // --- Left-Edge Advanced Cover Handle (Màn ngoài nâng cao - Ảnh 3) ---
+    // --- Left-Edge Advanced Cover Handle ---
     private var edgePillView: View? = null
     private var edgePillWm: WindowManager? = null
     private var edgePillDisplayId: Int = Display.DEFAULT_DISPLAY
 
-    // --- Inner Screen Touch Blocker Overlay (Khoá cảm ứng màn trong - Ảnh 2) ---
+    // --- Inner Screen Touch Blocker Overlay ---
     private var innerLockView: View? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         defaultWindowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        refreshScreenMetrics()
+        refreshCursorDisplayMetrics(Display.DEFAULT_DISPLAY)
         instanceRef = WeakReference(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Không xử lý nền liên tục để giữ 0% CPU khi AFK
+        // Không xử lý nền liên tục để tiêu thụ 0% CPU khi nhàn rỗi
     }
 
     override fun onInterrupt() {}
@@ -86,12 +87,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun refreshScreenMetrics() {
+    private fun refreshCursorDisplayMetrics(targetDisplayId: Int) {
+        val disp = displayManager.getDisplay(targetDisplayId) ?: defaultWindowManager.defaultDisplay
         val dm = DisplayMetrics()
-        runCatching { defaultWindowManager.defaultDisplay.getRealMetrics(dm) }
+        runCatching { disp.getRealMetrics(dm) }
         if (dm.widthPixels > 0 && dm.heightPixels > 0) {
-            screenW = dm.widthPixels
-            screenH = dm.heightPixels
+            cursorScreenW = dm.widthPixels
+            cursorScreenH = dm.heightPixels
         }
     }
 
@@ -203,7 +205,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 2. KHOÁ CẢM ỨNG MÀN TRONG (TÁCH RIÊNG, BẬT/TẮT DỨT KHOÁT - ẢNH 2)
+    // 2. KHOÁ CẢM ỨNG MÀN TRONG
     // =========================================================================
 
     private fun showInnerTouchLockInternal(onUnlockedByUser: () -> Unit) {
@@ -224,14 +226,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     setStroke(2, Color.parseColor("#334155"))
                 }
             }
-            val lpHint = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
+            container.addView(
+                hint,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
             )
-            container.addView(hint, lpHint)
-
-            // Nuốt toàn bộ chạm thường trên màn trong; chỉ mở khi nhấn giữ lên nút giữa
             container.setOnTouchListener { _, _ -> true }
             hint.setOnLongClickListener {
                 hideInnerTouchLockInternal()
@@ -243,8 +245,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             )
 
@@ -263,22 +264,37 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 3. CON TRỎ CHUỘT BAY TOÀN HỆ THỐNG + BẮN CỬ CHỈ THẬT
+    // 3. CON TRỎ CHUỘT BAY ĐA MÀN HÌNH THẬT + setDisplayId (API 30+)
     // =========================================================================
 
-    private fun showMouseCursorInternal(scale: Float) {
+    private fun showMouseCursorInternal(scale: Float, targetDisplayId: Int) {
         mainHandler.post {
+            // Nếu đổi màn hình đích (ví dụ từ điện thoại sang màn rời Dell 1920x1080) thì tạo lại overlay trên màn đó
+            if (isMouseOverlayVisible && cursorDisplayId != targetDisplayId) {
+                hideMouseCursorSync()
+            }
+
             pointerScale = scale
-            refreshScreenMetrics()
+            cursorDisplayId = targetDisplayId
+            refreshCursorDisplayMetrics(targetDisplayId)
+
             if (isMouseOverlayVisible && cursorView != null) {
                 cursorView?.updateScale(scale)
                 return@post
             }
 
-            cursorX = screenW * 0.5f
-            cursorY = screenH * 0.5f
+            val targetDisplay = displayManager.getDisplay(targetDisplayId)
+            val targetCtx = if (targetDisplay != null && targetDisplayId != Display.DEFAULT_DISPLAY) {
+                createDisplayContext(targetDisplay)
+            } else {
+                this
+            }
+            val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-            val view = DeXSystemCursorView(this).apply { updateScale(scale) }
+            cursorX = cursorScreenW * 0.5f
+            cursorY = cursorScreenH * 0.5f
+
+            val view = DeXSystemCursorView(targetCtx).apply { updateScale(scale) }
             val boxPx = (96 * scale).toInt().coerceIn(72, 160)
             val params = WindowManager.LayoutParams(
                 boxPx,
@@ -295,51 +311,82 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 y = cursorY.toInt()
             }
 
-            runCatching {
-                defaultWindowManager.addView(view, params)
+            val added = runCatching {
+                targetWm.addView(view, params)
                 cursorView = view
                 cursorParams = params
+                cursorWindowManager = targetWm
                 isMouseOverlayVisible = true
+                true
+            }.getOrDefault(false)
+
+            // Fallback về defaultWindowManager nếu display context không nhận overlay
+            if (!added && targetWm !== defaultWindowManager) {
+                cursorDisplayId = Display.DEFAULT_DISPLAY
+                refreshCursorDisplayMetrics(Display.DEFAULT_DISPLAY)
+                val fallbackView = DeXSystemCursorView(this).apply { updateScale(scale) }
+                runCatching {
+                    defaultWindowManager.addView(fallbackView, params)
+                    cursorView = fallbackView
+                    cursorParams = params
+                    cursorWindowManager = defaultWindowManager
+                    isMouseOverlayVisible = true
+                }
             }
         }
     }
 
+    private fun hideMouseCursorSync() {
+        val v = cursorView
+        val wm = cursorWindowManager ?: defaultWindowManager
+        if (v != null) runCatching { wm.removeView(v) }
+        cursorView = null
+        cursorParams = null
+        cursorWindowManager = null
+        isMouseOverlayVisible = false
+    }
+
     private fun hideMouseCursorInternal() {
-        mainHandler.post {
-            cursorView?.let { runCatching { defaultWindowManager.removeView(it) } }
-            cursorView = null
-            cursorParams = null
-            isMouseOverlayVisible = false
-        }
+        mainHandler.post { hideMouseCursorSync() }
     }
 
     private fun moveCursorByInternal(dx: Float, dy: Float): Pair<Float, Float> {
-        refreshScreenMetrics()
-        cursorX = (cursorX + dx).coerceIn(4f, (screenW - 8).toFloat())
-        cursorY = (cursorY + dy).coerceIn(4f, (screenH - 8).toFloat())
+        cursorX = (cursorX + dx).coerceIn(4f, (cursorScreenW - 8).toFloat())
+        cursorY = (cursorY + dy).coerceIn(4f, (cursorScreenH - 8).toFloat())
 
         mainHandler.post {
             val view = cursorView ?: return@post
             val lp = cursorParams ?: return@post
+            val wm = cursorWindowManager ?: defaultWindowManager
             lp.x = cursorX.toInt()
             lp.y = cursorY.toInt()
-            runCatching { defaultWindowManager.updateViewLayout(view, lp) }
+            runCatching { wm.updateViewLayout(view, lp) }
         }
-        return (cursorX / screenW.coerceAtLeast(1)) to (cursorY / screenH.coerceAtLeast(1))
+        return (cursorX / cursorScreenW.coerceAtLeast(1)) to (cursorY / cursorScreenH.coerceAtLeast(1))
     }
 
     private fun recenterCursorInternal(): Pair<Float, Float> {
-        refreshScreenMetrics()
-        cursorX = screenW * 0.5f
-        cursorY = screenH * 0.5f
+        refreshCursorDisplayMetrics(cursorDisplayId)
+        cursorX = cursorScreenW * 0.5f
+        cursorY = cursorScreenH * 0.5f
         mainHandler.post {
             val view = cursorView ?: return@post
             val lp = cursorParams ?: return@post
+            val wm = cursorWindowManager ?: defaultWindowManager
             lp.x = cursorX.toInt()
             lp.y = cursorY.toInt()
-            runCatching { defaultWindowManager.updateViewLayout(view, lp) }
+            runCatching { wm.updateViewLayout(view, lp) }
         }
         return 0.5f to 0.5f
+    }
+
+    private fun buildGestureForCursorDisplay(stroke: GestureDescription.StrokeDescription): GestureDescription {
+        val builder = GestureDescription.Builder()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setDisplayId(cursorDisplayId)
+        }
+        builder.addStroke(stroke)
+        return builder.build()
     }
 
     private fun dispatchTapAtCursorInternal(durationMs: Long = 45L) {
@@ -348,9 +395,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         mainHandler.post { cursorView?.triggerClickPulse() }
 
         val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
-            .build()
+        val gesture = buildGestureForCursorDisplay(GestureDescription.StrokeDescription(path, 0L, durationMs))
         runCatching { dispatchGesture(gesture, null, null) }
     }
 
@@ -360,24 +405,21 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatchScrollAtCursorInternal(deltaX: Float, deltaY: Float) {
-        val startX = cursorX.coerceIn(40f, (screenW - 40).toFloat())
-        val startY = cursorY.coerceIn(80f, (screenH - 80).toFloat())
-        val endX = (startX + deltaX).coerceIn(20f, (screenW - 20).toFloat())
-        val endY = (startY + deltaY).coerceIn(40f, (screenH - 40).toFloat())
+        val startX = cursorX.coerceIn(40f, (cursorScreenW - 40).toFloat())
+        val startY = cursorY.coerceIn(80f, (cursorScreenH - 80).toFloat())
+        val endX = (startX + deltaX).coerceIn(20f, (cursorScreenW - 20).toFloat())
+        val endY = (startY + deltaY).coerceIn(40f, (cursorScreenH - 40).toFloat())
 
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
         }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 180L))
-            .build()
+        val gesture = buildGestureForCursorDisplay(GestureDescription.StrokeDescription(path, 0L, 180L))
         runCatching { dispatchGesture(gesture, null, null) }
     }
 
     // =========================================================================
-    // 4. THANH NHỎ MÉP TRÁI MÀN NGOÀI NÂNG CAO (ẢNH 3):
-    //    Chạm -> Mở Pixdesk trên màn ngoài | Vuốt ra -> Gần đây | Giữ -> Quay lại
+    // 4. THANH NHỎ MÉP TRÁI MÀN NGOÀI NÂNG CAO
     // =========================================================================
 
     private fun showFlexEdgePillInternal() {
@@ -391,7 +433,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
             val pill = View(targetCtx).apply {
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#CCFACC15")) // Thanh nhỏ vàng pastel nổi bật ở mép trái
+                    setColor(Color.parseColor("#CCFACC15"))
                     cornerRadii = floatArrayOf(0f, 0f, 22f, 22f, 22f, 22f, 0f, 0f)
                     setStroke(2, Color.parseColor("#FFFFFF"))
                 }
@@ -401,8 +443,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 22,
                 148,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
@@ -424,9 +465,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         val dx = ev.rawX - startX
                         val elapsed = System.currentTimeMillis() - startTime
                         when {
-                            dx > 55f -> performGlobalAction(GLOBAL_ACTION_RECENTS) // Vuốt ra xem gần đây
-                            elapsed >= 450L -> performGlobalAction(GLOBAL_ACTION_BACK) // Giữ để quay lại
-                            else -> launchPixdeskOnDisplay(edgePillDisplayId) // Chạm để mở Pixdesk trên màn ngoài
+                            dx > 55f -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+                            elapsed >= 450L -> performGlobalAction(GLOBAL_ACTION_BACK)
+                            else -> launchPixdeskOnDisplay(edgePillDisplayId)
                         }
                         true
                     }
@@ -441,7 +482,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 true
             }.getOrDefault(false)
 
-            // Fallback về màn hình mặc định nếu cover display đang tắt
             if (!added && targetWm !== defaultWindowManager) {
                 runCatching {
                     defaultWindowManager.addView(pill, params)
@@ -459,8 +499,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val opts = ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
-            val ok = runCatching { startActivity(intent, opts.toBundle()); true }.getOrDefault(false)
-            if (ok) return
+            if (runCatching { startActivity(intent, opts.toBundle()); true }.getOrDefault(false)) return
         }
         runCatching { startActivity(intent) }
     }
@@ -469,9 +508,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         mainHandler.post {
             val v = edgePillView
             val wm = edgePillWm
-            if (v != null && wm != null) {
-                runCatching { wm.removeView(v) }
-            }
+            if (v != null && wm != null) runCatching { wm.removeView(v) }
             edgePillView = null
             edgePillWm = null
         }
@@ -529,9 +566,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return true
         }
 
-        fun setSystemMouseVisible(visible: Boolean, scale: Float = 1.0f): Boolean {
+        fun setSystemMouseVisible(
+            visible: Boolean,
+            scale: Float = 1.0f,
+            targetDisplayId: Int = Display.DEFAULT_DISPLAY
+        ): Boolean {
             val svc = instanceRef?.get() ?: return false
-            if (visible) svc.showMouseCursorInternal(scale) else svc.hideMouseCursorInternal()
+            if (visible) svc.showMouseCursorInternal(scale, targetDisplayId) else svc.hideMouseCursorInternal()
             return true
         }
 

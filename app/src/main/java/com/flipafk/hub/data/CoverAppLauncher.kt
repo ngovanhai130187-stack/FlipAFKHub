@@ -10,6 +10,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
+import com.flipafk.hub.dex.DexDesktopActivity
 
 enum class FlexScaleMode(val id: String, val label: String) {
     FIT_FLEX_FULL("fit_full", "Khớp Flex (720×748)"),
@@ -22,21 +23,49 @@ enum class FlexScaleMode(val id: String, val label: String) {
     }
 }
 
+enum class DexWindowPlacement(val label: String) {
+    FULLSCREEN("Toàn màn"),
+    FLOATING("Cửa sổ nổi"),
+    LEFT_HALF("Nửa trái"),
+    RIGHT_HALF("Nửa phải")
+}
+
 object CoverAppLauncher {
 
     /**
-     * Khởi chạy ứng dụng trên đúng màn hình đích (Flex Window 720x748 hoặc Màn rời DeX):
-     * - KHÔNG gắn FLAG_ACTIVITY_LAUNCH_ADJACENT trên màn hình ngoài (tránh bị One UI đẩy về màn trong!)
-     * - KHÔNG ép launchBounds khi mở trên Flex Window không phải Freeform (tránh bị SecurityException rồi rơi về màn trong)
-     * - Chỉ áp dụng launchBounds khi mở dạng Cửa sổ nổi (Freeform) trên màn hình rời rộng (> 1150px)
+     * Khởi chạy màn hình Desktop PC Pixdesk (DexDesktopActivity) lên màn hình rời (HDMI / USB-C / TV)
+     * hoặc trực tiếp trên màn hiện tại khi đang phản chiếu lên TV qua Smart View/Miracast.
+     */
+    fun launchDexDesktopOnDisplay(context: Context, targetDisplayId: Int): Boolean {
+        val intent = Intent(context, DexDesktopActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDisplayId != Display.DEFAULT_DISPLAY) {
+            val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+            val ok = runCatching {
+                context.startActivity(intent, opts.toBundle())
+                true
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        if (targetDisplayId == Display.DEFAULT_DISPLAY) {
+            return runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+        return false
+    }
+
+    /**
+     * Khởi chạy ứng dụng trên Màn hình rời DeX với chế độ cửa sổ PC (Toàn màn / Cửa sổ nổi / Nửa trái / Nửa phải).
      */
     @Suppress("DEPRECATION")
-    fun launchApp(
+    fun launchAppOnDesktop(
         context: Context,
         packageName: String,
-        targetDisplayId: Int? = context.display?.displayId,
-        flexScaleMode: FlexScaleMode = FlexScaleMode.NATURAL_SYSTEM,
-        useFreeformPopup: Boolean = false
+        targetDisplayId: Int,
+        placement: DexWindowPlacement = DexWindowPlacement.FLOATING
     ): Boolean {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
         if (launchIntent == null) {
@@ -44,41 +73,89 @@ object CoverAppLauncher {
             return false
         }
 
-        // Luôn giữ cờ sạch cho màn ngoài Flex Window (tránh LAUNCH_ADJACENT gây nhảy vào màn hình trong)
         launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-
-        val effectiveDisplayId = targetDisplayId ?: context.display?.displayId ?: Display.DEFAULT_DISPLAY
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-            val targetDisplay = dm.getDisplay(effectiveDisplayId)
-            val bounds = computeExternalFreeformBounds(targetDisplay, effectiveDisplayId, useFreeformPopup)
+            val disp = dm.getDisplay(targetDisplayId)
+            val bounds = computeDesktopPlacementBounds(disp, placement)
 
-            // Thử 1: Mở trực tiếp bằng launchDisplayId (+ freeform bounds chỉ cho màn hình rời DeX lớn)
             val options = ActivityOptions.makeBasic().apply {
-                launchDisplayId = effectiveDisplayId
-                if (bounds != null) {
-                    setLaunchBounds(bounds)
-                }
+                launchDisplayId = targetDisplayId
+                if (bounds != null) setLaunchBounds(bounds)
             }
-            val directOk = runCatching {
+            val ok = runCatching {
                 context.startActivity(launchIntent, options.toBundle())
                 true
             }.getOrDefault(false)
-            if (directOk) return true
+            if (ok) return true
 
-            // Thử 2: Nếu freeform bounds bị từ chối -> mở lại thuần launchDisplayId
-            if (bounds != null) {
-                val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = effectiveDisplayId }
-                val plainOk = runCatching {
-                    context.startActivity(launchIntent, plainOpts.toBundle())
-                    true
-                }.getOrDefault(false)
-                if (plainOk) return true
-            }
+            // Fallback không kèm bounds nếu app từ chối freeform
+            val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+            val plainOk = runCatching {
+                context.startActivity(launchIntent, plainOpts.toBundle())
+                true
+            }.getOrDefault(false)
+            if (plainOk) return true
         }
 
-        // Thử 3: Fallback thừa kế màn hình hiện tại (nếu Pixdesk đang mở trên Flex Window thì app mở ngay trên Flex Window)
+        return runCatching {
+            context.startActivity(launchIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun computeDesktopPlacementBounds(display: Display?, placement: DexWindowPlacement): Rect? {
+        if (display == null || placement == DexWindowPlacement.FULLSCREEN) return null
+        val dm = DisplayMetrics()
+        runCatching { display.getRealMetrics(dm) }
+        val w = dm.widthPixels
+        val h = dm.heightPixels
+        if (w <= 0 || h <= 0 || maxOf(w, h) <= 1150) return null
+
+        // Chừa 80px cho thanh Taskbar dưới cùng
+        val usableH = (h - 84).coerceAtLeast(h / 2)
+        return when (placement) {
+            DexWindowPlacement.FULLSCREEN -> null
+            DexWindowPlacement.FLOATING -> Rect((w * 0.12f).toInt(), (usableH * 0.06f).toInt(), (w * 0.88f).toInt(), (usableH * 0.94f).toInt())
+            DexWindowPlacement.LEFT_HALF -> Rect(12, 12, (w / 2) - 6, usableH - 8)
+            DexWindowPlacement.RIGHT_HALF -> Rect((w / 2) + 6, 12, w - 12, usableH - 8)
+        }
+    }
+
+    /**
+     * Khởi chạy ứng dụng trên đúng màn hình đích (Flex Window 720x748 hoặc Màn rời DeX).
+     */
+    fun launchApp(
+        context: Context,
+        packageName: String,
+        targetDisplayId: Int? = context.display?.displayId,
+        flexScaleMode: FlexScaleMode = FlexScaleMode.NATURAL_SYSTEM,
+        useFreeformPopup: Boolean = false
+    ): Boolean {
+        val effectiveDisplayId = targetDisplayId ?: context.display?.displayId ?: Display.DEFAULT_DISPLAY
+        if (useFreeformPopup && effectiveDisplayId != Display.DEFAULT_DISPLAY) {
+            return launchAppOnDesktop(context, packageName, effectiveDisplayId, DexWindowPlacement.FLOATING)
+        }
+
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            Toast.makeText(context, "Không thể mở ứng dụng này", Toast.LENGTH_SHORT).show()
+            return false
+        }
+
+        launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val options = ActivityOptions.makeBasic().apply { launchDisplayId = effectiveDisplayId }
+            val ok = runCatching {
+                context.startActivity(launchIntent, options.toBundle())
+                true
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+
         return runCatching {
             context.startActivity(launchIntent)
             true
@@ -90,24 +167,6 @@ object CoverAppLauncher {
             ).show()
             false
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun computeExternalFreeformBounds(
-        display: Display?,
-        displayId: Int,
-        useFreeformPopup: Boolean
-    ): Rect? {
-        if (!useFreeformPopup || display == null || displayId == Display.DEFAULT_DISPLAY) return null
-        val dm = DisplayMetrics()
-        runCatching { display.getRealMetrics(dm) }
-        val w = dm.widthPixels
-        val h = dm.heightPixels
-        // Chỉ áp dụng cửa sổ nổi trên màn hình rời lớn (DeX/TV), KHÔNG ép bounds lên Flex Window 720x748
-        if (maxOf(w, h) <= 1150) return null
-        val padX = (w * 0.08f).toInt()
-        val padY = (h * 0.08f).toInt()
-        return Rect(padX, padY, w - padX, h - padY)
     }
 
     fun moveHubToDisplay(context: Context, targetDisplayId: Int): Boolean {

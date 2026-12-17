@@ -59,6 +59,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Activity Desktop PC chuẩn Samsung DeX chạy độc lập trên Màn hình rời (HDMI / USB-C / TV) -->
+        <activity
+            android:name=".dex.DexDesktopActivity"
+            android:exported="true"
+            android:label="Pixdesk DeX Desktop"
+            android:launchMode="singleTask"
+            android:taskAffinity=".dex_desktop"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode" />
+
         <!-- Widget mở nhanh Pixdesk trên Flex Window & Màn hình chính -->
         <receiver
             android:name=".widget.FlipCoverWidgetProvider"

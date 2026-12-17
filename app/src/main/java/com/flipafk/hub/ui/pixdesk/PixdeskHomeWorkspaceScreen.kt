@@ -215,14 +215,14 @@ fun PixdeskHomeWorkspaceScreen(
                     }
                 }
 
-                // 3 nút DeX nhanh: Cáp HDMI / Phản chiếu TV / Chuột Bay
+                // 3 nút DeX nhanh: Mở PC DeX / Phản chiếu TV / Chuột Bay
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     HomeActionPill(
-                        icon = Icons.Outlined.Usb,
-                        label = "Cáp HDMI",
+                        icon = Icons.Outlined.DesktopWindows,
+                        label = "Mở PC DeX",
                         bg = btnBg,
                         fg = textMain,
                         modifier = Modifier.weight(1f),

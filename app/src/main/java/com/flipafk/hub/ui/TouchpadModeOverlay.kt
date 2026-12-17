@@ -51,11 +51,13 @@ enum class MouseControlMode(val label: String) {
 @Composable
 fun TouchpadModeOverlay(
     connectedTargetName: String,
+    targetMouseDisplayId: Int = android.view.Display.DEFAULT_DISPLAY,
     pinnedApps: List<AppItem>,
     pointerScale: Float = 1.0f,
     onOpenPermissionWizard: () -> Unit,
     onCursorMove: (Float, Float) -> Unit,
     onCursorClick: () -> String?,
+    onShowDesktopDex: () -> Unit = {},
     onLaunchAppExternal: (AppItem) -> Unit,
     onOpenDexSettings: () -> Unit,
     onExitMouseMode: () -> Unit
@@ -118,8 +120,8 @@ fun TouchpadModeOverlay(
         }
     }
 
-    DisposableEffect(pointerScale) {
-        FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale)
+    DisposableEffect(pointerScale, targetMouseDisplayId) {
+        FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
         onDispose {
             FlipControlAccessibilityService.setSystemMouseVisible(false)
         }
@@ -430,6 +432,9 @@ fun TouchpadModeOverlay(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             IconButton(onClick = { FlipControlAccessibilityService.performBack() }, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.size(17.dp), tint = Color.White)
+            }
+            IconButton(onClick = onShowDesktopDex, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Default.DesktopWindows, "Hiện Desktop DeX", Modifier.size(17.dp), tint = Color(0xFF60A5FA))
             }
             IconButton(onClick = { FlipControlAccessibilityService.performHome() }, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Default.Home, "Home", Modifier.size(17.dp), tint = Color.White)

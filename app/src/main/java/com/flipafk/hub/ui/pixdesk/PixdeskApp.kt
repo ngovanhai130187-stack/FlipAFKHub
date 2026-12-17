@@ -53,7 +53,8 @@ fun PixdeskApp(
     onTogglePauseAfk: () -> Unit,
     onStopAfk: () -> Unit,
     onSetWindowBrightness: (Float) -> Unit,
-    onSyncExternalDex: (DexCustomization, Int, Float, String, List<AppItem>) -> Unit,
+    onLaunchDexDesktop: (Int) -> Unit,
+    onSyncExternalDex: (DexCustomization, Int, Float, List<AppItem>) -> Unit,
     onExternalCursorMove: (Float, Float) -> Unit,
     onExternalCursorClick: () -> String?
 ) {
@@ -146,8 +147,8 @@ fun PixdeskApp(
         }
     }
 
-    // Đồng bộ giao diện lên màn hình rời DeX Presentation
-    LaunchedEffect(settings, toggleState.batteryPercent, toggleState.batteryTempC, afkState.elapsedSeconds, afkState.isRunning, pinnedApps) {
+    // Đồng bộ fallback Presentation với danh sách app đầy đủ + ảnh nền thật
+    LaunchedEffect(settings, toggleState.batteryPercent, toggleState.batteryTempC, allApps, pinnedApps) {
         val dexPreset = when (settings.wallpaperPreset) {
             PixdeskWallpaperPreset.AMOLED_PURE -> DexWallpaperPreset.OBSIDIAN_AMOLED
             PixdeskWallpaperPreset.ONE_UI_9_AURORA -> DexWallpaperPreset.ONE_UI_9_AURORA
@@ -159,8 +160,8 @@ fun PixdeskApp(
             customWallpaperUri = settings.customWallpaperUri,
             autoMouseAfter5s = settings.turnOffPhoneScreenOnDex
         )
-        val afkLabel = if (afkState.isRunning) "AFK ${AfkForegroundService.formatDuration(afkState.elapsedSeconds)}" else "Pixdesk Desktop"
-        onSyncExternalDex(dexCfg, toggleState.batteryPercent, toggleState.batteryTempC, afkLabel, pinnedApps)
+        val dockApps = if (pinnedApps.size >= 4) pinnedApps else (pinnedApps + allApps).distinctBy { it.packageName }.take(7)
+        onSyncExternalDex(dexCfg, toggleState.batteryPercent, toggleState.batteryTempC, dockApps)
     }
 
     // QUY TẮC CHẶT CHẼ: Đếm ngược 5 giây chuyển chế độ chuột CHỈ ÁP DỤNG KHI THỰC SỰ KẾT NỐI MÀN HÌNH RỜI / SAMSUNG DEX!
@@ -244,11 +245,16 @@ fun PixdeskApp(
                     when (screenMode) {
                         "MOUSE" -> TouchpadModeOverlay(
                             connectedTargetName = if (isRealDexConnected) connectedTargetName else "Bàn di chuột / Chuột bay",
-                            pinnedApps = pinnedApps,
+                            targetMouseDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId,
+                            pinnedApps = if (pinnedApps.isNotEmpty()) pinnedApps else allApps.take(6),
                             pointerScale = settings.pointerSize.scale,
                             onOpenPermissionWizard = { showPermissionWizard = true },
                             onCursorMove = onExternalCursorMove,
                             onCursorClick = onExternalCursorClick,
+                            onShowDesktopDex = {
+                                val dexDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId
+                                onLaunchDexDesktop(dexDisplayId)
+                            },
                             onLaunchAppExternal = { app ->
                                 val extId = displayProfile.externalDisplayId ?: selectedTargetDisplayId
                                 CoverAppLauncher.launchApp(context, app.packageName, extId, flexScaleMode, useFreeformPopup = settings.floatingWindowsEnabled)
@@ -325,8 +331,13 @@ fun PixdeskApp(
                                             onTogglePauseAfk = onTogglePauseAfk,
                                             onStopAfk = onStopAfk,
                                             onEnableTouchLock = { setInnerTouchLocked(true) },
-                                            onConnectCable = { quickActions.openExternalDisplaySettings() },
-                                            onConnectTvMirror = { quickActions.openTvMirrorOrSmartView() },
+                                            onConnectCable = {
+                                                val targetId = displayProfile.externalDisplayId ?: displayProfile.displayId
+                                                onLaunchDexDesktop(targetId)
+                                            },
+                                            onConnectTvMirror = {
+                                                quickActions.openTvMirrorOrSmartView()
+                                            },
                                             onOpenAirMouse = { isMouseModeActive = true },
                                             onCancelCountdown = { mouseCountdownSeconds = null },
                                             onLaunchApp = launchTargetApp,

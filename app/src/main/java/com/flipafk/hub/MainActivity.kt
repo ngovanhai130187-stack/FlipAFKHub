@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.dex.DexExternalPresentation
 import com.flipafk.hub.model.AppItem
@@ -38,15 +39,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var displayManager: DisplayManager
     private val displayProfileState = mutableStateOf<DisplayProfile?>(null)
     private var dexPresentation: DexExternalPresentation? = null
+    private var launchedDexDisplayId: Int? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = refreshDisplayAndPresentation()
-        override fun onDisplayRemoved(displayId: Int) = refreshDisplayAndPresentation()
-        override fun onDisplayChanged(displayId: Int) = refreshDisplayAndPresentation()
+        override fun onDisplayAdded(displayId: Int) = refreshDisplayAndExternalDex()
+        override fun onDisplayRemoved(displayId: Int) = refreshDisplayAndExternalDex()
+        override fun onDisplayChanged(displayId: Int) = refreshDisplayAndExternalDex()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,7 +59,7 @@ class MainActivity : ComponentActivity() {
         quickActions = QuickActionsController(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
-        refreshDisplayAndPresentation()
+        refreshDisplayAndExternalDex()
         requestNotificationPermissionIfNeeded()
 
         lifecycleScope.launch {
@@ -83,8 +85,12 @@ class MainActivity : ComponentActivity() {
                     onTogglePauseAfk = { sendServiceAction(AfkForegroundService.ACTION_TOGGLE_PAUSE) },
                     onStopAfk = { sendServiceAction(AfkForegroundService.ACTION_STOP) },
                     onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
-                    onSyncExternalDex = { dexConfig, batteryPct, tempC, afkText, pinned ->
-                        syncPresentationVisuals(dexConfig, batteryPct, tempC, afkText, pinned)
+                    onLaunchDexDesktop = { targetId ->
+                        dismissExternalPresentation()
+                        CoverAppLauncher.launchDexDesktopOnDisplay(this, targetId)
+                    },
+                    onSyncExternalDex = { dexConfig, batteryPct, tempC, apps ->
+                        dexPresentation?.updateVisuals(dexConfig, batteryPct, tempC, apps)
                     },
                     onExternalCursorMove = { x, y ->
                         dexPresentation?.updateCursorPosition(x, y)
@@ -100,7 +106,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, null)
-        refreshDisplayAndPresentation()
+        refreshDisplayAndExternalDex()
     }
 
     override fun onStop() {
@@ -119,31 +125,38 @@ class MainActivity : ComponentActivity() {
         displayProfileState.value = DisplayProfile.from(this, newConfig)
     }
 
-    private fun refreshDisplayAndPresentation() {
+    /**
+     * Khi cắm màn hình rời (Dell/HDMI/USB-C/TV):
+     * 1. Ưu tiên khởi chạy DexDesktopActivity (Activity máy tính PC thực thụ khớp Ảnh 1) lên màn hình rời
+     *    để MỌI ứng dụng (Chrome, YouTube, Zalo, CH Play...) mở được ĐÈ LÊN TRÊN giống Samsung DeX!
+     * 2. CHỈ dùng DexExternalPresentation làm phương án dự phòng nếu thiết bị không cho mở Activity lên màn rời.
+     */
+    private fun refreshDisplayAndExternalDex() {
         val profile = DisplayProfile.from(this, resources.configuration)
         displayProfileState.value = profile
 
+        val settings = appRepository.loadPixdeskSettings()
         val extId = profile.externalDisplayId
+
         if (profile.hasExternalDexDisplay && extId != null && extId != Display.DEFAULT_DISPLAY && extId != profile.displayId) {
-            val extDisplay = displayManager.getDisplay(extId)
-            if (extDisplay != null && dexPresentation == null) {
-                runCatching {
-                    dexPresentation = DexExternalPresentation(this, extDisplay).apply { show() }
+            if (settings.autoStartDesktopOnPlug && launchedDexDisplayId != extId) {
+                dismissExternalPresentation()
+                val activityStarted = CoverAppLauncher.launchDexDesktopOnDisplay(this, extId)
+                if (activityStarted) {
+                    launchedDexDisplayId = extId
+                } else {
+                    val extDisplay = displayManager.getDisplay(extId)
+                    if (extDisplay != null && dexPresentation == null) {
+                        runCatching {
+                            dexPresentation = DexExternalPresentation(this, extDisplay).apply { show() }
+                        }
+                    }
                 }
             }
         } else {
+            launchedDexDisplayId = null
             dismissExternalPresentation()
         }
-    }
-
-    private fun syncPresentationVisuals(
-        dexConfig: DexCustomization,
-        batteryPct: Int,
-        tempC: Float,
-        afkText: String,
-        pinned: List<AppItem>
-    ) {
-        dexPresentation?.updateVisuals(dexConfig, batteryPct, tempC, afkText, pinned)
     }
 
     private fun dismissExternalPresentation() {
