@@ -33,6 +33,7 @@ import com.flipafk.hub.R
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.*
 import com.flipafk.hub.service.AfkForegroundService
