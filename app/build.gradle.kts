@@ -12,8 +12,8 @@ android {
         applicationId = "com.flipafk.hub"
         minSdk = 28
         targetSdk = 35
-        versionCode = 5
-        versionName = "5.0-Pixdesk-ZFlip5"
+        versionCode = 6
+        versionName = "6.0-Pixdesk-ZFlip5"
 
         vectorDrawables {
             useSupportLibrary = true

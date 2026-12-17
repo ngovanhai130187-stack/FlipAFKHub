@@ -45,11 +45,11 @@ jobs:
       - name: Upload Pixdesk Release APK (Khuyên dùng - Nhẹ & Mượt)
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-v5-ZFlip5-release-apk
+          name: Pixdesk-v6-ZFlip5-release-apk
           path: app/build/outputs/apk/release/app-release.apk
 
       - name: Upload Pixdesk Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-v5-ZFlip5-debug-apk
+          name: Pixdesk-v6-ZFlip5-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk

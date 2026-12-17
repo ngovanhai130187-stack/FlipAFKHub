@@ -19,6 +19,42 @@ enum class DockPinMode(val id: String, val label: String) {
     }
 }
 
+enum class PointerSizePreset(val id: String, val label: String, val scale: Float) {
+    SMALL("small", "Nhỏ", 0.8f),
+    MEDIUM("medium", "Vừa", 1.0f),
+    LARGE("large", "Lớn", 1.3f);
+
+    fun next(): PointerSizePreset = when (this) {
+        SMALL -> MEDIUM
+        MEDIUM -> LARGE
+        LARGE -> SMALL
+    }
+
+    companion object {
+        fun fromId(id: String?): PointerSizePreset =
+            entries.firstOrNull { it.id == id } ?: MEDIUM
+    }
+}
+
+enum class SplitLayoutPreset(val id: String, val label: String) {
+    TWO("2", "2 cửa sổ"),
+    THREE("3", "3 cửa sổ"),
+    FOUR("4", "4 cửa sổ"),
+    SIX("6", "6 cửa sổ");
+
+    fun next(): SplitLayoutPreset = when (this) {
+        TWO -> THREE
+        THREE -> FOUR
+        FOUR -> SIX
+        SIX -> TWO
+    }
+
+    companion object {
+        fun fromId(id: String?): SplitLayoutPreset =
+            entries.firstOrNull { it.id == id } ?: TWO
+    }
+}
+
 enum class PixdeskWallpaperPreset(
     val id: String,
     val title: String,
@@ -49,16 +85,40 @@ data class AppFolder(
 
 @Immutable
 data class PixdeskSettings(
-    val uiScalePercent: Int = 85,             // 70%..120% (ảnh mẫu: 85%)
-    val iconScalePercent: Int = 90,           // 70%..130% (ảnh mẫu: 90%)
-    val keyboardHeightPercent: Int = 32,      // 20%..50% (ảnh mẫu: 32%)
-    val showNotificationBadge: Boolean = true,// Chấm đếm thông báo: Đang bật
+    // Cài đặt giao diện & tuỳ chỉnh (Ảnh 2 cũ)
+    val pixdeskEnabled: Boolean = true,
+    val uiScalePercent: Int = 85,
+    val iconScalePercent: Int = 90,
+    val keyboardHeightPercent: Int = 32,
+    val showNotificationBadge: Boolean = true,
     val dockPinMode: DockPinMode = DockPinMode.AUTO,
     val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.PASTEL_SKY_CREAM,
     val customWallpaperUri: String? = null,
     val hiddenPackages: Set<String> = emptySet(),
+    val coverAllowedPackages: Set<String> = emptySet(), // Danh sách app chạy trên màn ngoài
     val folders: List<AppFolder> = emptyList(),
-    val autoMouseAfter5s: Boolean = true
+
+    // Cài đặt Màn trong & Màn ngoài nâng cao (Ảnh 1-5 mới)
+    val innerTouchLocked: Boolean = false,           // Khoá cảm ứng màn trong (độc lập với AFK!)
+    val virtualInnerEnabled: Boolean = false,        // Màn trong ảo
+    val autoMoveToCoverEnabled: Boolean = true,      // Tự chuyển ra màn ngoài
+    val advancedCoverLauncher: Boolean = true,       // Màn ngoài nâng cao (thanh mép trái)
+    val replaceSamsungCoverHome: Boolean = false,    // Thay màn chủ Samsung bằng Pixdesk
+    val virtualNavBarEnabled: Boolean = false,       // Thanh điều hướng ảo
+
+    // Cài đặt Desktop / DeX & Chuột (Ảnh 1, 2, 4, 5 mới)
+    val autoStartDesktopOnPlug: Boolean = true,      // Tự bật khi cắm màn hình
+    val floatingWindowsEnabled: Boolean = true,      // Cửa sổ nổi
+    val turnOffPhoneScreenOnDex: Boolean = true,     // Tắt màn điện thoại sau 5s khi dùng desktop -> chuyển bàn di chuột
+    val coverAsTouchpadOnDex: Boolean = true,        // Màn ngoài làm bàn di chuột khi kết nối DeX
+    val wifiCastEnabled: Boolean = false,            // Phát desktop qua Wi-Fi
+    val wirelessPinCode: String = "597 822",         // Mã kết nối 6 số
+    val desktopDpi: Int = 248,                       // DPI trên Desktop
+    val pointerSize: PointerSizePreset = PointerSizePreset.MEDIUM,
+    val splitLayout: SplitLayoutPreset = SplitLayoutPreset.TWO,
+    val boost120Hz: Boolean = true,                  // Ép xung 120 Hz khi màn rời hỗ trợ
+    val desktopLandscape: Boolean = true,            // Hướng màn hình Ngang / Dọc
+    val autoFitDesktopScreen: Boolean = true         // Tự động vừa màn hình
 )
 
 @Immutable
@@ -87,5 +147,5 @@ data class MediaPlaybackSnapshot(
 data class WindowSessionCard(
     val packageName: String,
     val label: String,
-    val locationLabel: String // Ví dụ: "Ở màn trong", "Ở màn ngoài Flex", "Ở màn rời DeX"
+    val locationLabel: String
 )

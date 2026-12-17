@@ -1,0 +1,762 @@
+package com.flipafk.hub.ui.pixdesk
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.flipafk.hub.R
+import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.SystemToggleState
+import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.PixdeskSettings
+
+/**
+ * Trung tâm Cài đặt Pixdesk đầy đủ (khớp 5 ảnh mẫu cài đặt mới):
+ * - Thanh công tắc lớn màu vàng amber "Đang bật"
+ * - Khối Trạng thái (Avatar + Màn hình rời / Desktop / Phát không dây)
+ * - Khối Nút nhanh (Phát qua Wi-Fi, Tắt màn điện thoại, Cửa sổ nổi, Tự bật desktop, Bàn di chuột, Khoá màn trong)
+ * - Kết nối màn hình, Màn trong, Ứng dụng màn ngoài (App trên màn ngoài, Màn ngoài nâng cao mép trái, Thay màn chủ), Desktop (120Hz, Bàn di chuột 3 ngón, DPI, Kích thước con trỏ...)
+ */
+@Composable
+fun PixdeskFullControlScreen(
+    settings: PixdeskSettings,
+    displayProfile: DisplayProfile,
+    toggleState: SystemToggleState,
+    totalInstalledApps: Int,
+    quickActions: QuickActionsController,
+    onUpdateSettings: (PixdeskSettings) -> Unit,
+    onToggleInnerLock: (Boolean) -> Unit,
+    onToggleAdvancedCoverBar: (Boolean) -> Unit,
+    onOpenAirMouse: () -> Unit,
+    onOpenWallpaper: () -> Unit,
+    onOpenCoverAppsPicker: () -> Unit,
+    onOpenPermissionWizard: () -> Unit,
+    onBack: () -> Unit
+) {
+    val isDark = settings.wallpaperPreset.isDark
+    val cardBg = PixdeskColors.cardSurface(isDark)
+    val btnBg = PixdeskColors.softButtonSurface(isDark)
+    val textMain = PixdeskColors.primaryText(isDark)
+    val textSub = PixdeskColors.secondaryText(isDark)
+    val accentBlue = Color(0xFF2563EB)
+    val accentAmber = PixdeskColors.ToggleOnAmber
+
+    var showConnectGuide by remember { mutableStateOf(false) }
+
+    val coverAppCount = if (settings.coverAllowedPackages.isEmpty()) totalInstalledApps else settings.coverAllowedPackages.size
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
+    ) {
+        // 1. Tiêu đề lớn "Pixdesk" + nút quay lại
+        item(key = "header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = textMain)
+                }
+                Spacer(Modifier.width(4.dp))
+                Column {
+                    Text("Pixdesk", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = textMain)
+                    Text("Cắm màn hình rời là lên desktop", fontSize = 12.sp, color = textSub)
+                }
+            }
+        }
+
+        // 2. Thanh công tắc tổng màu vàng amber "Đang bật"
+        item(key = "master_toggle") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(if (settings.pixdeskEnabled) accentAmber else cardBg)
+                    .clickable { onUpdateSettings(settings.copy(pixdeskEnabled = !settings.pixdeskEnabled)) }
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (settings.pixdeskEnabled) "Đang bật" else "Đang tắt",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (settings.pixdeskEnabled) Color(0xFF111827) else textMain
+                )
+                Switch(
+                    checked = settings.pixdeskEnabled,
+                    onCheckedChange = { onUpdateSettings(settings.copy(pixdeskEnabled = it)) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0F172A),
+                        checkedTrackColor = Color(0x550F172A)
+                    )
+                )
+            }
+        }
+
+        // 3. Banner nổi bật Mở khoá Trợ năng nếu điện thoại đang chặn Quick Control
+        if (!toggleState.accessibilityReady) {
+            item(key = "unlock_acc_banner") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFFFEF3C7))
+                        .clickable(onClick = onOpenPermissionWizard)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFF59E0B)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Security, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Điện thoại đang chặn Trợ năng Quick Control?",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF78350F)
+                        )
+                        Text(
+                            "Bấm vào đây để mở khoá 'Cài đặt bị hạn chế' trong 2 bước → bật/tắt nhanh & Chuột bay",
+                            fontSize = 11.sp,
+                            color = Color(0xFF92400E)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Khối Trạng thái (Ảnh 1)
+        item(key = "status_card") {
+            SectionTitle("Trạng thái", textSub)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(cardBg)
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.app_avatar),
+                    contentDescription = "Pixdesk Avatar",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(86.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                    Column {
+                        Text("Màn hình rời", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Text(
+                            text = if (displayProfile.hasExternalDexDisplay) {
+                                "Đã kết nối • ${displayProfile.externalDisplayName ?: "DeX Display"}"
+                            } else {
+                                "Chưa cắm"
+                            },
+                            fontSize = 12.sp,
+                            color = if (displayProfile.hasExternalDexDisplay) Color(0xFF059669) else textSub
+                        )
+                    }
+                    Column {
+                        Text("Desktop", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Text("Cắm màn hình rời là lên desktop", fontSize = 12.sp, color = textSub)
+                    }
+                    Column {
+                        Text("Phát không dây", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Text(
+                            text = if (settings.wifiCastEnabled) "Đang bật • ${toggleState.localIpAddress}" else "Đang tắt",
+                            fontSize = 12.sp,
+                            color = if (settings.wifiCastEnabled) accentBlue else textSub
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Khối Nút nhanh (Ảnh 1)
+        item(key = "quick_buttons_block") {
+            SectionTitle("Nút nhanh", textSub)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BigQuickPillCard(
+                    icon = Icons.Outlined.Cast,
+                    title = "Phát qua Wi-Fi",
+                    subtitle = if (settings.wifiCastEnabled) "Đang bật" else "Đang tắt",
+                    active = settings.wifiCastEnabled,
+                    cardBg = cardBg,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    textSub = textSub,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onUpdateSettings(settings.copy(wifiCastEnabled = !settings.wifiCastEnabled)) }
+                )
+                BigQuickPillCard(
+                    icon = Icons.Outlined.PhonelinkOff,
+                    title = "Tắt màn điện thoại",
+                    subtitle = if (settings.turnOffPhoneScreenOnDex) "Đang bật" else "Đang tắt",
+                    active = settings.turnOffPhoneScreenOnDex,
+                    cardBg = cardBg,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    textSub = textSub,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onUpdateSettings(settings.copy(turnOffPhoneScreenOnDex = !settings.turnOffPhoneScreenOnDex)) }
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 4 nút tròn: Cửa sổ nổi, Tự bật desktop, Bàn di chuột, Khoá màn trong
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .padding(vertical = 14.dp, horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                CircleShortcutItem(
+                    icon = Icons.Outlined.WebAsset,
+                    label = "Cửa sổ nổi",
+                    active = settings.floatingWindowsEnabled,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    onClick = { onUpdateSettings(settings.copy(floatingWindowsEnabled = !settings.floatingWindowsEnabled)) }
+                )
+                CircleShortcutItem(
+                    icon = Icons.Outlined.Bolt,
+                    label = "Tự bật\ndesktop",
+                    active = settings.autoStartDesktopOnPlug,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    onClick = { onUpdateSettings(settings.copy(autoStartDesktopOnPlug = !settings.autoStartDesktopOnPlug)) }
+                )
+                CircleShortcutItem(
+                    icon = Icons.Outlined.Mouse,
+                    label = "Bàn di chuột",
+                    active = settings.coverAsTouchpadOnDex,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    onClick = onOpenAirMouse
+                )
+                CircleShortcutItem(
+                    icon = Icons.Outlined.DoNotTouch,
+                    label = "Khoá màn\ntrong",
+                    active = settings.innerTouchLocked,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    onClick = { onToggleInnerLock(!settings.innerTouchLocked) }
+                )
+            }
+        }
+
+        // 6. Khối Kết nối màn hình (Ảnh 1 & Ảnh 3)
+        item(key = "connect_screen_block") {
+            SectionTitle("Kết nối màn hình", textSub)
+            Spacer(Modifier.height(6.dp))
+            SettingsGroupCard(cardBg) {
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.Wifi,
+                    iconBg = Color(0xFF0EA5E9),
+                    title = "Phát desktop qua Wi-Fi",
+                    subtitle = "Xem desktop trên TV, máy tính cùng mạng Wi-Fi (${toggleState.localIpAddress})",
+                    checked = settings.wifiCastEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(wifiCastEnabled = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.Link,
+                    iconBg = Color(0xFF2563EB),
+                    title = "Địa chỉ và mã",
+                    subtitle = "Mã ${settings.wirelessPinCode} · Chạm để đổi mã mới",
+                    textMain = textMain,
+                    textSub = textSub,
+                    onClick = {
+                        val p1 = (100..999).random()
+                        val p2 = (100..999).random()
+                        onUpdateSettings(settings.copy(wirelessPinCode = "$p1 $p2"))
+                    }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.Cast,
+                    iconBg = Color(0xFF3B82F6),
+                    title = "Chiếu lên TV (Miracast)",
+                    subtitle = "Chọn TV có Miracast / Samsung Smart View, khỏi gõ địa chỉ",
+                    textMain = textMain,
+                    textSub = textSub,
+                    onClick = { quickActions.openTvMirrorOrSmartView() }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.HelpOutline,
+                    iconBg = Color(0xFF60A5FA),
+                    title = "Cách kết nối & Cấp quyền",
+                    subtitle = if (showConnectGuide) {
+                        "1) Cắm cáp USB-C sang HDMI hoặc bật Smart View → Desktop tự lên.\n2) Sau 5s không chạm (chỉ khi đã cắm màn rời DeX), màn hình chuyển sang Bàn di chuột đa điểm.\n3) Chạm vào đây để mở Trình cấp quyền Trợ năng."
+                    } else {
+                        "Từng bước, đọc nếu chưa dùng lần nào"
+                    },
+                    textMain = textMain,
+                    textSub = if (showConnectGuide) accentBlue else textSub,
+                    onClick = {
+                        if (showConnectGuide) onOpenPermissionWizard() else showConnectGuide = true
+                    }
+                )
+            }
+        }
+
+        // 7. Khối Màn trong (Ảnh 2)
+        item(key = "inner_screen_block") {
+            SectionTitle("Màn trong", textSub)
+            Spacer(Modifier.height(6.dp))
+            SettingsGroupCard(cardBg) {
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.DoNotTouch,
+                    iconBg = Color(0xFF06B6D4),
+                    title = "Khoá cảm ứng màn trong",
+                    subtitle = "Cho màn trong hư hay tự bấm: bỏ mọi chạm trên màn trong (bật/tắt độc lập)",
+                    checked = settings.innerTouchLocked,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = onToggleInnerLock
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.Smartphone,
+                    iconBg = Color(0xFF0EA5E9),
+                    title = "Màn trong ảo",
+                    subtitle = "Xem và bấm màn trong ngay trên desktop hoặc màn ngoài",
+                    checked = settings.virtualInnerEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(virtualInnerEnabled = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.OpenInNew,
+                    iconBg = Color(0xFF0284C7),
+                    title = "Tự chuyển ra màn ngoài",
+                    subtitle = "App, hộp thoại mở vào màn trong lúc gập máy sẽ hiện ở màn ngoài",
+                    checked = settings.autoMoveToCoverEnabled,
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onCheckedChange = { onUpdateSettings(settings.copy(autoMoveToCoverEnabled = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.AdminPanelSettings,
+                    iconBg = Color(0xFF0284C7),
+                    title = "Quyền Trợ năng & Gỡ lỗi không dây",
+                    subtitle = if (toggleState.accessibilityReady) "Trợ năng đã bật ✅ · Chạm để xem tất cả quyền" else "Đang bị chặn? Chạm để mở khoá Cài đặt bị hạn chế",
+                    textMain = textMain,
+                    textSub = if (toggleState.accessibilityReady) Color(0xFF059669) else Color(0xFFD97706),
+                    onClick = onOpenPermissionWizard
+                )
+            }
+        }
+
+        // 8. Khối Ứng dụng (Ảnh 3 - Chìa khoá chạy app trên màn ngoài!)
+        item(key = "apps_cover_block") {
+            SectionTitle("Ứng dụng", textSub)
+            Spacer(Modifier.height(6.dp))
+            SettingsGroupCard(cardBg) {
+                SettingsActionItem(
+                    icon = Icons.Outlined.Smartphone,
+                    iconBg = accentAmber,
+                    iconTint = Color(0xFF111827),
+                    title = "App trên màn ngoài",
+                    subtitle = "Đang cho $coverAppCount app chạy ở màn ngoài · Chạm để chọn & mở MultiStar",
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onClick = onOpenCoverAppsPicker
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.GridView,
+                    iconBg = accentAmber,
+                    iconTint = Color(0xFF111827),
+                    title = "App trên desktop",
+                    subtitle = "Đã bật cho mọi app ($totalInstalledApps ứng dụng)",
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onClick = onOpenCoverAppsPicker
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.Home,
+                    iconBg = accentAmber,
+                    iconTint = Color(0xFF111827),
+                    title = "Thanh điều hướng ảo",
+                    subtitle = "Hiển thị thanh điều hướng ảo trên màn hình ngoài",
+                    checked = settings.virtualNavBarEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(virtualNavBarEnabled = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.Tune,
+                    iconBg = accentAmber,
+                    iconTint = Color(0xFF111827),
+                    title = "Màn ngoài nâng cao",
+                    subtitle = "Launcher Pixdesk ở màn ngoài. Thanh nhỏ mép trái: chạm mở app, vuốt ra xem gần đây, giữ để quay lại",
+                    checked = settings.advancedCoverLauncher,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = onToggleAdvancedCoverBar
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.PhoneAndroid,
+                    iconBg = accentAmber,
+                    iconTint = Color(0xFF111827),
+                    title = "Thay màn chủ Samsung bằng Pixdesk",
+                    subtitle = "Bật: ưu tiên mở Pixdesk ở màn ngoài qua Widget & MultiStar",
+                    checked = settings.replaceSamsungCoverHome,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(replaceSamsungCoverHome = it)) }
+                )
+            }
+        }
+
+        // 9. Khối Desktop chuyên sâu (Ảnh 4 & Ảnh 5)
+        item(key = "desktop_pro_block") {
+            SectionTitle("Desktop", textSub)
+            Spacer(Modifier.height(6.dp))
+            SettingsGroupCard(cardBg) {
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.Bolt,
+                    iconBg = accentBlue,
+                    title = "Tự bật khi cắm màn hình",
+                    subtitle = "Cắm màn hình rời là desktop tự lên, không cần mở Pixdesk",
+                    checked = settings.autoStartDesktopOnPlug,
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onCheckedChange = { onUpdateSettings(settings.copy(autoStartDesktopOnPlug = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.WebAsset,
+                    iconBg = accentBlue,
+                    title = "Cửa sổ nổi",
+                    subtitle = "App mở thành cửa sổ trên màn rời, kéo và đổi cỡ được",
+                    checked = settings.floatingWindowsEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(floatingWindowsEnabled = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.Dashboard,
+                    iconBg = accentBlue,
+                    title = "Chia màn hình",
+                    subtitle = "Đang chọn: ${settings.splitLayout.label} (2, 3, 4 hoặc 6 cửa sổ cạnh nhau)",
+                    textMain = textMain,
+                    textSub = textSub,
+                    onClick = { onUpdateSettings(settings.copy(splitLayout = settings.splitLayout.next())) }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.Image,
+                    iconBg = accentBlue,
+                    title = "Hình nền",
+                    subtitle = "Ảnh của bạn, dùng cho launcher và desktop",
+                    textMain = textMain,
+                    textSub = textSub,
+                    onClick = onOpenWallpaper
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.PhonelinkOff,
+                    iconBg = accentBlue,
+                    title = "Tắt màn điện thoại khi dùng desktop",
+                    subtitle = "Chỉ áp dụng khi cắm màn rời DeX: sau 5 giây tự chuyển sang Bàn di chuột đen",
+                    checked = settings.turnOffPhoneScreenOnDex,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(turnOffPhoneScreenOnDex = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.Mouse,
+                    iconBg = accentBlue,
+                    title = "Màn ngoài làm bàn di chuột",
+                    subtitle = "1 ngón di/chạm/kéo · 2 ngón cuộn dọc/ngang & chạm bấm phải · 3 ngón chạm bấm giữa, vuốt xuống Desktop, lên Gần đây, trái/phải đổi cửa sổ",
+                    checked = settings.coverAsTouchpadOnDex,
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onCheckedChange = { onUpdateSettings(settings.copy(coverAsTouchpadOnDex = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.Speed,
+                    iconBg = accentBlue,
+                    title = "Ép xung 120 Hz",
+                    subtitle = "Desktop chạy tần số quét cao nhất màn rời hỗ trợ, tối đa 120 Hz",
+                    checked = settings.boost120Hz,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(boost120Hz = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.FormatSize,
+                    iconBg = accentBlue,
+                    title = "Chỉnh DPI trên Desktop",
+                    subtitle = "Tự động (${settings.desktopDpi} dpi) · Chạm để đổi",
+                    textMain = textMain,
+                    textSub = textSub,
+                    onClick = {
+                        val nextDpi = when (settings.desktopDpi) {
+                            200 -> 248
+                            248 -> 306
+                            else -> 200
+                        }
+                        onUpdateSettings(settings.copy(desktopDpi = nextDpi))
+                    }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.NearMe,
+                    iconBg = accentBlue,
+                    title = "Kích thước con trỏ",
+                    subtitle = settings.pointerSize.label,
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onClick = { onUpdateSettings(settings.copy(pointerSize = settings.pointerSize.next())) }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.ScreenRotation,
+                    iconBg = accentBlue,
+                    title = "Hướng màn hình",
+                    subtitle = if (settings.desktopLandscape) "Ngang" else "Dọc",
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onClick = { onUpdateSettings(settings.copy(desktopLandscape = !settings.desktopLandscape)) }
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.AspectRatio,
+                    iconBg = accentBlue,
+                    title = "Tự động vừa màn hình",
+                    subtitle = "Bật · tỷ lệ theo màn ${displayProfile.externalResolutionText}, desktop luôn gọn trong màn",
+                    checked = settings.autoFitDesktopScreen,
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onCheckedChange = { onUpdateSettings(settings.copy(autoFitDesktopScreen = it)) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(title: String, color: Color) {
+    Text(
+        text = title,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = color,
+        modifier = Modifier.padding(start = 6.dp)
+    )
+}
+
+@Composable
+private fun SettingsGroupCard(bg: Color, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp))
+            .background(bg)
+            .padding(vertical = 6.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun SettingsDivider(isDark: Boolean) {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2),
+        thickness = 0.7.dp
+    )
+}
+
+@Composable
+private fun BigQuickPillCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    cardBg: Color,
+    btnBg: Color,
+    textMain: Color,
+    textSub: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(cardBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(if (active) PixdeskColors.ToggleOnAmber else btnBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, Modifier.size(19.dp), tint = if (active) Color(0xFF111827) else textMain)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 2, lineHeight = 16.sp)
+            Text(subtitle, fontSize = 11.sp, color = textSub)
+        }
+    }
+}
+
+@Composable
+private fun CircleShortcutItem(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    btnBg: Color,
+    textMain: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(74.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(if (active) PixdeskColors.ToggleOnAmber else btnBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, Modifier.size(22.dp), tint = if (active) Color(0xFF111827) else textMain)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(label, fontSize = 11.sp, color = textMain, textAlign = TextAlign.Center, lineHeight = 13.sp)
+    }
+}
+
+@Composable
+private fun SettingsSwitchItem(
+    icon: ImageVector,
+    iconBg: Color,
+    iconTint: Color = Color.White,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    textMain: Color,
+    textSub: Color,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(iconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = iconTint, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+            Text(subtitle, fontSize = 11.sp, color = textSub, lineHeight = 15.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SettingsActionItem(
+    icon: ImageVector,
+    iconBg: Color,
+    iconTint: Color = Color.White,
+    title: String,
+    subtitle: String,
+    textMain: Color,
+    textSub: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(iconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = iconTint, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+            Text(subtitle, fontSize = 11.sp, color = textSub, lineHeight = 15.sp)
+        }
+    }
+}

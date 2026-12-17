@@ -20,7 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -43,21 +42,18 @@ enum class MouseControlMode(val label: String) {
 }
 
 /**
- * Bảng điều khiển Chuột Bay & Trackpad chuẩn Samsung DeX:
- * - Chế độ Chuột Bay (Gyroscope): lắc/nghiêng cổ tay di chuyển con trỏ chuột THẬT toàn hệ thống + màn hình rời
- * - Chế độ Trackpad đa điểm chuẩn Samsung DeX:
- *     + 1 ngón vuốt: di chuyển tương đối có gia tốc con trỏ
- *     + 1 ngón chạm: Click trái thật tại vị trí con trỏ (dispatchGesture)
- *     + 2 ngón chạm: Click phải (Menu ngữ cảnh / Quay lại)
- *     + 2 ngón vuốt: Cuộn trang thật lên/xuống/trái/phải
- *     + 3 ngón vuốt lên/xuống: Đa nhiệm / Trang chủ
- * - Thanh cuộn dọc cạnh phải (Edge Scroll) + nút Căn giữa tâm chuột + thanh chỉnh DPI
+ * Bảng điều khiển Chuột Bay & Bàn di chuột đa điểm chuẩn Samsung DeX (khớp Ảnh 5):
+ * - 1 ngón: di chuyển có gia tốc / chạm = Click trái
+ * - 2 ngón: vuốt cuộn dọc & ngang / chạm 2 ngón = Bấm phải
+ * - 3 ngón: chạm 3 ngón = Bấm giữa / vuốt xuống = Hiện Desktop (Home) / vuốt lên = Gần đây (Recents) / trái-phải = Đổi cửa sổ
+ * - Kết hợp Gyroscope Air Mouse + kích thước con trỏ tuỳ chỉnh (Nhỏ/Vừa/Lớn)
  */
 @Composable
 fun TouchpadModeOverlay(
     connectedTargetName: String,
     pinnedApps: List<AppItem>,
-    onOpenAccessibilitySettings: () -> Unit,
+    pointerScale: Float = 1.0f,
+    onOpenPermissionWizard: () -> Unit,
     onCursorMove: (Float, Float) -> Unit,
     onCursorClick: () -> String?,
     onLaunchAppExternal: (AppItem) -> Unit,
@@ -70,11 +66,10 @@ fun TouchpadModeOverlay(
     var rightClickIsBack by remember { mutableStateOf(true) }
     var cursorXNorm by remember { mutableFloatStateOf(0.5f) }
     var cursorYNorm by remember { mutableFloatStateOf(0.5f) }
-    var lastAction by remember { mutableStateOf("Sẵn sàng • Vẫy máy (Chuột bay) hoặc rê ngón trên Trackpad") }
+    var lastAction by remember { mutableStateOf("Sẵn sàng • Vẫy máy (Chuột bay) hoặc dùng Trackpad 1/2/3 ngón") }
 
     val accessibilityReady = FlipControlAccessibilityService.isEnabled
 
-    // Hàm cập nhật con trỏ đồng bộ cả Con trỏ Hệ thống (TYPE_ACCESSIBILITY_OVERLAY) lẫn Màn hình rời (DexExternalPresentation)
     val applyRelativeDelta: (Float, Float) -> Unit = remember {
         { dxPx, dyPx ->
             val sysNorm = FlipControlAccessibilityService.moveSystemCursorBy(dxPx, dyPx)
@@ -96,7 +91,7 @@ fun TouchpadModeOverlay(
             lastAction = when {
                 extOpened != null -> "Đã click mở $extOpened trên màn hình rời"
                 sysOk -> "Click trái (${(cursorXNorm * 100).toInt()}%, ${(cursorYNorm * 100).toInt()}%)"
-                else -> "Click trái (Bật Trợ năng để click xuyên app)"
+                else -> "Click trái (Mở khoá Trợ năng để click xuyên app)"
             }
         }
     }
@@ -119,36 +114,28 @@ fun TouchpadModeOverlay(
             cursorXNorm = norm?.first ?: 0.5f
             cursorYNorm = norm?.second ?: 0.5f
             onCursorMove(cursorXNorm, cursorYNorm)
-            lastAction = "Đã căn giữa tâm con trỏ (50%, 50%)"
+            lastAction = "Đã căn giữa tâm con trỏ"
         }
     }
 
-    // Bật con trỏ chuột thật toàn hệ thống khi vào chế độ Chuột, tự ẩn sạch khi thoát
-    DisposableEffect(Unit) {
-        FlipControlAccessibilityService.setSystemMouseVisible(true)
+    DisposableEffect(pointerScale) {
+        FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale)
         onDispose {
             FlipControlAccessibilityService.setSystemMouseVisible(false)
         }
     }
 
-    // Bộ điều khiển cảm biến Con quay hồi chuyển (Gyroscope Air Mouse)
     val gyroController = remember {
-        AirMouseGyroController(context) { dx, dy ->
-            applyRelativeDelta(dx, dy)
-        }
+        AirMouseGyroController(context) { dx, dy -> applyRelativeDelta(dx, dy) }
     }
 
-    LaunchedEffect(sensitivity) {
-        gyroController.sensitivity = sensitivity
-    }
+    LaunchedEffect(sensitivity) { gyroController.sensitivity = sensitivity }
 
     DisposableEffect(controlMode) {
         val useGyro = controlMode == MouseControlMode.AIR_GYRO || controlMode == MouseControlMode.HYBRID
-        if (useGyro) {
-            if (!gyroController.start()) {
-                lastAction = "Thiết bị không có Gyroscope • Đang dùng Trackpad"
-            }
-        } else {
+        if (useGyro && !gyroController.start()) {
+            lastAction = "Không có cảm biến Gyroscope • Đang dùng Trackpad"
+        } else if (!useGyro) {
             gyroController.stop()
         }
         onDispose { gyroController.stop() }
@@ -161,17 +148,16 @@ fun TouchpadModeOverlay(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // 1. Thanh tiêu đề Chuột Bay DeX + Cài đặt DeX luôn sẵn sàng
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Default.Mouse, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Mouse, null, tint = Color(0xFF60A5FA), modifier = Modifier.size(18.dp))
                 Column {
-                    Text("Samsung DeX Air Mouse", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text(connectedTargetName, fontSize = 9.sp, color = MaterialTheme.colorScheme.secondary)
+                    Text("Pixdesk DeX Air Mouse", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(connectedTargetName, fontSize = 9.sp, color = Color(0xFF34D399))
                 }
             }
 
@@ -180,29 +166,26 @@ fun TouchpadModeOverlay(
                     Icon(Icons.Default.MyLocation, "Căn giữa tâm", Modifier.size(15.dp))
                 }
                 FilledTonalIconButton(onClick = onOpenDexSettings, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.Wallpaper, "Cài đặt DeX", Modifier.size(15.dp))
+                    Icon(Icons.Default.Wallpaper, "Hình nền DeX", Modifier.size(15.dp))
                 }
                 FilledTonalButton(
                     onClick = onExitMouseMode,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.height(30.dp)
-                ) {
-                    Text("Về DeX", fontSize = 10.sp)
-                }
+                ) { Text("Thoát", fontSize = 10.sp) }
             }
         }
 
-        // Nhắc bật Trợ năng 1 lần để có con trỏ thật xuyên mọi ứng dụng
         if (!accessibilityReady) {
             Surface(
-                color = Color(0xFF854D0E),
+                color = Color(0xFF92400E),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenAccessibilitySettings)
+                    .clickable(onClick = onOpenPermissionWizard)
             ) {
                 Text(
-                    "Chạm vào đây để bật Trợ năng 'FlipAFK Quick Control' → Hiện con trỏ Chuột Bay thật trên mọi app & TV",
+                    "Bấm vào đây để mở khoá Trợ năng (2 bước) → Hiện con trỏ Chuột Bay thật trên mọi app & TV",
                     fontSize = 10.sp,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -210,11 +193,9 @@ fun TouchpadModeOverlay(
             }
         }
 
-        // 2. Chọn chế độ: Chuột Bay / Trackpad / Kết hợp + Độ nhạy DPI
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             MouseControlMode.entries.forEach { m ->
                 FilterChip(
@@ -226,19 +207,18 @@ fun TouchpadModeOverlay(
             }
         }
 
-        // 3. Bề mặt Trackpad đa điểm Samsung DeX + Thanh cuộn cạnh phải
+        // Bề mặt Trackpad đa điểm 1/2/3 ngón + Thanh cuộn cạnh phải
         Row(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Vùng Trackpad đa điểm chuẩn Samsung DeX (1 ngón rê/chạm, 2 ngón cuộn/click phải, 3 ngón đa nhiệm)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Brush.radialGradient(listOf(Color(0xFF141E30), Color(0xFF080C14))))
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+                    .background(Brush.radialGradient(listOf(Color(0xFF141E30), Color(0xFF06090F))))
+                    .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.45f), RoundedCornerShape(20.dp))
                     .pointerInput(controlMode, sensitivity, rightClickIsBack) {
                         awaitEachGesture {
                             val firstDown = awaitFirstDown(requireUnconsumed = false)
@@ -252,10 +232,7 @@ fun TouchpadModeOverlay(
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val activeChanges = event.changes.filter { it.pressed }
-                                if (activeChanges.size > maxPointers) {
-                                    maxPointers = activeChanges.size
-                                }
-
+                                if (activeChanges.size > maxPointers) maxPointers = activeChanges.size
                                 if (activeChanges.isEmpty()) break
 
                                 if (activeChanges.size == 1) {
@@ -264,18 +241,12 @@ fun TouchpadModeOverlay(
                                     val delta = c.position - prev
                                     val dist = hypot(delta.x, delta.y)
                                     totalTravel += dist
-
                                     if (controlMode != MouseControlMode.AIR_GYRO && dist > 0.5f) {
-                                        // Gia tốc con trỏ Samsung DeX: di chậm chính xác, vẩy nhanh lướt xa
                                         val accel = (1f + (dist / 16f).pow(1.15f)).coerceAtMost(3.4f)
-                                        applyRelativeDelta(
-                                            delta.x * sensitivity * accel,
-                                            delta.y * sensitivity * accel
-                                        )
+                                        applyRelativeDelta(delta.x * sensitivity * accel, delta.y * sensitivity * accel)
                                     }
                                     c.consume()
                                 } else if (activeChanges.size == 2) {
-                                    // 2 ngón vuốt -> Cuộn trang thật chuẩn Samsung DeX
                                     var avgDx = 0f
                                     var avgDy = 0f
                                     activeChanges.forEach { c ->
@@ -300,12 +271,15 @@ fun TouchpadModeOverlay(
                                         scrollAccumX = 0f
                                     }
                                 } else if (activeChanges.size >= 3) {
+                                    var avgDx = 0f
                                     var avgDy = 0f
                                     activeChanges.forEach { c ->
                                         val prev = lastPositions[c.id] ?: c.position
+                                        avgDx += (c.position.x - prev.x)
                                         avgDy += (c.position.y - prev.y)
                                         c.consume()
                                     }
+                                    scrollAccumX += avgDx / activeChanges.size
                                     scrollAccumY += avgDy / activeChanges.size
                                 }
 
@@ -313,45 +287,49 @@ fun TouchpadModeOverlay(
                             }
 
                             val elapsed = System.currentTimeMillis() - downTime
-                            if (elapsed < 260L && totalTravel < 22f) {
+                            if (elapsed < 270L && totalTravel < 24f) {
                                 when (maxPointers) {
                                     1 -> performLeftClick()
                                     2 -> performRightClick()
+                                    else -> {
+                                        FlipControlAccessibilityService.doubleClickAtSystemCursor()
+                                        lastAction = "Chạm 3 ngón → Bấm giữa"
+                                    }
                                 }
-                            } else if (maxPointers >= 3 && abs(scrollAccumY) > 80f) {
-                                if (scrollAccumY < 0) {
+                            } else if (maxPointers >= 3) {
+                                if (abs(scrollAccumX) > abs(scrollAccumY) && abs(scrollAccumX) > 75f) {
                                     FlipControlAccessibilityService.performRecents()
-                                    lastAction = "3 ngón vuốt lên → Đa nhiệm"
-                                } else {
+                                    lastAction = "3 ngón trái/phải → Đổi cửa sổ"
+                                } else if (scrollAccumY < -75f) {
+                                    FlipControlAccessibilityService.performRecents()
+                                    lastAction = "3 ngón vuốt lên → Gần đây"
+                                } else if (scrollAccumY > 75f) {
                                     FlipControlAccessibilityService.performHome()
-                                    lastAction = "3 ngón vuốt xuống → Màn hình chính"
+                                    lastAction = "3 ngón vuốt xuống → Desktop"
                                 }
                             }
                         }
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(8.dp)
-                ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(8.dp)) {
                     Icon(
                         if (controlMode == MouseControlMode.AIR_GYRO) Icons.Default.ScreenRotation else Icons.Default.TouchApp,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        tint = Color(0xFF60A5FA).copy(alpha = 0.55f),
                         modifier = Modifier.size(30.dp)
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(lastAction, fontSize = 10.sp, color = Color(0xFFE2E8F0), maxLines = 2)
                     Text(
-                        "1 ngón: Rê/Click • 2 ngón: Cuộn/Phải • 3 ngón: Home/Đa nhiệm",
+                        "1 ngón: Di/Chạm • 2 ngón: Cuộn/Phải • 3 ngón: Giữa/Desktop/Gần đây/Đổi cửa sổ",
                         fontSize = 8.sp,
                         color = Color(0xFF64748B)
                     )
                 }
             }
 
-            // Thanh kéo cuộn dọc 1 tay cạnh phải (Edge Scroll Strip chuẩn DeX)
+            // Thanh kéo cuộn dọc 1 tay cạnh phải
             var edgeScrollAccum by remember { mutableFloatStateOf(0f) }
             Box(
                 modifier = Modifier
@@ -361,9 +339,7 @@ fun TouchpadModeOverlay(
                     .background(Color(0xFF111827))
                     .border(1.dp, Color(0xFF1F2937), RoundedCornerShape(14.dp))
                     .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = { edgeScrollAccum = 0f }
-                        ) { change, dragAmount ->
+                        detectVerticalDragGestures(onDragEnd = { edgeScrollAccum = 0f }) { change, dragAmount ->
                             change.consume()
                             edgeScrollAccum += dragAmount
                             if (abs(edgeScrollAccum) > 55f) {
@@ -387,7 +363,6 @@ fun TouchpadModeOverlay(
             }
         }
 
-        // 4. Thanh chỉnh Độ nhạy DPI + Chọn hành vi Chuột phải (Quay lại vs Giữ)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -404,12 +379,9 @@ fun TouchpadModeOverlay(
                 onClick = { rightClickIsBack = !rightClickIsBack },
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 modifier = Modifier.height(24.dp)
-            ) {
-                Text(if (rightClickIsBack) "Phải: Back" else "Phải: Menu", fontSize = 9.sp)
-            }
+            ) { Text(if (rightClickIsBack) "Phải: Back" else "Phải: Menu", fontSize = 9.sp) }
         }
 
-        // 5. Hàng App mở nhanh trực tiếp lên màn hình ngoài/TV
         if (pinnedApps.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(pinnedApps.take(6), key = { "tp_${it.packageName}" }) { app ->
@@ -422,56 +394,40 @@ fun TouchpadModeOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         app.iconBitmap?.let {
-                            Image(
-                                bitmap = it.asImageBitmap(),
-                                contentDescription = app.label,
-                                modifier = Modifier.size(21.dp).clip(CircleShape)
-                            )
+                            Image(bitmap = it.asImageBitmap(), contentDescription = app.label, modifier = Modifier.size(21.dp).clip(CircleShape))
                         }
                     }
                 }
             }
         }
 
-        // 6. Cụm nút Chuột Trái / Click Đúp / Chuột Phải vật lý lớn dễ bấm khi cầm vẫy Chuột Bay
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(
                 onClick = performLeftClick,
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier.weight(1.2f).height(40.dp)
-            ) {
-                Text("Chuột Trái", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
+            ) { Text("Chuột Trái", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+
             FilledTonalButton(
                 onClick = {
                     FlipControlAccessibilityService.doubleClickAtSystemCursor()
-                    lastAction = "Click Đúp (Double Click)"
+                    lastAction = "Click Đúp"
                 },
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier.weight(0.8f).height(40.dp)
-            ) {
-                Text("Đúp", fontSize = 10.sp)
-            }
+            ) { Text("Đúp", fontSize = 10.sp) }
+
             FilledTonalButton(
                 onClick = performRightClick,
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier.weight(1f).height(40.dp)
-            ) {
-                Text("Chuột Phải", fontSize = 11.sp)
-            }
+            ) { Text("Chuột Phải", fontSize = 11.sp) }
         }
 
-        // 7. Điều hướng nhanh dưới cùng
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             IconButton(onClick = { FlipControlAccessibilityService.performBack() }, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.size(17.dp), tint = Color.White)
             }

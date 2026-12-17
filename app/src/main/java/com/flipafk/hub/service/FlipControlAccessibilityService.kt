@@ -2,6 +2,7 @@ package com.flipafk.hub.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -10,32 +11,36 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
 import android.widget.TextView
 import com.flipafk.hub.MainActivity
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 
 /**
- * Trung tâm Trợ năng của FlipAFK Hub v4.0:
- * 1. Bật/tắt TRỰC TIẾP các ô Tác vụ nhanh One UI (Wi-Fi, Bluetooth, 4G/5G, Hotspot, GPS, Pin eco, NFC, Máy bay)
- *    không nhảy vào màn hình Cài đặt hệ thống.
- * 2. Con trỏ chuột bay toàn hệ thống (TYPE_ACCESSIBILITY_OVERLAY) + phát cử chỉ thật (dispatchGesture):
- *    Click trái, Double-click, Click phải (Long-press / Back), Cuộn 2 ngón, Kéo thả trên MỌI ỨNG DỤNG.
- * 3. Thanh kéo nổi siêu gọn (Floating Flex Edge Pill) giúp chuyển app / quay về FlipAFK Hub ngay trên màn hình ngoài.
+ * Trung tâm Trợ năng Pixdesk v6.0 cho Galaxy Z Flip 5:
+ * 1. Bật/tắt trực tiếp Quick Settings One UI không nhảy sang Cài đặt.
+ * 2. Hỗ trợ đa màn hình thật (createDisplayContext):
+ *    - Thanh mép trái Màn ngoài nâng cao gắn đúng lên Flex Window (chạm: mở Pixdesk, vuốt ra: Gần đây, giữ: Quay lại)
+ *    - Khoá cảm ứng màn trong (gắn riêng lên màn trong DEFAULT_DISPLAY, tắt/bật dứt khoát không dính AFK!)
+ * 3. Con trỏ Chuột Bay toàn hệ thống + hỗ trợ chỉnh kích cỡ con trỏ + phát cử chỉ thật (Click / Đúp / Giữ / Cuộn / 3 ngón).
  */
 class FlipControlAccessibilityService : AccessibilityService() {
 
-    private lateinit var windowManager: WindowManager
+    private lateinit var defaultWindowManager: WindowManager
+    private lateinit var displayManager: DisplayManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     // --- System-wide Mouse Cursor Overlay ---
@@ -45,21 +50,27 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private var screenH = 2400
     private var cursorX = 540f
     private var cursorY = 1200f
+    private var pointerScale = 1.0f
     private var isMouseOverlayVisible = false
 
-    // --- Floating Flex Edge Handle ---
+    // --- Left-Edge Advanced Cover Handle (Màn ngoài nâng cao - Ảnh 3) ---
     private var edgePillView: View? = null
-    private var edgePillParams: WindowManager.LayoutParams? = null
+    private var edgePillWm: WindowManager? = null
+    private var edgePillDisplayId: Int = Display.DEFAULT_DISPLAY
+
+    // --- Inner Screen Touch Blocker Overlay (Khoá cảm ứng màn trong - Ảnh 2) ---
+    private var innerLockView: View? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        defaultWindowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         refreshScreenMetrics()
         instanceRef = WeakReference(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Giữ 0% tải CPU khi nhàn rỗi; chỉ đọc cây UI theo yêu cầu khi bấm nút Quick Toggle
+        // Không xử lý nền liên tục để giữ 0% CPU khi AFK
     }
 
     override fun onInterrupt() {}
@@ -67,6 +78,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         hideMouseCursorInternal()
         hideFlexEdgePillInternal()
+        hideInnerTouchLockInternal()
         mainHandler.removeCallbacksAndMessages(null)
         instanceRef?.clear()
         instanceRef = null
@@ -76,15 +88,28 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Suppress("DEPRECATION")
     private fun refreshScreenMetrics() {
         val dm = DisplayMetrics()
-        runCatching { windowManager.defaultDisplay.getRealMetrics(dm) }
+        runCatching { defaultWindowManager.defaultDisplay.getRealMetrics(dm) }
         if (dm.widthPixels > 0 && dm.heightPixels > 0) {
             screenW = dm.widthPixels
             screenH = dm.heightPixels
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun findBuiltInCoverDisplay(): Display? {
+        return displayManager.displays.firstOrNull { disp ->
+            if (disp.displayId == Display.DEFAULT_DISPLAY) return@firstOrNull false
+            val m = DisplayMetrics()
+            runCatching { disp.getRealMetrics(m) }
+            val minPx = minOf(m.widthPixels, m.heightPixels)
+            val maxPx = maxOf(m.widthPixels, m.heightPixels)
+            val ratio = if (minPx > 0) maxPx.toFloat() / minPx.toFloat() else 1f
+            maxPx in 360..1120 && ratio <= 1.38f
+        }
+    }
+
     // =========================================================================
-    // 1. BẬT / TẮT TRỰC TIẾP Ô TÁC VỤ NHANH ONE UI (KHÔNG NHẢY SANG CÀI ĐẶT)
+    // 1. BẬT / TẮT TRỰC TIẾP QUICK SETTINGS ONE UI
     // =========================================================================
 
     private fun toggleOneUiQuickTileInternal(
@@ -98,17 +123,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 return@post
             }
 
-            // Đợi One UI mở bảng Quick Panel (~260ms), tìm đúng ô tile và nhấn
             mainHandler.postDelayed({
                 val clicked = findAndClickQuickTile(keywords)
                 if (clicked) {
-                    // Đóng bảng Quick Panel ngay sau 170ms để ở nguyên trong FlipAFK Hub
                     mainHandler.postDelayed({
                         collapseQuickPanel()
                         onFinished(true)
                     }, 170L)
                 } else {
-                    // Thử lại lần 2 sau 240ms (trường hợp One UI animation mở hơi chậm)
                     mainHandler.postDelayed({
                         val retryClicked = findAndClickQuickTile(keywords)
                         mainHandler.postDelayed({
@@ -130,21 +152,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
     private fun findAndClickQuickTile(keywords: List<String>): Boolean {
         val roots = mutableListOf<AccessibilityNodeInfo>()
-        runCatching {
-            windows?.forEach { win ->
-                win.root?.let { roots.add(it) }
-            }
-        }
+        runCatching { windows?.forEach { win -> win.root?.let { roots.add(it) } } }
         rootInActiveWindow?.let { roots.add(it) }
 
         val loweredKeys = keywords.map { it.lowercase() }
-
         for (root in roots) {
             val target = findMatchingTileNode(root, loweredKeys)
-            if (target != null) {
-                val ok = clickNodeOrClickableParent(target)
-                if (ok) return true
-            }
+            if (target != null && clickNodeOrClickableParent(target)) return true
         }
         return false
     }
@@ -154,25 +168,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
         keywords: List<String>
     ): AccessibilityNodeInfo? {
         if (node == null) return null
-
         val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
         val text = node.text?.toString()?.lowercase().orEmpty()
         val viewId = node.viewIdResourceName?.lowercase().orEmpty()
 
-        val matches = keywords.any { kw ->
-            desc.contains(kw) || text == kw || text.startsWith(kw)
-        }
-
-        // Ưu tiên node nút bật/tắt (Switch / Button / tile_icon) của One UI thay vì chữ mở sub-menu
+        val matches = keywords.any { kw -> desc.contains(kw) || text == kw || text.startsWith(kw) }
         if (matches) {
             val isSwitchOrButton = node.isClickable && (
                 node.className?.toString()?.contains("Switch", true) == true ||
                     node.className?.toString()?.contains("Button", true) == true ||
-                    viewId.contains("tile") ||
-                    viewId.contains("icon") ||
+                    viewId.contains("tile") || viewId.contains("icon") ||
                     desc.contains("bật") || desc.contains("tắt") ||
-                    desc.contains("on") || desc.contains("off") ||
-                    desc.contains("button") || desc.contains("nút")
+                    desc.contains("on") || desc.contains("off")
                 )
             if (isSwitchOrButton) return node
         }
@@ -181,18 +188,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
             val found = findMatchingTileNode(node.getChild(i), keywords)
             if (found != null) return found
         }
-
-        if (matches) return node
-        return null
+        return if (matches) node else null
     }
 
     private fun clickNodeOrClickableParent(node: AccessibilityNodeInfo): Boolean {
         var cur: AccessibilityNodeInfo? = node
         var depth = 0
         while (cur != null && depth < 5) {
-            if (cur.isClickable) {
-                if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-            }
+            if (cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             cur = cur.parent
             depth++
         }
@@ -200,21 +203,86 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 2. CON TRỎ CHUỘT BAY TOÀN HỆ THỐNG + BẮN CỬ CHỈ THẬT (SAMSUNG DeX STYLE)
+    // 2. KHOÁ CẢM ỨNG MÀN TRONG (TÁCH RIÊNG, BẬT/TẮT DỨT KHOÁT - ẢNH 2)
     // =========================================================================
 
-    private fun showMouseCursorInternal() {
+    private fun showInnerTouchLockInternal(onUnlockedByUser: () -> Unit) {
         mainHandler.post {
+            if (innerLockView != null) return@post
+            val container = FrameLayout(this).apply {
+                setBackgroundColor(Color.parseColor("#E6000000"))
+            }
+            val hint = TextView(this).apply {
+                text = "Đang khoá cảm ứng màn trong\nNhấn GIỮ vào đây để mở khoá"
+                textSize = 14f
+                setTextColor(Color.parseColor("#94A3B8"))
+                gravity = Gravity.CENTER
+                setPadding(36, 24, 36, 24)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#FF111827"))
+                    cornerRadius = 40f
+                    setStroke(2, Color.parseColor("#334155"))
+                }
+            }
+            val lpHint = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+            container.addView(hint, lpHint)
+
+            // Nuốt toàn bộ chạm thường trên màn trong; chỉ mở khi nhấn giữ lên nút giữa
+            container.setOnTouchListener { _, _ -> true }
+            hint.setOnLongClickListener {
+                hideInnerTouchLockInternal()
+                onUnlockedByUser()
+                true
+            }
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            )
+
+            runCatching {
+                defaultWindowManager.addView(container, params)
+                innerLockView = container
+            }
+        }
+    }
+
+    private fun hideInnerTouchLockInternal() {
+        mainHandler.post {
+            innerLockView?.let { runCatching { defaultWindowManager.removeView(it) } }
+            innerLockView = null
+        }
+    }
+
+    // =========================================================================
+    // 3. CON TRỎ CHUỘT BAY TOÀN HỆ THỐNG + BẮN CỬ CHỈ THẬT
+    // =========================================================================
+
+    private fun showMouseCursorInternal(scale: Float) {
+        mainHandler.post {
+            pointerScale = scale
             refreshScreenMetrics()
-            if (isMouseOverlayVisible && cursorView != null) return@post
+            if (isMouseOverlayVisible && cursorView != null) {
+                cursorView?.updateScale(scale)
+                return@post
+            }
 
             cursorX = screenW * 0.5f
             cursorY = screenH * 0.5f
 
-            val view = DeXSystemCursorView(this)
+            val view = DeXSystemCursorView(this).apply { updateScale(scale) }
+            val boxPx = (96 * scale).toInt().coerceIn(72, 160)
             val params = WindowManager.LayoutParams(
-                96,
-                96,
+                boxPx,
+                boxPx,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -228,7 +296,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
 
             runCatching {
-                windowManager.addView(view, params)
+                defaultWindowManager.addView(view, params)
                 cursorView = view
                 cursorParams = params
                 isMouseOverlayVisible = true
@@ -238,7 +306,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
     private fun hideMouseCursorInternal() {
         mainHandler.post {
-            cursorView?.let { runCatching { windowManager.removeView(it) } }
+            cursorView?.let { runCatching { defaultWindowManager.removeView(it) } }
             cursorView = null
             cursorParams = null
             isMouseOverlayVisible = false
@@ -255,7 +323,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             val lp = cursorParams ?: return@post
             lp.x = cursorX.toInt()
             lp.y = cursorY.toInt()
-            runCatching { windowManager.updateViewLayout(view, lp) }
+            runCatching { defaultWindowManager.updateViewLayout(view, lp) }
         }
         return (cursorX / screenW.coerceAtLeast(1)) to (cursorY / screenH.coerceAtLeast(1))
     }
@@ -269,7 +337,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             val lp = cursorParams ?: return@post
             lp.x = cursorX.toInt()
             lp.y = cursorY.toInt()
-            runCatching { windowManager.updateViewLayout(view, lp) }
+            runCatching { defaultWindowManager.updateViewLayout(view, lp) }
         }
         return 0.5f to 0.5f
     }
@@ -308,65 +376,57 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 3. THANH KÉO NỔI FLEX EDGE PILL (CHUYỂN APP NHANH TRÊN MÀN HÌNH NGOÀI)
+    // 4. THANH NHỎ MÉP TRÁI MÀN NGOÀI NÂNG CAO (ẢNH 3):
+    //    Chạm -> Mở Pixdesk trên màn ngoài | Vuốt ra -> Gần đây | Giữ -> Quay lại
     // =========================================================================
 
     private fun showFlexEdgePillInternal() {
         mainHandler.post {
             if (edgePillView != null) return@post
-            refreshScreenMetrics()
 
-            val pill = TextView(this).apply {
-                text = "≡"
-                textSize = 15f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
+            val coverDisp = findBuiltInCoverDisplay()
+            val targetCtx = if (coverDisp != null) createDisplayContext(coverDisp) else this
+            val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            edgePillDisplayId = coverDisp?.displayId ?: Display.DEFAULT_DISPLAY
+
+            val pill = View(targetCtx).apply {
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#CC2563EB"))
-                    cornerRadius = 40f
-                    setStroke(2, Color.parseColor("#93C5FD"))
+                    setColor(Color.parseColor("#CCFACC15")) // Thanh nhỏ vàng pastel nổi bật ở mép trái
+                    cornerRadii = floatArrayOf(0f, 0f, 22f, 22f, 22f, 22f, 0f, 0f)
+                    setStroke(2, Color.parseColor("#FFFFFF"))
                 }
             }
 
             val params = WindowManager.LayoutParams(
-                74,
-                74,
+                22,
+                148,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                x = 12
-                y = (screenH * 0.35f).toInt()
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                x = 0
+                y = 0
             }
 
-            var initialY = 0
-            var initialTouchY = 0f
-            var moved = false
+            var startX = 0f
+            var startTime = 0L
 
             pill.setOnTouchListener { _, ev ->
                 when (ev.action) {
                     MotionEvent.ACTION_DOWN -> {
-                        initialY = params.y
-                        initialTouchY = ev.rawY
-                        moved = false
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dy = (ev.rawY - initialTouchY).toInt()
-                        if (abs(dy) > 10) moved = true
-                        params.y = (initialY + dy).coerceIn(20, (screenH - 120).coerceAtLeast(100))
-                        runCatching { windowManager.updateViewLayout(pill, params) }
+                        startX = ev.rawX
+                        startTime = System.currentTimeMillis()
                         true
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (!moved) {
-                            // Bấm 1 chạm -> đưa FlipAFK Hub quay lại ngay trên màn hình hiện tại
-                            val intent = Intent(this, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            }
-                            runCatching { startActivity(intent) }
+                        val dx = ev.rawX - startX
+                        val elapsed = System.currentTimeMillis() - startTime
+                        when {
+                            dx > 55f -> performGlobalAction(GLOBAL_ACTION_RECENTS) // Vuốt ra xem gần đây
+                            elapsed >= 450L -> performGlobalAction(GLOBAL_ACTION_BACK) // Giữ để quay lại
+                            else -> launchPixdeskOnDisplay(edgePillDisplayId) // Chạm để mở Pixdesk trên màn ngoài
                         }
                         true
                     }
@@ -374,19 +434,46 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 }
             }
 
-            runCatching {
-                windowManager.addView(pill, params)
+            val added = runCatching {
+                targetWm.addView(pill, params)
                 edgePillView = pill
-                edgePillParams = params
+                edgePillWm = targetWm
+                true
+            }.getOrDefault(false)
+
+            // Fallback về màn hình mặc định nếu cover display đang tắt
+            if (!added && targetWm !== defaultWindowManager) {
+                runCatching {
+                    defaultWindowManager.addView(pill, params)
+                    edgePillView = pill
+                    edgePillWm = defaultWindowManager
+                    edgePillDisplayId = Display.DEFAULT_DISPLAY
+                }
             }
         }
     }
 
+    private fun launchPixdeskOnDisplay(displayId: Int) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val opts = ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
+            val ok = runCatching { startActivity(intent, opts.toBundle()); true }.getOrDefault(false)
+            if (ok) return
+        }
+        runCatching { startActivity(intent) }
+    }
+
     private fun hideFlexEdgePillInternal() {
         mainHandler.post {
-            edgePillView?.let { runCatching { windowManager.removeView(it) } }
+            val v = edgePillView
+            val wm = edgePillWm
+            if (v != null && wm != null) {
+                runCatching { wm.removeView(v) }
+            }
             edgePillView = null
-            edgePillParams = null
+            edgePillWm = null
         }
     }
 
@@ -395,6 +482,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         val isEnabled: Boolean get() = instanceRef?.get() != null
         val isFlexEdgePillActive: Boolean get() = instanceRef?.get()?.edgePillView != null
+        val isInnerTouchLockOverlayActive: Boolean get() = instanceRef?.get()?.innerLockView != null
         val isSystemCursorActive: Boolean get() = instanceRef?.get()?.isMouseOverlayVisible == true
 
         fun performBack(): Boolean =
@@ -435,9 +523,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return true
         }
 
-        fun setSystemMouseVisible(visible: Boolean): Boolean {
+        fun setInnerTouchLockOverlay(enabled: Boolean, onUnlockedByUser: () -> Unit = {}): Boolean {
             val svc = instanceRef?.get() ?: return false
-            if (visible) svc.showMouseCursorInternal() else svc.hideMouseCursorInternal()
+            if (enabled) svc.showInnerTouchLockInternal(onUnlockedByUser) else svc.hideInnerTouchLockInternal()
+            return true
+        }
+
+        fun setSystemMouseVisible(visible: Boolean, scale: Float = 1.0f): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            if (visible) svc.showMouseCursorInternal(scale) else svc.hideMouseCursorInternal()
             return true
         }
 
@@ -479,11 +573,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 }
 
-/**
- * Hình vẽ con trỏ chuột Samsung DeX sắc nét có hiệu ứng vòng sáng khi click.
- */
 private class DeXSystemCursorView(context: Context) : View(context) {
     private var pulseAlpha = 0
+    private var scaleFactor = 1.0f
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -510,6 +602,11 @@ private class DeXSystemCursorView(context: Context) : View(context) {
         close()
     }
 
+    fun updateScale(scale: Float) {
+        scaleFactor = scale.coerceIn(0.75f, 1.5f)
+        invalidate()
+    }
+
     fun triggerClickPulse() {
         pulseAlpha = 220
         invalidate()
@@ -521,11 +618,14 @@ private class DeXSystemCursorView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        canvas.save()
+        canvas.scale(scaleFactor, scaleFactor)
         if (pulseAlpha > 0) {
             ripplePaint.alpha = pulseAlpha
             canvas.drawCircle(12f, 12f, 18f, ripplePaint)
         }
         canvas.drawPath(arrowPath, fillPaint)
         canvas.drawPath(arrowPath, strokePaint)
+        canvas.restore()
     }
 }

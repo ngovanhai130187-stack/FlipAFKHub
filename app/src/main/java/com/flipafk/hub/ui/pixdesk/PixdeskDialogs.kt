@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Image
@@ -34,6 +36,228 @@ import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
+
+/**
+ * Trình Hướng Dẫn Mở Khoá Quyền Trợ Năng (Restricted Settings) trên Samsung Galaxy Z Flip 5:
+ * Giải quyết triệt để lỗi "Điện thoại chặn không cho bật Pixdesk Quick Control".
+ */
+@Composable
+fun PixdeskPermissionWizardDialog(
+    toggleState: SystemToggleState,
+    isNotifConnected: Boolean,
+    quickActions: QuickActionsController,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxSize(0.94f),
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Mở khoá quyền Pixdesk (Z Flip 5)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Outlined.Close, "Đóng")
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Bước 1: Mở khoá Cài đặt bị hạn chế (Restricted Settings trên Android 13-16 Samsung One UI)
+                    item(key = "step1_restricted") {
+                        Surface(
+                            color = Color(0xFFFFFBEB),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "BƯỚC 1 (QUAN TRỌNG): Mở khoá 'Cài đặt bị hạn chế'",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF92400E)
+                                )
+                                Text(
+                                    "Samsung One UI mặc định khoá Trợ năng cho file APK cài ngoài. Hãy bấm nút bên dưới → nhìn góc trên bên phải bấm dấu 3 chấm (⋮) → chọn 'Cho phép cài đặt bị hạn chế'.",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF78350F),
+                                    lineHeight = 15.sp
+                                )
+                                Button(
+                                    onClick = { quickActions.openAppInfoToUnlockRestrictedSettings() },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Mở Thông tin App Pixdesk (Bước 1)", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Bước 2: Bật Pixdesk Quick Control trong Trợ năng
+                    item(key = "step2_accessibility") {
+                        PermissionStepCard(
+                            stepTitle = "BƯỚC 2: Bật Trợ năng 'Pixdesk Quick Control'",
+                            description = "Sau Bước 1, vào Ứng dụng đã cài đặt → Pixdesk Quick Control → Bật. Mở khoá: Bật/tắt Wi-Fi, 4G, Bluetooth, Hotspot trực tiếp + Chuột Bay + Thanh mép trái màn ngoài.",
+                            granted = toggleState.accessibilityReady,
+                            buttonText = "Mở Trợ năng (Bước 2)",
+                            onClick = { quickActions.openAccessibilitySettings() }
+                        )
+                    }
+
+                    // Bước 3: Quyền Sửa cài đặt hệ thống (Độ sáng & Tự xoay)
+                    item(key = "step3_write_settings") {
+                        PermissionStepCard(
+                            stepTitle = "BƯỚC 3: Sửa cài đặt hệ thống",
+                            description = "Cho phép bật/tắt Tự xoay màn hình & kéo thanh Độ sáng trực tiếp không chuyển trang.",
+                            granted = toggleState.canWriteSettings,
+                            buttonText = "Cấp quyền Sửa cài đặt",
+                            onClick = { quickActions.openWriteSettingsPermission() }
+                        )
+                    }
+
+                    // Bước 4: Quyền Thông báo & MediaSession
+                    item(key = "step4_notifications") {
+                        PermissionStepCard(
+                            stepTitle = "BƯỚC 4: Quyền đọc Thông báo & Nhạc",
+                            description = "Hiện danh sách thông báo thật, chấm đỏ đếm thông báo & điều khiển nhạc trên Quick Panel.",
+                            granted = isNotifConnected,
+                            buttonText = "Mở quyền Thông báo",
+                            onClick = { quickActions.openNotificationListenerSettings() }
+                        )
+                    }
+
+                    // Bước 5: Không làm phiền (DND)
+                    item(key = "step5_dnd") {
+                        PermissionStepCard(
+                            stepTitle = "BƯỚC 5: Quyền Không làm phiền (DND)",
+                            description = "Bật/tắt chế độ Không làm phiền & Im lặng 1 chạm ngay trên Pixdesk.",
+                            granted = toggleState.hasDndPolicy,
+                            buttonText = "Mở quyền Không làm phiền",
+                            onClick = { quickActions.openDndPolicySettings() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionStepCard(
+    stepTitle: String,
+    description: String,
+    granted: Boolean,
+    buttonText: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stepTitle, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (granted) {
+                    Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
+                }
+            }
+            Text(description, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FilledTonalButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+                Text(if (granted) "Đã cấp quyền ✅ ($buttonText)" else buttonText, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+/**
+ * Hộp thoại chọn danh sách App cho phép chạy trên màn hình ngoài Flex Window
+ * + Nút mở nhanh Good Lock MultiStar để Samsung cấp quyền chạy toàn bộ app ngoài màn hình.
+ */
+@Composable
+fun PixdeskCoverAppsDialog(
+    allApps: List<AppItem>,
+    coverAllowedPackages: Set<String>,
+    onToggleCoverApp: (String) -> Unit,
+    onEnableAll: () -> Unit,
+    onOpenMultiStar: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxSize(0.94f),
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("App trên màn ngoài Flex Window", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Outlined.Close, "Đóng")
+                    }
+                }
+
+                // Giải thích cách để One UI cho phép chạy mọi app trên Flex Window
+                Surface(
+                    color = Color(0xFFEFF6FF),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Mẹo Z Flip 5: Bật 'Đa cửa sổ cho tất cả ứng dụng' trong Labs và thêm Pixdesk + app bạn chọn vào Good Lock → MultiStar → Launcher Widget để One UI cho phép chạy mượt 100% app ngoài màn hình.",
+                            fontSize = 11.sp,
+                            color = Color(0xFF1E3A8A),
+                            lineHeight = 14.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onOpenMultiStar, modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(0.dp)) {
+                                Text("Mở MultiStar", fontSize = 11.sp)
+                            }
+                            OutlinedButton(onClick = onEnableAll, modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(0.dp)) {
+                                Text("Bật tất cả (${allApps.size})", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(allApps, key = { "cov_${it.packageName}" }) { app ->
+                        val enabled = coverAllowedPackages.isEmpty() || app.packageName in coverAllowedPackages
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onToggleCoverApp(app.packageName) }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            app.iconBitmap?.let {
+                                Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(app.label, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                            Switch(checked = enabled, onCheckedChange = { onToggleCoverApp(app.packageName) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun PixdeskWallpaperDialog(
@@ -259,107 +483,6 @@ fun PixdeskFolderViewerDialog(
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(app.label, fontSize = 11.sp, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PixdeskFullSettingsDialog(
-    settings: PixdeskSettings,
-    toggleState: SystemToggleState,
-    isNotifConnected: Boolean,
-    quickActions: QuickActionsController,
-    onUpdateSettings: (PixdeskSettings) -> Unit,
-    onOpenAirMouse: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            modifier = Modifier.fillMaxSize(0.93f),
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Cài đặt Pixdesk đầy đủ", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Đóng") }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item(key = "perm_acc") {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Trợ năng (Bật/tắt nhanh & Chuột Bay)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    if (toggleState.accessibilityReady) "Đã bật • Sẵn sàng điều khiển trực tiếp" else "Chưa bật • Cần cho Quick Toggle & Air Mouse",
-                                    fontSize = 11.sp,
-                                    color = if (toggleState.accessibilityReady) Color(0xFF10B981) else Color(0xFFF59E0B)
-                                )
-                            }
-                            FilledTonalButton(onClick = { quickActions.openAccessibilitySettings() }) {
-                                Text("Mở", fontSize = 12.sp)
-                            }
-                        }
-                    }
-
-                    item(key = "perm_notif") {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Quyền Thông báo & MediaSession", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    if (isNotifConnected) "Đã bật • Đọc thông báo & nhạc thật" else "Chưa bật • Cần để hiện badge đỏ & thẻ nhạc",
-                                    fontSize = 11.sp,
-                                    color = if (isNotifConnected) Color(0xFF10B981) else Color(0xFFF59E0B)
-                                )
-                            }
-                            FilledTonalButton(onClick = { quickActions.openNotificationListenerSettings() }) {
-                                Text("Mở", fontSize = 12.sp)
-                            }
-                        }
-                    }
-
-                    item(key = "auto_mouse") {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Tự chuyển Chuột Bay sau 5s", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Khi cắm cáp HDMI/USB-C hoặc phản chiếu lên TV", fontSize = 11.sp, color = Color.Gray)
-                            }
-                            Switch(
-                                checked = settings.autoMouseAfter5s,
-                                onCheckedChange = { onUpdateSettings(settings.copy(autoMouseAfter5s = it)) }
-                            )
-                        }
-                    }
-
-                    item(key = "zflip5_dex_info") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Lưu ý về Galaxy Z Flip 5 & Chế độ DeX", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "Samsung không trang bị Samsung DeX gốc ở firmware Z Flip 5. Pixdesk mô phỏng không gian Desktop/DeX-like ổn định bằng Android Multi-Window, Secondary Display Presentation (khi cắm cáp/phản chiếu TV), Good Lock MultiStar và Chuột Bay Gyroscope mà không cần root.",
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp
-                                )
-                            }
-                        }
-                    }
-
-                    item(key = "open_tools") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onDismiss(); onOpenAirMouse() }, modifier = Modifier.weight(1f)) {
-                                Text("Mở Chuột Bay", fontSize = 12.sp)
-                            }
-                            OutlinedButton(onClick = { quickActions.openGoodLockOrLabs() }, modifier = Modifier.weight(1f)) {
-                                Text("Mở MultiStar", fontSize = 12.sp)
-                            }
                         }
                     }
                 }

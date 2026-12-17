@@ -18,22 +18,24 @@ enum class FlexScaleMode(val id: String, val label: String) {
 
     companion object {
         fun fromId(id: String?): FlexScaleMode =
-            entries.firstOrNull { it.id == id } ?: FIT_FLEX_FULL
+            entries.firstOrNull { it.id == id } ?: NATURAL_SYSTEM
     }
 }
 
 object CoverAppLauncher {
 
     /**
-     * Đưa ứng dụng từ màn hình trong ra màn hình ngoài (Flex Window) hoặc màn hình rời (DeX/TV)
-     * với khung kích thước khớp màn hình ngoài thực tế từ DisplayMetrics + fallback an toàn.
+     * Khởi chạy ứng dụng trên đúng màn hình đích (Flex Window 720x748 hoặc Màn rời DeX):
+     * - KHÔNG gắn FLAG_ACTIVITY_LAUNCH_ADJACENT trên màn hình ngoài (tránh bị One UI đẩy về màn trong!)
+     * - KHÔNG ép launchBounds khi mở trên Flex Window không phải Freeform (tránh bị SecurityException rồi rơi về màn trong)
+     * - Chỉ áp dụng launchBounds khi mở dạng Cửa sổ nổi (Freeform) trên màn hình rời rộng (> 1150px)
      */
     @Suppress("DEPRECATION")
     fun launchApp(
         context: Context,
         packageName: String,
         targetDisplayId: Int? = context.display?.displayId,
-        flexScaleMode: FlexScaleMode = FlexScaleMode.FIT_FLEX_FULL,
+        flexScaleMode: FlexScaleMode = FlexScaleMode.NATURAL_SYSTEM,
         useFreeformPopup: Boolean = false
     ): Boolean {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
@@ -42,52 +44,48 @@ object CoverAppLauncher {
             return false
         }
 
-        launchIntent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
-                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        )
+        // Luôn giữ cờ sạch cho màn ngoài Flex Window (tránh LAUNCH_ADJACENT gây nhảy vào màn hình trong)
+        launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDisplayId != null) {
+        val effectiveDisplayId = targetDisplayId ?: context.display?.displayId ?: Display.DEFAULT_DISPLAY
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-            val targetDisplay = dm.getDisplay(targetDisplayId)
-            val bounds = computeTargetBounds(targetDisplay, targetDisplayId, flexScaleMode, useFreeformPopup)
+            val targetDisplay = dm.getDisplay(effectiveDisplayId)
+            val bounds = computeExternalFreeformBounds(targetDisplay, effectiveDisplayId, useFreeformPopup)
 
+            // Thử 1: Mở trực tiếp bằng launchDisplayId (+ freeform bounds chỉ cho màn hình rời DeX lớn)
             val options = ActivityOptions.makeBasic().apply {
-                launchDisplayId = targetDisplayId
+                launchDisplayId = effectiveDisplayId
                 if (bounds != null) {
                     setLaunchBounds(bounds)
                 }
             }
-
-            val directSuccess = runCatching {
+            val directOk = runCatching {
                 context.startActivity(launchIntent, options.toBundle())
                 true
             }.getOrDefault(false)
+            if (directOk) return true
 
-            if (directSuccess) return true
-        }
-
-        // Fallback an toàn không ép bounds nếu app hoặc One UI từ chối bounds tùy chỉnh
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDisplayId != null) {
-            val plainOptions = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-            val plainOk = runCatching {
-                context.startActivity(launchIntent, plainOptions.toBundle())
-                true
-            }.getOrDefault(false)
-            if (plainOk) return true
-        }
-
-        return runCatching {
-            val fallbackIntent = Intent(launchIntent).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // Thử 2: Nếu freeform bounds bị từ chối -> mở lại thuần launchDisplayId
+            if (bounds != null) {
+                val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = effectiveDisplayId }
+                val plainOk = runCatching {
+                    context.startActivity(launchIntent, plainOpts.toBundle())
+                    true
+                }.getOrDefault(false)
+                if (plainOk) return true
             }
-            context.startActivity(fallbackIntent)
+        }
+
+        // Thử 3: Fallback thừa kế màn hình hiện tại (nếu Pixdesk đang mở trên Flex Window thì app mở ngay trên Flex Window)
+        return runCatching {
+            context.startActivity(launchIntent)
             true
         }.getOrElse {
             Toast.makeText(
                 context,
-                "App bị One UI chặn trên màn hình ngoài. Mở MultiStar → Launcher Widget để thêm app này.",
+                "One UI chặn app này trên màn ngoài. Hãy thêm app vào Good Lock > MultiStar > Launcher Widget.",
                 Toast.LENGTH_LONG
             ).show()
             false
@@ -95,45 +93,29 @@ object CoverAppLauncher {
     }
 
     @Suppress("DEPRECATION")
-    private fun computeTargetBounds(
+    private fun computeExternalFreeformBounds(
         display: Display?,
         displayId: Int,
-        scaleMode: FlexScaleMode,
         useFreeformPopup: Boolean
     ): Rect? {
-        if (display == null) return null
+        if (!useFreeformPopup || display == null || displayId == Display.DEFAULT_DISPLAY) return null
         val dm = DisplayMetrics()
         runCatching { display.getRealMetrics(dm) }
         val w = dm.widthPixels
         val h = dm.heightPixels
-        if (w <= 0 || h <= 0) return null
-
-        if (useFreeformPopup && displayId != Display.DEFAULT_DISPLAY && maxOf(w, h) > 1100) {
-            val padX = (w * 0.08f).toInt()
-            val padY = (h * 0.08f).toInt()
-            return Rect(padX, padY, w - padX, h - padY)
-        }
-
-        val isCoverSquare = maxOf(w, h) <= 1100
-        if (!isCoverSquare) return null
-
-        return when (scaleMode) {
-            FlexScaleMode.NATURAL_SYSTEM -> null
-            // Khớp toàn màn hình Flex 720x748, chừa đúng phần khuyết cụm camera dưới
-            FlexScaleMode.FIT_FLEX_FULL -> Rect(0, 0, w, (h * 0.94f).toInt())
-            // Thu gọn nhẹ giúp app/game dọc không bị mất nút góc camera Z Flip 5
-            FlexScaleMode.SAFE_NOTCH_4_3 -> Rect(16, 12, w - 16, (h * 0.84f).toInt())
-        }
+        // Chỉ áp dụng cửa sổ nổi trên màn hình rời lớn (DeX/TV), KHÔNG ép bounds lên Flex Window 720x748
+        if (maxOf(w, h) <= 1150) return null
+        val padX = (w * 0.08f).toInt()
+        val padY = (h * 0.08f).toInt()
+        return Rect(padX, padY, w - padX, h - padY)
     }
 
     fun moveHubToDisplay(context: Context, targetDisplayId: Int): Boolean {
         val intent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val options = ActivityOptions.makeBasic().apply {
-                launchDisplayId = targetDisplayId
-            }
+            val options = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
             runCatching {
                 context.startActivity(intent, options.toBundle())
                 true

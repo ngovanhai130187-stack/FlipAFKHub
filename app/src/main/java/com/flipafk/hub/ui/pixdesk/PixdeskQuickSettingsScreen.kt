@@ -1,6 +1,7 @@
 package com.flipafk.hub.ui.pixdesk
 
 import android.view.KeyEvent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,12 +45,11 @@ private data class PixTile(
 )
 
 /**
- * Màn hình Cài đặt nhanh & Tuỳ chỉnh Pixdesk (khớp Ảnh 2 & Ảnh 3):
- * 1. Thẻ Media / Audio (thanh tiến trình gợn sóng, thời gian, nút "Điện thoại", Prev / Play gradient / Next)
- * 2. Lưới 12 ô Quick Settings (4 cột trên màn Flex/rộng, 2 cột trên khung siêu hẹp):
- *    Wi-Fi, Bluetooth, Dữ liệu, Điểm truy cập, Đèn pin, Tự xoay, Không làm phiền, Vị trí,
- *    Máy bay, Khoá màn trong, Màn trong ảo, Thanh điều hướng.
- * 3. Thẻ "Tuỳ chỉnh" với 8 dòng điều khiển chuẩn Ảnh 2.
+ * Màn hình Cài đặt nhanh & Tuỳ chỉnh Pixdesk v6.0:
+ * - Thẻ Media/Audio có sóng tiến trình
+ * - Lưới 12 ô Quick Settings với Khoá màn trong bật/tắt độc lập dứt khoát
+ * - Banner 1 chạm mở khoá "Cài đặt bị hạn chế" khi điện thoại chặn Trợ năng Quick Control
+ * - Khu vực Tuỳ chỉnh đầy đủ 8 mục
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -62,12 +62,13 @@ fun PixdeskQuickSettingsScreen(
     widthDp: Int,
     onUpdateSettings: (PixdeskSettings) -> Unit,
     onRefreshToggles: () -> Unit,
-    onActivateInnerLock: () -> Unit,
+    onToggleInnerLock: (Boolean) -> Unit,
     onActivateVirtualInnerDex: () -> Unit,
     onToggleNavBarOverlay: () -> Unit,
     onOpenWallpaperDialog: () -> Unit,
     onOpenHiddenAppsDialog: () -> Unit,
-    onOpenFullPixdeskSettings: () -> Unit
+    onOpenFullPixdeskSettings: () -> Unit,
+    onOpenPermissionWizard: () -> Unit
 ) {
     val context = LocalContext.current
     val isDark = settings.wallpaperPreset.isDark
@@ -78,34 +79,33 @@ fun PixdeskQuickSettingsScreen(
 
     val columns = if (widthDp < 270) 2 else 4
 
-    // 12 ô Quick Settings khớp chính xác Ảnh 3 (Chạm = Bật/tắt trực tiếp; Giữ = Mở chi tiết hệ thống)
     val quickTiles = listOf(
         PixTile(
             icon = Icons.Outlined.Wifi,
             label = "Wi-Fi",
             active = toggleState.wifiConnected,
-            onClick = { quickActions.toggleWifiDirect(onRefreshToggles) },
+            onClick = { quickActions.toggleWifiDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openWifiDetail() }
         ),
         PixTile(
             icon = Icons.Outlined.Bluetooth,
             label = "Bluetooth",
             active = toggleState.bluetoothEnabled,
-            onClick = { quickActions.toggleBluetoothDirect(onRefreshToggles) },
+            onClick = { quickActions.toggleBluetoothDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openBluetoothDetail() }
         ),
         PixTile(
             icon = Icons.Outlined.SwapVert,
             label = "Dữ liệu",
             active = toggleState.mobileDataConnected,
-            onClick = { quickActions.toggleMobileDataDirect(onRefreshToggles) },
+            onClick = { quickActions.toggleMobileDataDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openMobileDataDetail() }
         ),
         PixTile(
             icon = Icons.Outlined.WifiTethering,
             label = "Điểm truy cập",
             active = false,
-            onClick = { quickActions.toggleHotspotDirect(onRefreshToggles) },
+            onClick = { quickActions.toggleHotspotDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openHotspotDetail() }
         ),
         PixTile(
@@ -131,32 +131,33 @@ fun PixdeskQuickSettingsScreen(
             icon = Icons.Outlined.LocationOn,
             label = "Vị trí",
             active = toggleState.locationEnabled,
-            onClick = { quickActions.toggleLocationDirect(onRefreshToggles) },
+            onClick = { quickActions.toggleLocationDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openLocationDetail() }
         ),
         PixTile(
             icon = Icons.Outlined.AirplanemodeActive,
             label = "Máy bay",
             active = toggleState.airplaneModeOn,
-            onClick = { quickActions.toggleAirplaneDirect(onRefreshToggles) },
+            onClick = { quickActions.toggleAirplaneDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openAirplaneDetail() }
         ),
+        // SỬA DỨT KHOÁT: Khoá màn trong gắn trực tiếp với settings.innerTouchLocked (bật/tắt 1 chạm độc lập!)
         PixTile(
             icon = Icons.Outlined.DoNotTouch,
             label = "Khoá màn trong",
-            active = afkState.isRunning,
-            onClick = onActivateInnerLock
+            active = settings.innerTouchLocked,
+            onClick = { onToggleInnerLock(!settings.innerTouchLocked) }
         ),
         PixTile(
             icon = Icons.Outlined.Smartphone,
             label = "Màn trong ảo",
-            active = false,
+            active = settings.virtualInnerEnabled,
             onClick = onActivateVirtualInnerDex
         ),
         PixTile(
             icon = Icons.Outlined.Home,
             label = "Thanh điều hướng",
-            active = toggleState.flexEdgePillOn,
+            active = toggleState.flexEdgePillOn || settings.advancedCoverLauncher,
             onClick = onToggleNavBarOverlay
         )
     )
@@ -168,7 +169,32 @@ fun PixdeskQuickSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 18.dp)
     ) {
-        // 1. Thẻ Media / Audio giống hệt Ảnh 3
+        // Banner 1 chạm mở khoá quyền Trợ năng bị chặn trên điện thoại Samsung
+        if (!toggleState.accessibilityReady) {
+            item(key = "perm_unlock_pill") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFFFEF3C7))
+                        .clickable(onClick = onOpenPermissionWizard)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Security, null, tint = Color(0xFFB45309), modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Trợ năng Quick Control bị chặn? Bấm mở khoá 2 bước để bật/tắt nhanh trực tiếp ›",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF78350F),
+                        lineHeight = 14.sp
+                    )
+                }
+            }
+        }
+
+        // 1. Thẻ Media / Audio
         item(key = "pixdesk_media_card") {
             val hasMediaDuration = mediaSnapshot.durationMs > 0L
             val progress = if (hasMediaDuration) {
@@ -190,10 +216,7 @@ fun PixdeskQuickSettingsScreen(
             ) {
                 SquigglyMediaProgressBar(progress = progress, isDark = isDark)
                 Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(leftTime, fontSize = 12.sp, color = textSub)
                     Text(rightTime, fontSize = 12.sp, color = textSub)
                 }
@@ -203,7 +226,6 @@ fun PixdeskQuickSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Nút nguồn phát "Điện thoại"
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
@@ -214,26 +236,15 @@ fun PixdeskQuickSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(Icons.Outlined.Smartphone, null, Modifier.size(16.dp), tint = textMain)
-                        Text(
-                            text = mediaSnapshot.outputLabel,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = textMain,
-                            maxLines = 1
-                        )
+                        Text(mediaSnapshot.outputLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textMain, maxLines = 1)
                     }
 
-                    // Nút Prev / Play(Gradient) / Next
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconButton(
                             onClick = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
                             modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Outlined.SkipPrevious, "Trước", Modifier.size(22.dp), tint = textMain)
-                        }
+                        ) { Icon(Icons.Outlined.SkipPrevious, "Trước", Modifier.size(22.dp), tint = textMain) }
+
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
@@ -251,18 +262,17 @@ fun PixdeskQuickSettingsScreen(
                                 tint = Color(0xFF111827)
                             )
                         }
+
                         IconButton(
                             onClick = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_NEXT) },
                             modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(22.dp), tint = textMain)
-                        }
+                        ) { Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(22.dp), tint = textMain) }
                     }
                 }
             }
         }
 
-        // Thanh chỉnh mức sáng Đèn pin (chỉ hiện khi Đèn pin đang bật & Z Flip 5 hỗ trợ nhiều mức)
+        // Thanh chỉnh mức sáng Đèn pin
         if (toggleState.flashlightOn && toggleState.maxTorchStrength > 1) {
             item(key = "torch_slider") {
                 Row(
@@ -270,6 +280,7 @@ fun PixdeskQuickSettingsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
                         .background(cardBg)
+                        .animateContentSize()
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -290,7 +301,7 @@ fun PixdeskQuickSettingsScreen(
             }
         }
 
-        // 2. Lưới Quick Settings 12 ô giống hệt Ảnh 3
+        // 2. Lưới Quick Settings 12 ô
         item(key = "pixdesk_quick_grid") {
             val rows = quickTiles.chunked(columns)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -348,7 +359,7 @@ fun PixdeskQuickSettingsScreen(
             }
         }
 
-        // 3. Thẻ "Tuỳ chỉnh" 8 mục giống hệt Ảnh 2
+        // 3. Thẻ Tuỳ chỉnh 8 mục
         item(key = "pixdesk_customize_card") {
             Column(
                 modifier = Modifier
@@ -358,47 +369,30 @@ fun PixdeskQuickSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Tuỳ chỉnh",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textSub
-                )
+                Text("Tuỳ chỉnh", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textSub)
 
                 StepperRow(
                     title = "Cỡ giao diện",
                     valueText = "${settings.uiScalePercent}%",
                     isDark = isDark,
-                    onMinus = {
-                        onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent - 5).coerceIn(70, 120)))
-                    },
-                    onPlus = {
-                        onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent + 5).coerceIn(70, 120)))
-                    }
+                    onMinus = { onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent - 5).coerceIn(70, 120))) },
+                    onPlus = { onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent + 5).coerceIn(70, 120))) }
                 )
 
                 StepperRow(
                     title = "Cỡ biểu tượng",
                     valueText = "${settings.iconScalePercent}%",
                     isDark = isDark,
-                    onMinus = {
-                        onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 5).coerceIn(70, 130)))
-                    },
-                    onPlus = {
-                        onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 5).coerceIn(70, 130)))
-                    }
+                    onMinus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 5).coerceIn(70, 130))) },
+                    onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 5).coerceIn(70, 130))) }
                 )
 
                 StepperRow(
                     title = "Bàn phím cao",
                     valueText = "${settings.keyboardHeightPercent}%",
                     isDark = isDark,
-                    onMinus = {
-                        onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 2).coerceIn(20, 50)))
-                    },
-                    onPlus = {
-                        onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 2).coerceIn(20, 50)))
-                    }
+                    onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 2).coerceIn(20, 50))) },
+                    onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 2).coerceIn(20, 50))) }
                 )
 
                 ActionPillRow(
@@ -406,17 +400,10 @@ fun PixdeskQuickSettingsScreen(
                     pillText = if (settings.showNotificationBadge) "Đang bật" else "Đang tắt",
                     highlightAmber = settings.showNotificationBadge,
                     isDark = isDark,
-                    onClick = {
-                        onUpdateSettings(settings.copy(showNotificationBadge = !settings.showNotificationBadge))
-                    }
+                    onClick = { onUpdateSettings(settings.copy(showNotificationBadge = !settings.showNotificationBadge)) }
                 )
 
-                ActionPillRow(
-                    title = "Hình nền",
-                    pillText = "Đổi",
-                    isDark = isDark,
-                    onClick = onOpenWallpaperDialog
-                )
+                ActionPillRow(title = "Hình nền", pillText = "Đổi", isDark = isDark, onClick = onOpenWallpaperDialog)
 
                 ActionPillRow(
                     title = "Ứng dụng đã ẩn",
@@ -429,9 +416,7 @@ fun PixdeskQuickSettingsScreen(
                     title = "Ghim thanh Dock",
                     pillText = settings.dockPinMode.label,
                     isDark = isDark,
-                    onClick = {
-                        onUpdateSettings(settings.copy(dockPinMode = settings.dockPinMode.next()))
-                    }
+                    onClick = { onUpdateSettings(settings.copy(dockPinMode = settings.dockPinMode.next())) }
                 )
 
                 ActionPillRow(
@@ -455,27 +440,18 @@ private fun StepperRow(
 ) {
     val textMain = PixdeskColors.primaryText(isDark)
     val btnBg = PixdeskColors.softButtonSurface(isDark)
-
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(text = title, fontSize = 15.sp, color = textMain)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(btnBg)
-                    .clickable(onClick = onMinus),
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
                 contentAlignment = Alignment.Center
-            ) {
-                Text("−", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = textMain)
-            }
+            ) { Text("−", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = textMain) }
+
             Text(
                 text = valueText,
                 fontSize = 14.sp,
@@ -484,16 +460,11 @@ private fun StepperRow(
                 modifier = Modifier.widthIn(min = 42.dp),
                 textAlign = TextAlign.Center
             )
+
             Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(btnBg)
-                    .clickable(onClick = onPlus),
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
                 contentAlignment = Alignment.Center
-            ) {
-                Text("+", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = textMain)
-            }
+            ) { Text("+", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = textMain) }
         }
     }
 }
@@ -509,7 +480,6 @@ private fun ActionPillRow(
     val textMain = PixdeskColors.primaryText(isDark)
     val bg = if (highlightAmber) PixdeskColors.ToggleOnAmber else PixdeskColors.softButtonSurface(isDark)
     val fg = if (highlightAmber) Color(0xFF111827) else textMain
-
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -523,9 +493,7 @@ private fun ActionPillRow(
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center
-        ) {
-            Text(text = pillText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg)
-        }
+        ) { Text(text = pillText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg) }
     }
 }
 

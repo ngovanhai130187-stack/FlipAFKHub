@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
         displayProfileState.value = profile
 
         val extId = profile.externalDisplayId
-        if (extId != null && extId != Display.DEFAULT_DISPLAY && extId != profile.displayId) {
+        if (profile.hasExternalDexDisplay && extId != null && extId != Display.DEFAULT_DISPLAY && extId != profile.displayId) {
             val extDisplay = displayManager.getDisplay(extId)
             if (extDisplay != null && dexPresentation == null) {
                 runCatching {
