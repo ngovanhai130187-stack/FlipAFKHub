@@ -3,6 +3,7 @@ package com.flipafk.hub.model
 import android.content.Context
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.util.DisplayMetrics
 import android.view.Display
 import androidx.compose.runtime.Immutable
@@ -20,7 +21,8 @@ data class DisplayTargetInfo(
     val widthPx: Int,
     val heightPx: Int,
     val isCover: Boolean,
-    val isExternal: Boolean
+    val isExternal: Boolean,
+    val isActiveOn: Boolean = true
 )
 
 @Immutable
@@ -31,20 +33,58 @@ data class DisplayProfile(
     val densityDpi: Int,
     val mode: DisplayMode,
     val coverDisplayId: Int? = null,
+    val isCoverDisplayActive: Boolean = false,
     val externalDisplayId: Int? = null,
     val externalDisplayName: String? = null,
     val externalResolutionText: String = "1920×1080",
     val availableDisplays: List<DisplayTargetInfo> = emptyList()
 ) {
     val isCompactCover: Boolean get() = mode == DisplayMode.FLEX_COVER
-    // Chỉ true khi THỰC SỰ cắm màn hình rời / TV DeX (tuyệt đối KHÔNG nhận nhầm Flex Window làm màn hình rời!)
+    // Chỉ true khi THỰC SỰ cắm màn hình rời / TV DeX đang bật
     val hasExternalDexDisplay: Boolean get() = externalDisplayId != null
     val hasCoverDisplay: Boolean get() = coverDisplayId != null
 
     companion object {
         @Suppress("DEPRECATION")
+        fun isBuiltInCoverDisplay(disp: Display): Boolean {
+            if (disp.displayId == Display.DEFAULT_DISPLAY) return false
+            val metrics = DisplayMetrics()
+            runCatching { disp.getRealMetrics(metrics) }
+            val wPx = metrics.widthPixels
+            val hPx = metrics.heightPixels
+            val minPx = minOf(wPx, hPx)
+            val maxPx = maxOf(wPx, hPx)
+            val ratio = if (minPx > 0) maxPx.toFloat() / minPx.toFloat() else 1f
+            val nameLower = disp.name.lowercase()
+            val isPresentationFlag = (disp.flags and Display.FLAG_PRESENTATION) != 0
+
+            // Nếu là HDMI / TV / Miracast có độ phân giải lớn (> 960px) hoặc có tên HDMI/TV/Virtual/Wifi -> KHÔNG phải Flex Window!
+            val looksExternalName = nameLower.contains("hdmi") ||
+                nameLower.contains("external") ||
+                nameLower.contains("tv") ||
+                nameLower.contains("dell") ||
+                nameLower.contains("lg") ||
+                nameLower.contains("sony") ||
+                nameLower.contains("monitor") ||
+                nameLower.contains("wifi") ||
+                nameLower.contains("miracast") ||
+                nameLower.contains("smart") ||
+                nameLower.contains("virtual") ||
+                nameLower.contains("overlay")
+            if (looksExternalName) return false
+
+            // Flex Window Z Flip 5 có kích thước ~720x748 (ratio ~1.04) hoặc tên chứa cover/sub/built-in với cạnh max <= 960px
+            val looksSquareCover = maxPx in 360..960 && ratio <= 1.28f && !isPresentationFlag
+            val looksCoverName = (nameLower.contains("cover") || nameLower.contains("sub") || nameLower.contains("built-in")) &&
+                maxPx <= 980 && !isPresentationFlag
+            return looksSquareCover || looksCoverName
+        }
+
+        @Suppress("DEPRECATION")
         fun from(context: Context, config: Configuration): DisplayProfile {
-            val currentDisplayId = context.display?.displayId ?: Display.DEFAULT_DISPLAY
+            val currentDisplayId = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display?.displayId else null
+            }.getOrNull() ?: Display.DEFAULT_DISPLAY
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             val allDisplays = dm.displays
 
@@ -54,6 +94,7 @@ data class DisplayProfile(
                 .toSet()
 
             var detectedCoverId: Int? = null
+            var detectedCoverOn = false
             var detectedExternalId: Int? = null
             var detectedExternalName: String? = null
             var detectedExternalRes = "1920×1080"
@@ -63,27 +104,19 @@ data class DisplayProfile(
                 runCatching { disp.getRealMetrics(metrics) }
                 val wPx = metrics.widthPixels
                 val hPx = metrics.heightPixels
-                val minPx = minOf(wPx, hPx)
-                val maxPx = maxOf(wPx, hPx)
-                val ratio = if (minPx > 0) maxPx.toFloat() / minPx.toFloat() else 1f
-                val nameLower = disp.name.lowercase()
+                val isActiveOn = disp.state != Display.STATE_OFF
+                val isBuiltInCover = isBuiltInCoverDisplay(disp)
+                val isPresentation = (disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds
 
-                // Nhận diện chính xác Flex Window Z Flip 5 (~720x748, tỷ lệ gần vuông, hoặc tên chứa built-in/cover/sub)
-                val isBuiltInCover = disp.displayId != Display.DEFAULT_DISPLAY && (
-                    (maxPx in 360..1120 && ratio <= 1.38f) ||
-                        nameLower.contains("built-in") ||
-                        nameLower.contains("cover") ||
-                        nameLower.contains("sub")
-                    )
-
-                // Màn hình rời DeX THỰC: khác DEFAULT_DISPLAY, KHÔNG phải Flex Window tích hợp, đang bật và lớn hơn Flex Window
+                // Màn hình rời DeX THỰC: khác DEFAULT_DISPLAY, KHÔNG phải Flex Window tích hợp, đang bật
                 val isRealExternal = disp.displayId != Display.DEFAULT_DISPLAY &&
                     !isBuiltInCover &&
-                    disp.state != Display.STATE_OFF &&
-                    (disp.displayId in presentationIds || maxPx >= 1150)
+                    isActiveOn &&
+                    (isPresentation || maxOf(wPx, hPx) >= 800)
 
                 if (isBuiltInCover && detectedCoverId == null) {
                     detectedCoverId = disp.displayId
+                    detectedCoverOn = isActiveOn
                 }
                 if (isRealExternal && detectedExternalId == null) {
                     detectedExternalId = disp.displayId
@@ -95,8 +128,8 @@ data class DisplayProfile(
 
                 val friendlyName = when {
                     disp.displayId == Display.DEFAULT_DISPLAY -> "Màn hình trong"
-                    isBuiltInCover -> "Màn ngoài Flex (${wPx}×${hPx})"
-                    else -> disp.name.ifBlank { "Màn rời DeX #${disp.displayId}" }
+                    isBuiltInCover -> if (isActiveOn) "Màn ngoài Flex (${wPx}×${hPx})" else "Màn ngoài Flex (đang tắt)"
+                    else -> "${disp.name.ifBlank { "Màn rời DeX #${disp.displayId}" }} (${wPx}×${hPx})"
                 }
 
                 DisplayTargetInfo(
@@ -105,7 +138,8 @@ data class DisplayProfile(
                     widthPx = wPx,
                     heightPx = hPx,
                     isCover = isBuiltInCover,
-                    isExternal = isRealExternal
+                    isExternal = isRealExternal,
+                    isActiveOn = isActiveOn
                 )
             }
 
@@ -117,12 +151,14 @@ data class DisplayProfile(
 
             val mode = when {
                 currentDisplayId != Display.DEFAULT_DISPLAY && currentDisplayId == detectedExternalId -> DisplayMode.EXTERNAL_DEX
-                maxSide <= 460 && aspectRatio <= 1.38f -> DisplayMode.FLEX_COVER
+                (currentDisplayId != Display.DEFAULT_DISPLAY && currentDisplayId == detectedCoverId) ||
+                    (maxSide <= 460 && aspectRatio <= 1.38f) -> DisplayMode.FLEX_COVER
                 else -> DisplayMode.MAIN_FOLDABLE
             }
 
-            if (mode == DisplayMode.FLEX_COVER && detectedCoverId == null) {
-                detectedCoverId = currentDisplayId
+            if (mode == DisplayMode.FLEX_COVER) {
+                if (detectedCoverId == null) detectedCoverId = currentDisplayId
+                detectedCoverOn = true
             }
 
             return DisplayProfile(
@@ -132,6 +168,7 @@ data class DisplayProfile(
                 densityDpi = config.densityDpi,
                 mode = mode,
                 coverDisplayId = detectedCoverId,
+                isCoverDisplayActive = detectedCoverOn,
                 externalDisplayId = detectedExternalId,
                 externalDisplayName = detectedExternalName,
                 externalResolutionText = detectedExternalRes,

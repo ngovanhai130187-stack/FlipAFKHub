@@ -28,6 +28,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.flipafk.hub.MainActivity
+import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.model.DisplayProfile
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -116,16 +118,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun findBuiltInCoverDisplay(): Display? {
         return displayManager.displays.firstOrNull { disp ->
-            if (disp.displayId == Display.DEFAULT_DISPLAY) return@firstOrNull false
-            val m = DisplayMetrics()
-            runCatching { disp.getRealMetrics(m) }
-            val minPx = minOf(m.widthPixels, m.heightPixels)
-            val maxPx = maxOf(m.widthPixels, m.heightPixels)
-            val ratio = if (minPx > 0) maxPx.toFloat() / minPx.toFloat() else 1f
-            maxPx in 360..1120 && ratio <= 1.38f
+            DisplayProfile.isBuiltInCoverDisplay(disp)
         }
     }
 
@@ -577,10 +572,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun launchPixdeskOnDisplay(displayId: Int) {
-        val intent = Intent(this, MainActivity::class.java).apply {
+        val targetCls = if (displayId != Display.DEFAULT_DISPLAY) CoverActivity::class.java else MainActivity::class.java
+        val intent = Intent(this, targetCls).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && displayId != Display.DEFAULT_DISPLAY) {
             val opts = ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
             if (runCatching { startActivity(intent, opts.toBundle()); true }.getOrDefault(false)) return
         }

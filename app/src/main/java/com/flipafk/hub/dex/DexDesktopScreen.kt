@@ -1,7 +1,6 @@
 package com.flipafk.hub.dex
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -66,6 +65,10 @@ fun DexDesktopScreen(
     targetDisplayId: Int,
     appRepository: AppRepository,
     quickActions: QuickActionsController,
+    isRunningInPresentation: Boolean = false,
+    externalRefreshTick: Int = 0,
+    onBeforeLaunchApp: () -> Unit = {},
+    onPickWallpaper: (() -> Unit)? = null,
     onExitDesktop: () -> Unit
 ) {
     val context = LocalContext.current
@@ -85,11 +88,9 @@ fun DexDesktopScreen(
 
     val notifications by PixdeskNotificationListenerService.notifications.collectAsState()
 
-    val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            val updated = settings.copy(customWallpaperUri = uri.toString())
-            settings = updated
-            appRepository.savePixdeskSettings(updated)
+    LaunchedEffect(externalRefreshTick) {
+        if (externalRefreshTick > 0) {
+            settings = appRepository.loadPixdeskSettings()
         }
     }
 
@@ -143,15 +144,20 @@ fun DexDesktopScreen(
     fun launchOnMonitor(app: AppItem, placement: DexWindowPlacement = launchPlacement) {
         showStartMenu = false
         showQuickTray = false
-        val ok = CoverAppLauncher.launchAppOnDesktop(
+        if (isRunningInPresentation) {
+            onBeforeLaunchApp()
+        }
+        val res = CoverAppLauncher.launchAppDetailed(
             context = context,
             packageName = app.packageName,
             targetDisplayId = targetDisplayId,
             placement = placement,
             activityName = app.activityName
         )
-        if (ok) {
+        if (res.launched) {
             runningApps = (listOf(app) + runningApps.filterNot { it.packageName == app.packageName }).take(8)
+        } else {
+            Toast.makeText(context, res.message ?: "Không mở được ${app.label}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -448,13 +454,24 @@ fun DexDesktopScreen(
                 }
 
                 Button(
-                    onClick = { wallpaperPicker.launch("image/*") },
+                    onClick = {
+                        if (onPickWallpaper != null) {
+                            onPickWallpaper()
+                        } else {
+                            // Khi chạy trên Presentation màn rời -> đổi nhanh preset hoặc nhắc chọn ảnh trên điện thoại
+                            val presets = com.flipafk.hub.model.PixdeskWallpaperPreset.entries
+                            val nextPreset = presets[(presets.indexOf(settings.wallpaperPreset) + 1) % presets.size]
+                            val updated = settings.copy(wallpaperPreset = nextPreset, customWallpaperUri = null)
+                            settings = updated
+                            appRepository.savePixdeskSettings(updated)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Outlined.Image, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Đổi hình nền Desktop từ Thư viện", fontSize = 12.sp)
+                    Text(if (onPickWallpaper != null) "Đổi hình nền Desktop từ Thư viện" else "Đổi chủ đề hình nền Desktop", fontSize = 12.sp)
                 }
             }
         }

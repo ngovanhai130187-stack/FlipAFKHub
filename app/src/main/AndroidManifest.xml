@@ -13,6 +13,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
@@ -44,6 +45,9 @@
             android:value="true" />
         <meta-data
             android:name="com.samsung.android.sdk.multiwindow.enable"
+            android:value="true" />
+        <meta-data
+            android:name="com.samsung.android.foldable.flex_mode"
             android:value="true" />
         <meta-data
             android:name="android.max_aspect"
@@ -106,6 +110,9 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/flip_cover_widget_info" />
+            <meta-data
+                android:name="com.samsung.android.appwidget.provider"
+                android:resource="@xml/samsung_cover_widget_info" />
         </receiver>
 
         <!-- Foreground Service giữ AFK ổn định khi gập máy -->

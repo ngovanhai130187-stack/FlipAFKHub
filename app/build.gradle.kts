@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // Tự động tăng versionCode mỗi lượt build GitHub Actions để Android luôn cho phép "Cập nhật" đè không cần gỡ app cũ!
         versionCode = 10 + ciRunNumber
-        versionName = "9.$ciRunNumber-Pixdesk-CoverPro"
+        versionName = "10.$ciRunNumber-Pixdesk-DeXCoverFix"
 
         vectorDrawables {
             useSupportLibrary = true

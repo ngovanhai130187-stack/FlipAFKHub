@@ -50,6 +50,7 @@ data class SystemToggleState(
     val isCharging: Boolean = false,
     val accessibilityReady: Boolean = false,
     val canWriteSettings: Boolean = false,
+    val canDrawOverlays: Boolean = false,
     val hasDndPolicy: Boolean = false,
     val flexEdgePillOn: Boolean = false,
     val localIpAddress: String = "192.168.1.x"
@@ -185,6 +186,7 @@ class QuickActionsController(private val context: Context) {
             isCharging = charging,
             accessibilityReady = FlipControlAccessibilityService.isServiceActive(context),
             canWriteSettings = Settings.System.canWrite(context),
+            canDrawOverlays = Settings.canDrawOverlays(context),
             hasDndPolicy = notificationManager.isNotificationPolicyAccessGranted,
             flexEdgePillOn = FlipControlAccessibilityService.isFlexEdgePillActive,
             localIpAddress = cachedIp
@@ -425,6 +427,14 @@ class QuickActionsController(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         startSettingsSafe(intent)
+    }
+
+    fun openOverlayPermissionSettings() {
+        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startSettingsSafe(intent, Settings.ACTION_SETTINGS)
     }
 
     fun openAccessibilitySettings() = startSettingsSafe(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

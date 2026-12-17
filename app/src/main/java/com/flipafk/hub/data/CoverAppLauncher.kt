@@ -1,5 +1,6 @@
 package com.flipafk.hub.data
 
+import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
@@ -13,6 +14,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
+import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.dex.DexDesktopActivity
 
 enum class FlexScaleMode(val id: String, val label: String) {
@@ -33,38 +35,189 @@ enum class DexWindowPlacement(val label: String) {
     RIGHT_HALF("Nửa phải")
 }
 
+data class LaunchResult(
+    val launched: Boolean,
+    val landedOnTargetDisplay: Boolean,
+    val effectiveDisplayId: Int,
+    val message: String? = null
+)
+
 object CoverAppLauncher {
 
     /**
-     * Khởi chạy màn hình Desktop PC Pixdesk (DexDesktopActivity) lên màn hình rời (HDMI / USB-C / TV)
-     * hoặc trực tiếp trên màn hiện tại khi phản chiếu TV.
+     * Kiểm tra thực tế từ hệ điều hành Android (API 29+) xem một Display cụ thể có đang BẬT
+     * và có CHO PHÉP mở Activity lên đó hay không (tránh gọi startActivity bị nuốt im lặng trên Z Flip 5!).
      */
-    fun launchDexDesktopOnDisplay(context: Context, targetDisplayId: Int): Boolean {
-        val intent = Intent(context, DexDesktopActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDisplayId != Display.DEFAULT_DISPLAY) {
-            val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-            val ok = runCatching {
-                context.startActivity(intent, opts.toBundle())
-                true
-            }.getOrDefault(false)
-            if (ok) return true
-        }
-        if (targetDisplayId == Display.DEFAULT_DISPLAY) {
+    fun canStartActivityOnDisplay(context: Context, displayId: Int, intent: Intent): Boolean {
+        if (displayId == Display.DEFAULT_DISPLAY) return true
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val disp = dm.getDisplay(displayId) ?: return false
+        if (disp.state == Display.STATE_OFF) return false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             return runCatching {
-                context.startActivity(intent)
-                true
+                am.isActivityStartAllowedOnDisplay(context, displayId, intent)
             }.getOrDefault(false)
         }
-        return false
+        return true
     }
 
     /**
-     * Khởi chạy ứng dụng trên Màn hình rời DeX hoặc Flex Window bằng API chuẩn LauncherApps.startMainActivity
-     * (chính xác từng ComponentName, hỗ trợ đầy đủ 100% app Samsung & app bên thứ 3), kèm fallback Intent an toàn.
+     * Khởi chạy màn hình Desktop PC Pixdesk (DexDesktopActivity):
+     * - Nếu targetDisplayId != DEFAULT_DISPLAY: chỉ trả về true khi Android THỰC SỰ cho phép chạy Activity trên màn rời đó!
+     * - Nếu bị One UI hạn chế (Z Flip 5 HDMI mirror-only), trả về false để MainActivity lập tức bật DexComposePresentation full PC lên màn rời!
+     */
+    fun launchDexDesktopOnDisplay(context: Context, targetDisplayId: Int, allowFallbackToCurrent: Boolean = false): Boolean {
+        val intent = Intent(context, DexDesktopActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                if (targetDisplayId != Display.DEFAULT_DISPLAY) Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0
+        }
+
+        if (targetDisplayId != Display.DEFAULT_DISPLAY) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && canStartActivityOnDisplay(context, targetDisplayId, intent)) {
+                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+                val ok = runCatching {
+                    context.startActivity(intent, opts.toBundle())
+                    true
+                }.getOrDefault(false)
+                if (ok) return true
+            }
+            if (!allowFallbackToCurrent) return false
+        }
+
+        return runCatching {
+            val localIntent = Intent(context, DexDesktopActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            context.startActivity(localIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Khởi chạy ứng dụng cực ổn định trên cả Màn hình ngoài Flex Window, Màn hình rời DeX và Màn hình trong:
+     * 1. Nếu đang mở trên CÙNG màn hình hiện tại (ví dụ: đang ở Flex Window mở app ngay trên Flex Window):
+     *    dùng trực tiếp context.startActivity(launchIntent) KHÔNG ép launchDisplayId -> tránh bị Samsung One UI chặn!
+     * 2. Nếu mở SANG MÀN HÌNH KHÁC:
+     *    kiểm tra canStartActivityOnDisplay() trước; nếu màn đích đang bật & cho phép -> mở đúng lên màn đích!
+     *    Nếu màn đích đang TẮT hoặc bị One UI chặn -> tự fallback mở ngay trên màn hiện tại kèm thông báo rõ ràng (KHÔNG BAO GIỜ bấm im re!).
      */
     @Suppress("DEPRECATION")
+    fun launchAppDetailed(
+        context: Context,
+        packageName: String,
+        targetDisplayId: Int,
+        placement: DexWindowPlacement = DexWindowPlacement.FULLSCREEN,
+        activityName: String? = null
+    ): LaunchResult {
+        val currentDisplayId = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display?.displayId else null
+        }.getOrNull() ?: Display.DEFAULT_DISPLAY
+        val launchIntent = resolveLaunchIntent(context, packageName, activityName)
+            ?: return LaunchResult(
+                launched = false,
+                landedOnTargetDisplay = false,
+                effectiveDisplayId = currentDisplayId,
+                message = "Không tìm thấy điểm khởi chạy cho ứng dụng $packageName"
+            )
+
+        // Trường hợp 1: Mở ứng dụng trên CHÍNH màn hình hiện tại (Flex Window -> Flex Window, hoặc DeX Activity -> DeX Activity, hoặc Màn trong -> Màn trong)
+        if (targetDisplayId == currentDisplayId) {
+            launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val bounds = computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
+
+            if (bounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val opts = ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }
+                if (runCatching { context.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
+                    return LaunchResult(true, true, currentDisplayId)
+                }
+            }
+
+            val directOk = runCatching {
+                context.startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+
+            if (directOk) {
+                return LaunchResult(true, true, currentDisplayId)
+            }
+
+            // Fallback qua LauncherApps không ép displayId
+            if (!activityName.isNullOrBlank()) {
+                val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+                val cn = ComponentName(packageName, activityName)
+                if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, null); true }.getOrDefault(false)) {
+                    return LaunchResult(true, true, currentDisplayId)
+                }
+            }
+
+            return LaunchResult(false, false, currentDisplayId, "Hệ thống không cho phép mở ứng dụng này lúc này.")
+        }
+
+        // Trường hợp 2: Mở ứng dụng XUYÊN MÀN HÌNH sang targetDisplayId khác
+        launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+            Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val targetDisp = dm.getDisplay(targetDisplayId)
+        val allowedOnTarget = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            canStartActivityOnDisplay(context, targetDisplayId, launchIntent)
+
+        if (allowedOnTarget && targetDisp != null) {
+            val bounds = computeDesktopPlacementBounds(targetDisp, placement)
+            val opts = ActivityOptions.makeBasic().apply {
+                launchDisplayId = targetDisplayId
+                if (bounds != null) setLaunchBounds(bounds)
+            }
+            if (runCatching { context.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
+                return LaunchResult(true, true, targetDisplayId)
+            }
+            if (bounds != null) {
+                val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+                if (runCatching { context.startActivity(launchIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
+                    return LaunchResult(true, true, targetDisplayId)
+                }
+            }
+            if (!activityName.isNullOrBlank()) {
+                val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+                val cn = ComponentName(packageName, activityName)
+                val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+                if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, plainOpts.toBundle()); true }.getOrDefault(false)) {
+                    return LaunchResult(true, true, targetDisplayId)
+                }
+            }
+        }
+
+        // Fallback an toàn: nếu màn đích đang TẮT hoặc One UI chặn cross-display -> mở ngay trên màn hiện tại (không chết nút!)
+        val reason = when {
+            targetDisp == null -> "Không tìm thấy màn hình #$targetDisplayId — đã mở trên màn hiện tại."
+            targetDisp.state == Display.STATE_OFF -> "Màn hình #$targetDisplayId đang tắt — đã mở trên màn hiện tại."
+            else -> "One UI hạn chế mở trực tiếp lên màn #$targetDisplayId (Z Flip 5 cần MultiStar cho Flex Window hoặc chế độ chiếu màn hình cho HDMI) — đã mở ngay trên màn hiện tại."
+        }
+
+        val fallbackIntent = resolveLaunchIntent(context, packageName, activityName)?.apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        }
+        val fallbackOk = fallbackIntent != null && runCatching {
+            context.startActivity(fallbackIntent)
+            true
+        }.getOrDefault(false)
+
+        if (!fallbackOk) {
+            Toast.makeText(context, "Không thể mở ứng dụng này", Toast.LENGTH_SHORT).show()
+        }
+        return LaunchResult(
+            launched = fallbackOk,
+            landedOnTargetDisplay = false,
+            effectiveDisplayId = currentDisplayId,
+            message = reason
+        )
+    }
+
     fun launchAppOnDesktop(
         context: Context,
         packageName: String,
@@ -72,80 +225,23 @@ object CoverAppLauncher {
         placement: DexWindowPlacement = DexWindowPlacement.FULLSCREEN,
         activityName: String? = null
     ): Boolean {
-        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val disp = dm.getDisplay(targetDisplayId)
-        val bounds = computeDesktopPlacementBounds(disp, placement)
+        val result = launchAppDetailed(context, packageName, targetDisplayId, placement, activityName)
+        if (result.launched && !result.landedOnTargetDisplay && !result.message.isNullOrBlank()) {
+            CoverSessionStore.setSystemBlockMessage(result.message)
+        }
+        return result.launched
+    }
 
-        // 1. Ưu tiên LauncherApps.startMainActivity (chuẩn Android Launcher - hoạt động tốt nhất trên DeX & Flex!)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activityName.isNullOrBlank()) {
-            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-            val cn = ComponentName(packageName, activityName)
-            val opts = ActivityOptions.makeBasic().apply {
-                launchDisplayId = targetDisplayId
-                if (bounds != null) setLaunchBounds(bounds)
-            }
-            val ok = runCatching {
-                launcherApps.startMainActivity(cn, Process.myUserHandle(), null, opts.toBundle())
-                true
-            }.getOrDefault(false)
-            if (ok) return true
-
-            // Nếu bounds freeform bị hệ thống từ chối -> mở lại toàn màn trên đúng targetDisplayId
-            if (bounds != null) {
-                val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-                val plainOk = runCatching {
-                    launcherApps.startMainActivity(cn, Process.myUserHandle(), null, plainOpts.toBundle())
-                    true
-                }.getOrDefault(false)
-                if (plainOk) return true
+    private fun resolveLaunchIntent(context: Context, packageName: String, activityName: String?): Intent? {
+        val pmIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+        if (pmIntent != null) return pmIntent
+        if (!activityName.isNullOrBlank()) {
+            return Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = ComponentName(packageName, activityName)
             }
         }
-
-        // 2. Fallback qua PackageManager launchIntent
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
-            ?: if (!activityName.isNullOrBlank()) {
-                Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_LAUNCHER)
-                    component = ComponentName(packageName, activityName)
-                }
-            } else {
-                null
-            }
-
-        if (launchIntent == null) {
-            Toast.makeText(context, "Không thể mở ứng dụng này", Toast.LENGTH_SHORT).show()
-            return false
-        }
-
-        launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val options = ActivityOptions.makeBasic().apply {
-                launchDisplayId = targetDisplayId
-                if (bounds != null) setLaunchBounds(bounds)
-            }
-            if (runCatching { context.startActivity(launchIntent, options.toBundle()); true }.getOrDefault(false)) {
-                return true
-            }
-            if (bounds != null) {
-                val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-                if (runCatching { context.startActivity(launchIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
-                    return true
-                }
-            }
-        }
-
-        return runCatching {
-            context.startActivity(launchIntent)
-            true
-        }.getOrElse {
-            Toast.makeText(
-                context,
-                "App bị One UI chặn trên màn phụ. Mở MultiStar → Launcher Widget để cấp phép.",
-                Toast.LENGTH_LONG
-            ).show()
-            false
-        }
+        return null
     }
 
     @Suppress("DEPRECATION")
@@ -169,12 +265,15 @@ object CoverAppLauncher {
     fun launchApp(
         context: Context,
         packageName: String,
-        targetDisplayId: Int? = context.display?.displayId,
+        targetDisplayId: Int? = null,
         flexScaleMode: FlexScaleMode = FlexScaleMode.NATURAL_SYSTEM,
         useFreeformPopup: Boolean = false,
         activityName: String? = null
     ): Boolean {
-        val effectiveDisplayId = targetDisplayId ?: context.display?.displayId ?: Display.DEFAULT_DISPLAY
+        val fallbackId = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display?.displayId else null
+        }.getOrNull() ?: Display.DEFAULT_DISPLAY
+        val effectiveDisplayId = targetDisplayId ?: fallbackId
         val placement = if (useFreeformPopup && effectiveDisplayId != Display.DEFAULT_DISPLAY) {
             DexWindowPlacement.FLOATING
         } else {
@@ -190,17 +289,20 @@ object CoverAppLauncher {
     }
 
     fun moveHubToDisplay(context: Context, targetDisplayId: Int): Boolean {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val targetCls = if (targetDisplayId != Display.DEFAULT_DISPLAY) CoverActivity::class.java else MainActivity::class.java
+        val intent = Intent(context, targetCls).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (targetDisplayId == Display.DEFAULT_DISPLAY) {
+            return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && canStartActivityOnDisplay(context, targetDisplayId, intent)) {
             val options = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-            runCatching {
+            return runCatching {
                 context.startActivity(intent, options.toBundle())
                 true
             }.getOrDefault(false)
-        } else {
-            false
         }
+        return false
     }
 }

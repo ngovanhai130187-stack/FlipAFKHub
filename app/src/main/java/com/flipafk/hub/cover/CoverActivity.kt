@@ -61,8 +61,12 @@ class CoverActivity : ComponentActivity() {
                     onExpandToInnerScreen = { expandToInnerScreen() },
                     onKeepOnCoverScreen = { routeToCoverIfAvailable(profile) },
                     onLaunchExternalDex = {
-                        val extId = profile.externalDisplayId ?: profile.displayId
-                        CoverAppLauncher.launchDexDesktopOnDisplay(this, extId)
+                        val extId = profile.externalDisplayId
+                        if (extId != null && CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)) {
+                            // Đã mở DexDesktopActivity lên màn rời
+                        } else {
+                            CoverAppLauncher.launchDexDesktopOnDisplay(this, extId ?: profile.displayId, allowFallbackToCurrent = true)
+                        }
                     },
                     onCloseCoverMode = { finish() }
                 )

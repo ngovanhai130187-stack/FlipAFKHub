@@ -2,8 +2,11 @@ package com.flipafk.hub.cover
 
 import android.app.Presentation
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Display
+import android.view.WindowManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.platform.ComposeView
@@ -35,6 +38,7 @@ class CoverComposePresentation(
     private val coverDisplay: Display,
     private val appRepository: AppRepository,
     private val quickActions: QuickActionsController,
+    private val useOverlayWindowType: Boolean = false,
     private val onExpandToInnerScreen: () -> Unit,
     private val onClosePresentation: () -> Unit
 ) : Presentation(hostContext, coverDisplay),
@@ -52,6 +56,9 @@ class CoverComposePresentation(
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (useOverlayWindowType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(hostContext)) {
+            window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        }
         super.onCreate(savedInstanceState)
 
         savedStateController.performAttach()

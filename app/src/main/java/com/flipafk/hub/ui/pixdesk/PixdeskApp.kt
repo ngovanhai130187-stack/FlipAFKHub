@@ -94,10 +94,9 @@ fun PixdeskApp(
     val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
 
-    var selectedTargetDisplayId by remember(displayProfile.externalDisplayId, displayProfile.coverDisplayId, displayProfile.displayId) {
-        mutableIntStateOf(
-            displayProfile.externalDisplayId ?: displayProfile.coverDisplayId ?: displayProfile.displayId
-        )
+    // Mặc định LUÔN chọn màn hình ĐANG BẬT thực tế (ưu tiên màn rời DeX nếu đang cắm, KHÔNG BAO GIỜ chọn nhầm màn ngoài đang tắt!)
+    var selectedTargetDisplayId by remember(displayProfile.externalDisplayId, displayProfile.displayId) {
+        mutableIntStateOf(displayProfile.externalDisplayId ?: displayProfile.displayId)
     }
 
     val isRealDexConnected = displayProfile.hasExternalDexDisplay
@@ -194,18 +193,21 @@ fun PixdeskApp(
                 displayProfile.externalDisplayId != null &&
                 selectedTargetDisplayId == displayProfile.externalDisplayId
 
-            val ok = CoverAppLauncher.launchApp(
+            val placement = if (usePopup) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
+            val res = CoverAppLauncher.launchAppDetailed(
                 context = context,
                 packageName = item.packageName,
                 targetDisplayId = selectedTargetDisplayId,
-                flexScaleMode = flexScaleMode,
-                useFreeformPopup = usePopup,
+                placement = placement,
                 activityName = item.activityName
             )
-            if (ok) {
+            if (res.launched) {
+                if (!res.landedOnTargetDisplay && !res.message.isNullOrBlank()) {
+                    CoverSessionStore.setSystemBlockMessage(res.message)
+                }
                 val locLabel = when {
-                    displayProfile.externalDisplayId != null && selectedTargetDisplayId == displayProfile.externalDisplayId -> "Ở màn rời DeX"
-                    displayProfile.coverDisplayId != null && selectedTargetDisplayId == displayProfile.coverDisplayId -> "Ở màn ngoài Flex"
+                    displayProfile.externalDisplayId != null && res.effectiveDisplayId == displayProfile.externalDisplayId -> "Ở màn rời DeX"
+                    displayProfile.coverDisplayId != null && res.effectiveDisplayId == displayProfile.coverDisplayId -> "Ở màn ngoài Flex"
                     else -> "Ở màn trong"
                 }
                 val newCard = WindowSessionCard(item.packageName, item.label, locLabel)

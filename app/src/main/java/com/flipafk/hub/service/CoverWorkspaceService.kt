@@ -13,21 +13,23 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.util.DisplayMetrics
+import android.provider.Settings
 import android.view.Display
 import androidx.core.app.NotificationCompat
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.dex.DexComposePresentation
+import com.flipafk.hub.model.DisplayProfile
 
 /**
- * Foreground Service duy trì phiên làm việc liên tục trên màn hình ngoài (Flex Window) của Galaxy Z Flip 5:
- * - Lắng nghe DisplayManager.DisplayListener khi gập/mở máy theo thời gian thực
- * - Tự gắn CoverComposePresentation (Jetpack Compose) hoặc định tuyến CoverActivity lên màn hình ngoài khi phát hiện cover display hoạt động
- * - Giữ tiến trình ổn định, đồng bộ trạng thái qua CoverSessionStore không bị reset khi gập/mở
+ * Foreground Service duy trì liên tục cả 2 chế độ màn phụ trên Galaxy Z Flip 5:
+ * 1. Màn hình ngoài Flex Window (CoverActivity / CoverComposePresentation với TYPE_APPLICATION_OVERLAY)
+ * 2. Màn hình rời DeX HDMI / TV (DexComposePresentation bền vững không bị tắt khi thu nhỏ MainActivity!)
  */
 class CoverWorkspaceService : Service() {
 
@@ -37,12 +39,15 @@ class CoverWorkspaceService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var coverPresentation: CoverComposePresentation? = null
-    private var attachedDisplayId: Int? = null
+    private var attachedCoverDisplayId: Int? = null
+
+    private var dexPresentation: DexComposePresentation? = null
+    private var attachedDexDisplayId: Int? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = syncCoverDisplayAttachment()
-        override fun onDisplayRemoved(displayId: Int) = syncCoverDisplayAttachment()
-        override fun onDisplayChanged(displayId: Int) = syncCoverDisplayAttachment()
+        override fun onDisplayAdded(displayId: Int) = syncDisplaysOnChange()
+        override fun onDisplayRemoved(displayId: Int) = syncDisplaysOnChange()
+        override fun onDisplayChanged(displayId: Int) = syncDisplaysOnChange()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -62,19 +67,27 @@ class CoverWorkspaceService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_LAUNCH_COVER_ACTIVITY -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Đang chạy trên màn ngoài Flex"))
+                startForeground(NOTIFICATION_ID, buildNotification("Đang định tuyến Cover Workspace lên màn ngoài"))
                 displayManager.registerDisplayListener(displayListener, mainHandler)
                 routeToCoverDisplay(preferActivity = true)
             }
             ACTION_SHOW_PRESENTATION -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Đang hiển thị Cover Presentation"))
+                startForeground(NOTIFICATION_ID, buildNotification("Đang hiển thị Cover Presentation màn ngoài"))
                 displayManager.registerDisplayListener(displayListener, mainHandler)
                 routeToCoverDisplay(preferActivity = false)
             }
-            else -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Giữ ổn định phiên màn ngoài Flex Window"))
+            ACTION_SHOW_DEX_PRESENTATION -> {
+                startForeground(NOTIFICATION_ID, buildNotification("Pixdesk DeX đang chạy trên màn hình rời"))
                 displayManager.registerDisplayListener(displayListener, mainHandler)
-                syncCoverDisplayAttachment()
+                showDexPresentationOnExternal()
+            }
+            ACTION_HIDE_DEX_PRESENTATION -> {
+                dismissDexPresentation()
+            }
+            else -> {
+                startForeground(NOTIFICATION_ID, buildNotification("Giữ ổn định màn ngoài Flex & DeX khi gập/mở"))
+                displayManager.registerDisplayListener(displayListener, mainHandler)
+                syncDisplaysOnChange()
             }
         }
         return START_STICKY
@@ -82,49 +95,60 @@ class CoverWorkspaceService : Service() {
 
     override fun onDestroy() {
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
-        dismissPresentation()
+        dismissCoverPresentation()
+        dismissDexPresentation()
         CoverSessionStore.setServiceStatus(running = false, coverDisplayId = null, presentationShowing = false)
         super.onDestroy()
     }
 
     private fun stopCoverWorkspace() {
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
-        dismissPresentation()
+        dismissCoverPresentation()
+        dismissDexPresentation()
         CoverSessionStore.setServiceStatus(running = false, coverDisplayId = null, presentationShowing = false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    @Suppress("DEPRECATION")
     private fun findActiveCoverDisplay(): Display? {
         return displayManager.displays.firstOrNull { disp ->
-            if (disp.displayId == Display.DEFAULT_DISPLAY || disp.state == Display.STATE_OFF) {
-                return@firstOrNull false
-            }
-            val dm = DisplayMetrics()
-            runCatching { disp.getRealMetrics(dm) }
-            val minPx = minOf(dm.widthPixels, dm.heightPixels)
-            val maxPx = maxOf(dm.widthPixels, dm.heightPixels)
-            val ratio = if (minPx > 0) maxPx.toFloat() / minPx.toFloat() else 1f
-            val nameLower = disp.name.lowercase()
-            (maxPx in 360..1120 && ratio <= 1.38f) ||
-                nameLower.contains("cover") ||
-                nameLower.contains("built-in") ||
-                nameLower.contains("sub")
+            disp.state != Display.STATE_OFF && DisplayProfile.isBuiltInCoverDisplay(disp)
         }
     }
 
-    private fun syncCoverDisplayAttachment() {
+    private fun findActiveExternalDexDisplay(): Display? {
+        val presentationIds = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+            .filter { it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF }
+            .map { it.displayId }
+            .toSet()
+
+        return displayManager.displays.firstOrNull { disp ->
+            disp.displayId != Display.DEFAULT_DISPLAY &&
+                disp.state != Display.STATE_OFF &&
+                !DisplayProfile.isBuiltInCoverDisplay(disp) &&
+                ((disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds)
+        }
+    }
+
+    private fun syncDisplaysOnChange() {
         val cover = findActiveCoverDisplay()
         if (cover == null) {
-            dismissPresentation()
-            CoverSessionStore.setServiceStatus(running = true, coverDisplayId = null, presentationShowing = false)
-            return
+            dismissCoverPresentation()
+        } else {
+            val settings = appRepository.loadPixdeskSettings()
+            if (settings.autoMoveToCoverEnabled && attachedCoverDisplayId != cover.displayId && Settings.canDrawOverlays(this)) {
+                showCoverPresentationOn(cover)
+            }
         }
-        // Khi phát hiện màn hình ngoài đang bật, cập nhật trạng thái sẵn sàng
+
+        val ext = findActiveExternalDexDisplay()
+        if (ext == null) {
+            dismissDexPresentation()
+        }
+
         CoverSessionStore.setServiceStatus(
             running = true,
-            coverDisplayId = cover.displayId,
+            coverDisplayId = cover?.displayId,
             presentationShowing = coverPresentation?.isShowing == true
         )
     }
@@ -133,66 +157,70 @@ class CoverWorkspaceService : Service() {
         val cover = findActiveCoverDisplay()
         if (cover == null) {
             CoverSessionStore.setSystemBlockMessage(
-                "Chưa phát hiện màn hình ngoài Flex Window đang sáng. Hãy gập máy Z Flip 5 hoặc mở Pixdesk từ Widget / Good Lock MultiStar ở màn ngoài."
+                "Màn hình ngoài Flex Window đang tắt (máy đang mở màn trong). Hãy gập Z Flip 5 rồi mở Pixdesk từ Widget 'Pixdesk Flex Launcher' hoặc Good Lock → MultiStar."
             )
             CoverSessionStore.setServiceStatus(running = true, coverDisplayId = null, presentationShowing = false)
             return
         }
 
         if (preferActivity && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            dismissPresentation()
             val intent = Intent(this, CoverActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
-            val opts = ActivityOptions.makeBasic().apply { launchDisplayId = cover.displayId }
-            val launched = runCatching {
-                startActivity(intent, opts.toBundle())
-                true
-            }.getOrDefault(false)
-
-            if (launched) {
-                CoverSessionStore.setSystemBlockMessage(null)
-                CoverSessionStore.setServiceStatus(running = true, coverDisplayId = cover.displayId, presentationShowing = false)
-                return
+            if (CoverAppLauncher.canStartActivityOnDisplay(this, cover.displayId, intent)) {
+                dismissCoverPresentation()
+                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = cover.displayId }
+                val launched = runCatching {
+                    startActivity(intent, opts.toBundle())
+                    true
+                }.getOrDefault(false)
+                if (launched) {
+                    CoverSessionStore.setSystemBlockMessage(null)
+                    CoverSessionStore.setServiceStatus(running = true, coverDisplayId = cover.displayId, presentationShowing = false)
+                    return
+                }
             }
         }
 
-        // Thử hiển thị qua CoverComposePresentation trực tiếp trên màn ngoài
-        showPresentationOn(cover)
+        showCoverPresentationOn(cover)
     }
 
-    private fun showPresentationOn(coverDisplay: Display) {
-        if (attachedDisplayId == coverDisplay.displayId && coverPresentation?.isShowing == true) return
-        dismissPresentation()
+    private fun showCoverPresentationOn(coverDisplay: Display) {
+        if (attachedCoverDisplayId == coverDisplay.displayId && coverPresentation?.isShowing == true) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) {
+            CoverSessionStore.setSystemBlockMessage(
+                "Để chạy Cover Presentation từ nền khi gập máy, hãy cấp quyền 'Hiển thị trên ứng dụng khác' (Overlay) cho Pixdesk hoặc thêm Widget Pixdesk lên màn ngoài."
+            )
+            CoverSessionStore.setServiceStatus(running = true, coverDisplayId = coverDisplay.displayId, presentationShowing = false)
+            return
+        }
 
+        dismissCoverPresentation()
         val shown = runCatching {
             val pres = CoverComposePresentation(
                 hostContext = this,
                 coverDisplay = coverDisplay,
                 appRepository = appRepository,
                 quickActions = quickActions,
+                useOverlayWindowType = true,
                 onExpandToInnerScreen = {
-                    dismissPresentation()
+                    dismissCoverPresentation()
                     val innerIntent = Intent(this, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         putExtra(MainActivity.EXTRA_FORCE_INNER, true)
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val opts = ActivityOptions.makeBasic().apply { launchDisplayId = Display.DEFAULT_DISPLAY }
-                        runCatching { startActivity(innerIntent, opts.toBundle()) }
-                    } else {
-                        runCatching { startActivity(innerIntent) }
-                    }
+                    runCatching { startActivity(innerIntent) }
                 },
-                onClosePresentation = { dismissPresentation() }
+                onClosePresentation = { dismissCoverPresentation() }
             )
             pres.show()
             coverPresentation = pres
-            attachedDisplayId = coverDisplay.displayId
+            attachedCoverDisplayId = coverDisplay.displayId
+            CoverSessionStore.setSystemBlockMessage(null)
             true
         }.getOrElse { ex ->
             CoverSessionStore.setSystemBlockMessage(
-                "One UI chặn hiển thị Presentation trực tiếp lên màn ngoài (${ex.javaClass.simpleName}). Hãy thêm Pixdesk vào Good Lock → MultiStar → Launcher Widget để mở trực tiếp trên Flex Window."
+                "One UI hạn chế Presentation nền trên màn ngoài (${ex.javaClass.simpleName}). Hãy thêm Widget 'Pixdesk Flex Launcher' hoặc bật Good Lock → MultiStar → Launcher Widget."
             )
             false
         }
@@ -204,16 +232,51 @@ class CoverWorkspaceService : Service() {
         )
     }
 
-    private fun dismissPresentation() {
+    private fun showDexPresentationOnExternal() {
+        val ext = findActiveExternalDexDisplay() ?: return
+        if (attachedDexDisplayId == ext.displayId && dexPresentation?.isShowing == true) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return
+
+        dismissDexPresentation()
+        runCatching {
+            val pres = DexComposePresentation(
+                hostContext = this,
+                externalDisplay = ext,
+                appRepository = appRepository,
+                quickActions = quickActions,
+                useOverlayWindowType = true,
+                onAppLaunchedHidePresentation = { dismissDexPresentation() },
+                onExitDesktop = { dismissDexPresentation() }
+            )
+            pres.show()
+            dexPresentation = pres
+            attachedDexDisplayId = ext.displayId
+            activeDexPresentation = pres
+        }
+    }
+
+    private fun dismissCoverPresentation() {
         runCatching { coverPresentation?.dismiss() }
         coverPresentation = null
-        attachedDisplayId = null
+        attachedCoverDisplayId = null
+    }
+
+    private fun dismissDexPresentation() {
+        runCatching { dexPresentation?.dismiss() }
+        dexPresentation = null
+        attachedDexDisplayId = null
+        activeDexPresentation = null
     }
 
     private fun buildNotification(statusText: String): Notification {
         val openCoverIntent = PendingIntent.getService(
             this, 10,
             Intent(this, CoverWorkspaceService::class.java).setAction(ACTION_LAUNCH_COVER_ACTIVITY),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val openDexIntent = PendingIntent.getService(
+            this, 13,
+            Intent(this, CoverWorkspaceService::class.java).setAction(ACTION_SHOW_DEX_PRESENTATION),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val openInnerIntent = PendingIntent.getActivity(
@@ -229,13 +292,14 @@ class CoverWorkspaceService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("Pixdesk Flex Window")
+            .setContentTitle("Pixdesk Flex & DeX")
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openInnerIntent)
-            .addAction(0, "Mở màn ngoài", openCoverIntent)
-            .addAction(0, "Tắt phiên", stopIntent)
+            .addAction(0, "Màn ngoài", openCoverIntent)
+            .addAction(0, "Về DeX", openDexIntent)
+            .addAction(0, "Tắt", stopIntent)
             .build()
     }
 
@@ -243,10 +307,10 @@ class CoverWorkspaceService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Pixdesk Cover Workspace",
+                "Pixdesk Cover & DeX Workspace",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Giữ phiên làm việc Pixdesk ổn định trên màn hình ngoài Flex Window khi gập/mở máy"
+                description = "Giữ phiên làm việc Pixdesk ổn định trên màn hình ngoài Flex Window và màn hình rời DeX"
                 setShowBadge(false)
             }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -261,6 +325,11 @@ class CoverWorkspaceService : Service() {
         const val ACTION_START = "com.flipafk.hub.cover.START"
         const val ACTION_LAUNCH_COVER_ACTIVITY = "com.flipafk.hub.cover.LAUNCH_ACTIVITY"
         const val ACTION_SHOW_PRESENTATION = "com.flipafk.hub.cover.SHOW_PRESENTATION"
+        const val ACTION_SHOW_DEX_PRESENTATION = "com.flipafk.hub.dex.SHOW_PRESENTATION"
+        const val ACTION_HIDE_DEX_PRESENTATION = "com.flipafk.hub.dex.HIDE_PRESENTATION"
         const val ACTION_STOP = "com.flipafk.hub.cover.STOP"
+
+        @Volatile
+        var activeDexPresentation: DexComposePresentation? = null
     }
 }

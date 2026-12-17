@@ -132,29 +132,38 @@ fun CoverWorkspaceScreen(
         }
     }
 
-    val targetCoverDisplayId = displayProfile.coverDisplayId ?: displayProfile.displayId
+    // Luôn ưu tiên đúng màn hình đang sáng hiện tại (Flex Window khi gập máy), KHÔNG BAO GIỜ ép đẩy vào màn đang TẮT!
+    val targetCoverDisplayId = when {
+        displayProfile.isCompactCover -> displayProfile.displayId
+        displayProfile.isCoverDisplayActive && displayProfile.coverDisplayId != null -> displayProfile.coverDisplayId
+        else -> displayProfile.displayId
+    }
 
     fun launchOnFlex(app: AppItem) {
-        val ok = CoverAppLauncher.launchAppOnDesktop(
+        val res = CoverAppLauncher.launchAppDetailed(
             context = context,
             packageName = app.packageName,
             targetDisplayId = targetCoverDisplayId,
             placement = DexWindowPlacement.FULLSCREEN,
             activityName = app.activityName
         )
-        if (ok) {
-            CoverSessionStore.setSystemBlockMessage(null)
+        if (res.launched) {
+            if (!res.landedOnTargetDisplay && !res.message.isNullOrBlank()) {
+                CoverSessionStore.setSystemBlockMessage(res.message)
+            } else {
+                CoverSessionStore.setSystemBlockMessage(null)
+            }
             CoverSessionStore.recordSession(
                 WindowSessionCard(
                     packageName = app.packageName,
                     label = app.label,
-                    locationLabel = if (displayProfile.isCompactCover || displayProfile.hasCoverDisplay) "Ở màn ngoài Flex" else "Ở màn trong"
+                    locationLabel = if (res.effectiveDisplayId == displayProfile.coverDisplayId || displayProfile.isCompactCover) "Ở màn ngoài Flex" else "Ở màn trong"
                 )
             )
         } else {
-            CoverSessionStore.setSystemBlockMessage(
-                "One UI chặn mở trực tiếp '${app.label}' lên màn ngoài. Hãy thêm app này vào Good Lock → MultiStar → Launcher Widget."
-            )
+            val err = res.message ?: "One UI chặn mở trực tiếp '${app.label}' lên màn ngoài. Hãy thêm app này vào Good Lock → MultiStar → Launcher Widget."
+            CoverSessionStore.setSystemBlockMessage(err)
+            Toast.makeText(context, err, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -338,8 +347,17 @@ fun CoverWorkspaceScreen(
                                         }
 
                                         DiagLine("Màn hiện tại", if (displayProfile.isCompactCover || runningViaPresentation) "Màn hình ngoài Flex ✅" else "Màn hình trong (Chính)", textMain, textSub)
-                                        DiagLine("Phát hiện màn phụ", if (displayProfile.hasCoverDisplay) "Có (ID #${displayProfile.coverDisplayId})" else "Chưa phát hiện (hãy gập máy)", textMain, textSub)
-                                        DiagLine("Quyền Trợ năng", if (toggleState.accessibilityReady) "Đã bật ✅" else "Chưa bật (cần cho Quick Toggle)", textMain, textSub)
+                                        DiagLine(
+                                            "Phát hiện màn phụ",
+                                            when {
+                                                displayProfile.hasCoverDisplay && displayProfile.isCoverDisplayActive -> "Màn ngoài #${displayProfile.coverDisplayId} (Đang sáng ✅)"
+                                                displayProfile.hasCoverDisplay -> "Màn ngoài #${displayProfile.coverDisplayId} (Đang tắt — hãy gập máy)"
+                                                else -> "Chưa phát hiện (hãy gập máy)"
+                                            },
+                                            textMain, textSub
+                                        )
+                                        DiagLine("Màn rời DeX", if (displayProfile.hasExternalDexDisplay) "${displayProfile.externalDisplayName} ✅" else "Chưa cắm HDMI / TV", textMain, textSub)
+                                        DiagLine("Quyền Overlay / Trợ năng", "${if (toggleState.canDrawOverlays) "Overlay ✅" else "Chưa Overlay"} • ${if (toggleState.accessibilityReady) "Trợ năng ✅" else "Chưa Trợ năng"}", textMain, textSub)
 
                                         // Nút chuyển linh hoạt giữa Màn ngoài ↔ Màn trong ↔ DeX
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -402,7 +420,10 @@ fun CoverWorkspaceScreen(
                                             CoverPillBtn("Mở MultiStar", true, btnBg, textMain, Modifier.weight(1f)) {
                                                 quickActions.openGoodLockOrLabs()
                                             }
-                                            CoverPillBtn("Cấp quyền Trợ năng", false, btnBg, textMain, Modifier.weight(1f)) {
+                                            CoverPillBtn("Quyền Overlay", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                quickActions.openOverlayPermissionSettings()
+                                            }
+                                            CoverPillBtn("Trợ năng", false, btnBg, textMain, Modifier.weight(1f)) {
                                                 quickActions.openAccessibilitySettings()
                                             }
                                         }
