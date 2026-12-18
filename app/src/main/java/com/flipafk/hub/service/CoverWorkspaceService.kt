@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.Display
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
@@ -23,7 +24,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
-import com.flipafk.hub.dex.DexComposePresentation
+import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.model.DisplayProfile
 
 /**
@@ -41,7 +42,7 @@ class CoverWorkspaceService : Service() {
     private var coverPresentation: CoverComposePresentation? = null
     private var attachedCoverDisplayId: Int? = null
 
-    private var dexPresentation: DexComposePresentation? = null
+    private var dexPresentation: DexPcPresentation? = null
     private var attachedDexDisplayId: Int? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -144,6 +145,11 @@ class CoverWorkspaceService : Service() {
         val ext = findActiveExternalDexDisplay()
         if (ext == null) {
             dismissDexPresentation()
+        } else {
+            val settings = appRepository.loadPixdeskSettings()
+            if (settings.pixdeskEnabled && settings.autoStartDesktopOnPlug && attachedDexDisplayId != ext.displayId && Settings.canDrawOverlays(this)) {
+                showDexPresentationOnExternal()
+            }
         }
 
         CoverSessionStore.setServiceStatus(
@@ -233,13 +239,17 @@ class CoverWorkspaceService : Service() {
     }
 
     private fun showDexPresentationOnExternal() {
-        val ext = findActiveExternalDexDisplay() ?: return
+        val ext = findActiveExternalDexDisplay()
+        if (ext == null) {
+            dismissDexPresentation()
+            return
+        }
         if (attachedDexDisplayId == ext.displayId && dexPresentation?.isShowing == true) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return
 
         dismissDexPresentation()
         runCatching {
-            val pres = DexComposePresentation(
+            val pres = DexPcPresentation(
                 hostContext = this,
                 externalDisplay = ext,
                 appRepository = appRepository,
@@ -252,6 +262,10 @@ class CoverWorkspaceService : Service() {
             dexPresentation = pres
             attachedDexDisplayId = ext.displayId
             activeDexPresentation = pres
+        }.onFailure { ex ->
+            mainHandler.post {
+                Toast.makeText(this, "Lỗi xuất DeX nền: ${ex.javaClass.simpleName}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -330,6 +344,6 @@ class CoverWorkspaceService : Service() {
         const val ACTION_STOP = "com.flipafk.hub.cover.STOP"
 
         @Volatile
-        var activeDexPresentation: DexComposePresentation? = null
+        var activeDexPresentation: DexPcPresentation? = null
     }
 }

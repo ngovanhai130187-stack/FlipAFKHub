@@ -224,9 +224,20 @@ class QuickActionsController(private val context: Context) {
         return false
     }
 
+    @Suppress("DEPRECATION")
     fun toggleBluetoothDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
+        // 1. Thử bật/tắt trực tiếp qua BluetoothAdapter trước (0ms, không kéo thanh thông báo!)
+        val directSilent = runCatching {
+            val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+            val adapter = bm.adapter ?: return@runCatching false
+            if (adapter.isEnabled) adapter.disable() else adapter.enable()
+        }.getOrDefault(false)
+        if (directSilent) {
+            onRefreshed()
+            return true
+        }
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileNoSettingsJump(listOf("bluetooth"), "Bluetooth", onRefreshed)
+            return toggleViaOneUiTileNoSettingsJump(listOf("bluetooth", "bt"), "Bluetooth", onRefreshed)
         }
         Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Bluetooth trực tiếp", Toast.LENGTH_SHORT).show()
         onNeedUnlockWizard()

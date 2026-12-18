@@ -60,7 +60,7 @@ class AppRepository(private val context: Context) {
             virtualInnerEnabled = prefs.getBoolean(KEY_VIRTUAL_INNER, false),
             autoMoveToCoverEnabled = prefs.getBoolean(KEY_AUTO_COVER, true),
             advancedCoverLauncher = prefs.getBoolean(KEY_ADV_COVER, true),
-            replaceSamsungCoverHome = prefs.getBoolean(KEY_REPLACE_HOME, false),
+            replaceSamsungCoverHome = prefs.getBoolean(KEY_REPLACE_HOME, true),
             virtualNavBarEnabled = prefs.getBoolean(KEY_VIRTUAL_NAV, false),
             autoStartDesktopOnPlug = prefs.getBoolean(KEY_AUTO_DEX, true),
             floatingWindowsEnabled = prefs.getBoolean(KEY_FLOATING_WIN, false), // Mặc định mở toàn màn ổn định trên DeX

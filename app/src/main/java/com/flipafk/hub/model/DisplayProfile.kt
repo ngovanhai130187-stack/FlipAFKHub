@@ -108,11 +108,11 @@ data class DisplayProfile(
                 val isBuiltInCover = isBuiltInCoverDisplay(disp)
                 val isPresentation = (disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds
 
-                // Màn hình rời DeX THỰC: khác DEFAULT_DISPLAY, KHÔNG phải Flex Window tích hợp, đang bật
+                // Màn hình rời DeX / Phản chiếu TV THỰC: khác DEFAULT_DISPLAY, KHÔNG phải Flex Window tích hợp, đang bật
                 val isRealExternal = disp.displayId != Display.DEFAULT_DISPLAY &&
                     !isBuiltInCover &&
                     isActiveOn &&
-                    (isPresentation || maxOf(wPx, hPx) >= 800)
+                    (isPresentation || maxOf(wPx, hPx) >= 480)
 
                 if (isBuiltInCover && detectedCoverId == null) {
                     detectedCoverId = disp.displayId

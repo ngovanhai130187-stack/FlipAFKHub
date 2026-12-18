@@ -15,8 +15,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Mouse
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +98,7 @@ fun PixdeskApp(
     var showCoverAppsDialog by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showPermissionWizard by remember { mutableStateOf(false) }
+    var showConnectDexDialog by remember { mutableStateOf(false) }
     var openFolder by remember { mutableStateOf<AppFolder?>(null) }
 
     val realNotifications by PixdeskNotificationListenerService.notifications.collectAsState()
@@ -362,8 +366,12 @@ fun PixdeskApp(
                                                 onStopAfk = onStopAfk,
                                                 onToggleInnerLock = ::setInnerTouchLocked,
                                                 onLaunchDexDesktop = {
-                                                    val targetId = displayProfile.externalDisplayId ?: displayProfile.displayId
-                                                    onLaunchDexDesktop(targetId)
+                                                    val extId = displayProfile.externalDisplayId
+                                                    if (extId != null) {
+                                                        onLaunchDexDesktop(extId)
+                                                    } else {
+                                                        showConnectDexDialog = true
+                                                    }
                                                 },
                                                 onConnectTvMirror = { quickActions.openTvMirrorOrSmartView() },
                                                 onOpenAirMouse = { isMouseModeActive = true },
@@ -538,6 +546,25 @@ fun PixdeskApp(
                             updateSettings(settings.copy(folders = settings.folders.filterNot { it.id == id }))
                         },
                         onDismiss = { openFolder = null }
+                    )
+                }
+
+                if (showConnectDexDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showConnectDexDialog = false },
+                        title = { Text("Chưa kết nối màn hình ngoài / TV") },
+                        text = {
+                            Text("Chế độ PC DeX chỉ kích hoạt khi Z Flip 5 đang liên kết với màn hình rời (cáp USB-C / HDMI) hoặc đang phản chiếu lên TV (Smart View / Miracast). Hãy kết nối TV hoặc cắm cáp — DeX sẽ tự bật ngay lập tức!")
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showConnectDexDialog = false
+                                quickActions.openTvMirrorOrSmartView()
+                            }) { Text("Chiếu lên TV (Smart View)") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showConnectDexDialog = false }) { Text("Đóng") }
+                        }
                     )
                 }
 

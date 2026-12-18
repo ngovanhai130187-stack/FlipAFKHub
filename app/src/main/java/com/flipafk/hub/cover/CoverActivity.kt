@@ -8,6 +8,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -62,10 +63,16 @@ class CoverActivity : ComponentActivity() {
                     onKeepOnCoverScreen = { routeToCoverIfAvailable(profile) },
                     onLaunchExternalDex = {
                         val extId = profile.externalDisplayId
-                        if (extId != null && CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)) {
-                            // Đã mở DexDesktopActivity lên màn rời
+                        if (extId != null && extId != Display.DEFAULT_DISPLAY) {
+                            val svcIntent = Intent(this, com.flipafk.hub.service.CoverWorkspaceService::class.java)
+                                .setAction(com.flipafk.hub.service.CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
+                            runCatching {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svcIntent) else startService(svcIntent)
+                            }
+                            Toast.makeText(this, "Đang xuất DeX lên màn hình rời #$extId", Toast.LENGTH_SHORT).show()
                         } else {
-                            CoverAppLauncher.launchDexDesktopOnDisplay(this, extId ?: profile.displayId, allowFallbackToCurrent = true)
+                            Toast.makeText(this, "DeX chỉ chạy khi kết nối màn hình rời hoặc chiếu TV — đang mở Smart View", Toast.LENGTH_LONG).show()
+                            quickActions.openTvMirrorOrSmartView()
                         }
                     },
                     onCloseCoverMode = { finish() }

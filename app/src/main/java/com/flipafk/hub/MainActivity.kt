@@ -28,7 +28,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
-import com.flipafk.hub.dex.DexComposePresentation
+import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.service.CoverWorkspaceService
@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
     private val displayProfileState = mutableStateOf<DisplayProfile?>(null)
     private val forceInnerUiState = mutableStateOf(false)
 
-    private var dexPresentation: DexComposePresentation? = null
+    private var dexPresentation: DexPcPresentation? = null
     private var coverPresentation: CoverComposePresentation? = null
     private var launchedDexDisplayId: Int? = null
     private var coverServiceStartedOnce = false
@@ -168,7 +168,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         displayManager.unregisterDisplayListener(displayListener)
-        dismissExternalPresentation()
+        // Nếu đã có quyền Overlay và đang cắm màn rời -> chuyển DeX sang Service nền để KHÔNG BỊ TẮT khi thu nhỏ MainActivity!
+        val activeExtId = displayProfileState.value?.externalDisplayId
+        if (dexPresentation?.isShowing == true && activeExtId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
+            dismissExternalPresentation()
+            sendCoverServiceAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
+        } else {
+            dismissExternalPresentation()
+        }
         dismissCoverPresentation()
         super.onStop()
     }
@@ -189,66 +196,58 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Khởi chạy Pixdesk DeX PC thống nhất & KHÔNG BAO GIỜ thất bại im lặng trên Galaxy Z Flip 5:
-     * 1. Nếu có màn rời (HDMI / USB-C / TV Presentation):
-     *    - Nếu Android cho phép mở Activity lên màn rời -> mở DexDesktopActivity trực tiếp trên màn rời.
-     *    - Nếu Z Flip 5 khóa DeX gốc (mirror/presentation-only) -> lập tức mở FULL Jetpack Compose DexComposePresentation
-     *      (chạy qua Service nếu có quyền Overlay để giữ bền vững, hoặc trực tiếp bằng Activity token không cần quyền!).
-     * 2. Nếu chưa cắm màn rời (hoặc chiếu TV bằng Smart View mirror):
-     *    - Mở ngay DexDesktopActivity ở chế độ ngang 16:9 chuẩn máy tính PC!
+     * Xuất Samsung DeX PC CHỈ KHI có màn hình rời (HDMI / USB-C) hoặc đang phản chiếu TV (Smart View / Miracast):
+     * - KHÔNG BAO GIỜ mở DeX giả lên màn hình điện thoại khi chưa kết nối màn hình ngoài/TV!
+     * - Ưu tiên chạy thẳng Native View DexPcPresentation (đã kiểm chứng hiển thị 100% full-screen trên Dell / TV từ Z Flip 5!)
      */
     private fun launchDexUnified(requestedTargetId: Int) {
         val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
         val extId = profile.externalDisplayId
 
-        if (extId != null && extId != Display.DEFAULT_DISPLAY) {
-            // 1. Thử mở DexDesktopActivity lên màn rời CHỈ KHI hệ thống thực sự cho phép
-            val activityAllowedAndStarted = CoverAppLauncher.launchDexDesktopOnDisplay(
-                context = this,
-                targetDisplayId = extId,
-                allowFallbackToCurrent = false
-            )
-            if (activityAllowedAndStarted) {
-                dismissExternalPresentation()
-                launchedDexDisplayId = extId
-                Toast.makeText(this, "Đã mở Pixdesk PC DeX trên màn hình rời (#$extId)", Toast.LENGTH_SHORT).show()
-                return
-            }
-
-            // 2. Z Flip 5 HDMI/SmartView chuẩn -> bật FULL Jetpack Compose DexComposePresentation trên màn rời!
-            val extDisplay = displayManager.getDisplay(extId)
-            if (extDisplay != null && extDisplay.state != Display.STATE_OFF) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
-                    dismissExternalPresentation()
-                    sendCoverServiceAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
-                    launchedDexDisplayId = extId
-                    Toast.makeText(this, "Pixdesk DeX PC đã lên màn hình rời (chạy nền bền vững)!", Toast.LENGTH_SHORT).show()
-                    return
-                }
-                if (showDexComposePresentationLocal(extDisplay)) {
-                    launchedDexDisplayId = extId
-                    Toast.makeText(this, "Pixdesk DeX PC đã lên màn hình rời (#$extId)!", Toast.LENGTH_SHORT).show()
-                    return
-                }
-            }
+        if (extId == null || extId == Display.DEFAULT_DISPLAY) {
+            Toast.makeText(
+                this,
+                "Chế độ DeX chỉ hoạt động khi cắm màn hình rời (HDMI/USB-C) hoặc phản chiếu TV (Smart View).",
+                Toast.LENGTH_LONG
+            ).show()
+            return
         }
 
-        // 3. Không có màn rời Presentation riêng (Smart View Mirror hoặc chạy thử DeX trên máy) -> mở DexDesktopActivity ngang 16:9!
-        dismissExternalPresentation()
-        CoverAppLauncher.launchDexDesktopOnDisplay(
-            context = this,
-            targetDisplayId = requestedTargetId,
-            allowFallbackToCurrent = true
-        )
+        val extDisplay = displayManager.getDisplay(extId)
+        if (extDisplay == null || extDisplay.state == Display.STATE_OFF) {
+            Toast.makeText(this, "Màn hình ngoài #$extId chưa sẵn sàng. Hãy kiểm tra cáp HDMI hoặc TV Smart View.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        // 1. Luôn hiển thị ngay Native View DexPcPresentation trực tiếp bằng Activity token (không cần quyền, lên hình ngay lập tức!)
+        if (showDexPcPresentationLocal(extDisplay)) {
+            launchedDexDisplayId = extId
+            Toast.makeText(this, "Đã xuất Pixdesk DeX PC lên ${profile.externalDisplayName ?: "màn hình rời"}!", Toast.LENGTH_SHORT).show()
+            // Nếu đã có quyền Overlay thì đồng thời bật Service nền để giữ DeX không tắt khi chuyển app
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
+                sendCoverServiceAction(CoverWorkspaceService.ACTION_START)
+            }
+            return
+        }
+
+        // 2. Dự phòng qua Service Overlay nếu Activity token bị chặn
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
+            sendCoverServiceAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
+            launchedDexDisplayId = extId
+            return
+        }
+
+        // 3. Dự phòng cuối nếu thiết bị hỗ trợ Activity đa màn hình thực
+        CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)
     }
 
-    private fun showDexComposePresentationLocal(extDisplay: Display): Boolean {
+    private fun showDexPcPresentationLocal(extDisplay: Display): Boolean {
         if (dexPresentation?.isShowing == true && dexPresentation?.display?.displayId == extDisplay.displayId) {
             return true
         }
         dismissExternalPresentation()
         return runCatching {
-            val pres = DexComposePresentation(
+            val pres = DexPcPresentation(
                 hostContext = this,
                 externalDisplay = extDisplay,
                 appRepository = appRepository,
@@ -260,7 +259,10 @@ class MainActivity : ComponentActivity() {
             pres.show()
             dexPresentation = pres
             true
-        }.getOrDefault(false)
+        }.getOrElse { ex ->
+            Toast.makeText(this, "Không thể xuất DeX lên màn ngoài: ${ex.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            false
+        }
     }
 
     private fun refreshDisplayAndRouting() {

@@ -75,6 +75,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Volatile private var lastRedirectedPkg: String? = null
     @Volatile private var lastRedirectMs: Long = 0L
     @Volatile private var lastHomeReplaceMs: Long = 0L
+    @Volatile private var wasPhoneFolded: Boolean = false
+    @Volatile private var lastFoldAutoLaunchMs: Long = 0L
 
     // --- Multi-Display System Mouse Cursor Overlay (0,0 tip-aligned, coalesced updates) ---
     private var cursorView: DeXSystemCursorView? = null
@@ -241,14 +243,19 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Tự động đồng bộ Thanh mép trái màn ngoài & Thanh Taskbar DeX màn rời mỗi khi gập/mở hoặc cắm/rút cáp!
+     * Tự động đồng bộ khi gập/mở Z Flip 5 hoặc cắm/rút màn rời HDMI/TV:
+     * - Khi vừa GẬP MÁY (Display #0 tắt -> Display #1 sáng): TỰ ĐỘNG khởi chạy Pixdesk trên màn ngoài Flex Window!
+     * - Gắn Thanh mép trái Flex & Ngăn kéo App nổi đúng Display #1
+     * - Gắn Thanh Taskbar DeX cố định CHỈ KHI có màn hình rời HDMI/TV thực sự đang kết nối!
      */
     private fun syncAllDisplayOverlays() {
         mainHandler.post {
             val settings = appRepository.loadPixdeskSettings()
             val activeCover = findActiveCoverDisplay()
+            val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            val isNowFolded = activeCover != null && (defaultDisp == null || defaultDisp.state == Display.STATE_OFF)
 
-            // Đồng bộ Thanh mép trái Flex Window đúng lên màn hình ngoài đang sáng
+            // 1. Đồng bộ Thanh mép trái Flex Window đúng lên màn hình ngoài đang sáng
             if (settings.pixdeskEnabled && settings.advancedCoverLauncher) {
                 val targetCoverId = activeCover?.displayId ?: Display.DEFAULT_DISPLAY
                 if (edgePillView == null || edgePillDisplayId != targetCoverId) {
@@ -260,7 +267,39 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 hideFlexEdgePillInternal()
             }
 
-            // Đồng bộ Thanh Taskbar DeX cố định trên màn hình rời khi cắm cáp HDMI / TV
+            // 2. TỰ ĐỘNG KÍCH HOẠT & CHẠY PIXDESK KHI VỪA GẬP MÁY Z FLIP 5!
+            if (settings.pixdeskEnabled && isNowFolded && !wasPhoneFolded) {
+                val now = System.currentTimeMillis()
+                if (now - lastFoldAutoLaunchMs > 2000L && (settings.replaceSamsungCoverHome || settings.autoMoveToCoverEnabled)) {
+                    lastFoldAutoLaunchMs = now
+                    val coverId = activeCover!!.displayId
+                    mainHandler.postDelayed({
+                        val stillCover = findActiveCoverDisplay()
+                        if (stillCover != null && stillCover.displayId == coverId) {
+                            val coverIntent = Intent(this, CoverActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            }
+                            val launchedActivity = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                CoverAppLauncher.canStartActivityOnDisplay(this, coverId, coverIntent)
+                            ) {
+                                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = coverId }
+                                runCatching { startActivity(coverIntent, opts.toBundle()); true }.getOrDefault(false)
+                            } else {
+                                false
+                            }
+                            // Nếu One UI khóa màn ngoài chưa mở được Activity trực tiếp -> tự bật ngay Ngăn kéo Pixdesk trên Flex!
+                            if (!launchedActivity && coverDrawerView == null) {
+                                toggleFloatingCoverDrawer(stillCover)
+                            }
+                        }
+                    }, 480L)
+                }
+            } else if (!isNowFolded && wasPhoneFolded) {
+                hideCoverDrawerInternal()
+            }
+            wasPhoneFolded = isNowFolded
+
+            // 3. Đồng bộ Thanh Taskbar DeX cố định CHỈ KHI có màn hình rời HDMI / TV
             val activeExt = findActiveExternalDexDisplay()
             if (settings.pixdeskEnabled && activeExt != null) {
                 if (dexTaskbarView == null || dexTaskbarDisplayId != activeExt.displayId) {
@@ -270,6 +309,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
             } else {
                 hideDexTaskbarInternal()
             }
+        }
+    }
+
+    private fun getActiveInteractiveDisplayId(): Int {
+        val cover = findActiveCoverDisplay()
+        val def = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        return if (cover != null && (def == null || def.state == Display.STATE_OFF)) {
+            cover.displayId
+        } else {
+            Display.DEFAULT_DISPLAY
         }
     }
 
@@ -285,7 +334,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 1. BẬT / TẮT QUICK SETTINGS ONE UI TRỰC TIẾP 3 TẦNG (KHÔNG NHẢY CÀI ĐẶT!)
+    // 1. BẬT / TẮT QUICK SETTINGS ONE UI ĐA MÀN HÌNH (HỖ TRỢ CẢ FLEX WINDOW #1 & MÀN TRONG #0!)
+    //    Dùng windowsOnAllDisplays (API 30+) + setDisplayId(activeDisplayId) -> TÌM CHÍNH XÁC NÚT & TỰ ĐÓNG VỀ PIXDESK!
     // =========================================================================
 
     private fun toggleOneUiQuickTileInternal(
@@ -293,97 +343,121 @@ class FlipControlAccessibilityService : AccessibilityService() {
         onFinished: (Boolean) -> Unit
     ) {
         mainHandler.post {
-            val opened = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            val activeDisplayId = getActiveInteractiveDisplayId()
+            val isOnFlexCover = activeDisplayId != Display.DEFAULT_DISPLAY
+
+            // Trên màn ngoài Flex Window (Display #1): vuốt từ mép trên Display #1 để mở đúng SubScreen Quick Panel One UI!
+            // Trên màn trong (Display #0): gọi GLOBAL_ACTION_QUICK_SETTINGS chuẩn.
+            val opened = if (isOnFlexCover) {
+                swipeFromTopToOpenQuickPanel(activeDisplayId)
+                true
+            } else {
+                performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            }
+
             if (!opened) {
                 onFinished(false)
                 return@post
             }
 
-            // Bước 1: Quét Quick Panel rút gọn (420ms)
+            // Bước 1: Quét Quick Panel trên ĐÚNG màn hình đang sáng (activeDisplayId)
             mainHandler.postDelayed({
-                if (findAndClickQuickTile(keywords)) {
-                    finishQuickTileToggle(onFinished)
-                } else {
-                    // Bước 2: Vuốt bung toàn bộ Quick Panel One UI
-                    expandQuickSettingsShadeSwipe()
+                if (findAndClickQuickTile(keywords, activeDisplayId)) {
+                    finishQuickTileToggle(activeDisplayId, onFinished)
+                } else if (isOnFlexCover) {
+                    // Trên Flex Window: vuốt sang trang 2 của bảng điều khiển màn ngoài
+                    swipeQuickPanelNextPage(activeDisplayId)
                     mainHandler.postDelayed({
-                        if (findAndClickQuickTile(keywords)) {
-                            finishQuickTileToggle(onFinished)
+                        val flexPage2 = findAndClickQuickTile(keywords, activeDisplayId)
+                        if (flexPage2) {
+                            finishQuickTileToggle(activeDisplayId, onFinished)
                         } else {
-                            // Bước 3: Vuốt sang trang 2 của Quick Panel (cho Hotspot / Máy bay / Vị trí / NFC...)
-                            swipeQuickPanelNextPage()
+                            collapseQuickPanel(activeDisplayId)
+                            onFinished(false)
+                        }
+                    }, 360L)
+                } else {
+                    // Trên Màn trong: bung rộng toàn bộ Quick Panel One UI 6/7/8/9
+                    expandQuickSettingsShadeSwipe(activeDisplayId)
+                    mainHandler.postDelayed({
+                        if (findAndClickQuickTile(keywords, activeDisplayId)) {
+                            finishQuickTileToggle(activeDisplayId, onFinished)
+                        } else {
+                            // Bước 3: Vuốt sang trang 2 của Quick Panel
+                            swipeQuickPanelNextPage(activeDisplayId)
                             mainHandler.postDelayed({
-                                val page2Ok = findAndClickQuickTile(keywords)
+                                val page2Ok = findAndClickQuickTile(keywords, activeDisplayId)
                                 if (page2Ok) {
-                                    finishQuickTileToggle(onFinished)
+                                    finishQuickTileToggle(activeDisplayId, onFinished)
                                 } else {
-                                    collapseQuickPanel()
+                                    collapseQuickPanel(activeDisplayId)
                                     onFinished(false)
                                 }
                             }, 380L)
                         }
-                    }, 420L)
+                    }, 400L)
                 }
-            }, 420L)
+            }, 380L)
         }
     }
 
-    private fun finishQuickTileToggle(onFinished: (Boolean) -> Unit) {
+    private fun finishQuickTileToggle(activeDisplayId: Int, onFinished: (Boolean) -> Unit) {
         mainHandler.postDelayed({
-            clickSystemUiConfirmOrSwitchIfVisible()
+            clickSystemUiConfirmOrSwitchIfVisible(activeDisplayId)
             mainHandler.postDelayed({
-                collapseQuickPanel()
+                collapseQuickPanel(activeDisplayId)
                 onFinished(true)
-            }, 180L)
-        }, 250L)
+            }, 160L)
+        }, 220L)
     }
 
-    private fun expandQuickSettingsShadeSwipe() {
+    @Suppress("DEPRECATION")
+    private fun getDisplayDims(displayId: Int): Pair<Float, Float> {
+        val disp = displayManager.getDisplay(displayId) ?: defaultWindowManager.defaultDisplay
         val dm = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        runCatching { defaultWindowManager.defaultDisplay.getRealMetrics(dm) }
-        val cx = (dm.widthPixels.takeIf { it > 0 } ?: 720) * 0.5f
-        val startY = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.22f
-        val endY = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.74f
-
-        val path = Path().apply {
-            moveTo(cx, startY)
-            lineTo(cx, endY)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 180L))
-            .build()
-        runCatching { dispatchGesture(gesture, null, null) }
-    }
-
-    private fun swipeQuickPanelNextPage() {
-        val dm = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        runCatching { defaultWindowManager.defaultDisplay.getRealMetrics(dm) }
+        runCatching { disp.getRealMetrics(dm) }
         val w = (dm.widthPixels.takeIf { it > 0 } ?: 720).toFloat()
-        val cy = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.42f
-
-        val path = Path().apply {
-            moveTo(w * 0.85f, cy)
-            lineTo(w * 0.15f, cy)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 180L))
-            .build()
-        runCatching { dispatchGesture(gesture, null, null) }
+        val h = (dm.heightPixels.takeIf { it > 0 } ?: 748).toFloat()
+        return w to h
     }
 
-    private fun clickSystemUiConfirmOrSwitchIfVisible() {
-        val roots = collectActiveRoots()
+    private fun dispatchSwipeOnDisplay(displayId: Int, x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 170L) {
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val builder = GestureDescription.Builder()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setDisplayId(displayId)
+        }
+        builder.addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
+        runCatching { dispatchGesture(builder.build(), null, null) }
+    }
+
+    private fun swipeFromTopToOpenQuickPanel(displayId: Int) {
+        val (w, h) = getDisplayDims(displayId)
+        dispatchSwipeOnDisplay(displayId, w * 0.5f, 8f, w * 0.5f, h * 0.72f, 190L)
+    }
+
+    private fun expandQuickSettingsShadeSwipe(displayId: Int) {
+        val (w, h) = getDisplayDims(displayId)
+        dispatchSwipeOnDisplay(displayId, w * 0.5f, h * 0.22f, w * 0.5f, h * 0.75f, 180L)
+    }
+
+    private fun swipeQuickPanelNextPage(displayId: Int) {
+        val (w, h) = getDisplayDims(displayId)
+        dispatchSwipeOnDisplay(displayId, w * 0.85f, h * 0.42f, w * 0.15f, h * 0.42f, 180L)
+    }
+
+    private fun clickSystemUiConfirmOrSwitchIfVisible(preferredDisplayId: Int) {
+        val roots = collectActiveRoots(preferredDisplayId)
         for (root in roots) {
             if (root.packageName?.toString() != "com.android.systemui") continue
-            // Kiểm tra nút xác nhận (VD: hộp thoại "Tắt dữ liệu di động?" -> bấm "Tắt")
             val confirmBtn = findConfirmButtonInDialog(root)
             if (confirmBtn != null) {
                 confirmBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 return
             }
-            // Kiểm tra sub-panel detail của Wi-Fi / Bluetooth có công tắc Switch
             val switchNode = findFirstClickableSwitch(root)
             if (switchNode != null) {
                 switchNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -423,30 +497,61 @@ class FlipControlAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun collapseQuickPanel() {
+    private fun collapseQuickPanel(activeDisplayId: Int) {
+        // Đóng ngay bảng Quick Panel One UI để quay thẳng về Pixdesk (không bao giờ kẹt ở thanh điều khiển One UI 9!)
+        if (activeDisplayId != Display.DEFAULT_DISPLAY) {
+            val (w, h) = getDisplayDims(activeDisplayId)
+            dispatchSwipeOnDisplay(activeDisplayId, w * 0.5f, h * 0.88f, w * 0.5f, h * 0.12f, 150L)
+            mainHandler.postDelayed({
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+                }
+            }, 140L)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)) return
         }
         performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
-    private fun collectActiveRoots(): List<AccessibilityNodeInfo> {
-        val roots = mutableListOf<AccessibilityNodeInfo>()
-        runCatching { windows?.forEach { win -> win.root?.let { roots.add(it) } } }
-        rootInActiveWindow?.let { if (it !in roots) roots.add(it) }
-        return roots
+    /**
+     * Đọc cửa sổ trên TẤT CẢ MÀN HÌNH (windowsOnAllDisplays API 30+) — khắc phục triệt để lỗi
+     * không tìm thấy nút Wi-Fi / Bluetooth / Dữ liệu khi chạy trên Flex Window (Display #1)!
+     */
+    private fun collectActiveRoots(preferredDisplayId: Int): List<AccessibilityNodeInfo> {
+        val preferredRoots = mutableListOf<AccessibilityNodeInfo>()
+        val otherRoots = mutableListOf<AccessibilityNodeInfo>()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val allMap = windowsOnAllDisplays
+                val prefWins = allMap.get(preferredDisplayId)
+                prefWins?.forEach { win -> win.root?.let { preferredRoots.add(it) } }
+                for (i in 0 until allMap.size()) {
+                    val dId = allMap.keyAt(i)
+                    if (dId == preferredDisplayId) continue
+                    allMap.valueAt(i)?.forEach { win -> win.root?.let { otherRoots.add(it) } }
+                }
+            }
+        } else {
+            runCatching { windows?.forEach { win -> win.root?.let { preferredRoots.add(it) } } }
+        }
+        rootInActiveWindow?.let { r ->
+            if (r !in preferredRoots && r !in otherRoots) preferredRoots.add(r)
+        }
+        return preferredRoots + otherRoots
     }
 
-    private fun findAndClickQuickTile(keywords: List<String>): Boolean {
-        val roots = collectActiveRoots()
+    private fun findAndClickQuickTile(keywords: List<String>, preferredDisplayId: Int): Boolean {
+        val roots = collectActiveRoots(preferredDisplayId)
         val loweredKeys = keywords.map { it.lowercase() }
 
         val orderedRoots = roots.sortedByDescending { it.packageName?.toString() == "com.android.systemui" }
         for (root in orderedRoots) {
             if (root.packageName?.toString() == packageName) continue
             val target = findMatchingTileNode(root, loweredKeys) ?: continue
-            // Ưu tiên nhấn trực tiếp nút icon bật/tắt (tránh nhấn chữ label mở sub-dialog trên One UI 6/7/8/9!)
-            if (clickIconOrToggleNode(target)) return true
+            if (clickIconOrToggleNode(target, preferredDisplayId)) return true
         }
         return false
     }
@@ -466,7 +571,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val viewId = node.viewIdResourceName?.lowercase().orEmpty()
 
         val matches = keywords.any { kw ->
-            desc.contains(kw) || text == kw || text.startsWith(kw)
+            desc.contains(kw) || text == kw || text.startsWith(kw) || viewId.contains(kw.replace(" ", "_").replace("-", ""))
         }
 
         if (matches) {
@@ -490,8 +595,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         return if (matches) node else null
     }
 
-    private fun clickIconOrToggleNode(node: AccessibilityNodeInfo): Boolean {
-        // Nếu node là label nằm trong container pill (One UI Wi-Fi / Bluetooth) -> thử tìm sibling icon clickable trước
+    private fun clickIconOrToggleNode(node: AccessibilityNodeInfo, targetDisplayId: Int): Boolean {
         val parent = node.parent
         if (parent != null && !node.isCheckable) {
             for (i in 0 until parent.childCount) {
@@ -509,15 +613,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
             cur = cur.parent
             depth++
         }
-        // Fallback cuối: nhấn chạm tọa độ chính giữa node
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
         if (!bounds.isEmpty) {
             val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
-            val g = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
-                .build()
-            return runCatching { dispatchGesture(g, null, null); true }.getOrDefault(false)
+            val builder = GestureDescription.Builder()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setDisplayId(targetDisplayId)
+            }
+            builder.addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
+            return runCatching { dispatchGesture(builder.build(), null, null); true }.getOrDefault(false)
         }
         return false
     }
