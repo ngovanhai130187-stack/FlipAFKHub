@@ -153,12 +153,17 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (!phoneFolded) return
 
         val now = System.currentTimeMillis()
+        val clsName = event.className?.toString().orEmpty()
 
-        // 1. Thay màn chủ Samsung ở màn ngoài bằng Pixdesk Cover Workspace khi đang gập máy
-        if (settings.replaceSamsungCoverHome && isSamsungCoverHomePackage(pkg)) {
-            if (now - lastHomeReplaceMs > 3000L) {
+        // 1. THAY THẾ MẶC ĐỊNH GOOD LOCK / SAMSUNG COVER HOME:
+        // Khi người dùng bấm Home trong bất kỳ app nào lúc đang gập máy -> One UI nhảy về Good Lock / SubLauncher
+        // -> Pixdesk chặn tức thì và đưa thẳng về giao diện ứng dụng Pixdesk Cover!
+        if (settings.replaceSamsungCoverHome && isSamsungOrGoodLockCoverHome(pkg, clsName)) {
+            if (now - lastHomeReplaceMs > 650L) {
                 lastHomeReplaceMs = now
-                launchCoverWorkspaceOnDisplay(coverDisp.displayId)
+                mainHandler.post {
+                    launchCoverWorkspaceOnDisplay(coverDisp.displayId)
+                }
             }
             return
         }
@@ -210,14 +215,29 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isSamsungCoverHomePackage(pkg: String): Boolean {
-        return pkg == "com.sec.android.app.launcher" || pkg == "com.samsung.android.app.sublauncher"
+    private fun isSamsungOrGoodLockCoverHome(pkg: String, className: String): Boolean {
+        if (pkg == "com.samsung.android.multistar" ||
+            pkg == "com.samsung.android.goodlock" ||
+            pkg == "com.sec.android.app.launcher" ||
+            pkg == "com.samsung.android.app.sublauncher"
+        ) {
+            return true
+        }
+        if (pkg == "com.android.systemui") {
+            val lower = className.lowercase()
+            if (lower.contains("subscreen") || lower.contains("coverhome") || lower.contains("subhome") || lower.contains("launcherwidget")) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun isSystemUiOrLauncher(pkg: String): Boolean {
         return pkg == "com.android.systemui" ||
             pkg == "com.sec.android.app.launcher" ||
             pkg == "com.samsung.android.app.sublauncher" ||
+            pkg == "com.samsung.android.multistar" ||
+            pkg == "com.samsung.android.goodlock" ||
             pkg == "com.samsung.android.honeyboard" ||
             pkg == "com.google.android.inputmethod.latin"
     }
@@ -380,17 +400,24 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         if (findAndClickQuickTile(keywords, activeDisplayId)) {
                             finishQuickTileToggle(activeDisplayId, onFinished)
                         } else {
-                            // Bước 3: Vuốt sang trang 2 của Quick Panel
+                            // Bước 3: Vuốt sang trang 2 (và trang 3 nếu cần cho Điểm truy cập / Vị trí)
                             swipeQuickPanelNextPage(activeDisplayId)
                             mainHandler.postDelayed({
-                                val page2Ok = findAndClickQuickTile(keywords, activeDisplayId)
-                                if (page2Ok) {
+                                if (findAndClickQuickTile(keywords, activeDisplayId)) {
                                     finishQuickTileToggle(activeDisplayId, onFinished)
                                 } else {
-                                    collapseQuickPanel(activeDisplayId)
-                                    onFinished(false)
+                                    swipeQuickPanelNextPage(activeDisplayId)
+                                    mainHandler.postDelayed({
+                                        val page3Ok = findAndClickQuickTile(keywords, activeDisplayId)
+                                        if (page3Ok) {
+                                            finishQuickTileToggle(activeDisplayId, onFinished)
+                                        } else {
+                                            collapseQuickPanel(activeDisplayId)
+                                            onFinished(false)
+                                        }
+                                    }, 360L)
                                 }
-                            }, 380L)
+                            }, 360L)
                         }
                     }, 400L)
                 }
@@ -495,21 +522,32 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun collapseQuickPanel(activeDisplayId: Int) {
-        // Đóng ngay bảng Quick Panel One UI để quay thẳng về Pixdesk (không bao giờ kẹt ở thanh điều khiển One UI 9!)
+        // Đóng ngay bảng Quick Panel One UI và đưa Pixdesk trở lại mặt trước -> KHÔNG BAO GIỜ kẹt trong bảng mặc định One UI!
         if (activeDisplayId != Display.DEFAULT_DISPLAY) {
             val (w, h) = getDisplayDims(activeDisplayId)
-            dispatchSwipeOnDisplay(activeDisplayId, w * 0.5f, h * 0.88f, w * 0.5f, h * 0.12f, 150L)
+            dispatchSwipeOnDisplay(activeDisplayId, w * 0.5f, h * 0.90f, w * 0.5f, h * 0.10f, 140L)
             mainHandler.postDelayed({
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
                 }
-            }, 140L)
+                launchCoverWorkspaceOnDisplay(activeDisplayId)
+            }, 150L)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)) return
+            performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        } else {
+            performGlobalAction(GLOBAL_ACTION_BACK)
         }
-        performGlobalAction(GLOBAL_ACTION_BACK)
+        mainHandler.postDelayed({
+            // Nếu hộp thoại phụ Bluetooth / Điểm truy cập của One UI vẫn mở -> đóng bằng Back rồi quay lại Pixdesk
+            val stillSysUi = collectActiveRoots(activeDisplayId).any {
+                it.packageName?.toString() == "com.android.systemui" && findFirstClickableSwitch(it) != null
+            }
+            if (stillSysUi) {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        }, 160L)
     }
 
     /**
@@ -593,6 +631,25 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun clickIconOrToggleNode(node: AccessibilityNodeInfo, targetDisplayId: Int): Boolean {
+        // SỬA TRIỆT ĐỂ LỖI BLUETOOTH & WI-FI MỞ BẢNG CHI TIẾT TRÊN ONE UI 6/7/8/9:
+        // Ô Wi-Fi & Bluetooth trên One UI là nút tách đôi (pill nằm ngang): bên TRÁI là vòng tròn icon bật/tắt tức thì,
+        // bên PHẢI là chữ mở danh sách thiết bị! Chạm chính xác vào tâm vòng tròn bên trái để bật/tắt ngay lập tức!
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        if (!bounds.isEmpty && bounds.width() > bounds.height() * 1.45f) {
+            val iconCenterX = bounds.left + (bounds.height() * 0.52f)
+            val iconCenterY = bounds.exactCenterY()
+            val path = Path().apply { moveTo(iconCenterX, iconCenterY) }
+            val builder = GestureDescription.Builder()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setDisplayId(targetDisplayId)
+            }
+            builder.addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
+            if (runCatching { dispatchGesture(builder.build(), null, null); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+
         val parent = node.parent
         if (parent != null && !node.isCheckable) {
             for (i in 0 until parent.childCount) {
@@ -610,8 +667,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             cur = cur.parent
             depth++
         }
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
         if (!bounds.isEmpty) {
             val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
             val builder = GestureDescription.Builder()
@@ -622,6 +677,102 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return runCatching { dispatchGesture(builder.build(), null, null); true }.getOrDefault(false)
         }
         return false
+    }
+
+    // =========================================================================
+    // 1.5. BỘ ĐỌC & ĐIỀU KHIỂN MÀN TRONG ẢO (DISPLAY #0 PROXY CHO FLEX WINDOW!)
+    // =========================================================================
+
+    private fun readInnerScreenSnapshotInternal(): InnerScreenSnapshot {
+        val (innerW, innerH) = getDisplayDims(Display.DEFAULT_DISPLAY)
+        val innerRoots = mutableListOf<AccessibilityNodeInfo>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY)?.forEach { w ->
+                    w.root?.let { innerRoots.add(it) }
+                }
+            }
+        } else {
+            runCatching { windows?.forEach { w -> w.root?.let { innerRoots.add(it) } } }
+        }
+
+        var activePkg = ""
+        val texts = mutableListOf<String>()
+        val actions = mutableListOf<InnerScreenActionItem>()
+
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 12 || actions.size >= 16) return
+            val pkg = node.packageName?.toString().orEmpty()
+            if (activePkg.isEmpty() && pkg.isNotEmpty() && pkg != packageName && pkg != "com.android.systemui") {
+                activePkg = pkg
+            }
+            val label = (node.text?.toString()?.trim().takeIf { !it.isNullOrBlank() }
+                ?: node.contentDescription?.toString()?.trim().takeIf { !it.isNullOrBlank() }).orEmpty()
+
+            if (label.isNotBlank() && label.length <= 42) {
+                if (node.isClickable) {
+                    val r = Rect()
+                    node.getBoundsInScreen(r)
+                    if (!r.isEmpty && innerW > 0f && innerH > 0f) {
+                        val nx = (r.exactCenterX() / innerW).coerceIn(0.05f, 0.95f)
+                        val ny = (r.exactCenterY() / innerH).coerceIn(0.05f, 0.95f)
+                        if (actions.none { it.label.equals(label, ignoreCase = true) }) {
+                            actions.add(InnerScreenActionItem(label, nx, ny, pkg))
+                        }
+                    }
+                } else if (texts.size < 6 && label !in texts) {
+                    texts.add(label)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i), depth + 1)
+            }
+        }
+
+        innerRoots.forEach { walk(it, 0) }
+        return InnerScreenSnapshot(
+            activePackage = activePkg.ifBlank { "Màn hình trong (Đang chờ)" },
+            headlineTexts = texts,
+            clickableItems = actions
+        )
+    }
+
+    private fun dispatchInnerDisplayTapInternal(xNorm: Float, yNorm: Float) {
+        val (w, h) = getDisplayDims(Display.DEFAULT_DISPLAY)
+        val px = (xNorm.coerceIn(0.02f, 0.98f) * w)
+        val py = (yNorm.coerceIn(0.02f, 0.98f) * h)
+        val path = Path().apply { moveTo(px, py) }
+        val builder = GestureDescription.Builder()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setDisplayId(Display.DEFAULT_DISPLAY)
+        }
+        builder.addStroke(GestureDescription.StrokeDescription(path, 0L, 50L))
+        runCatching { dispatchGesture(builder.build(), null, null) }
+    }
+
+    private fun dispatchInnerDisplaySwipeInternal(x1Norm: Float, y1Norm: Float, x2Norm: Float, y2Norm: Float) {
+        val (w, h) = getDisplayDims(Display.DEFAULT_DISPLAY)
+        dispatchSwipeOnDisplay(
+            Display.DEFAULT_DISPLAY,
+            x1Norm.coerceIn(0.05f, 0.95f) * w,
+            y1Norm.coerceIn(0.05f, 0.95f) * h,
+            x2Norm.coerceIn(0.05f, 0.95f) * w,
+            y2Norm.coerceIn(0.05f, 0.95f) * h,
+            210L
+        )
+    }
+
+    private fun pullActiveInnerAppToCoverInternal(): Boolean {
+        val coverDisp = findActiveCoverDisplay() ?: return false
+        val snap = readInnerScreenSnapshotInternal()
+        val pkg = snap.activePackage
+        if (pkg.isBlank() || pkg.startsWith("Màn hình") || pkg == packageName) return false
+        return CoverAppLauncher.launchAppDetailed(
+            context = this,
+            packageName = pkg,
+            targetDisplayId = coverDisp.displayId,
+            placement = DexWindowPlacement.FULLSCREEN
+        ).launched
     }
 
     // =========================================================================
@@ -1233,8 +1384,36 @@ class FlipControlAccessibilityService : AccessibilityService() {
         fun performBack(): Boolean =
             instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false
 
-        fun performHome(): Boolean =
-            instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_HOME) ?: false
+        fun performHome(): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            val cover = svc.findActiveCoverDisplay()
+            val def = svc.displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            val folded = cover != null && (def == null || def.state == Display.STATE_OFF)
+            val settings = svc.appRepository.loadPixdeskSettings()
+            if (folded && settings.replaceSamsungCoverHome) {
+                svc.launchCoverWorkspaceOnDisplay(cover!!.displayId)
+                return true
+            }
+            return svc.performGlobalAction(GLOBAL_ACTION_HOME)
+        }
+
+        fun readInnerScreenSnapshot(): InnerScreenSnapshot =
+            instanceRef?.get()?.readInnerScreenSnapshotInternal() ?: InnerScreenSnapshot()
+
+        fun dispatchInnerDisplayTap(xNorm: Float, yNorm: Float): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            svc.dispatchInnerDisplayTapInternal(xNorm, yNorm)
+            return true
+        }
+
+        fun dispatchInnerDisplaySwipe(x1: Float, y1: Float, x2: Float, y2: Float): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            svc.dispatchInnerDisplaySwipeInternal(x1, y1, x2, y2)
+            return true
+        }
+
+        fun pullActiveInnerAppToCover(): Boolean =
+            instanceRef?.get()?.pullActiveInnerAppToCoverInternal() ?: false
 
         fun performRecents(): Boolean =
             instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_RECENTS) ?: false
@@ -1324,6 +1503,19 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 }
+
+data class InnerScreenActionItem(
+    val label: String,
+    val centerXNorm: Float,
+    val centerYNorm: Float,
+    val packageName: String
+)
+
+data class InnerScreenSnapshot(
+    val activePackage: String = "Màn hình trong (Đang chờ)",
+    val headlineTexts: List<String> = emptyList(),
+    val clickableItems: List<InnerScreenActionItem> = emptyList()
+)
 
 /**
  * Con trỏ Chuột chuẩn PC với ĐỈNH MŨI TÊN ĐẶT CHÍNH XÁC TẠI (0f, 0f) -> Click đúng pixel đang chỉ!

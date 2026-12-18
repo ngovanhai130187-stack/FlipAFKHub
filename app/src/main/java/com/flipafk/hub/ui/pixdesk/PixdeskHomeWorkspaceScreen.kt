@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -33,6 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.R
+import com.flipafk.hub.data.AppUpdateInfo
+import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
@@ -55,6 +58,7 @@ fun PixdeskHomeWorkspaceScreen(
     toggleState: SystemToggleState,
     afkState: AfkSessionState,
     settings: PixdeskSettings,
+    updateState: AppUpdateUiState = AppUpdateUiState(),
     totalInstalledApps: Int,
     pinnedApps: List<AppItem>,
     mouseCountdownSeconds: Int?,
@@ -66,6 +70,8 @@ fun PixdeskHomeWorkspaceScreen(
     onOpenCoverWorkspace: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
     onOpenPermissionWizard: () -> Unit,
+    onCheckAutoUpdate: () -> Unit = {},
+    onInstallAutoUpdate: (AppUpdateInfo) -> Unit = {},
     onStartAfk: () -> Unit,
     onTogglePauseAfk: () -> Unit,
     onStopAfk: () -> Unit,
@@ -122,6 +128,46 @@ fun PixdeskHomeWorkspaceScreen(
                             .clickable(onClick = onCancelCountdown)
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                     )
+                }
+            }
+        }
+
+        // Banner tự động cập nhật khi có phiên bản mới trên GitHub Releases!
+        updateState.availableUpdate?.let { upd ->
+            item(key = "home_auto_update_banner") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(PixdeskColors.ActiveGlowBrush)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Đã có Pixdesk ${upd.tagName}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827))
+                            Text("Tự tải và cập nhật đè, giữ nguyên mọi cài đặt", fontSize = 11.sp, color = Color(0xFF1E293B))
+                        }
+                        if (!updateState.downloading) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFF111827))
+                                    .clickable { onInstallAutoUpdate(upd) }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text("Cập nhật", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                    if (updateState.downloading) {
+                        LinearProgressIndicator(progress = { updateState.downloadProgress }, modifier = Modifier.fillMaxWidth())
+                        Text("Đang tải ${(updateState.downloadProgress * 100).toInt()}%...", fontSize = 11.sp, color = Color(0xFF111827))
+                    }
                 }
             }
         }
@@ -297,12 +343,30 @@ fun PixdeskHomeWorkspaceScreen(
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 CompactToggleRow(
-                    title = "Tự chuyển app ra màn ngoài",
-                    subtitle = "Chuyển app mở khi gập máy sang Flex Window",
-                    checked = settings.autoMoveToCoverEnabled,
+                    title = "Thay mặc định Good Lock khi gập",
+                    subtitle = "Nhấn Home ở màn ngoài luôn quay về Pixdesk",
+                    checked = settings.replaceSamsungCoverHome,
                     textMain = textMain,
                     textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(autoMoveToCoverEnabled = it)) }
+                    onCheckedChange = { onUpdateSettings(settings.copy(replaceSamsungCoverHome = it)) }
+                )
+                HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
+                CompactToggleRow(
+                    title = "Tự xoay màn hình ngoài Flex",
+                    subtitle = "Xoay linh hoạt 4 chiều theo cảm biến khi gập máy",
+                    checked = settings.coverAutoRotateEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(coverAutoRotateEnabled = it, coverRotationDegrees = 0)) }
+                )
+                HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
+                CompactToggleRow(
+                    title = "Nhấp 2 lần để tắt màn hình",
+                    subtitle = "Chạm đúp vào nền hoặc thanh giờ để khoá tắt màn nhanh",
+                    checked = settings.doubleTapToSleepEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(doubleTapToSleepEnabled = it)) }
                 )
                 HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
                 CompactToggleRow(
@@ -314,21 +378,12 @@ fun PixdeskHomeWorkspaceScreen(
                     onCheckedChange = onToggleAdvancedCoverBar
                 )
                 HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
-                CompactToggleRow(
-                    title = "Thay màn chủ Samsung Cover",
-                    subtitle = "Ưu tiên Pixdesk khi bật sáng màn ngoài",
-                    checked = settings.replaceSamsungCoverHome,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(replaceSamsungCoverHome = it)) }
-                )
-                HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -336,10 +391,10 @@ fun PixdeskHomeWorkspaceScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(btnBg)
                             .clickable(onClick = onOpenCoverAppsPicker)
-                            .padding(vertical = 8.dp, horizontal = 10.dp),
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("App màn ngoài ($coverAppCount)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
+                        Text("App ngoài ($coverAppCount)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
                     }
                     Box(
                         modifier = Modifier
@@ -347,11 +402,36 @@ fun PixdeskHomeWorkspaceScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(btnBg)
                             .clickable(onClick = onConnectTvMirror)
-                            .padding(vertical = 8.dp, horizontal = 10.dp),
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Chiếu lên TV (Miracast)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
+                        Text("Chiếu TV DeX", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
                     }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(btnBg)
+                            .clickable(onClick = onCheckAutoUpdate)
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (updateState.checking) "Đang kiểm..." else "Cập nhật",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textMain,
+                            maxLines = 1
+                        )
+                    }
+                }
+                updateState.statusMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        fontSize = 10.sp,
+                        color = Color(0xFF2563EB),
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
                 }
             }
         }

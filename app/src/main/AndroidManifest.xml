@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
@@ -65,7 +66,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Activity chuyên biệt chạy toàn diện trên Màn hình ngoài Flex Window (Z Flip 5) -->
+        <!-- Activity chuyên biệt chạy mặc định thay thế Good Lock trên Màn hình ngoài Flex Window (Z Flip 5) -->
         <activity
             android:name=".cover.CoverActivity"
             android:exported="true"
@@ -73,6 +74,7 @@
             android:launchMode="singleTask"
             android:taskAffinity=".cover_workspace"
             android:resizeableActivity="true"
+            android:screenOrientation="fullSensor"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|keyboardHidden" />

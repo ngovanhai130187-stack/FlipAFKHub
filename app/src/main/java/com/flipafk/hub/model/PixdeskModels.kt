@@ -103,8 +103,11 @@ data class PixdeskSettings(
     val virtualInnerEnabled: Boolean = false,        // Màn trong ảo
     val autoMoveToCoverEnabled: Boolean = true,      // Tự chuyển ra màn ngoài
     val advancedCoverLauncher: Boolean = true,       // Màn ngoài nâng cao (thanh mép trái)
-    val replaceSamsungCoverHome: Boolean = true,     // Mặc định BẬT: tự khởi chạy Pixdesk khi gập Z Flip 5!
+    val replaceSamsungCoverHome: Boolean = true,     // Mặc định BẬT: thay thế Good Lock & tự khởi chạy Pixdesk khi gập Z Flip 5!
     val virtualNavBarEnabled: Boolean = false,       // Thanh điều hướng ảo
+    val doubleTapToSleepEnabled: Boolean = true,     // Nhấp 2 lần vào màn hình để tắt/khoá màn hình
+    val coverAutoRotateEnabled: Boolean = true,      // Tự xoay màn hình ngoài Flex Window theo cảm biến
+    val coverRotationDegrees: Int = 0,               // Góc xoay thủ công màn ngoài (0, 90, 180, 270)
 
     // Cài đặt Desktop / DeX & Chuột (Ảnh 1, 2, 4, 5 mới)
     val autoStartDesktopOnPlug: Boolean = true,      // Tự bật khi cắm màn hình

@@ -3,30 +3,33 @@ package com.flipafk.hub.cover
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
+import android.view.OrientationEventListener
+import android.view.Surface
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.data.AppRepository
-import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
 
 /**
- * Activity chuyên biệt chạy toàn diện trên Màn hình ngoài (Flex Window 720x748) của Galaxy Z Flip 5:
- * - Có taskAffinity riêng (".cover_workspace"), launchMode="singleTask", resizeableActivity="true"
- * - Không bị hủy/mất trạng thái khi gập/mở nhờ configChanges + CoverSessionStore dùng chung
- * - Hỗ trợ chuyển linh hoạt giữa Tiếp tục trên màn ngoài ↔ Mở rộng sang màn trong / Màn rời DeX
+ * Activity chuyên biệt chạy mặc định thay thế Good Lock trên Màn hình ngoài Flex Window (720×748):
+ * - Hỗ trợ xoay 4 chiều thực thụ (FULL_SENSOR + OrientationEventListener + fallback Compose rotation khi One UI khoá hướng màn ngoài)
+ * - Mở thẳng lưới ứng dụng ngay khi gập Z Flip 5!
  */
 class CoverActivity : ComponentActivity() {
 
@@ -34,6 +37,12 @@ class CoverActivity : ComponentActivity() {
     private lateinit var quickActions: QuickActionsController
     private lateinit var displayManager: DisplayManager
     private val displayProfileState = mutableStateOf<DisplayProfile?>(null)
+    private val fallbackRotationState = mutableIntStateOf(0)
+
+    private var autoRotateSensorEnabled = true
+    private var manualRotationDeg = 0
+    private var lastSensorDeg = 0
+    private var orientationListener: OrientationEventListener? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshProfile()
@@ -50,8 +59,13 @@ class CoverActivity : ComponentActivity() {
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         refreshProfile()
 
+        val initialSettings = appRepository.loadPixdeskSettings()
+        applyCoverOrientationPolicy(initialSettings.coverAutoRotateEnabled, initialSettings.coverRotationDegrees)
+        setupSensorRotationListener()
+
         setContent {
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
+            val fallbackDeg = fallbackRotationState.intValue
 
             MaterialTheme(colorScheme = lightColorScheme()) {
                 CoverWorkspaceScreen(
@@ -59,13 +73,17 @@ class CoverActivity : ComponentActivity() {
                     runningViaPresentation = false,
                     appRepository = appRepository,
                     quickActions = quickActions,
+                    fallbackRotationDegrees = fallbackDeg,
+                    onCoverRotationChanged = { autoSensor, deg ->
+                        applyCoverOrientationPolicy(autoSensor, deg)
+                    },
                     onExpandToInnerScreen = { expandToInnerScreen() },
                     onKeepOnCoverScreen = { routeToCoverIfAvailable(profile) },
                     onLaunchExternalDex = {
                         val extId = profile.externalDisplayId
                         if (extId != null && extId != Display.DEFAULT_DISPLAY) {
-                            val svcIntent = Intent(this, com.flipafk.hub.service.CoverWorkspaceService::class.java)
-                                .setAction(com.flipafk.hub.service.CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
+                            val svcIntent = Intent(this, CoverWorkspaceService::class.java)
+                                .setAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
                             runCatching {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svcIntent) else startService(svcIntent)
                             }
@@ -81,13 +99,62 @@ class CoverActivity : ComponentActivity() {
         }
     }
 
+    private fun setupSensorRotationListener() {
+        orientationListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (!autoRotateSensorEnabled || orientation == ORIENTATION_UNKNOWN) return
+                val snapped = when {
+                    orientation >= 330 || orientation <= 30 -> 0
+                    orientation in 60..120 -> 270
+                    orientation in 150..210 -> 180
+                    orientation in 240..300 -> 90
+                    else -> lastSensorDeg
+                }
+                if (snapped != lastSensorDeg) {
+                    lastSensorDeg = snapped
+                    updateEffectiveFallbackRotation(snapped)
+                }
+            }
+        }
+    }
+
+    private fun applyCoverOrientationPolicy(autoSensor: Boolean, manualDeg: Int) {
+        autoRotateSensorEnabled = autoSensor
+        manualRotationDeg = ((manualDeg % 360) + 360) % 360
+
+        requestedOrientation = if (autoSensor) {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        } else {
+            when (manualRotationDeg) {
+                90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+
+        val desired = if (autoSensor) lastSensorDeg else manualRotationDeg
+        updateEffectiveFallbackRotation(desired)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateEffectiveFallbackRotation(desiredDeg: Int) {
+        val sysRot = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.rotation else windowManager.defaultDisplay?.rotation
+        }.getOrNull() ?: Surface.ROTATION_0
+        // Nếu One UI đã tự xoay hệ thống (!= ROTATION_0) thì không xoay trùng; nếu One UI khóa hướng 0° trên Flex thì xoay bằng Compose!
+        fallbackRotationState.intValue = if (sysRot == Surface.ROTATION_0) desiredDeg else 0
+    }
+
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, null)
+        orientationListener?.enable()
         refreshProfile()
     }
 
     override fun onStop() {
+        orientationListener?.disable()
         displayManager.unregisterDisplayListener(displayListener)
         super.onStop()
     }
@@ -95,6 +162,8 @@ class CoverActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         displayProfileState.value = DisplayProfile.from(this, newConfig)
+        val desired = if (autoRotateSensorEnabled) lastSensorDeg else manualRotationDeg
+        updateEffectiveFallbackRotation(desired)
     }
 
     private fun refreshProfile() {

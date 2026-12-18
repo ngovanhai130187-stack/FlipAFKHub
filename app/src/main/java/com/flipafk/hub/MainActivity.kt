@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
@@ -11,6 +12,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Display
+import android.view.OrientationEventListener
+import android.view.Surface
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -19,6 +22,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -43,6 +47,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var displayManager: DisplayManager
     private val displayProfileState = mutableStateOf<DisplayProfile?>(null)
     private val forceInnerUiState = mutableStateOf(false)
+    private val coverFallbackRotation = mutableIntStateOf(0)
+    private var coverAutoRotateOn = true
+    private var coverManualRotDeg = 0
+    private var lastCoverSensorDeg = 0
+    private var orientationListener: OrientationEventListener? = null
 
     private var dexPresentation: DexPcPresentation? = null
     private var coverPresentation: CoverComposePresentation? = null
@@ -72,6 +81,28 @@ class MainActivity : ComponentActivity() {
         refreshDisplayAndRouting()
         requestNotificationPermissionIfNeeded()
 
+        val initSettings = appRepository.loadPixdeskSettings()
+        coverAutoRotateOn = initSettings.coverAutoRotateEnabled
+        coverManualRotDeg = initSettings.coverRotationDegrees
+        orientationListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (!coverAutoRotateOn || orientation == ORIENTATION_UNKNOWN) return
+                val profile = displayProfileState.value ?: return
+                if (!profile.isCompactCover) return
+                val snapped = when {
+                    orientation >= 330 || orientation <= 30 -> 0
+                    orientation in 60..120 -> 270
+                    orientation in 150..210 -> 180
+                    orientation in 240..300 -> 90
+                    else -> lastCoverSensorDeg
+                }
+                if (snapped != lastCoverSensorDeg) {
+                    lastCoverSensorDeg = snapped
+                    updateMainCoverRotation(snapped)
+                }
+            }
+        }
+
         lifecycleScope.launch {
             AfkForegroundService.state.collect { state ->
                 applyWindowAfkFlags(
@@ -92,8 +123,14 @@ class MainActivity : ComponentActivity() {
                         runningViaPresentation = false,
                         appRepository = appRepository,
                         quickActions = quickActions,
+                        fallbackRotationDegrees = coverFallbackRotation.intValue,
+                        onCoverRotationChanged = { autoSensor, deg ->
+                            applyMainCoverOrientation(autoSensor, deg)
+                        },
                         onExpandToInnerScreen = {
                             forceInnerUiState.value = true
+                            coverFallbackRotation.intValue = 0
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                             routeToInnerDisplayIfNeeded(profile)
                         },
                         onKeepOnCoverScreen = { launchCoverWorkspacePreferred(profile) },
@@ -170,11 +207,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, null)
+        orientationListener?.enable()
         refreshDisplayAndRouting()
         ensureCoverKeepAliveServiceIfEnabled()
     }
 
     override fun onStop() {
+        orientationListener?.disable()
         displayManager.unregisterDisplayListener(displayListener)
         // Nếu đã có quyền Overlay và đang cắm màn rời -> chuyển DeX sang Service nền để KHÔNG BỊ TẮT khi thu nhỏ MainActivity!
         val activeExtId = displayProfileState.value?.externalDisplayId
@@ -200,7 +239,36 @@ class MainActivity : ComponentActivity() {
         displayProfileState.value = updated
         if (updated.isCompactCover) {
             forceInnerUiState.value = false
+            applyMainCoverOrientation(coverAutoRotateOn, coverManualRotDeg)
+        } else {
+            coverFallbackRotation.intValue = 0
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+    }
+
+    private fun applyMainCoverOrientation(autoSensor: Boolean, manualDeg: Int) {
+        coverAutoRotateOn = autoSensor
+        coverManualRotDeg = ((manualDeg % 360) + 360) % 360
+        if (displayProfileState.value?.isCompactCover != true) return
+        requestedOrientation = if (autoSensor) {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        } else {
+            when (coverManualRotDeg) {
+                90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+        updateMainCoverRotation(if (autoSensor) lastCoverSensorDeg else coverManualRotDeg)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateMainCoverRotation(desiredDeg: Int) {
+        val sysRot = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.rotation else windowManager.defaultDisplay?.rotation
+        }.getOrNull() ?: Surface.ROTATION_0
+        coverFallbackRotation.intValue = if (sysRot == Surface.ROTATION_0) desiredDeg else 0
     }
 
     /**

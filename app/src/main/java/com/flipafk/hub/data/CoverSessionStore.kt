@@ -6,15 +6,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class CoverTab {
-    OVERVIEW,
-    CONTROLS,
-    SESSIONS,
-    APPS
+enum class CoverTab(val label: String) {
+    APPS("Ứng dụng"),
+    CONTROLS("Điều khiển"),
+    VIRTUAL_INNER("Màn trong ảo"),
+    SESSIONS("Đa nhiệm"),
+    OVERVIEW("Trạng thái")
 }
 
 data class CoverSharedState(
-    val activeCoverTab: CoverTab = CoverTab.OVERVIEW,
+    // Mặc định mở thẳng danh sách Ứng dụng ngay khi gập máy Z Flip 5!
+    val activeCoverTab: CoverTab = CoverTab.APPS,
     val isCoverServiceActive: Boolean = false,
     val isCoverPresentationShowing: Boolean = false,
     val activeCoverDisplayId: Int? = null,
@@ -28,14 +30,6 @@ data class CoverSharedState(
     )
 )
 
-/**
- * Bộ lưu trạng thái dùng chung (Single Source of Truth) giữa:
- * - MainActivity (màn trong / màn ngoài)
- * - CoverActivity (màn hình ngoài Flex Window)
- * - CoverComposePresentation (Jetpack Compose trên Presentation màn phụ)
- * - CoverWorkspaceService (ForegroundService giữ phiên liên tục khi gập/mở Z Flip 5)
- * Đảm bảo gập/mở máy KHÔNG BAO GIỜ mất tab đang dùng hay danh sách phiên cửa sổ!
- */
 object CoverSessionStore {
 
     private val _state = MutableStateFlow(CoverSharedState())

@@ -7,9 +7,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -36,7 +40,9 @@ import com.flipafk.hub.R
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.DexWindowPlacement
+import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.*
 import com.flipafk.hub.service.AfkForegroundService
@@ -106,6 +112,23 @@ fun PixdeskApp(
     val realNotifications by PixdeskNotificationListenerService.notifications.collectAsState()
     val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
+    val updateState by PixdeskAutoUpdater.state.collectAsState()
+
+    val mainTabs = PixdeskTab.entries
+    val mainPagerState = rememberPagerState(
+        initialPage = mainTabs.indexOf(activeTab).coerceAtLeast(0),
+        pageCount = { mainTabs.size }
+    )
+    LaunchedEffect(mainPagerState.currentPage) {
+        val t = mainTabs[mainPagerState.currentPage]
+        if (activeTab != t) activeTab = t
+    }
+    LaunchedEffect(activeTab) {
+        val idx = mainTabs.indexOf(activeTab).coerceAtLeast(0)
+        if (mainPagerState.currentPage != idx) {
+            mainPagerState.animateScrollToPage(idx)
+        }
+    }
 
     // Mặc định LUÔN chọn màn hình ĐANG BẬT thực tế (ưu tiên màn rời DeX nếu đang cắm, KHÔNG BAO GIỜ chọn nhầm màn ngoài đang tắt!)
     var selectedTargetDisplayId by remember(displayProfile.externalDisplayId, displayProfile.displayId) {
@@ -155,9 +178,10 @@ fun PixdeskApp(
         refreshTogglesAsync()
     }
 
-    // Quét app & đọc trạng thái hoàn toàn trên Dispatchers.IO mỗi 10s -> mát máy, 0% giật lag!
+    // Quét app, kiểm tra tự động cập nhật GitHub Releases & đọc trạng thái trên IO thread
     LaunchedEffect(Unit) {
         allApps = appRepository.loadInstalledApps()
+        launch { PixdeskAutoUpdater.checkForUpdates(force = false) }
         if (settings.advancedCoverLauncher && FlipControlAccessibilityService.isEnabled) {
             FlipControlAccessibilityService.setFlexEdgePillVisible(true)
         }
@@ -321,7 +345,17 @@ fun PixdeskApp(
                             onBack = { showFullControlScreen = false }
                         )
 
-                        else -> Column(modifier = Modifier.fillMaxSize()) {
+                        else -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(settings.doubleTapToSleepEnabled) {
+                                    detectTapGestures(onDoubleTap = {
+                                        if (settings.doubleTapToSleepEnabled) {
+                                            FlipControlAccessibilityService.performLockScreen()
+                                        }
+                                    })
+                                }
+                        ) {
                             PixdeskTopBar(
                                 activeTab = activeTab,
                                 toggleState = toggleState,
@@ -330,149 +364,143 @@ fun PixdeskApp(
                                 onSelectTab = { activeTab = it }
                             )
 
-                            // Chuyển cảnh mượt 180ms giữa 5 màn hình (slide nhẹ 1/6 màn hình + fade -> 120fps trên Flex Window!)
-                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                AnimatedContent(
-                                    targetState = activeTab,
-                                    transitionSpec = {
-                                        val forward = targetState.ordinal >= initialState.ordinal
-                                        val enter = slideInHorizontally(
-                                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                            initialOffsetX = { fullW -> if (forward) fullW / 6 else -fullW / 6 }
-                                        ) + fadeIn(tween(170))
-                                        val exit = slideOutHorizontally(
-                                            animationSpec = tween(150, easing = FastOutSlowInEasing),
-                                            targetOffsetX = { fullW -> if (forward) -fullW / 7 else fullW / 7 }
-                                        ) + fadeOut(tween(130))
-                                        enter togetherWith exit
-                                    },
-                                    label = "pixdesk_tab_transition"
-                                ) { tab ->
-                                    when (tab) {
-                                        PixdeskTab.HOME -> {
-                                            val afkState by AfkForegroundService.state.collectAsState()
-                                            PixdeskHomeWorkspaceScreen(
-                                                displayProfile = displayProfile,
-                                                toggleState = toggleState,
-                                                afkState = afkState,
-                                                settings = settings,
-                                                totalInstalledApps = allApps.size,
-                                                pinnedApps = pinnedApps,
-                                                mouseCountdownSeconds = mouseCountdownSeconds,
-                                                connectedTargetName = connectedTargetName,
-                                                isCoverServiceActive = coverSharedState.isCoverServiceActive,
-                                                onToggleMasterEnabled = { enabled ->
-                                                    updateSettings(settings.copy(pixdeskEnabled = enabled))
-                                                    onToggleCoverService(enabled)
-                                                },
-                                                onUpdateSettings = ::updateSettings,
-                                                onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
-                                                onOpenCoverWorkspace = onOpenCoverWorkspace,
-                                                onOpenCoverAppsPicker = { showCoverAppsDialog = true },
-                                                onOpenPermissionWizard = { showPermissionWizard = true },
-                                                onStartAfk = onStartAfk,
-                                                onTogglePauseAfk = onTogglePauseAfk,
-                                                onStopAfk = onStopAfk,
-                                                onToggleInnerLock = ::setInnerTouchLocked,
-                                                onLaunchDexDesktop = {
-                                                    val extId = displayProfile.externalDisplayId
-                                                    if (extId != null) {
-                                                        onLaunchDexDesktop(extId)
-                                                    } else {
-                                                        showConnectDexDialog = true
-                                                    }
-                                                },
-                                                onConnectTvMirror = { quickActions.openTvMirrorOrSmartView() },
-                                                onOpenAirMouse = {
-                                                    if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
-                                                },
-                                                onCancelCountdown = { mouseCountdownSeconds = null },
-                                                onLaunchApp = launchTargetApp,
-                                                onOpenFolder = { openFolder = it },
-                                                onOpenAppDrawer = { activeTab = PixdeskTab.APPS }
-                                            )
-                                        }
-
-                                        PixdeskTab.APPS -> PixdeskAppDrawerScreen(
-                                            allApps = allApps,
+                            // Chuyển cảnh vuốt lướt ngang 120Hz (HorizontalPager) giữa 5 trang chính!
+                            HorizontalPager(
+                                state = mainPagerState,
+                                beyondViewportPageCount = 1,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            ) { pageIndex ->
+                                when (mainTabs[pageIndex]) {
+                                    PixdeskTab.HOME -> {
+                                        val afkState by AfkForegroundService.state.collectAsState()
+                                        PixdeskHomeWorkspaceScreen(
+                                            displayProfile = displayProfile,
+                                            toggleState = toggleState,
+                                            afkState = afkState,
                                             settings = settings,
-                                            widthDp = displayProfile.widthDp,
-                                            onLaunchApp = launchTargetApp,
-                                            onTogglePin = { pkg ->
-                                                appRepository.togglePinned(pkg)
-                                                allApps = allApps.map { if (it.packageName == pkg) it.copy(isPinned = !it.isPinned) else it }
+                                            updateState = updateState,
+                                            totalInstalledApps = allApps.size,
+                                            pinnedApps = pinnedApps,
+                                            mouseCountdownSeconds = mouseCountdownSeconds,
+                                            connectedTargetName = connectedTargetName,
+                                            isCoverServiceActive = coverSharedState.isCoverServiceActive,
+                                            onToggleMasterEnabled = { enabled ->
+                                                updateSettings(settings.copy(pixdeskEnabled = enabled))
+                                                onToggleCoverService(enabled)
                                             },
-                                            onToggleAfk = { pkg ->
-                                                appRepository.toggleAfkTag(pkg)
-                                                allApps = allApps.map { if (it.packageName == pkg) it.copy(isAfkTagged = !it.isAfkTagged) else it }
+                                            onUpdateSettings = ::updateSettings,
+                                            onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
+                                            onOpenCoverWorkspace = {
+                                                CoverSessionStore.selectTab(CoverTab.APPS)
+                                                onOpenCoverWorkspace()
                                             },
-                                            onHideApp = { pkg ->
-                                                updateSettings(settings.copy(hiddenPackages = settings.hiddenPackages + pkg))
-                                            },
-                                            onOpenFolder = { openFolder = it },
-                                            onCreateFolderClick = { showCreateFolderDialog = true }
-                                        )
-
-                                        PixdeskTab.WINDOWS -> PixdeskWindowsScreen(
-                                            sessions = sessions,
-                                            appsByPackage = appsByPackage,
-                                            isDark = settings.wallpaperPreset.isDark,
-                                            onResumeSession = { card ->
-                                                if (card.packageName == "com.flipafk.hub") {
-                                                    activeTab = PixdeskTab.HOME
+                                            onOpenCoverAppsPicker = { showCoverAppsDialog = true },
+                                            onOpenPermissionWizard = { showPermissionWizard = true },
+                                            onCheckAutoUpdate = { scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) } },
+                                            onInstallAutoUpdate = { upd -> scope.launch { PixdeskAutoUpdater.downloadAndInstallUpdate(context, upd) } },
+                                            onStartAfk = onStartAfk,
+                                            onTogglePauseAfk = onTogglePauseAfk,
+                                            onStopAfk = onStopAfk,
+                                            onToggleInnerLock = ::setInnerTouchLocked,
+                                            onLaunchDexDesktop = {
+                                                val extId = displayProfile.externalDisplayId
+                                                if (extId != null) {
+                                                    onLaunchDexDesktop(extId)
                                                 } else {
-                                                    appsByPackage[card.packageName]?.let(launchTargetApp)
+                                                    showConnectDexDialog = true
                                                 }
                                             },
-                                            onCloseSession = { pkg -> CoverSessionStore.closeSession(pkg) },
-                                            onCloseAll = { CoverSessionStore.closeAllSessions() }
+                                            onConnectTvMirror = { quickActions.openTvMirrorOrSmartView() },
+                                            onOpenAirMouse = {
+                                                if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
+                                            },
+                                            onCancelCountdown = { mouseCountdownSeconds = null },
+                                            onLaunchApp = launchTargetApp,
+                                            onOpenFolder = { openFolder = it },
+                                            onOpenAppDrawer = { activeTab = PixdeskTab.APPS }
                                         )
+                                    }
 
-                                        PixdeskTab.SETTINGS -> {
-                                            val afkState by AfkForegroundService.state.collectAsState()
-                                            PixdeskQuickSettingsScreen(
-                                                settings = settings,
-                                                toggleState = toggleState,
-                                                afkState = afkState,
-                                                mediaSnapshot = mediaSnapshot,
-                                                quickActions = quickActions,
-                                                widthDp = displayProfile.widthDp,
-                                                onUpdateSettings = ::updateSettings,
-                                                onRefreshToggles = ::refreshTogglesAsync,
-                                                onToggleInnerLock = ::setInnerTouchLocked,
-                                                onActivateVirtualInnerDex = {
-                                                    updateSettings(settings.copy(virtualInnerEnabled = !settings.virtualInnerEnabled))
-                                                    if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
-                                                },
-                                                onToggleNavBarOverlay = { setAdvancedCoverBar(!settings.advancedCoverLauncher) },
-                                                onOpenWallpaperDialog = { showWallpaperDialog = true },
-                                                onOpenHiddenAppsDialog = { showHiddenAppsDialog = true },
-                                                onOpenFullPixdeskSettings = { showFullControlScreen = true },
-                                                onOpenPermissionWizard = { showPermissionWizard = true }
-                                            )
-                                        }
+                                    PixdeskTab.APPS -> PixdeskAppDrawerScreen(
+                                        allApps = allApps,
+                                        settings = settings,
+                                        widthDp = displayProfile.widthDp,
+                                        onLaunchApp = launchTargetApp,
+                                        onTogglePin = { pkg ->
+                                            appRepository.togglePinned(pkg)
+                                            allApps = allApps.map { if (it.packageName == pkg) it.copy(isPinned = !it.isPinned) else it }
+                                        },
+                                        onToggleAfk = { pkg ->
+                                            appRepository.toggleAfkTag(pkg)
+                                            allApps = allApps.map { if (it.packageName == pkg) it.copy(isAfkTagged = !it.isAfkTagged) else it }
+                                        },
+                                        onHideApp = { pkg ->
+                                            updateSettings(settings.copy(hiddenPackages = settings.hiddenPackages + pkg))
+                                        },
+                                        onOpenFolder = { openFolder = it },
+                                        onCreateFolderClick = { showCreateFolderDialog = true }
+                                    )
 
-                                        PixdeskTab.NOTIFICATIONS -> {
-                                            val afkState by AfkForegroundService.state.collectAsState()
-                                            PixdeskNotificationsScreen(
-                                                notifications = realNotifications,
-                                                isListenerConnected = isNotifListenerConnected,
-                                                toggleState = toggleState,
-                                                afkState = afkState,
-                                                appsByPackage = appsByPackage,
-                                                isDark = settings.wallpaperPreset.isDark,
-                                                onDismissOne = { key -> PixdeskNotificationListenerService.dismissNotification(key) },
-                                                onDismissAll = { PixdeskNotificationListenerService.dismissAllNotifications() },
-                                                onOpenNotificationAccess = { quickActions.openNotificationListenerSettings() },
-                                                onOpenBatterySaver = {
-                                                    quickActions.togglePowerSavingDirect(
-                                                        onRefreshed = ::refreshTogglesAsync,
-                                                        onNeedUnlockWizard = { showPermissionWizard = true }
-                                                    )
-                                                },
-                                                onLaunchPackage = { pkg -> appsByPackage[pkg]?.let(launchTargetApp) }
-                                            )
-                                        }
+                                    PixdeskTab.WINDOWS -> PixdeskWindowsScreen(
+                                        sessions = sessions,
+                                        appsByPackage = appsByPackage,
+                                        isDark = settings.wallpaperPreset.isDark,
+                                        onResumeSession = { card ->
+                                            if (card.packageName == "com.flipafk.hub") {
+                                                activeTab = PixdeskTab.HOME
+                                            } else {
+                                                appsByPackage[card.packageName]?.let(launchTargetApp)
+                                            }
+                                        },
+                                        onCloseSession = { pkg -> CoverSessionStore.closeSession(pkg) },
+                                        onCloseAll = { CoverSessionStore.closeAllSessions() }
+                                    )
+
+                                    PixdeskTab.SETTINGS -> {
+                                        val afkState by AfkForegroundService.state.collectAsState()
+                                        PixdeskQuickSettingsScreen(
+                                            settings = settings,
+                                            toggleState = toggleState,
+                                            afkState = afkState,
+                                            mediaSnapshot = mediaSnapshot,
+                                            quickActions = quickActions,
+                                            widthDp = displayProfile.widthDp,
+                                            onUpdateSettings = ::updateSettings,
+                                            onRefreshToggles = ::refreshTogglesAsync,
+                                            onToggleInnerLock = ::setInnerTouchLocked,
+                                            onActivateVirtualInnerDex = {
+                                                updateSettings(settings.copy(virtualInnerEnabled = true))
+                                                CoverSessionStore.selectTab(CoverTab.VIRTUAL_INNER)
+                                                onOpenCoverWorkspace()
+                                            },
+                                            onToggleNavBarOverlay = { setAdvancedCoverBar(!settings.advancedCoverLauncher) },
+                                            onOpenWallpaperDialog = { showWallpaperDialog = true },
+                                            onOpenHiddenAppsDialog = { showHiddenAppsDialog = true },
+                                            onOpenFullPixdeskSettings = { showFullControlScreen = true },
+                                            onOpenPermissionWizard = { showPermissionWizard = true }
+                                        )
+                                    }
+
+                                    PixdeskTab.NOTIFICATIONS -> {
+                                        val afkState by AfkForegroundService.state.collectAsState()
+                                        PixdeskNotificationsScreen(
+                                            notifications = realNotifications,
+                                            isListenerConnected = isNotifListenerConnected,
+                                            toggleState = toggleState,
+                                            afkState = afkState,
+                                            appsByPackage = appsByPackage,
+                                            isDark = settings.wallpaperPreset.isDark,
+                                            onDismissOne = { key -> PixdeskNotificationListenerService.dismissNotification(key) },
+                                            onDismissAll = { PixdeskNotificationListenerService.dismissAllNotifications() },
+                                            onOpenNotificationAccess = { quickActions.openNotificationListenerSettings() },
+                                            onOpenBatterySaver = {
+                                                quickActions.togglePowerSavingDirect(
+                                                    onRefreshed = ::refreshTogglesAsync,
+                                                    onNeedUnlockWizard = { showPermissionWizard = true }
+                                                )
+                                            },
+                                            onLaunchPackage = { pkg -> appsByPackage[pkg]?.let(launchTargetApp) }
+                                        )
                                     }
                                 }
                             }

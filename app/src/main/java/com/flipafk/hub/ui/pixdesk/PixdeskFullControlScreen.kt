@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -39,10 +40,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.flipafk.hub.BuildConfig
 import com.flipafk.hub.R
+import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -69,6 +72,8 @@ fun PixdeskFullControlScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val updateState by PixdeskAutoUpdater.state.collectAsState()
     val isDark = settings.wallpaperPreset.isDark
     val cardBg = PixdeskColors.cardSurface(isDark)
     val btnBg = PixdeskColors.softButtonSurface(isDark)
@@ -632,32 +637,44 @@ fun PixdeskFullControlScreen(
             }
         }
 
-        // 10. Cập nhật trực tiếp không cần gỡ bản cũ (Cố định chữ ký + FileProvider)
+        // 10. Tự động cập nhật từ GitHub Releases không cần gỡ bản cũ (Cố định chữ ký + FileProvider)
         item(key = "app_update_block") {
-            SectionTitle("Cập nhật Pixdesk (Giữ nguyên dữ liệu)", textSub)
+            SectionTitle("Cập nhật tự động Pixdesk (Giữ nguyên dữ liệu)", textSub)
             Spacer(Modifier.height(6.dp))
             SettingsGroupCard(cardBg) {
                 SettingsActionItem(
                     icon = Icons.Outlined.SystemUpdate,
                     iconBg = Color(0xFF10B981),
-                    title = "Phiên bản hiện tại: ${BuildConfig.VERSION_NAME}",
-                    subtitle = "Mã build: ${BuildConfig.VERSION_CODE} · Đã cố định chữ ký cập nhật đè không cần gỡ app cũ",
+                    title = if (updateState.availableUpdate != null) {
+                        "Tải & Cập nhật ngay ${updateState.availableUpdate!!.tagName}"
+                    } else {
+                        "Kiểm tra cập nhật tự động (${BuildConfig.VERSION_NAME})"
+                    },
+                    subtitle = updateState.statusMessage
+                        ?: "Mã build ${BuildConfig.VERSION_CODE} · Chạm để kiểm tra & tải tự động từ GitHub Releases",
                     textMain = textMain,
                     textSub = Color(0xFF059669),
                     onClick = {
-                        val urlIntent = Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/ngovanhai130187-stack/FlipAFKHub/releases/latest")
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        runCatching { context.startActivity(urlIntent) }
+                        val upd = updateState.availableUpdate
+                        if (upd != null) {
+                            scope.launch { PixdeskAutoUpdater.downloadAndInstallUpdate(context, upd) }
+                        } else {
+                            scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) }
+                        }
                     }
                 )
+                if (updateState.downloading) {
+                    LinearProgressIndicator(
+                        progress = { updateState.downloadProgress },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
                 SettingsDivider(isDark)
                 SettingsActionItem(
                     icon = Icons.Outlined.Upgrade,
                     iconBg = accentBlue,
-                    title = "Cập nhật ngay từ file APK đã tải",
-                    subtitle = "Chọn file .apk mới trong máy → tự động nâng cấp đè, giữ toàn bộ cài đặt & quyền Trợ năng",
+                    title = "Cài đè từ file APK đã tải sẵn trong máy",
+                    subtitle = "Chọn file .apk thủ công nếu đã tải sẵn từ trình duyệt",
                     textMain = textMain,
                     textSub = textSub,
                     onClick = {

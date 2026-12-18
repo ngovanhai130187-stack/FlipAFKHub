@@ -104,7 +104,7 @@ fun PixdeskQuickSettingsScreen(
         PixTile(
             icon = Icons.Outlined.WifiTethering,
             label = "Điểm truy cập",
-            active = false,
+            active = toggleState.hotspotEnabled,
             onClick = { quickActions.toggleHotspotDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openHotspotDetail() }
         ),

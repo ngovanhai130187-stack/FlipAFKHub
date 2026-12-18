@@ -62,6 +62,9 @@ class AppRepository(private val context: Context) {
             advancedCoverLauncher = prefs.getBoolean(KEY_ADV_COVER, true),
             replaceSamsungCoverHome = prefs.getBoolean(KEY_REPLACE_HOME, true),
             virtualNavBarEnabled = prefs.getBoolean(KEY_VIRTUAL_NAV, false),
+            doubleTapToSleepEnabled = prefs.getBoolean(KEY_DOUBLE_TAP_SLEEP, true),
+            coverAutoRotateEnabled = prefs.getBoolean(KEY_COVER_AUTO_ROT, true),
+            coverRotationDegrees = prefs.getInt(KEY_COVER_ROT_DEG, 0),
             autoStartDesktopOnPlug = prefs.getBoolean(KEY_AUTO_DEX, true),
             floatingWindowsEnabled = prefs.getBoolean(KEY_FLOATING_WIN, false), // Mặc định mở toàn màn ổn định trên DeX
             turnOffPhoneScreenOnDex = prefs.getBoolean(KEY_OFF_SCREEN_DEX, true),
@@ -96,6 +99,9 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_ADV_COVER, s.advancedCoverLauncher)
             .putBoolean(KEY_REPLACE_HOME, s.replaceSamsungCoverHome)
             .putBoolean(KEY_VIRTUAL_NAV, s.virtualNavBarEnabled)
+            .putBoolean(KEY_DOUBLE_TAP_SLEEP, s.doubleTapToSleepEnabled)
+            .putBoolean(KEY_COVER_AUTO_ROT, s.coverAutoRotateEnabled)
+            .putInt(KEY_COVER_ROT_DEG, s.coverRotationDegrees)
             .putBoolean(KEY_AUTO_DEX, s.autoStartDesktopOnPlug)
             .putBoolean(KEY_FLOATING_WIN, s.floatingWindowsEnabled)
             .putBoolean(KEY_OFF_SCREEN_DEX, s.turnOffPhoneScreenOnDex)
@@ -288,6 +294,9 @@ class AppRepository(private val context: Context) {
         private const val KEY_ADV_COVER = "pix_adv_cover"
         private const val KEY_REPLACE_HOME = "pix_replace_home"
         private const val KEY_VIRTUAL_NAV = "pix_virtual_nav"
+        private const val KEY_DOUBLE_TAP_SLEEP = "pix_double_tap_sleep"
+        private const val KEY_COVER_AUTO_ROT = "pix_cover_auto_rot"
+        private const val KEY_COVER_ROT_DEG = "pix_cover_rot_deg"
         private const val KEY_AUTO_DEX = "pix_auto_dex"
         private const val KEY_FLOATING_WIN = "pix_floating_win"
         private const val KEY_OFF_SCREEN_DEX = "pix_off_screen_dex"

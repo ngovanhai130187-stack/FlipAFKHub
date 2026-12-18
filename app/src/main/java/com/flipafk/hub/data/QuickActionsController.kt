@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
 import android.os.BatteryManager
 import android.os.Build
@@ -32,6 +33,7 @@ data class SystemToggleState(
     val wifiConnected: Boolean = false,
     val bluetoothEnabled: Boolean = false,
     val mobileDataConnected: Boolean = false,
+    val hotspotEnabled: Boolean = false,
     val flashlightOn: Boolean = false,
     val torchStrength: Int = 1,
     val maxTorchStrength: Int = 1,
@@ -110,6 +112,13 @@ class QuickActionsController(private val context: Context) {
             bm.adapter?.isEnabled == true
         }.getOrDefault(false)
 
+        val hotspotOn = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val m = wm.javaClass.getDeclaredMethod("isWifiApEnabled")
+            m.isAccessible = true
+            (m.invoke(wm) as? Boolean) == true
+        }.getOrDefault(false)
+
         val autoRotate = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         }.getOrDefault(false)
@@ -168,6 +177,7 @@ class QuickActionsController(private val context: Context) {
             wifiConnected = wifi,
             bluetoothEnabled = bt,
             mobileDataConnected = cellular,
+            hotspotEnabled = hotspotOn,
             flashlightOn = torchEnabled,
             torchStrength = currentTorchStrength.coerceIn(1, maxTorchStrength.coerceAtLeast(1)),
             maxTorchStrength = maxTorchStrength,
@@ -442,6 +452,13 @@ class QuickActionsController(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         startSettingsSafe(intent)
+    }
+
+    fun openDoubleTapWakeSettings() {
+        val samsungMotions = Intent(Intent.ACTION_MAIN).apply {
+            component = ComponentName("com.android.settings", "com.android.settings.Settings\$UsefulfeatureMainActivity")
+        }
+        startSettingsSafe(samsungMotions, Settings.ACTION_DISPLAY_SETTINGS)
     }
 
     fun openWriteSettingsPermission() {
