@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -26,29 +27,56 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.CoverAppLauncher
+import com.flipafk.hub.data.DexWindowPlacement
+import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Trung tâm Trợ năng Pixdesk v8.0 tối ưu chống giật lag & nóng máy:
- * 1. Bật/tắt Quick Settings One UI thông minh:
- *    - Hỗ trợ flagReportViewIds + stateDescription (API 30+)
- *    - Tự vuốt mở rộng Quick Panel One UI nếu ô nằm ở trang mở rộng (Điểm phát, Vị trí, Máy bay...)
- *    - Tự gạt Switch nếu One UI 7/8/9 bật hộp thoại phụ Wi-Fi/Bluetooth rồi tự đóng gọn về Pixdesk
- * 2. Con trỏ Chuột Bay đa màn hình dùng 1 Runnable duy nhất chống ngập hàng đợi WindowManager (0% lag/treo!)
- * 3. Thanh nhỏ mép trái gắn đúng Flex Window + Khoá cảm ứng màn trong riêng biệt
+ * Trung tâm Trợ năng Pixdesk v11.0:
+ * 1. Bật/tắt Quick Settings One UI TRỰC TIẾP 3 tầng (Collapsed -> Expanded -> Page 2 + ưu tiên click icon trái thay vì mở detail)
+ *    TUYỆT ĐỐI KHÔNG nhảy sang trang Cài đặt Android khi người dùng chạm nhanh!
+ * 2. Thực thi THẬT khi gập Z Flip 5 qua DisplayManager.DisplayListener + onAccessibilityEvent:
+ *    - Tự gắn Thanh mép trái Flex Window + Ngăn kéo App nổi (Cover Overlay Launcher) ngay trên Display #1 khi gập máy
+ *    - Tự chuyển ứng dụng mở nhầm ở màn trong lúc gập máy sang Display #1 (khi bật "Tự chuyển ra màn ngoài")
+ *    - Tự chuyển màn chủ Samsung Cover sang Pixdesk Cover (khi bật "Thay màn chủ Samsung bằng Pixdesk")
+ * 3. Thanh Taskbar Samsung DeX cố định ở cạnh dưới màn hình rời (giữ Taskbar ngay cả khi mở Chrome/YouTube toàn màn!)
+ * 4. Con trỏ Chuột DeX căn chuẩn đầu mũi tên tại (0, 0) không lệch pixel!
  */
 class FlipControlAccessibilityService : AccessibilityService() {
 
     private lateinit var defaultWindowManager: WindowManager
     private lateinit var displayManager: DisplayManager
+    private lateinit var appRepository: AppRepository
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // --- Multi-Display System Mouse Cursor Overlay (Coalesced frame updates!) ---
+    @Volatile private var cachedAppsForOverlay: List<AppItem> = emptyList()
+    @Volatile private var lastRedirectedPkg: String? = null
+    @Volatile private var lastRedirectMs: Long = 0L
+    @Volatile private var lastHomeReplaceMs: Long = 0L
+
+    // --- Multi-Display System Mouse Cursor Overlay (0,0 tip-aligned, coalesced updates) ---
     private var cursorView: DeXSystemCursorView? = null
     private var cursorParams: WindowManager.LayoutParams? = null
     private var cursorWindowManager: WindowManager? = null
@@ -75,36 +103,174 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    // --- Left-Edge Advanced Cover Handle ---
+    // --- Flex Window Left-Edge Pill + Instant Floating Cover App Drawer Overlay ---
     private var edgePillView: View? = null
     private var edgePillWm: WindowManager? = null
     private var edgePillDisplayId: Int = Display.DEFAULT_DISPLAY
+    private var coverDrawerView: View? = null
+    private var coverDrawerWm: WindowManager? = null
+
+    // --- Persistent Samsung DeX Taskbar Overlay on External Display ---
+    private var dexTaskbarView: View? = null
+    private var dexTaskbarWm: WindowManager? = null
+    private var dexTaskbarDisplayId: Int = Display.DEFAULT_DISPLAY
 
     // --- Inner Screen Touch Blocker Overlay ---
     private var innerLockView: View? = null
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = syncAllDisplayOverlays()
+        override fun onDisplayRemoved(displayId: Int) = syncAllDisplayOverlays()
+        override fun onDisplayChanged(displayId: Int) = syncAllDisplayOverlays()
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         defaultWindowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        appRepository = AppRepository(applicationContext)
         refreshCursorDisplayMetrics(Display.DEFAULT_DISPLAY)
         instanceRef = WeakReference(this)
+
+        displayManager.registerDisplayListener(displayListener, mainHandler)
+        preloadAppsAsync()
+        syncAllDisplayOverlays()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 0% CPU overhead khi không thao tác
+        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return
+
+        val settings = appRepository.loadPixdeskSettings()
+        if (!settings.pixdeskEnabled) return
+
+        val coverDisp = findActiveCoverDisplay() ?: return
+        val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        val phoneFolded = defaultDisp == null || defaultDisp.state == Display.STATE_OFF
+        if (!phoneFolded) return
+
+        val now = System.currentTimeMillis()
+
+        // 1. Thay màn chủ Samsung ở màn ngoài bằng Pixdesk Cover Workspace khi đang gập máy
+        if (settings.replaceSamsungCoverHome && isSamsungCoverHomePackage(pkg)) {
+            if (now - lastHomeReplaceMs > 3000L) {
+                lastHomeReplaceMs = now
+                launchCoverWorkspaceOnDisplay(coverDisp.displayId)
+            }
+            return
+        }
+
+        // 2. Tự chuyển app/hộp thoại mở vào màn trong lúc gập máy ra màn ngoài Flex Window!
+        if (settings.autoMoveToCoverEnabled && !isSystemUiOrLauncher(pkg)) {
+            val eventDisplayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { event.source?.window?.displayId }.getOrNull()
+            } else {
+                null
+            }
+            val allowedOnCover = settings.coverAllowedPackages.isEmpty() || pkg in settings.coverAllowedPackages
+            if (allowedOnCover && eventDisplayId == Display.DEFAULT_DISPLAY) {
+                if (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 3500L) {
+                    lastRedirectedPkg = pkg
+                    lastRedirectMs = now
+                    mainHandler.post {
+                        CoverAppLauncher.launchAppDetailed(
+                            context = this,
+                            packageName = pkg,
+                            targetDisplayId = coverDisp.displayId,
+                            placement = DexWindowPlacement.FULLSCREEN
+                        )
+                    }
+                }
+            }
+        }
     }
 
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        runCatching { displayManager.unregisterDisplayListener(displayListener) }
         hideMouseCursorSync()
+        hideCoverDrawerInternal()
         hideFlexEdgePillInternal()
+        hideDexTaskbarInternal()
         hideInnerTouchLockInternal()
+        serviceScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         instanceRef?.clear()
         instanceRef = null
         super.onDestroy()
+    }
+
+    private fun preloadAppsAsync() {
+        serviceScope.launch {
+            cachedAppsForOverlay = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
+        }
+    }
+
+    private fun isSamsungCoverHomePackage(pkg: String): Boolean {
+        return pkg == "com.sec.android.app.launcher" || pkg == "com.samsung.android.app.sublauncher"
+    }
+
+    private fun isSystemUiOrLauncher(pkg: String): Boolean {
+        return pkg == "com.android.systemui" ||
+            pkg == "com.sec.android.app.launcher" ||
+            pkg == "com.samsung.android.app.sublauncher" ||
+            pkg == "com.samsung.android.honeyboard" ||
+            pkg == "com.google.android.inputmethod.latin"
+    }
+
+    private fun findActiveCoverDisplay(): Display? {
+        return displayManager.displays.firstOrNull { disp ->
+            disp.state != Display.STATE_OFF && DisplayProfile.isBuiltInCoverDisplay(disp)
+        }
+    }
+
+    private fun findActiveExternalDexDisplay(): Display? {
+        val presentationIds = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+            .filter { it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF }
+            .map { it.displayId }
+            .toSet()
+
+        return displayManager.displays.firstOrNull { disp ->
+            disp.displayId != Display.DEFAULT_DISPLAY &&
+                disp.state != Display.STATE_OFF &&
+                !DisplayProfile.isBuiltInCoverDisplay(disp) &&
+                ((disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds)
+        }
+    }
+
+    /**
+     * Tự động đồng bộ Thanh mép trái màn ngoài & Thanh Taskbar DeX màn rời mỗi khi gập/mở hoặc cắm/rút cáp!
+     */
+    private fun syncAllDisplayOverlays() {
+        mainHandler.post {
+            val settings = appRepository.loadPixdeskSettings()
+            val activeCover = findActiveCoverDisplay()
+
+            // Đồng bộ Thanh mép trái Flex Window đúng lên màn hình ngoài đang sáng
+            if (settings.pixdeskEnabled && settings.advancedCoverLauncher) {
+                val targetCoverId = activeCover?.displayId ?: Display.DEFAULT_DISPLAY
+                if (edgePillView == null || edgePillDisplayId != targetCoverId) {
+                    hideFlexEdgePillInternal()
+                    showFlexEdgePillInternal(activeCover)
+                }
+            } else {
+                hideCoverDrawerInternal()
+                hideFlexEdgePillInternal()
+            }
+
+            // Đồng bộ Thanh Taskbar DeX cố định trên màn hình rời khi cắm cáp HDMI / TV
+            val activeExt = findActiveExternalDexDisplay()
+            if (settings.pixdeskEnabled && activeExt != null) {
+                if (dexTaskbarView == null || dexTaskbarDisplayId != activeExt.displayId) {
+                    hideDexTaskbarInternal()
+                    showDexTaskbarInternal(activeExt)
+                }
+            } else {
+                hideDexTaskbarInternal()
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -118,14 +284,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun findBuiltInCoverDisplay(): Display? {
-        return displayManager.displays.firstOrNull { disp ->
-            DisplayProfile.isBuiltInCoverDisplay(disp)
-        }
-    }
-
     // =========================================================================
-    // 1. BẬT / TẮT QUICK SETTINGS ONE UI (HỖ TRỢ EXPAND + POPUP SWITCH)
+    // 1. BẬT / TẮT QUICK SETTINGS ONE UI TRỰC TIẾP 3 TẦNG (KHÔNG NHẢY CÀI ĐẶT!)
     // =========================================================================
 
     private fun toggleOneUiQuickTileInternal(
@@ -139,36 +299,43 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 return@post
             }
 
-            // Bước 1: Đợi One UI mở bảng nhanh (380ms) rồi tìm ô tile
+            // Bước 1: Quét Quick Panel rút gọn (420ms)
             mainHandler.postDelayed({
                 if (findAndClickQuickTile(keywords)) {
                     finishQuickTileToggle(onFinished)
                 } else {
-                    // Bước 2: Nếu ô nằm ở Quick Panel mở rộng -> vuốt xuống 1 lần để bung đủ toàn bộ ô One UI
+                    // Bước 2: Vuốt bung toàn bộ Quick Panel One UI
                     expandQuickSettingsShadeSwipe()
                     mainHandler.postDelayed({
-                        val expandedClick = findAndClickQuickTile(keywords)
-                        if (expandedClick) {
+                        if (findAndClickQuickTile(keywords)) {
                             finishQuickTileToggle(onFinished)
                         } else {
-                            collapseQuickPanel()
-                            onFinished(false)
+                            // Bước 3: Vuốt sang trang 2 của Quick Panel (cho Hotspot / Máy bay / Vị trí / NFC...)
+                            swipeQuickPanelNextPage()
+                            mainHandler.postDelayed({
+                                val page2Ok = findAndClickQuickTile(keywords)
+                                if (page2Ok) {
+                                    finishQuickTileToggle(onFinished)
+                                } else {
+                                    collapseQuickPanel()
+                                    onFinished(false)
+                                }
+                            }, 380L)
                         }
                     }, 420L)
                 }
-            }, 380L)
+            }, 420L)
         }
     }
 
     private fun finishQuickTileToggle(onFinished: (Boolean) -> Unit) {
-        // Kiểm tra xem One UI có bật sub-popup (Wi-Fi / Bluetooth detail) chứa Switch hay không
         mainHandler.postDelayed({
-            clickSystemUiDetailSwitchIfVisible()
+            clickSystemUiConfirmOrSwitchIfVisible()
             mainHandler.postDelayed({
                 collapseQuickPanel()
                 onFinished(true)
-            }, 160L)
-        }, 230L)
+            }, 180L)
+        }, 250L)
     }
 
     private fun expandQuickSettingsShadeSwipe() {
@@ -176,8 +343,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         @Suppress("DEPRECATION")
         runCatching { defaultWindowManager.defaultDisplay.getRealMetrics(dm) }
         val cx = (dm.widthPixels.takeIf { it > 0 } ?: 720) * 0.5f
-        val startY = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.25f
-        val endY = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.72f
+        val startY = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.22f
+        val endY = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.74f
 
         val path = Path().apply {
             moveTo(cx, startY)
@@ -189,10 +356,34 @@ class FlipControlAccessibilityService : AccessibilityService() {
         runCatching { dispatchGesture(gesture, null, null) }
     }
 
-    private fun clickSystemUiDetailSwitchIfVisible() {
+    private fun swipeQuickPanelNextPage() {
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        runCatching { defaultWindowManager.defaultDisplay.getRealMetrics(dm) }
+        val w = (dm.widthPixels.takeIf { it > 0 } ?: 720).toFloat()
+        val cy = (dm.heightPixels.takeIf { it > 0 } ?: 1000) * 0.42f
+
+        val path = Path().apply {
+            moveTo(w * 0.85f, cy)
+            lineTo(w * 0.15f, cy)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 180L))
+            .build()
+        runCatching { dispatchGesture(gesture, null, null) }
+    }
+
+    private fun clickSystemUiConfirmOrSwitchIfVisible() {
         val roots = collectActiveRoots()
         for (root in roots) {
             if (root.packageName?.toString() != "com.android.systemui") continue
+            // Kiểm tra nút xác nhận (VD: hộp thoại "Tắt dữ liệu di động?" -> bấm "Tắt")
+            val confirmBtn = findConfirmButtonInDialog(root)
+            if (confirmBtn != null) {
+                confirmBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return
+            }
+            // Kiểm tra sub-panel detail của Wi-Fi / Bluetooth có công tắc Switch
             val switchNode = findFirstClickableSwitch(root)
             if (switchNode != null) {
                 switchNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -201,11 +392,28 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun findConfirmButtonInDialog(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        val cls = node.className?.toString().orEmpty()
+        val txt = node.text?.toString()?.trim()?.lowercase().orEmpty()
+        val id = node.viewIdResourceName?.lowercase().orEmpty()
+        if ((cls.contains("Button", true) || id.contains("button1")) && node.isClickable) {
+            if (txt in setOf("tắt", "bật", "turn off", "turn on", "ok", "đồng ý", "cho phép")) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val found = findConfirmButtonInDialog(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
+    }
+
     private fun findFirstClickableSwitch(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null) return null
         val cls = node.className?.toString().orEmpty()
         val id = node.viewIdResourceName?.lowercase().orEmpty()
-        if ((cls.contains("Switch", true) || id.contains("switch") || id.contains("toggle")) && node.isClickable) {
+        if ((cls.contains("Switch", true) || id.contains("switch") || id.contains("detail_switch")) && node.isClickable) {
             return node
         }
         for (i in 0 until node.childCount) {
@@ -233,12 +441,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val roots = collectActiveRoots()
         val loweredKeys = keywords.map { it.lowercase() }
 
-        // Ưu tiên tìm trong cửa sổ SystemUI trước để không bấm nhầm chữ trong chính Pixdesk!
         val orderedRoots = roots.sortedByDescending { it.packageName?.toString() == "com.android.systemui" }
         for (root in orderedRoots) {
             if (root.packageName?.toString() == packageName) continue
-            val target = findMatchingTileNode(root, loweredKeys)
-            if (target != null && clickNodeOrClickableParent(target)) return true
+            val target = findMatchingTileNode(root, loweredKeys) ?: continue
+            // Ưu tiên nhấn trực tiếp nút icon bật/tắt (tránh nhấn chữ label mở sub-dialog trên One UI 6/7/8/9!)
+            if (clickIconOrToggleNode(target)) return true
         }
         return false
     }
@@ -265,8 +473,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
             val isDirectToggle = node.isClickable && (
                 node.isCheckable ||
                     stateDesc.isNotEmpty() ||
-                    viewId.contains("tile") ||
+                    viewId.contains("tile_icon") ||
                     viewId.contains("icon") ||
+                    viewId.contains("tile") ||
                     viewId.contains("button") ||
                     desc.contains("bật") || desc.contains("tắt") ||
                     desc.contains("on") || desc.contains("off")
@@ -281,13 +490,34 @@ class FlipControlAccessibilityService : AccessibilityService() {
         return if (matches) node else null
     }
 
-    private fun clickNodeOrClickableParent(node: AccessibilityNodeInfo): Boolean {
+    private fun clickIconOrToggleNode(node: AccessibilityNodeInfo): Boolean {
+        // Nếu node là label nằm trong container pill (One UI Wi-Fi / Bluetooth) -> thử tìm sibling icon clickable trước
+        val parent = node.parent
+        if (parent != null && !node.isCheckable) {
+            for (i in 0 until parent.childCount) {
+                val sib = parent.getChild(i) ?: continue
+                val id = sib.viewIdResourceName?.lowercase().orEmpty()
+                if (sib.isClickable && (id.contains("icon") || sib.isCheckable)) {
+                    if (sib.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                }
+            }
+        }
         var cur: AccessibilityNodeInfo? = node
         var depth = 0
         while (cur != null && depth < 6) {
             if (cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             cur = cur.parent
             depth++
+        }
+        // Fallback cuối: nhấn chạm tọa độ chính giữa node
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        if (!bounds.isEmpty) {
+            val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
+                .build()
+            return runCatching { dispatchGesture(g, null, null); true }.getOrDefault(false)
         }
         return false
     }
@@ -305,7 +535,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             val hint = TextView(this).apply {
                 text = "Đang khoá cảm ứng màn trong\nNhấn GIỮ vào đây để mở khoá"
                 textSize = 14f
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#E2E8F0"))
                 gravity = Gravity.CENTER
                 setPadding(36, 24, 36, 24)
                 background = GradientDrawable().apply {
@@ -352,7 +582,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 3. CON TRỎ CHUỘT BAY ĐA MÀN HÌNH (CHỐNG NGẬP LOOPER, 60FPS MƯỢT)
+    // 3. CON TRỎ CHUỘT DeX ĐA MÀN HÌNH (ĐẦU MŨI TÊN CHÍNH XÁC 100% TẠI (0,0)!)
     // =========================================================================
 
     private fun showMouseCursorInternal(scale: Float, targetDisplayId: Int) {
@@ -382,7 +612,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             cursorY = cursorScreenH * 0.5f
 
             val view = DeXSystemCursorView(targetCtx).apply { updateScale(scale) }
-            val boxPx = (96 * scale).toInt().coerceIn(72, 160)
+            val boxPx = (88 * scale).toInt().coerceIn(64, 150)
             val params = WindowManager.LayoutParams(
                 boxPx,
                 boxPx,
@@ -439,8 +669,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun moveCursorByInternal(dx: Float, dy: Float): Pair<Float, Float> {
-        cursorX = (cursorX + dx).coerceIn(4f, (cursorScreenW - 8).toFloat())
-        cursorY = (cursorY + dy).coerceIn(4f, (cursorScreenH - 8).toFloat())
+        cursorX = (cursorX + dx).coerceIn(0f, (cursorScreenW - 4).toFloat())
+        cursorY = (cursorY + dy).coerceIn(0f, (cursorScreenH - 4).toFloat())
 
         if (cursorUpdateScheduled.compareAndSet(false, true)) {
             mainHandler.post(cursorLayoutRunnable)
@@ -497,29 +727,28 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 4. THANH NHỎ MÉP TRÁI MÀN NGOÀI NÂNG CAO
+    // 4. THANH MÉP TRÁI MÀN NGOÀI + NGĂN KÉO APP NỔI TRỰC TIẾP TRÊN FLEX WINDOW!
     // =========================================================================
 
-    private fun showFlexEdgePillInternal() {
+    private fun showFlexEdgePillInternal(explicitCover: Display? = findActiveCoverDisplay()) {
         mainHandler.post {
             if (edgePillView != null) return@post
 
-            val coverDisp = findBuiltInCoverDisplay()
-            val targetCtx = if (coverDisp != null) createDisplayContext(coverDisp) else this
+            val targetCtx = if (explicitCover != null) createDisplayContext(explicitCover) else this
             val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            edgePillDisplayId = coverDisp?.displayId ?: Display.DEFAULT_DISPLAY
+            edgePillDisplayId = explicitCover?.displayId ?: Display.DEFAULT_DISPLAY
 
             val pill = View(targetCtx).apply {
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#CCFACC15"))
-                    cornerRadii = floatArrayOf(0f, 0f, 22f, 22f, 22f, 22f, 0f, 0f)
+                    setColor(Color.parseColor("#E6FFC72C"))
+                    cornerRadii = floatArrayOf(0f, 0f, 24f, 24f, 24f, 24f, 0f, 0f)
                     setStroke(2, Color.parseColor("#FFFFFF"))
                 }
             }
 
             val params = WindowManager.LayoutParams(
-                22,
-                148,
+                24,
+                140,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
@@ -545,7 +774,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         when {
                             dx > 55f -> performGlobalAction(GLOBAL_ACTION_RECENTS)
                             elapsed >= 450L -> performGlobalAction(GLOBAL_ACTION_BACK)
-                            else -> launchPixdeskOnDisplay(edgePillDisplayId)
+                            else -> toggleFloatingCoverDrawer(explicitCover)
                         }
                         true
                     }
@@ -571,7 +800,197 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun launchPixdeskOnDisplay(displayId: Int) {
+    /**
+     * Ngăn kéo App nổi chạy TRỰC TIẾP trên Flex Window (Display #1) bằng TYPE_ACCESSIBILITY_OVERLAY:
+     * Giúp người dùng gập Z Flip 5 vẫn mở nhanh toàn bộ App màn ngoài đã chọn chỉ với 1 chạm vào thanh mép trái!
+     */
+    private fun toggleFloatingCoverDrawer(coverDisp: Display?) {
+        if (coverDrawerView != null) {
+            hideCoverDrawerInternal()
+            return
+        }
+        val activeCover = coverDisp ?: findActiveCoverDisplay()
+        val targetDisplayId = activeCover?.displayId ?: Display.DEFAULT_DISPLAY
+        val targetCtx = if (activeCover != null) createDisplayContext(activeCover) else this
+        val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+        serviceScope.launch {
+            val allApps = if (cachedAppsForOverlay.isNotEmpty()) cachedAppsForOverlay else appRepository.loadInstalledApps()
+            cachedAppsForOverlay = allApps
+            val settings = appRepository.loadPixdeskSettings()
+            val allowedApps = allApps.filter { app ->
+                app.packageName !in settings.hiddenPackages &&
+                    (settings.coverAllowedPackages.isEmpty() || app.packageName in settings.coverAllowedPackages)
+            }
+
+            withContext(Dispatchers.Main) {
+                showCoverDrawerUi(targetCtx, targetWm, targetDisplayId, allowedApps)
+            }
+        }
+    }
+
+    private fun showCoverDrawerUi(
+        targetCtx: Context,
+        targetWm: WindowManager,
+        targetDisplayId: Int,
+        apps: List<AppItem>
+    ) {
+        hideCoverDrawerInternal()
+
+        val root = FrameLayout(targetCtx).apply {
+            setBackgroundColor(Color.parseColor("#B00F172A"))
+            setOnClickListener { hideCoverDrawerInternal() }
+        }
+
+        val card = LinearLayout(targetCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 20, 24, 20)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F5FFFFFF"))
+                cornerRadius = 44f
+            }
+            setOnClickListener { /* Nuốt click bên trong thẻ */ }
+        }
+
+        // Thanh tiêu đề + nút mở Cover Workspace đầy đủ + nút Đóng
+        val header = LinearLayout(targetCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(targetCtx).apply {
+            text = "Pixdesk Màn Ngoài (${apps.size})"
+            textSize = 14f
+            setTextColor(Color.parseColor("#0F172A"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val openHubBtn = TextView(targetCtx).apply {
+            text = "Mở Hub"
+            textSize = 11f
+            setTextColor(Color.parseColor("#111827"))
+            setPadding(20, 8, 20, 8)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FFC72C"))
+                cornerRadius = 24f
+            }
+            setOnClickListener {
+                hideCoverDrawerInternal()
+                launchCoverWorkspaceOnDisplay(targetDisplayId)
+            }
+        }
+        val closeBtn = TextView(targetCtx).apply {
+            text = "  ✕"
+            textSize = 16f
+            setTextColor(Color.parseColor("#64748B"))
+            setOnClickListener { hideCoverDrawerInternal() }
+        }
+        header.addView(title)
+        header.addView(openHubBtn)
+        header.addView(closeBtn)
+        card.addView(header)
+
+        // Lưới app 4 cột gọn nhẹ cuộn mượt
+        val scroll = ScrollView(targetCtx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            ).apply { topMargin = 14 }
+        }
+        val gridContainer = LinearLayout(targetCtx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        apps.chunked(4).forEach { rowApps ->
+            val row = LinearLayout(targetCtx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 12 }
+            }
+            rowApps.forEach { app ->
+                val cell = LinearLayout(targetCtx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    setPadding(4, 6, 4, 6)
+                    setOnClickListener {
+                        hideCoverDrawerInternal()
+                        val res = CoverAppLauncher.launchAppDetailed(
+                            context = this@FlipControlAccessibilityService,
+                            packageName = app.packageName,
+                            targetDisplayId = targetDisplayId,
+                            placement = DexWindowPlacement.FULLSCREEN,
+                            activityName = app.activityName
+                        )
+                        if (!res.launched) {
+                            Toast.makeText(this@FlipControlAccessibilityService, res.message ?: "Không mở được ${app.label}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                val iconView = ImageView(targetCtx).apply {
+                    app.iconBitmap?.let { setImageBitmap(it) }
+                    layoutParams = LinearLayout.LayoutParams(82, 82)
+                }
+                val nameView = TextView(targetCtx).apply {
+                    text = app.label
+                    textSize = 10f
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#1E293B"))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = 4 }
+                }
+                cell.addView(iconView)
+                cell.addView(nameView)
+                row.addView(cell)
+            }
+            repeat(4 - rowApps.size) {
+                row.addView(View(targetCtx).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                })
+            }
+            gridContainer.addView(row)
+        }
+
+        scroll.addView(gridContainer)
+        card.addView(scroll)
+
+        root.addView(
+            card,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ).apply { setMargins(22, 22, 22, 34) }
+        )
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+
+        runCatching {
+            targetWm.addView(root, params)
+            coverDrawerView = root
+            coverDrawerWm = targetWm
+        }
+    }
+
+    private fun hideCoverDrawerInternal() {
+        mainHandler.post {
+            val v = coverDrawerView
+            val wm = coverDrawerWm
+            if (v != null && wm != null) runCatching { wm.removeView(v) }
+            coverDrawerView = null
+            coverDrawerWm = null
+        }
+    }
+
+    private fun launchCoverWorkspaceOnDisplay(displayId: Int) {
         val targetCls = if (displayId != Display.DEFAULT_DISPLAY) CoverActivity::class.java else MainActivity::class.java
         val intent = Intent(this, targetCls).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -593,6 +1012,108 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
+    // =========================================================================
+    // 5. THANH TASKBAR SAMSUNG DeX CỐ ĐỊNH Ở ĐÁY MÀN HÌNH RỜI (HDMI / TV)
+    // =========================================================================
+
+    private fun showDexTaskbarInternal(extDisplay: Display) {
+        hideDexTaskbarInternal()
+        val targetCtx = createDisplayContext(extDisplay)
+        val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+        val bar = LinearLayout(targetCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(24, 6, 24, 6)
+            setBackgroundColor(Color.parseColor("#E0111827"))
+        }
+
+        fun makeNavBtn(label: String, onClick: () -> Unit): TextView = TextView(targetCtx).apply {
+            text = label
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(18, 6, 18, 6)
+            setOnClickListener { onClick() }
+        }
+
+        bar.addView(makeNavBtn("III") { performGlobalAction(GLOBAL_ACTION_RECENTS) })
+        bar.addView(makeNavBtn("○") {
+            // Đưa Pixdesk DeX Desktop trở lại mặt trước màn hình rời!
+            val showIntent = Intent(this, CoverWorkspaceService::class.java).setAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(showIntent) else startService(showIntent)
+            }
+            CoverAppLauncher.launchDexDesktopOnDisplay(this, extDisplay.displayId, allowFallbackToCurrent = false)
+        })
+        bar.addView(makeNavBtn("<") { performGlobalAction(GLOBAL_ACTION_BACK) })
+
+        val appsScroll = HorizontalScrollView(targetCtx).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = 16
+                marginEnd = 16
+            }
+        }
+        val appsRow = LinearLayout(targetCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val quickApps = cachedAppsForOverlay.filter { it.isPinned }.ifEmpty { cachedAppsForOverlay }.take(8)
+        quickApps.forEach { app ->
+            val iv = ImageView(targetCtx).apply {
+                app.iconBitmap?.let { setImageBitmap(it) }
+                layoutParams = LinearLayout.LayoutParams(42, 42).apply { setMargins(8, 0, 8, 0) }
+                setOnClickListener {
+                    CoverWorkspaceService.activeDexPresentation?.dismiss()
+                    CoverAppLauncher.launchAppDetailed(
+                        context = this@FlipControlAccessibilityService,
+                        packageName = app.packageName,
+                        targetDisplayId = extDisplay.displayId,
+                        placement = DexWindowPlacement.FULLSCREEN,
+                        activityName = app.activityName
+                    )
+                }
+            }
+            appsRow.addView(iv)
+        }
+        appsScroll.addView(appsRow)
+        bar.addView(appsScroll)
+
+        val clockTv = TextView(targetCtx).apply {
+            text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(12, 0, 8, 0)
+        }
+        bar.addView(clockTv)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            62,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM
+        }
+
+        runCatching {
+            targetWm.addView(bar, params)
+            dexTaskbarView = bar
+            dexTaskbarWm = targetWm
+            dexTaskbarDisplayId = extDisplay.displayId
+        }
+    }
+
+    private fun hideDexTaskbarInternal() {
+        mainHandler.post {
+            val v = dexTaskbarView
+            val wm = dexTaskbarWm
+            if (v != null && wm != null) runCatching { wm.removeView(v) }
+            dexTaskbarView = null
+            dexTaskbarWm = null
+        }
+    }
+
     companion object {
         private var instanceRef: WeakReference<FlipControlAccessibilityService>? = null
 
@@ -601,9 +1122,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val isInnerTouchLockOverlayActive: Boolean get() = instanceRef?.get()?.innerLockView != null
         val isSystemCursorActive: Boolean get() = instanceRef?.get()?.isMouseOverlayVisible == true
 
-        /**
-         * Kiểm tra chính xác trạng thái Trợ năng từ cả live instance lẫn AccessibilityManager của Android.
-         */
+        fun syncCoverConfig() {
+            val svc = instanceRef?.get() ?: return
+            svc.preloadAppsAsync()
+            svc.syncAllDisplayOverlays()
+        }
+
         fun isServiceActive(context: Context): Boolean {
             if (instanceRef?.get() != null) return true
             return runCatching {
@@ -699,12 +1223,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         fun setFlexEdgePillVisible(visible: Boolean): Boolean {
             val svc = instanceRef?.get() ?: return false
-            if (visible) svc.showFlexEdgePillInternal() else svc.hideFlexEdgePillInternal()
+            if (visible) svc.showFlexEdgePillInternal() else {
+                svc.hideCoverDrawerInternal()
+                svc.hideFlexEdgePillInternal()
+            }
             return true
         }
     }
 }
 
+/**
+ * Con trỏ Chuột chuẩn PC với ĐỈNH MŨI TÊN ĐẶT CHÍNH XÁC TẠI (0f, 0f) -> Click đúng pixel đang chỉ!
+ */
 private class DeXSystemCursorView(context: Context) : View(context) {
     private var pulseAlpha = 0
     private var scaleFactor = 1.0f
@@ -716,21 +1246,21 @@ private class DeXSystemCursorView(context: Context) : View(context) {
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#0F172A")
         style = Paint.Style.STROKE
-        strokeWidth = 3.5f
+        strokeWidth = 3f
     }
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#3B82F6")
         style = Paint.Style.STROKE
-        strokeWidth = 4f
+        strokeWidth = 3.5f
     }
     private val arrowPath = Path().apply {
-        moveTo(8f, 8f)
-        lineTo(8f, 52f)
-        lineTo(20f, 40f)
-        lineTo(31f, 58f)
-        lineTo(38f, 54f)
-        lineTo(27f, 36f)
-        lineTo(44f, 36f)
+        moveTo(0f, 0f)
+        lineTo(0f, 42f)
+        lineTo(12f, 31f)
+        lineTo(22f, 48f)
+        lineTo(28f, 44f)
+        lineTo(18f, 27f)
+        lineTo(34f, 27f)
         close()
     }
 
@@ -754,7 +1284,7 @@ private class DeXSystemCursorView(context: Context) : View(context) {
         canvas.scale(scaleFactor, scaleFactor)
         if (pulseAlpha > 0) {
             ripplePaint.alpha = pulseAlpha
-            canvas.drawCircle(12f, 12f, 18f, ripplePaint)
+            canvas.drawCircle(6f, 6f, 14f, ripplePaint)
         }
         canvas.drawPath(arrowPath, fillPaint)
         canvas.drawPath(arrowPath, strokePaint)

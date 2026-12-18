@@ -212,37 +212,41 @@ class QuickActionsController(private val context: Context) {
     }
 
     // =========================================================================
-    // BẬT / TẮT TRỰC TIẾP + FALLBACK THÔNG MINH (LUÔN HOẠT ĐỘNG 100%)
+    // BẬT / TẮT TRỰC TIẾP NGAY TRÊN THANH TIỆN ÍCH (TUYỆT ĐỐI KHÔNG NHẢY SANG CÀI ĐẶT!)
     // =========================================================================
 
     fun toggleWifiDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTile(listOf("wi-fi", "wifi", "wlan"), onRefreshed) { openWifiDetail() }
+            return toggleViaOneUiTileNoSettingsJump(listOf("wi-fi", "wifi", "wlan"), "Wi-Fi", onRefreshed)
         }
-        openWifiDetail()
+        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control (2 bước) để bật/tắt Wi-Fi trực tiếp không qua Cài đặt", Toast.LENGTH_SHORT).show()
+        onNeedUnlockWizard()
         return false
     }
 
     fun toggleBluetoothDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTile(listOf("bluetooth"), onRefreshed) { openBluetoothDetail() }
+            return toggleViaOneUiTileNoSettingsJump(listOf("bluetooth"), "Bluetooth", onRefreshed)
         }
+        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Bluetooth trực tiếp", Toast.LENGTH_SHORT).show()
         onNeedUnlockWizard()
         return false
     }
 
     fun toggleMobileDataDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTile(listOf("dữ liệu di động", "mobile data", "dữ liệu", "cellular"), onRefreshed) { openMobileDataDetail() }
+            return toggleViaOneUiTileNoSettingsJump(listOf("dữ liệu di động", "mobile data", "dữ liệu", "cellular"), "Dữ liệu di động", onRefreshed)
         }
-        openMobileDataDetail()
+        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt 4G/5G trực tiếp", Toast.LENGTH_SHORT).show()
+        onNeedUnlockWizard()
         return false
     }
 
     fun toggleHotspotDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTile(listOf("điểm truy cập di động", "điểm truy cập", "mobile hotspot", "hotspot", "điểm phát"), onRefreshed) { openHotspotDetail() }
+            return toggleViaOneUiTileNoSettingsJump(listOf("điểm truy cập di động", "điểm truy cập", "mobile hotspot", "hotspot", "điểm phát"), "Điểm truy cập", onRefreshed)
         }
+        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Điểm truy cập trực tiếp", Toast.LENGTH_SHORT).show()
         onNeedUnlockWizard()
         return false
     }
@@ -261,8 +265,9 @@ class QuickActionsController(private val context: Context) {
             return true
         }
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTile(listOf("vị trí", "location", "gps"), onRefreshed) { openLocationDetail() }
+            return toggleViaOneUiTileNoSettingsJump(listOf("vị trí", "location", "gps"), "Vị trí", onRefreshed)
         }
+        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Vị trí trực tiếp", Toast.LENGTH_SHORT).show()
         onNeedUnlockWizard()
         return false
     }
@@ -277,7 +282,7 @@ class QuickActionsController(private val context: Context) {
             return true
         }
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTile(listOf("tiết kiệm pin", "power saving", "battery saver"), onRefreshed) { openBatterySaverDetail() }
+            return toggleViaOneUiTileNoSettingsJump(listOf("tiết kiệm pin", "power saving", "battery saver"), "Tiết kiệm pin", onRefreshed)
         }
         onNeedUnlockWizard()
         return false
@@ -285,7 +290,7 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleNfcDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTile(listOf("nfc"), onRefreshed) { openNfcDetail() }
+            return toggleViaOneUiTileNoSettingsJump(listOf("nfc"), "NFC", onRefreshed)
         }
         onNeedUnlockWizard()
         return false
@@ -293,20 +298,25 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleAirplaneDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTile(listOf("chế độ máy bay", "máy bay", "airplane", "flight mode"), onRefreshed) { openAirplaneDetail() }
+            return toggleViaOneUiTileNoSettingsJump(listOf("chế độ máy bay", "máy bay", "airplane", "flight mode"), "Chế độ máy bay", onRefreshed)
         }
+        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Máy bay trực tiếp", Toast.LENGTH_SHORT).show()
         onNeedUnlockWizard()
         return false
     }
 
-    private fun toggleViaOneUiTile(
+    private fun toggleViaOneUiTileNoSettingsJump(
         keywords: List<String>,
-        onRefreshed: () -> Unit,
-        onFallbackOpen: () -> Unit
+        friendlyName: String,
+        onRefreshed: () -> Unit
     ): Boolean {
         return FlipControlAccessibilityService.toggleOneUiQuickTile(keywords) { ok ->
             if (!ok) {
-                onFallbackOpen()
+                Toast.makeText(
+                    context,
+                    "Chưa tìm thấy nút $friendlyName trên Quick Panel (nhấn giữ nút để mở chi tiết)",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
             onRefreshed()
         }
@@ -382,9 +392,10 @@ class QuickActionsController(private val context: Context) {
         runCatching { audioManager.ringerMode = next }
     }
 
-    fun toggleDnd(): Boolean {
+    fun toggleDnd(onNeedPermission: () -> Unit = {}): Boolean {
         if (!notificationManager.isNotificationPolicyAccessGranted) {
-            openDndPolicySettings()
+            Toast.makeText(context, "Cấp quyền Không làm phiền trong Trình mở khoá quyền (nhấn giữ để mở nhanh)", Toast.LENGTH_SHORT).show()
+            onNeedPermission()
             return false
         }
         val isCurrentlyDnd = notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
@@ -395,9 +406,10 @@ class QuickActionsController(private val context: Context) {
         return !isCurrentlyDnd
     }
 
-    fun toggleAutoRotate(): Boolean {
+    fun toggleAutoRotate(onNeedPermission: () -> Unit = {}): Boolean {
         if (!Settings.System.canWrite(context)) {
-            openWriteSettingsPermission()
+            Toast.makeText(context, "Cấp quyền Sửa cài đặt hệ thống trong Trình mở khoá quyền để bật/tắt Tự xoay trực tiếp", Toast.LENGTH_SHORT).show()
+            onNeedPermission()
             return false
         }
         val current = Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1

@@ -201,30 +201,51 @@ fun DexDesktopScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(desktopGridShortcuts, key = { "dsk_${it.packageName}" }) { app ->
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0x40000000))
-                            .clickable { launchOnMonitor(app) }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        app.iconBitmap?.let {
-                            Image(
-                                bitmap = it.asImageBitmap(),
-                                contentDescription = app.label,
-                                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Box {
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0x45000000))
+                                .combinedClickable(
+                                    onClick = { launchOnMonitor(app) },
+                                    onLongClick = { menuOpen = true }
+                                )
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            app.iconBitmap?.let {
+                                Image(
+                                    bitmap = it.asImageBitmap(),
+                                    contentDescription = app.label,
+                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = app.label,
+                                fontSize = 11.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = app.label,
-                            fontSize = 11.sp,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
+
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(text = { Text("Mở toàn màn hình") }, onClick = { menuOpen = false; launchOnMonitor(app, DexWindowPlacement.FULLSCREEN) })
+                            DropdownMenuItem(text = { Text("Mở cửa sổ nổi") }, onClick = { menuOpen = false; launchOnMonitor(app, DexWindowPlacement.FLOATING) })
+                            DropdownMenuItem(text = { Text("Chia nửa trái") }, onClick = { menuOpen = false; launchOnMonitor(app, DexWindowPlacement.LEFT_HALF) })
+                            DropdownMenuItem(text = { Text("Chia nửa phải") }, onClick = { menuOpen = false; launchOnMonitor(app, DexWindowPlacement.RIGHT_HALF) })
+                            DropdownMenuItem(
+                                text = { Text(if (app.isPinned) "Bỏ ghim Taskbar" else "Ghim lên Taskbar") },
+                                onClick = {
+                                    menuOpen = false
+                                    appRepository.togglePinned(app.packageName)
+                                    allApps = allApps.map { if (it.packageName == app.packageName) it.copy(isPinned = !it.isPinned) else it }
+                                }
+                            )
+                        }
                     }
                 }
             }

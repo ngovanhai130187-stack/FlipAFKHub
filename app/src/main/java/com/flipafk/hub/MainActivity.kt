@@ -114,12 +114,36 @@ class MainActivity : ComponentActivity() {
                         onLaunchDexDesktop = { targetId -> launchDexUnified(targetId) },
                         onOpenCoverWorkspace = { launchCoverWorkspacePreferred(profile) },
                         onShowCoverPresentation = { showCoverPresentationFromActivity(profile) },
-                        onSyncExternalDex = { _, _, _, _ -> /* DexComposePresentation tự đọc AppRepository & live StateFlow */ },
+                        onSyncExternalDex = { _, _, _, _ -> },
                         onExternalCursorMove = { x, y ->
                             dexPresentation?.updateCursorPosition(x, y)
                             CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
                         },
-                        onExternalCursorClick = { null }
+                        onExternalCursorClick = {
+                            (dexPresentation?.dispatchLeftClick() == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true)
+                        },
+                        onExternalCursorDoubleClick = {
+                            (dexPresentation?.dispatchDoubleClick() == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true)
+                        },
+                        onExternalCursorRightClick = {
+                            (dexPresentation?.dispatchRightClickContextMenu() == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true)
+                        },
+                        onExternalCursorScroll = { dx, dy ->
+                            (dexPresentation?.dispatchScroll(dx, dy) == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true)
+                        },
+                        onExternalCursorDragHold = { active ->
+                            (dexPresentation?.setDragHold(active) == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true)
+                        },
+                        onToggleCoverService = { enable ->
+                            sendCoverServiceAction(
+                                if (enable) CoverWorkspaceService.ACTION_START else CoverWorkspaceService.ACTION_STOP
+                            )
+                        }
                     )
                 }
             }

@@ -65,14 +65,20 @@ fun PixdeskApp(
     onShowCoverPresentation: () -> Unit,
     onSyncExternalDex: (DexCustomization, Int, Float, List<AppItem>) -> Unit,
     onExternalCursorMove: (Float, Float) -> Unit,
-    onExternalCursorClick: () -> String?
+    onExternalCursorClick: () -> Boolean,
+    onExternalCursorDoubleClick: () -> Boolean = { false },
+    onExternalCursorRightClick: () -> Boolean = { false },
+    onExternalCursorScroll: (Float, Float) -> Boolean = { _, _ -> false },
+    onExternalCursorDragHold: (Boolean) -> Boolean = { false },
+    onToggleCoverService: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var settings by remember { mutableStateOf(appRepository.loadPixdeskSettings()) }
     var flexScaleMode by remember { mutableStateOf(appRepository.loadFlexScaleMode()) }
-    var activeTab by remember { mutableStateOf(PixdeskTab.SETTINGS) }
+    // Mở app lên ngay Trang chủ kích hoạt Màn hình ngoài & DeX gọn đẹp!
+    var activeTab by remember { mutableStateOf(PixdeskTab.HOME) }
 
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var toggleState by remember { mutableStateOf(quickActions.readState()) }
@@ -108,10 +114,15 @@ fun PixdeskApp(
     fun updateSettings(next: PixdeskSettings) {
         settings = next
         appRepository.savePixdeskSettings(next)
+        // Đồng bộ TỨC THÌ xuống Trợ năng để các công tắc Màn ngoài có tác dụng ngay lập tức!
+        FlipControlAccessibilityService.syncCoverConfig()
     }
 
     fun refreshTogglesAsync() {
         scope.launch {
+            toggleState = quickActions.readStateAsync()
+            // Đọc lại thêm 1 nhịp sau 900ms để cập nhật chuẩn trạng thái Wi-Fi/BT/4G sau khi One UI gạt xong
+            delay(900L)
             toggleState = quickActions.readStateAsync()
         }
     }
@@ -251,13 +262,17 @@ fun PixdeskApp(
                 ) { screenMode ->
                     when (screenMode) {
                         "MOUSE" -> TouchpadModeOverlay(
-                            connectedTargetName = if (isRealDexConnected) connectedTargetName else "Bàn di chuột / Chuột bay",
+                            connectedTargetName = if (isRealDexConnected) connectedTargetName else "Trackpad / Chuột DeX",
                             targetMouseDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId,
                             pinnedApps = if (pinnedApps.isNotEmpty()) pinnedApps else allApps.take(6),
                             pointerScale = settings.pointerSize.scale,
                             onOpenPermissionWizard = { showPermissionWizard = true },
                             onCursorMove = onExternalCursorMove,
                             onCursorClick = onExternalCursorClick,
+                            onCursorDoubleClick = onExternalCursorDoubleClick,
+                            onCursorRightClick = onExternalCursorRightClick,
+                            onCursorScroll = onExternalCursorScroll,
+                            onCursorDragHold = onExternalCursorDragHold,
                             onShowDesktopDex = {
                                 val dexDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId
                                 onLaunchDexDesktop(dexDisplayId)
@@ -325,36 +340,31 @@ fun PixdeskApp(
                                             val afkState by AfkForegroundService.state.collectAsState()
                                             PixdeskHomeWorkspaceScreen(
                                                 displayProfile = displayProfile,
-                                                selectedTargetDisplayId = selectedTargetDisplayId,
-                                                flexScaleMode = flexScaleMode,
+                                                toggleState = toggleState,
                                                 afkState = afkState,
                                                 settings = settings,
+                                                totalInstalledApps = allApps.size,
                                                 pinnedApps = pinnedApps,
                                                 mouseCountdownSeconds = mouseCountdownSeconds,
                                                 connectedTargetName = connectedTargetName,
-                                                onSelectTargetDisplayId = { selectedTargetDisplayId = it },
-                                                onSelectFlexScaleMode = { mode ->
-                                                    flexScaleMode = mode
-                                                    appRepository.saveFlexScaleMode(mode)
+                                                isCoverServiceActive = coverSharedState.isCoverServiceActive,
+                                                onToggleMasterEnabled = { enabled ->
+                                                    updateSettings(settings.copy(pixdeskEnabled = enabled))
+                                                    onToggleCoverService(enabled)
                                                 },
-                                                onMoveHubToTargetDisplay = {
-                                                    val moved = CoverAppLauncher.moveHubToDisplay(context, selectedTargetDisplayId)
-                                                    if (!moved) {
-                                                        Toast.makeText(context, "Bật Good Lock > MultiStar để đẩy Pixdesk ra Flex Window", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                },
+                                                onUpdateSettings = ::updateSettings,
+                                                onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
+                                                onOpenCoverWorkspace = onOpenCoverWorkspace,
+                                                onOpenCoverAppsPicker = { showCoverAppsDialog = true },
+                                                onOpenPermissionWizard = { showPermissionWizard = true },
                                                 onStartAfk = onStartAfk,
                                                 onTogglePauseAfk = onTogglePauseAfk,
                                                 onStopAfk = onStopAfk,
-                                                onEnableTouchLock = { setInnerTouchLocked(true) },
-                                                onConnectCable = {
+                                                onToggleInnerLock = ::setInnerTouchLocked,
+                                                onLaunchDexDesktop = {
                                                     val targetId = displayProfile.externalDisplayId ?: displayProfile.displayId
                                                     onLaunchDexDesktop(targetId)
                                                 },
-                                                onOpenCoverWorkspace = onOpenCoverWorkspace,
-                                                onShowCoverPresentation = onShowCoverPresentation,
-                                                coverBlockNotice = coverSharedState.lastSystemBlockMessage,
-                                                isCoverServiceActive = coverSharedState.isCoverServiceActive,
                                                 onConnectTvMirror = { quickActions.openTvMirrorOrSmartView() },
                                                 onOpenAirMouse = { isMouseModeActive = true },
                                                 onCancelCountdown = { mouseCountdownSeconds = null },

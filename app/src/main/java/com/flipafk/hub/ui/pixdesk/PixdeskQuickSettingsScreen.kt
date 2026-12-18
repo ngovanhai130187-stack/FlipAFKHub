@@ -118,13 +118,14 @@ fun PixdeskQuickSettingsScreen(
             icon = Icons.Outlined.ScreenRotation,
             label = "Tự xoay",
             active = toggleState.autoRotateEnabled,
-            onClick = { quickActions.toggleAutoRotate(); onRefreshToggles() }
+            onClick = { quickActions.toggleAutoRotate(onOpenPermissionWizard); onRefreshToggles() },
+            onLongClick = { quickActions.openWriteSettingsPermission() }
         ),
         PixTile(
             icon = Icons.Outlined.DoNotDisturbOn,
             label = "Không làm phiền",
             active = toggleState.dndEnabled,
-            onClick = { quickActions.toggleDnd(); onRefreshToggles() },
+            onClick = { quickActions.toggleDnd(onOpenPermissionWizard); onRefreshToggles() },
             onLongClick = { quickActions.openDndPolicySettings() }
         ),
         PixTile(

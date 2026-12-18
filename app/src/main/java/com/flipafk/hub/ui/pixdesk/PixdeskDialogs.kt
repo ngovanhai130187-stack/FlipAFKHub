@@ -113,10 +113,21 @@ fun PixdeskPermissionWizardDialog(
                         )
                     }
 
+                    // Bước 2.5: Quyền Hiển thị trên ứng dụng khác (Overlay cho DeX & Màn ngoài bền vững)
+                    item(key = "step2b_overlay") {
+                        PermissionStepCard(
+                            stepTitle = "BƯỚC 3: Hiển thị trên ứng dụng khác (Overlay)",
+                            description = "Giữ giao diện PC DeX trên màn hình rời và Cover Presentation trên màn ngoài không bị tắt khi gập máy hay chuyển app.",
+                            granted = toggleState.canDrawOverlays,
+                            buttonText = "Cấp quyền Overlay",
+                            onClick = { quickActions.openOverlayPermissionSettings() }
+                        )
+                    }
+
                     // Bước 3: Quyền Sửa cài đặt hệ thống (Độ sáng & Tự xoay)
                     item(key = "step3_write_settings") {
                         PermissionStepCard(
-                            stepTitle = "BƯỚC 3: Sửa cài đặt hệ thống",
+                            stepTitle = "BƯỚC 4: Sửa cài đặt hệ thống",
                             description = "Cho phép bật/tắt Tự xoay màn hình & kéo thanh Độ sáng trực tiếp không chuyển trang.",
                             granted = toggleState.canWriteSettings,
                             buttonText = "Cấp quyền Sửa cài đặt",
@@ -124,10 +135,10 @@ fun PixdeskPermissionWizardDialog(
                         )
                     }
 
-                    // Bước 4: Quyền Thông báo & MediaSession
+                    // Bước 5: Quyền Thông báo & MediaSession
                     item(key = "step4_notifications") {
                         PermissionStepCard(
-                            stepTitle = "BƯỚC 4: Quyền đọc Thông báo & Nhạc",
+                            stepTitle = "BƯỚC 5: Quyền đọc Thông báo & Nhạc",
                             description = "Hiện danh sách thông báo thật, chấm đỏ đếm thông báo & điều khiển nhạc trên Quick Panel.",
                             granted = isNotifConnected,
                             buttonText = "Mở quyền Thông báo",
@@ -135,10 +146,10 @@ fun PixdeskPermissionWizardDialog(
                         )
                     }
 
-                    // Bước 5: Không làm phiền (DND)
+                    // Bước 6: Không làm phiền (DND)
                     item(key = "step5_dnd") {
                         PermissionStepCard(
-                            stepTitle = "BƯỚC 5: Quyền Không làm phiền (DND)",
+                            stepTitle = "BƯỚC 6: Quyền Không làm phiền (DND)",
                             description = "Bật/tắt chế độ Không làm phiền & Im lặng 1 chạm ngay trên Pixdesk.",
                             granted = toggleState.hasDndPolicy,
                             buttonText = "Mở quyền Không làm phiền",

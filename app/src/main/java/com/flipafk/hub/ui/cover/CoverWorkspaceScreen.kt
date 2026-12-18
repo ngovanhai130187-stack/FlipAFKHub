@@ -113,6 +113,7 @@ fun CoverWorkspaceScreen(
     fun updateSettings(next: com.flipafk.hub.model.PixdeskSettings) {
         settings = next
         appRepository.savePixdeskSettings(next)
+        FlipControlAccessibilityService.syncCoverConfig()
     }
 
     LaunchedEffect(Unit) {
@@ -438,27 +439,27 @@ fun CoverWorkspaceScreen(
                                         Icons.Outlined.Wifi,
                                         "Wi-Fi",
                                         toggleState.wifiConnected,
-                                        { quickActions.toggleWifiDirect(onRefreshed = ::refreshTogglesAsync, onNeedUnlockWizard = { quickActions.openWifiDetail() }) },
+                                        { quickActions.toggleWifiDirect(onRefreshed = ::refreshTogglesAsync) },
                                         { quickActions.openWifiDetail() }
                                     ),
                                     CoverQuickTile(
                                         Icons.Outlined.Bluetooth,
                                         "Bluetooth",
                                         toggleState.bluetoothEnabled,
-                                        { quickActions.toggleBluetoothDirect(onRefreshed = ::refreshTogglesAsync, onNeedUnlockWizard = { quickActions.openBluetoothDetail() }) },
+                                        { quickActions.toggleBluetoothDirect(onRefreshed = ::refreshTogglesAsync) },
                                         { quickActions.openBluetoothDetail() }
                                     ),
                                     CoverQuickTile(
                                         if (toggleState.flashlightOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
                                         "Đèn pin", toggleState.flashlightOn, { quickActions.toggleFlashlight(); refreshTogglesAsync() }
                                     ),
-                                    CoverQuickTile(Icons.Outlined.ScreenRotation, "Tự xoay", toggleState.autoRotateEnabled, { quickActions.toggleAutoRotate(); refreshTogglesAsync() }),
+                                    CoverQuickTile(Icons.Outlined.ScreenRotation, "Tự xoay", toggleState.autoRotateEnabled, { quickActions.toggleAutoRotate(); refreshTogglesAsync() }, { quickActions.openWriteSettingsPermission() }),
                                     CoverQuickTile(Icons.Outlined.DoNotDisturbOn, "K.làm phiền", toggleState.dndEnabled, { quickActions.toggleDnd(); refreshTogglesAsync() }, { quickActions.openDndPolicySettings() }),
                                     CoverQuickTile(
                                         Icons.Outlined.SwapVert,
                                         "Dữ liệu",
                                         toggleState.mobileDataConnected,
-                                        { quickActions.toggleMobileDataDirect(onRefreshed = ::refreshTogglesAsync, onNeedUnlockWizard = { quickActions.openMobileDataDetail() }) },
+                                        { quickActions.toggleMobileDataDirect(onRefreshed = ::refreshTogglesAsync) },
                                         { quickActions.openMobileDataDetail() }
                                     ),
                                     CoverQuickTile(Icons.Outlined.DoNotTouch, "Khoá trong", settings.innerTouchLocked, {

@@ -11,8 +11,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -20,15 +23,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.R
-import com.flipafk.hub.data.FlexScaleMode
+import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
@@ -37,34 +42,35 @@ import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.service.AfkSessionState
 
 /**
- * Màn hình Trang chủ Desktop / DeX-like Workspace của Pixdesk (Tab Home):
- * - Thẻ trạng thái Pixdesk + Avatar + Bộ đếm treo máy AFK ổn định & Khóa chạm chống lưu ảnh
- * - Thanh kết nối DeX nhanh: Cáp HDMI/C, Phản chiếu TV (Smart View), Chuột Bay DeX (Air Mouse + Trackpad)
- * - Bộ chọn đích màn hình (Flex Window / Màn hình rời / Chính) & Tỷ lệ khung hình ngoài
- * - Ứng dụng ghim & Thư mục Desktop
+ * Màn hình Chính Pixdesk v11.0 — Gọn đẹp, tập trung kích hoạt Màn hình ngoài Flex Window & PC DeX ngay khi mở app:
+ * 1. Thanh công tắc lớn màu Vàng Amber "Đang bật" kích hoạt toàn hệ thống Màn ngoài + DeX
+ * 2. Thẻ Trạng thái Avatar gọn đẹp (Màn ngoài Flex / Màn rời DeX / Trạng thái quyền)
+ * 3. Hàng 4 nút tròn lớn: Màn ngoài • PC DeX • Chuột DeX • Khoá trong
+ * 4. 3 công tắc Màn hình ngoài chạy THẬT qua Trợ năng + nút chọn App màn ngoài
+ * 5. Thanh treo máy AFK thu gọn & Lối tắt App ghim
  */
 @Composable
 fun PixdeskHomeWorkspaceScreen(
     displayProfile: DisplayProfile,
-    selectedTargetDisplayId: Int,
-    flexScaleMode: FlexScaleMode,
+    toggleState: SystemToggleState,
     afkState: AfkSessionState,
     settings: PixdeskSettings,
+    totalInstalledApps: Int,
     pinnedApps: List<AppItem>,
     mouseCountdownSeconds: Int?,
     connectedTargetName: String,
-    onSelectTargetDisplayId: (Int) -> Unit,
-    onSelectFlexScaleMode: (FlexScaleMode) -> Unit,
-    onMoveHubToTargetDisplay: () -> Unit,
+    isCoverServiceActive: Boolean,
+    onToggleMasterEnabled: (Boolean) -> Unit,
+    onUpdateSettings: (PixdeskSettings) -> Unit,
+    onToggleAdvancedCoverBar: (Boolean) -> Unit,
+    onOpenCoverWorkspace: () -> Unit,
+    onOpenCoverAppsPicker: () -> Unit,
+    onOpenPermissionWizard: () -> Unit,
     onStartAfk: () -> Unit,
     onTogglePauseAfk: () -> Unit,
     onStopAfk: () -> Unit,
-    onEnableTouchLock: () -> Unit,
-    onConnectCable: () -> Unit,
-    onOpenCoverWorkspace: () -> Unit,
-    onShowCoverPresentation: () -> Unit,
-    coverBlockNotice: String?,
-    isCoverServiceActive: Boolean,
+    onToggleInnerLock: (Boolean) -> Unit,
+    onLaunchDexDesktop: () -> Unit,
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
     onCancelCountdown: () -> Unit,
@@ -77,16 +83,17 @@ fun PixdeskHomeWorkspaceScreen(
     val btnBg = PixdeskColors.softButtonSurface(isDark)
     val textMain = PixdeskColors.primaryText(isDark)
     val textSub = PixdeskColors.secondaryText(isDark)
-    val iconDp = (40f * (settings.iconScalePercent / 100f)).dp
+    val iconDp = (42f * (settings.iconScalePercent / 100f)).dp
+    val coverAppCount = if (settings.coverAllowedPackages.isEmpty()) totalInstalledApps else settings.coverAllowedPackages.size
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 16.dp)
+        contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp)
     ) {
-        // Banner đếm ngược 5 giây chuyển sang Chuột Bay sau khi kết nối TV/Màn hình ngoài
+        // Banner đếm ngược 5 giây chuyển sang Chuột DeX khi cắm màn hình rời
         if (mouseCountdownSeconds != null) {
             item(key = "countdown_banner") {
                 Row(
@@ -99,14 +106,14 @@ fun PixdeskHomeWorkspaceScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Đã kết nối $connectedTargetName • Chuột Bay sau ${mouseCountdownSeconds}s",
+                        text = "Đã kết nối $connectedTargetName • Chuột DeX sau ${mouseCountdownSeconds}s",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF111827),
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = "Hủy",
+                        text = "Huỷ",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFB91C1C),
@@ -119,303 +126,238 @@ fun PixdeskHomeWorkspaceScreen(
             }
         }
 
-        // 1. Thẻ Pixdesk Desktop & Treo máy AFK
-        item(key = "home_afk_hero") {
-            Column(
+        // 1. Thanh công tắc tổng màu Vàng Amber — mở app là kích hoạt ngay Màn ngoài & DeX!
+        item(key = "home_master_toggle") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(if (settings.pixdeskEnabled) PixdeskColors.ToggleOnAmber else cardBg)
+                    .clickable { onToggleMasterEnabled(!settings.pixdeskEnabled) }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (settings.pixdeskEnabled) "Đang bật · Màn ngoài & DeX" else "Đang tắt Pixdesk",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (settings.pixdeskEnabled) Color(0xFF111827) else textMain
+                    )
+                    Text(
+                        text = if (settings.pixdeskEnabled) {
+                            if (isCoverServiceActive) "Đã kích hoạt chạy nền khi gập máy & cắm màn rời"
+                            else "Sẵn sàng chạy trên Flex Window & màn hình rời"
+                        } else {
+                            "Gạt bật để kích hoạt toàn bộ tính năng màn ngoài & DeX"
+                        },
+                        fontSize = 11.sp,
+                        color = if (settings.pixdeskEnabled) Color(0xFF334155) else textSub
+                    )
+                }
+                Switch(
+                    checked = settings.pixdeskEnabled,
+                    onCheckedChange = onToggleMasterEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0F172A),
+                        checkedTrackColor = Color(0x440F172A)
+                    )
+                )
+            }
+        }
+
+        // 2. Thẻ Trạng thái Avatar gọn đẹp (giống thiết kế mẫu Pixdesk)
+        item(key = "home_status_hero") {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
                     .background(cardBg)
                     .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Image(
-                            painter = painterResource(id = R.drawable.app_avatar),
-                            contentDescription = "Pixdesk",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(CircleShape)
-                        )
-                        Column {
-                            Text("Pixdesk Desktop", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
-                            Text(
-                                text = if (afkState.isRunning) {
-                                    "Đang treo AFK • ${AfkForegroundService.formatDuration(afkState.elapsedSeconds)}"
-                                } else {
-                                    "Z Flip 5 • ${displayProfile.widthDp}×${displayProfile.heightDp}dp"
-                                },
-                                fontSize = 11.sp,
-                                fontFamily = if (afkState.isRunning) FontFamily.Monospace else FontFamily.Default,
-                                color = if (afkState.isRunning) Color(0xFF059669) else textSub
-                            )
-                        }
-                    }
+                Image(
+                    painter = painterResource(id = R.drawable.app_avatar),
+                    contentDescription = "Pixdesk",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(74.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                )
 
-                    // Nút Bật/Dừng AFK + Khoá chạm
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusLine(
+                        title = "Màn hình ngoài",
+                        subtitle = when {
+                            displayProfile.isCompactCover -> "Đang hoạt động trên Flex ✅"
+                            toggleState.flexEdgePillOn -> "Đã gắn thanh mép trái Flex ✅"
+                            displayProfile.hasCoverDisplay -> "Sẵn sàng khi gập Z Flip 5"
+                            else -> "Nhấn Màn ngoài để mở nhanh"
+                        },
+                        ok = displayProfile.isCompactCover || toggleState.flexEdgePillOn,
+                        textMain = textMain,
+                        textSub = textSub
+                    )
+                    StatusLine(
+                        title = "Desktop DeX",
+                        subtitle = if (displayProfile.hasExternalDexDisplay) {
+                            "Đã cắm ${displayProfile.externalDisplayName} ✅"
+                        } else {
+                            "Cắm cáp HDMI hoặc chiếu TV"
+                        },
+                        ok = displayProfile.hasExternalDexDisplay,
+                        textMain = textMain,
+                        textSub = textSub
+                    )
+
+                    if (!toggleState.accessibilityReady || !toggleState.canDrawOverlays) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(18.dp))
-                                .then(
-                                    if (afkState.isRunning) Modifier.background(PixdeskColors.ToggleOnAmber)
-                                    else Modifier.background(PixdeskColors.ActiveGlowBrush)
-                                )
-                                .clickable {
-                                    if (!afkState.isRunning) onStartAfk() else onTogglePauseAfk()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    !afkState.isRunning -> "Bật AFK"
-                                    afkState.isPaused -> "Tiếp"
-                                    else -> "Tạm dừng"
-                                },
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF111827)
-                            )
-                        }
-                        if (afkState.isRunning) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFEE2E2))
-                                    .clickable(onClick = onStopAfk),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.Stop, "Dừng", Modifier.size(18.dp), tint = Color(0xFFDC2626))
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(btnBg)
-                                .clickable(onClick = onEnableTouchLock),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.Lock, "Khoá chạm", Modifier.size(17.dp), tint = textMain)
-                        }
-                    }
-                }
-
-                // Thanh giảm sáng chống lưu ảnh khi AFK đang chạy
-                if (afkState.isRunning) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Sáng AFK ${(afkState.dimLevel * 100).toInt()}%", fontSize = 11.sp, color = textSub)
-                        Slider(
-                            value = afkState.dimLevel,
-                            onValueChange = { AfkForegroundService.updateUiFlags(dimLevel = it) },
-                            valueRange = 0.01f..0.40f,
-                            modifier = Modifier.weight(1f).height(24.dp).padding(start = 8.dp)
-                        )
-                    }
-                }
-
-                // 3 nút DeX nhanh: Mở PC DeX / Phản chiếu TV / Chuột Bay
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HomeActionPill(
-                        icon = Icons.Outlined.DesktopWindows,
-                        label = "Mở PC DeX",
-                        bg = btnBg,
-                        fg = textMain,
-                        modifier = Modifier.weight(1f),
-                        onClick = onConnectCable
-                    )
-                    HomeActionPill(
-                        icon = Icons.Outlined.Cast,
-                        label = "Chiếu TV",
-                        bg = btnBg,
-                        fg = textMain,
-                        modifier = Modifier.weight(1f),
-                        onClick = onConnectTvMirror
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(PixdeskColors.ActiveGlowBrush)
-                            .clickable(onClick = onOpenAirMouse)
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Outlined.Mouse, null, Modifier.size(16.dp), tint = Color(0xFF111827))
-                            Text("Chuột Bay", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827), maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 1.5. Thẻ Chế độ Màn hình ngoài toàn diện (Z Flip 5 Flex Window Pro)
-        item(key = "home_cover_workspace_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(cardBg)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Màn hình ngoài Z Flip 5 (Flex Window)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = textMain
-                        )
-                        Text(
-                            text = when {
-                                displayProfile.isCompactCover -> "Đang chạy trực tiếp trên Flex Window ✅"
-                                displayProfile.hasCoverDisplay -> "Đã phát hiện màn phụ #${displayProfile.coverDisplayId} • Sẵn sàng đẩy ra ngoài"
-                                else -> "Màn hình trong • Tự chuyển Cover Workspace khi gập máy"
-                            },
-                            fontSize = 10.sp,
-                            color = if (displayProfile.hasCoverDisplay || displayProfile.isCompactCover) Color(0xFF059669) else textSub
-                        )
-                    }
-                    Text(
-                        text = if (isCoverServiceActive) "Nền: BẬT" else "Nền: TẮT",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isCoverServiceActive) Color(0xFF059669) else textSub
-                    )
-                }
-
-                coverBlockNotice?.let { warn ->
-                    Text(
-                        text = warn,
-                        fontSize = 10.sp,
-                        color = Color(0xFFB45309),
-                        lineHeight = 14.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFFEF3C7))
-                            .padding(8.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(PixdeskColors.ActiveGlowBrush)
-                            .clickable(onClick = onOpenCoverWorkspace)
-                            .padding(vertical = 8.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Outlined.Smartphone, null, Modifier.size(16.dp), tint = Color(0xFF111827))
-                            Text("Cover Workspace", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827), maxLines = 1)
-                        }
-                    }
-                    HomeActionPill(
-                        icon = Icons.Outlined.SmartDisplay,
-                        label = "Cover Presentation",
-                        bg = btnBg,
-                        fg = textMain,
-                        modifier = Modifier.weight(1f),
-                        onClick = onShowCoverPresentation
-                    )
-                }
-            }
-        }
-
-        // 2. Chọn Màn hình đích & Tỷ lệ chạy App ngoài Flex Window
-        item(key = "home_display_router") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(cardBg)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Đưa App ra màn hình ngoài / DeX", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textSub)
-                    if (selectedTargetDisplayId != displayProfile.displayId) {
-                        Text(
-                            text = "Đẩy Pixdesk sang ›",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF2563EB),
-                            modifier = Modifier.clickable(onClick = onMoveHubToTargetDisplay)
-                        )
-                    }
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(displayProfile.availableDisplays, key = { it.displayId }) { target ->
-                        val active = target.displayId == selectedTargetDisplayId
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (active) PixdeskColors.ToggleOnAmber else btnBg)
-                                .clickable { onSelectTargetDisplayId(target.displayId) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = target.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) Color(0xFF111827) else textMain
-                            )
-                        }
-                    }
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(FlexScaleMode.entries, key = { it.id }) { mode ->
-                        val active = mode == flexScaleMode
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .then(
-                                    if (active) Modifier.background(PixdeskColors.ActiveGlowBrush)
-                                    else Modifier.background(btnBg)
-                                )
-                                .clickable { onSelectFlexScaleMode(mode) }
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFFEF3C7))
+                                .clickable(onClick = onOpenPermissionWizard)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = mode.label,
-                                fontSize = 10.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                color = if (active) Color(0xFF111827) else textMain
+                                text = "Mở khoá quyền nhanh (Trợ năng & Overlay) ›",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF92400E)
                             )
                         }
+                    } else {
+                        Text(
+                            text = "Quyền Trợ năng & Overlay: Đã bật đầy đủ ✅",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF059669)
+                        )
                     }
                 }
             }
         }
 
-        // 3. Thư mục & App ghim trên màn hình chính Pixdesk
-        item(key = "home_pinned_workspace") {
+        // 3. Hàng 4 nút tròn lớn gọn đẹp (Màn ngoài • PC DeX • Chuột DeX • Khoá trong)
+        item(key = "home_circle_actions") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                HomeCircleButton(
+                    icon = Icons.Outlined.Smartphone,
+                    label = "Màn ngoài",
+                    active = isCoverServiceActive || displayProfile.isCompactCover,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    onClick = onOpenCoverWorkspace
+                )
+                HomeCircleButton(
+                    icon = Icons.Outlined.DesktopWindows,
+                    label = "PC DeX",
+                    active = displayProfile.hasExternalDexDisplay,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    onClick = onLaunchDexDesktop
+                )
+                HomeCircleButton(
+                    icon = Icons.Outlined.Mouse,
+                    label = "Chuột DeX",
+                    active = false,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    onClick = onOpenAirMouse
+                )
+                HomeCircleButton(
+                    icon = Icons.Outlined.DoNotTouch,
+                    label = "Khoá trong",
+                    active = settings.innerTouchLocked,
+                    btnBg = btnBg,
+                    textMain = textMain,
+                    onClick = { onToggleInnerLock(!settings.innerTouchLocked) }
+                )
+            }
+        }
+
+        // 4. Kích hoạt thực thi Màn hình ngoài & Chiếu TV gọn trong 1 thẻ sạch đẹp
+        item(key = "home_cover_switches") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                CompactToggleRow(
+                    title = "Tự chuyển app ra màn ngoài",
+                    subtitle = "Chuyển app mở khi gập máy sang Flex Window",
+                    checked = settings.autoMoveToCoverEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(autoMoveToCoverEnabled = it)) }
+                )
+                HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
+                CompactToggleRow(
+                    title = "Thanh mở app mép trái Flex",
+                    subtitle = "Chạm mở ngăn kéo app ngay trên màn ngoài",
+                    checked = settings.advancedCoverLauncher,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = onToggleAdvancedCoverBar
+                )
+                HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
+                CompactToggleRow(
+                    title = "Thay màn chủ Samsung Cover",
+                    subtitle = "Ưu tiên Pixdesk khi bật sáng màn ngoài",
+                    checked = settings.replaceSamsungCoverHome,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(replaceSamsungCoverHome = it)) }
+                )
+                HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(btnBg)
+                            .clickable(onClick = onOpenCoverAppsPicker)
+                            .padding(vertical = 8.dp, horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("App màn ngoài ($coverAppCount)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(btnBg)
+                            .clickable(onClick = onConnectTvMirror)
+                            .padding(vertical = 8.dp, horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Chiếu lên TV (Miracast)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        // 5. Thanh Treo máy AFK gọn 1 dòng + Lối tắt App ghim
+        item(key = "home_afk_and_shortcuts") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -426,45 +368,90 @@ fun PixdeskHomeWorkspaceScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Lối tắt Desktop & Màn ngoài", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textSub)
-                    Text(
-                        text = "+ Tất cả app",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF2563EB),
-                        modifier = Modifier.clickable(onClick = onOpenAppDrawer)
-                    )
+                    Column {
+                        Text(
+                            text = if (afkState.isRunning) "AFK • ${AfkForegroundService.formatDuration(afkState.elapsedSeconds)}" else "Lối tắt & Treo máy AFK",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = if (afkState.isRunning) FontFamily.Monospace else FontFamily.Default,
+                            color = if (afkState.isRunning) Color(0xFF059669) else textMain
+                        )
+                        Text("Mở nhanh ứng dụng đã ghim", fontSize = 11.sp, color = textSub)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .then(
+                                    if (afkState.isRunning) Modifier.background(PixdeskColors.ToggleOnAmber)
+                                    else Modifier.background(PixdeskColors.ActiveGlowBrush)
+                                )
+                                .clickable { if (!afkState.isRunning) onStartAfk() else onTogglePauseAfk() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    !afkState.isRunning -> "Bật AFK"
+                                    afkState.isPaused -> "Tiếp"
+                                    else -> "Tạm dừng"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF111827)
+                            )
+                        }
+                        if (afkState.isRunning) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFEE2E2))
+                                    .clickable(onClick = onStopAfk),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.Stop, "Dừng", Modifier.size(16.dp), tint = Color(0xFFDC2626))
+                            }
+                        }
+                        Text(
+                            text = "Tất cả ›",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF2563EB),
+                            modifier = Modifier.clickable(onClick = onOpenAppDrawer).padding(start = 4.dp)
+                        )
+                    }
                 }
 
-                if (pinnedApps.isEmpty() && settings.folders.isEmpty()) {
-                    Text(
-                        text = "Nhấn giữ bất kỳ biểu tượng nào trong Ngăn kéo ứng dụng để ghim lên đây & thanh Dock.",
-                        fontSize = 12.sp,
-                        color = textSub
-                    )
-                } else {
+                if (afkState.isRunning) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Sáng ${(afkState.dimLevel * 100).toInt()}%", fontSize = 11.sp, color = textSub)
+                        Slider(
+                            value = afkState.dimLevel,
+                            onValueChange = { AfkForegroundService.updateUiFlags(dimLevel = it) },
+                            valueRange = 0.01f..0.40f,
+                            modifier = Modifier.weight(1f).height(24.dp).padding(start = 8.dp)
+                        )
+                    }
+                }
+
+                if (pinnedApps.isNotEmpty() || settings.folders.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(settings.folders, key = { "hf_${it.id}" }) { folder ->
                             Column(
                                 modifier = Modifier
-                                    .width(58.dp)
+                                    .width(56.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable { onOpenFolder(folder) }
                                     .padding(4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Box(
-                                    modifier = Modifier
-                                        .size(iconDp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(btnBg),
+                                    modifier = Modifier.size(iconDp).clip(RoundedCornerShape(14.dp)).background(btnBg),
                                     contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Outlined.Folder, null, tint = textMain)
-                                }
+                                ) { Icon(Icons.Outlined.Folder, null, tint = textMain) }
                                 Spacer(Modifier.height(4.dp))
                                 Text(folder.name, fontSize = 10.sp, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -473,18 +460,14 @@ fun PixdeskHomeWorkspaceScreen(
                         items(pinnedApps, key = { "hp_${it.packageName}" }) { app ->
                             Column(
                                 modifier = Modifier
-                                    .width(58.dp)
+                                    .width(56.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable { onLaunchApp(app) }
                                     .padding(4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 app.iconBitmap?.let {
-                                    Image(
-                                        bitmap = it.asImageBitmap(),
-                                        contentDescription = app.label,
-                                        modifier = Modifier.size(iconDp).clip(RoundedCornerShape(13.dp))
-                                    )
+                                    Image(bitmap = it.asImageBitmap(), contentDescription = app.label, modifier = Modifier.size(iconDp).clip(RoundedCornerShape(13.dp)))
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(app.label, fontSize = 10.sp, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -498,25 +481,80 @@ fun PixdeskHomeWorkspaceScreen(
 }
 
 @Composable
-private fun HomeActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun StatusLine(
+    title: String,
+    subtitle: String,
+    ok: Boolean,
+    textMain: Color,
+    textSub: Color
+) {
+    Column {
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textMain)
+        Text(
+            text = subtitle,
+            fontSize = 11.sp,
+            color = if (ok) Color(0xFF059669) else textSub,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun HomeCircleButton(
+    icon: ImageVector,
     label: String,
-    bg: Color,
-    fg: Color,
-    modifier: Modifier = Modifier,
+    active: Boolean,
+    btnBg: Color,
+    textMain: Color,
     onClick: () -> Unit
 ) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(bg)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(72.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 6.dp),
-        contentAlignment = Alignment.Center
+            .padding(vertical = 4.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(icon, null, Modifier.size(16.dp), tint = fg)
-            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg, maxLines = 1)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .then(
+                    if (active) Modifier.background(PixdeskColors.ToggleOnAmber)
+                    else Modifier.background(btnBg)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, Modifier.size(22.dp), tint = if (active) Color(0xFF111827) else textMain)
         }
+        Spacer(Modifier.height(6.dp))
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = textMain, textAlign = TextAlign.Center, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CompactToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    textMain: Color,
+    textSub: Color,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+            Text(subtitle, fontSize = 10.sp, color = textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
