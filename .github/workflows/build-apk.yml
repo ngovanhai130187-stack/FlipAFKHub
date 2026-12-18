@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -46,14 +49,38 @@ jobs:
           KEY_PASS: ${{ secrets.KEY_PASS }}
         run: gradle assembleRelease assembleDebug
 
-      - name: Upload Pixdesk Release APK (Tự cập nhật đè - Khuyên dùng)
+      - name: Rename Direct APK Files
+        run: |
+          mkdir -p release-apks
+          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
+
+      - name: Upload Pixdesk Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Pixdesk-Build${{ github.run_number }}-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          path: release-apks/Pixdesk-Build${{ github.run_number }}-release.apk
 
-      - name: Upload Pixdesk Debug APK (Tự cập nhật đè)
+      - name: Upload Pixdesk Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Pixdesk-Build${{ github.run_number }}-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk
+
+      - name: Publish GitHub Release (Tải thẳng file .apk không cần đăng nhập hay giải nén)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v13.${{ github.run_number }}"
+          REL_APK="release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
+          DBG_APK="release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
+          NOTES="Bản đóng gói tự động **Pixdesk Build #${{ github.run_number }}** cho Samsung Galaxy Z Flip 5 (Flex Window + S24 Ultra DeX).\n\n- Tải file **\`Pixdesk-Build${{ github.run_number }}-release.apk\`** (khuyên dùng) và bấm **Cập nhật** trực tiếp đè lên bản cũ (không mất dữ liệu, không cần gỡ app).\n- Commit: \`${{ github.sha }}\`"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
+          else
+            gh release create "$TAG" "$REL_APK" "$DBG_APK" \
+              --title "Pixdesk v13.${{ github.run_number }} (S24 Ultra DeX & Flex Window)" \
+              --notes "$(printf '%b' "$NOTES")" \
+              --latest
+          fi

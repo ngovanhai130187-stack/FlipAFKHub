@@ -647,7 +647,7 @@ fun PixdeskFullControlScreen(
                     onClick = {
                         val urlIntent = Intent(
                             Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/ngovanhai130187-stack/FlipAFKHub/actions")
+                            Uri.parse("https://github.com/ngovanhai130187-stack/FlipAFKHub/releases/latest")
                         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         runCatching { context.startActivity(urlIntent) }
                     }
