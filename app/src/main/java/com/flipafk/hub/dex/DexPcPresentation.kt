@@ -86,6 +86,7 @@ class DexPcPresentation(
     private lateinit var quickTrayOverlay: LinearLayout
     private lateinit var quickTrayHeader: TextView
     private lateinit var quickTrayVolLabel: TextView
+    private lateinit var rightClickMenuOverlay: LinearLayout
     private lateinit var tempText: TextView
     private lateinit var wifiStatusText: TextView
     private lateinit var batteryPill: TextView
@@ -129,6 +130,7 @@ class DexPcPresentation(
             setOnClickListener {
                 startMenuOverlay.visibility = View.GONE
                 quickTrayOverlay.visibility = View.GONE
+                rightClickMenuOverlay.visibility = View.GONE
             }
         }
 
@@ -207,6 +209,13 @@ class DexPcPresentation(
                 rightMargin = dp(16)
                 bottomMargin = dp(58)
             }
+        )
+
+        // 5.5. Menu Chuột phải ngữ cảnh chuẩn S24 Ultra DeX (hiện đúng tại vị trí con trỏ khi chạm 2 ngón!)
+        buildRightClickMenuOverlay()
+        rootLayout.addView(
+            rightClickMenuOverlay,
+            FrameLayout.LayoutParams(dp(220), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
         )
 
         // 6. Thanh Taskbar Samsung DeX PC cố định cạnh dưới
@@ -535,9 +544,63 @@ class DexPcPresentation(
         return taskbar
     }
 
+    private fun buildRightClickMenuOverlay() {
+        rightClickMenuOverlay = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F5141A24"))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            }
+            setOnClickListener { /* Giữ menu mở */ }
+        }
+
+        fun menuItem(label: String, danger: Boolean = false, onClick: () -> Unit): TextView = TextView(context).apply {
+            text = label
+            textSize = 12f
+            setTextColor(if (danger) Color.parseColor("#FCA5A5") else Color.WHITE)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setOnClickListener {
+                rightClickMenuOverlay.visibility = View.GONE
+                onClick()
+            }
+        }
+
+        rightClickMenuOverlay.addView(menuItem("Tất cả ứng dụng (Start)") { toggleStartMenu() })
+        rightClickMenuOverlay.addView(menuItem("Đổi hình nền Samsung DeX") {
+            val cur = appRepository.loadPixdeskSettings()
+            val list = PixdeskWallpaperPreset.entries
+            val nextPreset = list[(list.indexOf(cur.wallpaperPreset) + 1) % list.size]
+            appRepository.savePixdeskSettings(cur.copy(wallpaperPreset = nextPreset, customWallpaperUri = null))
+            loadWallpaperAsync()
+        })
+        rightClickMenuOverlay.addView(menuItem("Cài đặt nhanh DeX") {
+            startMenuOverlay.visibility = View.GONE
+            quickTrayOverlay.visibility = View.VISIBLE
+        })
+        rightClickMenuOverlay.addView(menuItem("Thoát chế độ DeX", danger = true) { onExitDesktop() })
+    }
+
     private fun toggleStartMenu() {
         quickTrayOverlay.visibility = View.GONE
+        rightClickMenuOverlay.visibility = View.GONE
         startMenuOverlay.visibility = if (startMenuOverlay.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    fun toggleStartMenuFromTouchpad() {
+        if (!isShowing || !::startMenuOverlay.isInitialized) return
+        mainHandler.post { toggleStartMenu() }
+    }
+
+    fun showDesktopFromTouchpad() {
+        if (!isShowing || !::startMenuOverlay.isInitialized) return
+        mainHandler.post {
+            startMenuOverlay.visibility = View.GONE
+            quickTrayOverlay.visibility = View.GONE
+            rightClickMenuOverlay.visibility = View.GONE
+        }
     }
 
     private fun startDataSyncLoop() {
@@ -819,12 +882,13 @@ class DexPcPresentation(
         if (!isShowing || !::rootLayout.isInitialized) return false
         mainHandler.post {
             cursorOverlay.triggerClickPulse()
-            // Chuột phải ở vùng trống bật nhanh Menu Start hoặc Quick Tray, hoặc nhấn giữ vào mục đang chỉ
-            val downTime = SystemClock.uptimeMillis()
-            dispatchMotion(MotionEvent.ACTION_DOWN, downTime, downTime)
-            mainHandler.postDelayed({
-                dispatchMotion(MotionEvent.ACTION_UP, downTime, SystemClock.uptimeMillis())
-            }, 560L)
+            val x = (cursorNormX * rootLayout.width).toInt().coerceIn(dp(12), (rootLayout.width - dp(232)).coerceAtLeast(dp(12)))
+            val y = (cursorNormY * rootLayout.height).toInt().coerceIn(dp(12), (rootLayout.height - dp(210)).coerceAtLeast(dp(12)))
+            val lp = rightClickMenuOverlay.layoutParams as FrameLayout.LayoutParams
+            lp.leftMargin = x
+            lp.topMargin = y
+            rightClickMenuOverlay.layoutParams = lp
+            rightClickMenuOverlay.visibility = View.VISIBLE
         }
         return true
     }

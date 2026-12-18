@@ -235,10 +235,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             .toSet()
 
         return displayManager.displays.firstOrNull { disp ->
-            disp.displayId != Display.DEFAULT_DISPLAY &&
-                disp.state != Display.STATE_OFF &&
-                !DisplayProfile.isBuiltInCoverDisplay(disp) &&
-                ((disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds)
+            DisplayProfile.isRealExternalDisplay(disp, presentationIds)
         }
     }
 
@@ -706,11 +703,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
 
             val targetDisplay = displayManager.getDisplay(targetDisplayId)
-            val targetCtx = if (targetDisplay != null && targetDisplayId != Display.DEFAULT_DISPLAY) {
-                createDisplayContext(targetDisplay)
-            } else {
-                this
+            val presentationIds = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+                .map { it.displayId }
+                .toSet()
+            // CHUẨN SAMSUNG S24 ULTRA DeX: CHỈ vẽ con trỏ chuột lên MÀN HÌNH RỜI THỰC, tuyệt đối KHÔNG vẽ lên màn hình điện thoại / Flex Window!
+            if (targetDisplay == null || !DisplayProfile.isRealExternalDisplay(targetDisplay, presentationIds)) {
+                hideMouseCursorSync()
+                return@post
             }
+
+            val targetCtx = createDisplayContext(targetDisplay)
             val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
             cursorX = cursorScreenW * 0.5f
@@ -733,26 +735,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 y = cursorY.toInt()
             }
 
-            val added = runCatching {
+            runCatching {
                 targetWm.addView(view, params)
                 cursorView = view
                 cursorParams = params
                 cursorWindowManager = targetWm
                 isMouseOverlayVisible = true
-                true
-            }.getOrDefault(false)
-
-            if (!added && targetWm !== defaultWindowManager) {
-                cursorDisplayId = Display.DEFAULT_DISPLAY
-                refreshCursorDisplayMetrics(Display.DEFAULT_DISPLAY)
-                val fallbackView = DeXSystemCursorView(this).apply { updateScale(scale) }
-                runCatching {
-                    defaultWindowManager.addView(fallbackView, params)
-                    cursorView = fallbackView
-                    cursorParams = params
-                    cursorWindowManager = defaultWindowManager
-                    isMouseOverlayVisible = true
-                }
             }
         }
     }

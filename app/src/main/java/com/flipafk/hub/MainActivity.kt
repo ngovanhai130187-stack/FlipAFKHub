@@ -139,6 +139,14 @@ class MainActivity : ComponentActivity() {
                             (dexPresentation?.setDragHold(active) == true) ||
                                 (CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true)
                         },
+                        onToggleDexStartMenu = {
+                            dexPresentation?.toggleStartMenuFromTouchpad()
+                            CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
+                        },
+                        onShowDexDesktopClean = {
+                            dexPresentation?.showDesktopFromTouchpad()
+                            CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
+                        },
                         onToggleCoverService = { enable ->
                             sendCoverServiceAction(
                                 if (enable) CoverWorkspaceService.ACTION_START else CoverWorkspaceService.ACTION_STOP

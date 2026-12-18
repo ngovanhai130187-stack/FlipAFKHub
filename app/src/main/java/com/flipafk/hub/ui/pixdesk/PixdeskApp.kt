@@ -73,6 +73,8 @@ fun PixdeskApp(
     onExternalCursorRightClick: () -> Boolean = { false },
     onExternalCursorScroll: (Float, Float) -> Boolean = { _, _ -> false },
     onExternalCursorDragHold: (Boolean) -> Boolean = { false },
+    onToggleDexStartMenu: () -> Unit = {},
+    onShowDexDesktopClean: () -> Unit = {},
     onToggleCoverService: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -181,7 +183,8 @@ fun PixdeskApp(
         onSyncExternalDex(dexCfg, toggleState.batteryPercent, toggleState.batteryTempC, dockApps)
     }
 
-    // Đếm ngược 5 giây chuyển chế độ chuột CHỈ KHI thực sự cắm màn hình rời DeX
+    // Đếm ngược 5 giây chuyển sang Bàn di chuột Samsung DeX CHỈ KHI thực sự cắm màn hình rời / TV DeX
+    // Và TỰ ĐỘNG THOÁT bàn di chuột ngay lập tức khi rút cáp / ngắt TV (giống hệt S24 Ultra DeX!)
     LaunchedEffect(isRealDexConnected, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
         if (isRealDexConnected && settings.turnOffPhoneScreenOnDex && settings.coverAsTouchpadOnDex) {
             if (!isMouseModeActive) {
@@ -194,6 +197,9 @@ fun PixdeskApp(
             }
         } else {
             mouseCountdownSeconds = null
+            if (!isRealDexConnected && isMouseModeActive) {
+                isMouseModeActive = false
+            }
         }
     }
 
@@ -266,8 +272,8 @@ fun PixdeskApp(
                 ) { screenMode ->
                     when (screenMode) {
                         "MOUSE" -> TouchpadModeOverlay(
-                            connectedTargetName = if (isRealDexConnected) connectedTargetName else "Trackpad / Chuột DeX",
-                            targetMouseDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId,
+                            connectedTargetName = connectedTargetName,
+                            targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
                             pinnedApps = if (pinnedApps.isNotEmpty()) pinnedApps else allApps.take(6),
                             pointerScale = settings.pointerSize.scale,
                             onOpenPermissionWizard = { showPermissionWizard = true },
@@ -278,9 +284,10 @@ fun PixdeskApp(
                             onCursorScroll = onExternalCursorScroll,
                             onCursorDragHold = onExternalCursorDragHold,
                             onShowDesktopDex = {
-                                val dexDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId
-                                onLaunchDexDesktop(dexDisplayId)
+                                onShowDexDesktopClean()
+                                displayProfile.externalDisplayId?.let(onLaunchDexDesktop)
                             },
+                            onToggleDexStartMenu = onToggleDexStartMenu,
                             onLaunchAppExternal = { app ->
                                 val extId = displayProfile.externalDisplayId ?: selectedTargetDisplayId
                                 CoverAppLauncher.launchApp(
@@ -305,7 +312,9 @@ fun PixdeskApp(
                             onUpdateSettings = ::updateSettings,
                             onToggleInnerLock = ::setInnerTouchLocked,
                             onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
-                            onOpenAirMouse = { isMouseModeActive = true },
+                            onOpenAirMouse = {
+                                if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
+                            },
                             onOpenWallpaper = { showWallpaperDialog = true },
                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },
                             onOpenPermissionWizard = { showPermissionWizard = true },
@@ -374,7 +383,9 @@ fun PixdeskApp(
                                                     }
                                                 },
                                                 onConnectTvMirror = { quickActions.openTvMirrorOrSmartView() },
-                                                onOpenAirMouse = { isMouseModeActive = true },
+                                                onOpenAirMouse = {
+                                                    if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
+                                                },
                                                 onCancelCountdown = { mouseCountdownSeconds = null },
                                                 onLaunchApp = launchTargetApp,
                                                 onOpenFolder = { openFolder = it },
@@ -431,7 +442,7 @@ fun PixdeskApp(
                                                 onToggleInnerLock = ::setInnerTouchLocked,
                                                 onActivateVirtualInnerDex = {
                                                     updateSettings(settings.copy(virtualInnerEnabled = !settings.virtualInnerEnabled))
-                                                    isMouseModeActive = true
+                                                    if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                                                 },
                                                 onToggleNavBarOverlay = { setAdvancedCoverBar(!settings.advancedCoverLauncher) },
                                                 onOpenWallpaperDialog = { showWallpaperDialog = true },
@@ -481,7 +492,9 @@ fun PixdeskApp(
                                     pinnedApps = pinnedApps,
                                     onHomeClick = { activeTab = PixdeskTab.HOME },
                                     onDrawerClick = { activeTab = PixdeskTab.APPS },
-                                    onAirMouseClick = { isMouseModeActive = true },
+                                    onAirMouseClick = {
+                                        if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
+                                    },
                                     onLaunchApp = launchTargetApp
                                 )
                             }

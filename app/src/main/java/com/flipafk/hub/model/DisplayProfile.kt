@@ -46,6 +46,21 @@ data class DisplayProfile(
 
     companion object {
         @Suppress("DEPRECATION")
+        fun isBuiltInPhoneDisplayName(name: String): Boolean {
+            val lower = name.lowercase()
+            return lower.contains("tích hợp") ||
+                lower.contains("tich hop") ||
+                lower.contains("built-in") ||
+                lower.contains("builtin") ||
+                lower.contains("internal") ||
+                lower.contains("cover") ||
+                lower.contains("sub") ||
+                lower.contains("màn hình chính") ||
+                lower.contains("main screen") ||
+                lower.contains("fold")
+        }
+
+        @Suppress("DEPRECATION")
         fun isBuiltInCoverDisplay(disp: Display): Boolean {
             if (disp.displayId == Display.DEFAULT_DISPLAY) return false
             val metrics = DisplayMetrics()
@@ -58,8 +73,8 @@ data class DisplayProfile(
             val nameLower = disp.name.lowercase()
             val isPresentationFlag = (disp.flags and Display.FLAG_PRESENTATION) != 0
 
-            // Nếu là HDMI / TV / Miracast có độ phân giải lớn (> 960px) hoặc có tên HDMI/TV/Virtual/Wifi -> KHÔNG phải Flex Window!
             val looksExternalName = nameLower.contains("hdmi") ||
+                nameLower.contains("displayport") ||
                 nameLower.contains("external") ||
                 nameLower.contains("tv") ||
                 nameLower.contains("dell") ||
@@ -67,17 +82,45 @@ data class DisplayProfile(
                 nameLower.contains("sony") ||
                 nameLower.contains("monitor") ||
                 nameLower.contains("wifi") ||
+                nameLower.contains("wfd") ||
                 nameLower.contains("miracast") ||
                 nameLower.contains("smart") ||
+                nameLower.contains("cast") ||
                 nameLower.contains("virtual") ||
                 nameLower.contains("overlay")
             if (looksExternalName) return false
 
-            // Flex Window Z Flip 5 có kích thước ~720x748 (ratio ~1.04) hoặc tên chứa cover/sub/built-in với cạnh max <= 960px
+            // Flex Window Z Flip 5: ~720x748 (gần vuông), hoặc tên màn hình tích hợp/cover/sub có kích thước nhỏ
             val looksSquareCover = maxPx in 360..960 && ratio <= 1.28f && !isPresentationFlag
-            val looksCoverName = (nameLower.contains("cover") || nameLower.contains("sub") || nameLower.contains("built-in")) &&
-                maxPx <= 980 && !isPresentationFlag
+            val looksCoverName = isBuiltInPhoneDisplayName(disp.name) && maxPx <= 1050 && !isPresentationFlag
             return looksSquareCover || looksCoverName
+        }
+
+        @Suppress("DEPRECATION")
+        fun isRealExternalDisplay(disp: Display, presentationIds: Set<Int>): Boolean {
+            if (disp.displayId == Display.DEFAULT_DISPLAY) return false
+            if (disp.state == Display.STATE_OFF) return false
+            if (isBuiltInCoverDisplay(disp)) return false
+            // TUYỆT ĐỐI KHÔNG nhận nhầm "Màn hình tích hợp" / "Built-in Screen" (màn trong/ngoài của Z Flip 5) làm màn hình rời DeX!
+            if (isBuiltInPhoneDisplayName(disp.name)) return false
+
+            val nameLower = disp.name.lowercase()
+            val isPresentation = (disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds
+            val looksExternalName = nameLower.contains("hdmi") ||
+                nameLower.contains("displayport") ||
+                nameLower.contains("external") ||
+                nameLower.contains("tv") ||
+                nameLower.contains("dell") ||
+                nameLower.contains("monitor") ||
+                nameLower.contains("wifi") ||
+                nameLower.contains("wfd") ||
+                nameLower.contains("miracast") ||
+                nameLower.contains("smart") ||
+                nameLower.contains("cast") ||
+                nameLower.contains("wireless") ||
+                nameLower.contains("virtual")
+
+            return isPresentation || looksExternalName
         }
 
         @Suppress("DEPRECATION")
@@ -106,13 +149,9 @@ data class DisplayProfile(
                 val hPx = metrics.heightPixels
                 val isActiveOn = disp.state != Display.STATE_OFF
                 val isBuiltInCover = isBuiltInCoverDisplay(disp)
-                val isPresentation = (disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds
 
-                // Màn hình rời DeX / Phản chiếu TV THỰC: khác DEFAULT_DISPLAY, KHÔNG phải Flex Window tích hợp, đang bật
-                val isRealExternal = disp.displayId != Display.DEFAULT_DISPLAY &&
-                    !isBuiltInCover &&
-                    isActiveOn &&
-                    (isPresentation || maxOf(wPx, hPx) >= 480)
+                // Màn hình rời DeX / Phản chiếu TV THỰC: loại trừ 100% "Màn hình tích hợp" / Flex Window!
+                val isRealExternal = isRealExternalDisplay(disp, presentationIds)
 
                 if (isBuiltInCover && detectedCoverId == null) {
                     detectedCoverId = disp.displayId
@@ -129,6 +168,7 @@ data class DisplayProfile(
                 val friendlyName = when {
                     disp.displayId == Display.DEFAULT_DISPLAY -> "Màn hình trong"
                     isBuiltInCover -> if (isActiveOn) "Màn ngoài Flex (${wPx}×${hPx})" else "Màn ngoài Flex (đang tắt)"
+                    isBuiltInPhoneDisplayName(disp.name) -> "Màn hình tích hợp (${wPx}×${hPx})"
                     else -> "${disp.name.ifBlank { "Màn rời DeX #${disp.displayId}" }} (${wPx}×${hPx})"
                 }
 

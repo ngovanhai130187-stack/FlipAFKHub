@@ -124,10 +124,7 @@ class CoverWorkspaceService : Service() {
             .toSet()
 
         return displayManager.displays.firstOrNull { disp ->
-            disp.displayId != Display.DEFAULT_DISPLAY &&
-                disp.state != Display.STATE_OFF &&
-                !DisplayProfile.isBuiltInCoverDisplay(disp) &&
-                ((disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds)
+            DisplayProfile.isRealExternalDisplay(disp, presentationIds)
         }
     }
 
