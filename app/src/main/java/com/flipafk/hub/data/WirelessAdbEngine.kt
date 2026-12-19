@@ -8,15 +8,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import io.github.muntashirakon.adb.AbsAdbConnectionManager
-import io.github.muntashirakon.adb.AdbStream
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.withContext
-import org.conscrypt.Conscrypt
 import android.sun.security.x509.AlgorithmId
 import android.sun.security.x509.CertificateAlgorithmId
 import android.sun.security.x509.CertificateExtensions
@@ -32,18 +23,43 @@ import android.sun.security.x509.SubjectKeyIdentifierExtension
 import android.sun.security.x509.X500Name
 import android.sun.security.x509.X509CertImpl
 import android.sun.security.x509.X509CertInfo
+import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
+import com.flipafk.hub.service.CoverWorkspaceService
+import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import io.github.muntashirakon.adb.AdbPairingRequiredException
+import io.github.muntashirakon.adb.AdbStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.SecureRandom
-import java.security.Security
 import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Collections
 import java.util.Date
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class WirelessAdbUiState(
     val isPaired: Boolean = false,
@@ -54,19 +70,18 @@ data class WirelessAdbUiState(
     val discoveredPairPort: String = "",
     val discoveredConnectPort: String = "",
     val statusMessage: String = "Chưa ghép nối Gỡ lỗi Wi-Fi (chỉ cần làm 1 lần)",
-    val desktopFlagsEnabled: Boolean = false
+    val desktopFlagsEnabled: Boolean = false,
+    val lastShellIdentity: String = ""
 )
 
 /**
- * Động cơ Gỡ lỗi không dây (Wireless Debugging / Wi-Fi ADB) tích hợp TRỰC TIẾP trong Pixdesk (v19.0):
- * - THAY THẾ HOÀN TOÀN Shizuku! Không cần cài thêm app ngoài, không cần PC, không cần root.
- * - Ghép nối 1 lần duy nhất bằng mã 6 số -> khoá RSA 2048-bit & chứng chỉ X.509 được lưu vĩnh viễn trên máy.
- * - Tự động dò cổng ghép nối (_adb-tls-pairing._tcp) & cổng kết nối (_adb-tls-connect._tcp) qua NsdManager.
- * - Sau khi kết nối, TỰ ĐỘNG:
- *   1. Cấp WRITE_SECURE_SETTINGS cho Pixdesk (Vị trí & Tiết kiệm pin chạy ngầm vĩnh viễn)
- *   2. Bật chế độ Desktop / Freeform thực thụ trên màn rời HDMI/USB-C (force_desktop_mode_on_external_displays, enable_freeform_support, force_resizable_activities)
- *   3. Điều khiển ngầm 25ms không qua Quick Panel One UI: Wi-Fi, Bluetooth, 4G/5G, Điểm truy cập, Vị trí, Máy bay, Tiết kiệm pin, NFC
- *   4. Mở thẳng ứng dụng lên màn hình rời DeX (--display <id> --windowingMode 5) không văng về màn hình điện thoại!
+ * Động cơ Gỡ lỗi Wi-Fi (Wireless Debugging / Wi-Fi ADB) v20.0:
+ * - Sửa triệt để lỗi treo/deadlock `AbsAdbConnectionManager` (bắt buộc setTimeout 5s + throwOnUnauthorised = true)
+ * - Bỏ `Security.insertProviderAt(Conscrypt, 1)` toàn cục (để libadb SslUtils tự dùng Conscrypt cho TLSv1.3 mà không xung đột ký X.509)
+ * - Dò cổng mDNS chuẩn Android 14/15/16 (`registerServiceInfoCallback` API 34+ + hàng đợi tuần tự API <34, lọc đúng IPv4 nội bộ máy)
+ * - Thăm dò cổng TCP nhanh 1.2s trên cả IP máy, IP Wi-Fi và 127.0.0.1 -> không bao giờ kẹt kết nối chết
+ * - Giữ Foreground Service trong lúc chờ nhập mã 6 số để One UI không đóng băng tiến trình NSD khi sang Cài đặt
+ * - Không bao giờ chạy socket/shell trên Main Thread (chống giật lag & ANR khi mở ứng dụng DeX!)
  */
 object WirelessAdbEngine {
 
@@ -85,41 +100,48 @@ object WirelessAdbEngine {
     val state: StateFlow<WirelessAdbUiState> = _state.asStateFlow()
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val nsdExecutor = Executors.newSingleThreadExecutor()
+
     @Volatile private var appContext: Context? = null
     @Volatile private var adbManager: PixdeskAdbConnectionManager? = null
     @Volatile private var initialized = false
-    @Volatile private var conscryptInstalled = false
 
     private var nsdManager: NsdManager? = null
     private var pairingDiscoveryListener: NsdManager.DiscoveryListener? = null
     private var connectDiscoveryListener: NsdManager.DiscoveryListener? = null
-    private var autoReconnecting = false
+    private val activeServiceCallbacks = Collections.synchronizedList(mutableListOf<Any>())
+    private val legacyResolveQueue = ConcurrentLinkedQueue<Pair<NsdServiceInfo, Boolean>>()
+    private val legacyResolving = AtomicBoolean(false)
+
+    private val autoReconnecting = AtomicBoolean(false)
     @Volatile private var lastNotifiedPairPort: Int = -1
+    @Volatile private var lastConnectError: String? = null
 
     fun init(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
-        if (!conscryptInstalled) {
-            conscryptInstalled = true
-            runCatching {
-                Security.insertProviderAt(Conscrypt.newProvider(), 1)
-            }
-        }
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val paired = prefs.getBoolean(KEY_PAIRED, false)
-        val lastHost = prefs.getString(KEY_LAST_HOST, "127.0.0.1") ?: "127.0.0.1"
+        val localIp = detectLocalIpv4Address() ?: "127.0.0.1"
+        val savedHost = prefs.getString(KEY_LAST_HOST, null)?.takeIf { it.isNotBlank() && !it.contains(':') }
+        val lastHost = savedHost ?: localIp
         val lastPort = prefs.getInt(KEY_LAST_CONNECT_PORT, 0)
         val flagsOn = prefs.getBoolean(KEY_DESKTOP_FLAGS, false)
+        val connectedNow = isConnected()
 
-        _state.update {
-            it.copy(
-                isPaired = paired,
-                discoveredHost = lastHost,
-                discoveredConnectPort = if (lastPort > 0) lastPort.toString() else it.discoveredConnectPort,
+        _state.update { cur ->
+            cur.copy(
+                isPaired = paired || connectedNow,
+                isConnected = connectedNow,
+                discoveredHost = if (cur.discoveredHost.isBlank() || cur.discoveredHost == "127.0.0.1") lastHost else cur.discoveredHost,
+                discoveredConnectPort = if (cur.discoveredConnectPort.isBlank() && lastPort > 0) lastPort.toString() else cur.discoveredConnectPort,
                 desktopFlagsEnabled = flagsOn,
                 statusMessage = when {
-                    isConnected() -> "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp ✅"
-                    paired -> "Đã ghép nối sẵn · Đang tự kết nối lại khi bật Gỡ lỗi Wi-Fi"
+                    connectedNow -> "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp ✅"
+                    cur.isBusy -> cur.statusMessage
+                    cur.isPairingModeActive -> cur.statusMessage
+                    paired -> "Đã ghép nối sẵn · Bật 'Gỡ lỗi không dây' rồi bấm Kết nối ngay"
                     else -> "Chưa ghép nối Gỡ lỗi Wi-Fi (chỉ cần làm 1 lần)"
                 }
             )
@@ -158,7 +180,33 @@ object WirelessAdbEngine {
     }
 
     /**
-     * Bắt đầu tự dò IP + Cổng ghép nối + Cổng kết nối Gỡ lỗi Wi-Fi trên chính Z Flip 5 bằng NsdManager.
+     * Xoá khoá RSA/X.509 cũ (trong trường hợp bản cũ sinh khoá lỗi) để ghép nối mới sạch 100%.
+     */
+    suspend fun resetCredentials(context: Context) = withContext(Dispatchers.IO) {
+        val ctx = context.applicationContext
+        runCatching { adbManager?.disconnect() }
+        synchronized(this@WirelessAdbEngine) {
+            adbManager = null
+        }
+        runCatching { File(ctx.filesDir, PRIV_KEY_FILE).delete() }
+        runCatching { File(ctx.filesDir, CERT_FILE).delete() }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_PAIRED, false)
+            .putInt(KEY_LAST_CONNECT_PORT, 0)
+            .apply()
+        _state.update {
+            it.copy(
+                isPaired = false,
+                isConnected = false,
+                isBusy = false,
+                lastShellIdentity = "",
+                statusMessage = "Đã tạo mới khoá bảo mật ADB. Hãy ghép nối lại bằng mã 6 số!"
+            )
+        }
+    }
+
+    /**
+     * Bắt đầu tự dò IP + Cổng ghép nối + Cổng kết nối Gỡ lỗi Wi-Fi trên chính Z Flip 5.
      */
     fun startPortDiscovery(context: Context) {
         val ctx = context.applicationContext
@@ -166,6 +214,15 @@ object WirelessAdbEngine {
         stopPortDiscovery()
         nsdManager = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager
         val nsd = nsdManager ?: return
+
+        val localIp = detectLocalIpv4Address()
+        if (!localIp.isNullOrBlank()) {
+            _state.update { cur ->
+                if (cur.discoveredHost.isBlank() || cur.discoveredHost == "127.0.0.1") {
+                    cur.copy(discoveredHost = localIp)
+                } else cur
+            }
+        }
 
         pairingDiscoveryListener = createDiscoveryListener(nsd, isPairing = true)
         connectDiscoveryListener = createDiscoveryListener(nsd, isPairing = false)
@@ -176,17 +233,28 @@ object WirelessAdbEngine {
 
     /**
      * Kích hoạt chế độ thông báo nhập mã ghép nối trực tiếp (giống Shizuku):
-     * - Giữ NSD listener chạy liên tục khi người dùng chuyển sang Cài đặt hệ thống
-     * - Ngay khi người dùng chạm "Ghép nối thiết bị bằng mã ghép nối", tự bật thông báo nổi có ô nhập mã 6 số!
+     * - Bật Foreground Service để Android 14/15/16 KHÔNG đóng băng NSD khi chuyển sang Cài đặt
+     * - Ngay khi người dùng chạm "Ghép nối thiết bị bằng mã ghép nối", bật Heads-up có ô nhập mã 6 số!
      */
     fun startPairingNotificationFlow(context: Context) {
         val ctx = context.applicationContext
         init(ctx)
         lastNotifiedPairPort = -1
+
+        // Giữ tiến trình nền sống bằng CoverWorkspaceService để NSD luôn lắng nghe khi mở Cài đặt hệ thống
+        runCatching {
+            val svcIntent = Intent(ctx, CoverWorkspaceService::class.java).setAction(CoverWorkspaceService.ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(ctx, svcIntent)
+            } else {
+                ctx.startService(svcIntent)
+            }
+        }
+
         _state.update {
             it.copy(
                 isPairingModeActive = true,
-                statusMessage = "Đang chờ bạn bấm 'Ghép nối thiết bị bằng mã ghép nối' — ô nhập mã sẽ tự hiện trên thông báo!"
+                statusMessage = "Đang dò cổng ghép nối — hãy bật 'Gỡ lỗi không dây' → 'Ghép nối thiết bị bằng mã ghép nối'!"
             )
         }
         startPortDiscovery(ctx)
@@ -195,7 +263,7 @@ object WirelessAdbEngine {
             lastNotifiedPairPort = curPairPort
             WirelessAdbNotificationHelper.showCodeInputNotification(
                 ctx,
-                _state.value.discoveredHost.ifBlank { "127.0.0.1" },
+                _state.value.discoveredHost.ifBlank { detectLocalIpv4Address() ?: "127.0.0.1" },
                 curPairPort.toString()
             )
         } else {
@@ -213,9 +281,6 @@ object WirelessAdbEngine {
         }
     }
 
-    /**
-     * Chỉ dừng dò NSD khi người dùng KHÔNG ở chế độ chờ thông báo nhập mã.
-     */
     fun stopPortDiscoveryIfIdle() {
         if (!_state.value.isPairingModeActive) {
             stopPortDiscovery()
@@ -228,6 +293,38 @@ object WirelessAdbEngine {
         connectDiscoveryListener?.let { runCatching { nsd.stopServiceDiscovery(it) } }
         pairingDiscoveryListener = null
         connectDiscoveryListener = null
+        legacyResolveQueue.clear()
+        legacyResolving.set(false)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val snapshot = synchronized(activeServiceCallbacks) {
+                val copy = activeServiceCallbacks.toList()
+                activeServiceCallbacks.clear()
+                copy
+            }
+            snapshot.forEach { cb ->
+                runCatching { unregisterApi34Callback(nsd, cb) }
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun registerApi34Callback(nsd: NsdManager, service: NsdServiceInfo, isPairing: Boolean) {
+        val cb = object : NsdManager.ServiceInfoCallback {
+            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {}
+            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
+                handleResolvedService(serviceInfo, isPairing)
+            }
+            override fun onServiceLost() {}
+            override fun onServiceInfoCallbackUnregistered() {}
+        }
+        activeServiceCallbacks.add(cb)
+        runCatching { nsd.registerServiceInfoCallback(service, nsdExecutor, cb) }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun unregisterApi34Callback(nsd: NsdManager, cb: Any) {
+        nsd.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback)
     }
 
     private fun createDiscoveryListener(nsd: NsdManager, isPairing: Boolean): NsdManager.DiscoveryListener {
@@ -235,48 +332,11 @@ object WirelessAdbEngine {
             override fun onDiscoveryStarted(regType: String?) {}
             override fun onServiceFound(service: NsdServiceInfo?) {
                 if (service == null) return
-                runCatching {
-                    nsd.resolveService(service, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {}
-                        override fun onServiceResolved(serviceInfo: NsdServiceInfo?) {
-                            val port = serviceInfo?.port ?: return
-                            val host = serviceInfo.host?.hostAddress ?: "127.0.0.1"
-                            if (port <= 0) return
-                            _state.update { cur ->
-                                if (isPairing) {
-                                    cur.copy(
-                                        discoveredHost = if (host.isNotBlank()) host else cur.discoveredHost,
-                                        discoveredPairPort = port.toString()
-                                    )
-                                } else {
-                                    cur.copy(
-                                        discoveredHost = if (host.isNotBlank()) host else cur.discoveredHost,
-                                        discoveredConnectPort = port.toString()
-                                    )
-                                }
-                            }
-                            // Khi người dùng vừa chọn "Ghép nối thiết bị bằng mã ghép nối" trên màn hình Cài đặt:
-                            // NSD phát hiện cổng pairing mới -> bật ngay thông báo Heads-up có ô nhập mã 6 số trực tiếp!
-                            if (isPairing && _state.value.isPairingModeActive && !isConnected() && !_state.value.isBusy) {
-                                if (port != lastNotifiedPairPort) {
-                                    lastNotifiedPairPort = port
-                                    appContext?.let { ctx ->
-                                        mainHandler.post {
-                                            WirelessAdbNotificationHelper.showCodeInputNotification(ctx, host, port.toString())
-                                        }
-                                    }
-                                }
-                            }
-                            // Nếu đã ghép nối từ trước và vừa thấy cổng kết nối -> tự động kết nối ngầm luôn!
-                            if (!isPairing && isPaired() && !isConnected() && !autoReconnecting) {
-                                autoReconnecting = true
-                                Thread {
-                                    runCatching { connectInternal(host, port) }
-                                    autoReconnecting = false
-                                }.start()
-                            }
-                        }
-                    })
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    registerApi34Callback(nsd, service, isPairing)
+                } else {
+                    legacyResolveQueue.add(service to isPairing)
+                    drainLegacyResolveQueue(nsd)
                 }
             }
             override fun onServiceLost(service: NsdServiceInfo?) {}
@@ -286,8 +346,101 @@ object WirelessAdbEngine {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun drainLegacyResolveQueue(nsd: NsdManager) {
+        if (!legacyResolving.compareAndSet(false, true)) return
+        val next = legacyResolveQueue.poll()
+        if (next == null) {
+            legacyResolving.set(false)
+            return
+        }
+        val (service, isPairing) = next
+        val started = runCatching {
+            nsd.resolveService(service, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
+                    legacyResolving.set(false)
+                    drainLegacyResolveQueue(nsd)
+                }
+                override fun onServiceResolved(serviceInfo: NsdServiceInfo?) {
+                    if (serviceInfo != null) {
+                        handleResolvedService(serviceInfo, isPairing)
+                    }
+                    legacyResolving.set(false)
+                    drainLegacyResolveQueue(nsd)
+                }
+            })
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            legacyResolving.set(false)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleResolvedService(serviceInfo: NsdServiceInfo, isPairing: Boolean) {
+        val port = serviceInfo.port
+        if (port !in 1..65535) return
+
+        val candidateAddrs: List<InetAddress> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            serviceInfo.hostAddresses.ifEmpty { listOfNotNull(serviceInfo.host) }
+        } else {
+            listOfNotNull(serviceInfo.host)
+        }
+
+        val localAddresses = getAllLocalDeviceIpStrings()
+        // Chỉ chấp nhận dịch vụ thuộc CHÍNH chiếc điện thoại này (tránh bắt nhầm máy khác cùng mạng Wi-Fi!)
+        val matchedLocalAddr = candidateAddrs.firstOrNull { addr ->
+            val raw = stripIpv6Scope(addr.hostAddress)
+            addr.isLoopbackAddress || raw in localAddresses
+        }
+        if (localAddresses.isNotEmpty() && candidateAddrs.isNotEmpty() && matchedLocalAddr == null) {
+            return
+        }
+
+        val bestIpv4 = candidateAddrs.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
+            ?: detectLocalIpv4Address()
+            ?: "127.0.0.1"
+
+        _state.update { cur ->
+            if (isPairing) {
+                cur.copy(
+                    discoveredHost = bestIpv4,
+                    discoveredPairPort = port.toString()
+                )
+            } else {
+                cur.copy(
+                    discoveredHost = bestIpv4,
+                    discoveredConnectPort = port.toString()
+                )
+            }
+        }
+
+        // Ngay khi người dùng bấm "Ghép nối thiết bị bằng mã ghép nối": bật Heads-up nhập mã 6 số trực tiếp!
+        if (isPairing && _state.value.isPairingModeActive && !isConnected() && !_state.value.isBusy) {
+            if (port != lastNotifiedPairPort) {
+                lastNotifiedPairPort = port
+                appContext?.let { ctx ->
+                    mainHandler.post {
+                        WirelessAdbNotificationHelper.showCodeInputNotification(ctx, bestIpv4, port.toString())
+                    }
+                }
+            }
+        }
+
+        // Nếu đã ghép nối từ trước, KHÔNG đang bận, và vừa thấy cổng kết nối -> tự kết nối ngầm an toàn (có timeout 5s)!
+        if (!isPairing && isPaired() && !isConnected() && !_state.value.isBusy && autoReconnecting.compareAndSet(false, true)) {
+            ioScope.launch {
+                try {
+                    connectWithHostFallbacks(bestIpv4, port)
+                } finally {
+                    autoReconnecting.set(false)
+                }
+            }
+        }
+    }
+
     /**
-     * Ghép nối 1 lần bằng mã 6 số -> tự động kết nối & kích hoạt toàn bộ quyền + cờ DeX thực thụ!
+     * Ghép nối 1 lần bằng mã 6 số -> tự động chờ adbd lưu khoá -> kết nối TLS -> cấp quyền & bật cờ DeX!
      */
     suspend fun pairAndConnect(
         context: Context,
@@ -299,49 +452,69 @@ object WirelessAdbEngine {
     ): Boolean = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         init(ctx)
-        val host = hostRaw.trim().ifBlank { "127.0.0.1" }
+        val preferredHost = hostRaw.trim().takeIf { it.isNotBlank() && !it.contains(':') }
+            ?: detectLocalIpv4Address()
+            ?: "127.0.0.1"
         val pairPort = pairingPortRaw.trim().toIntOrNull()
-        val code = pairingCodeRaw.trim().replace(" ", "")
+        val code = pairingCodeRaw.trim().filter { it.isDigit() }
         val manualConnectPort = connectPortRaw.trim().toIntOrNull()
 
-        if (pairPort == null || pairPort !in 1..65535 || code.length < 6) {
-            _state.update { it.copy(isBusy = false, statusMessage = "Nhập đúng Cổng ghép nối và Mã 6 số") }
+        if (pairPort == null || pairPort !in 1..65535 || code.length != 6) {
+            _state.update { it.copy(isBusy = false, statusMessage = "Vui lòng nhập đúng Cổng ghép nối và Mã 6 chữ số") }
             return@withContext false
         }
 
-        _state.update { it.copy(isBusy = true, statusMessage = "Đang ghép nối Gỡ lỗi Wi-Fi...") }
-        val pairedOk = runCatching {
-            val mgr = getOrCreateManager(ctx)
-            mgr.pair(host, pairPort, code)
-        }.getOrElse { ex ->
+        _state.update { it.copy(isBusy = true, statusMessage = "Đang tìm & ghép nối cổng $pairPort...") }
+
+        val pairHosts = buildCandidateHosts(preferredHost)
+        val reachablePairHost = pairHosts.firstOrNull { isTcpPortReachable(it, pairPort, 1200) } ?: preferredHost
+
+        val mgr = runCatching { getOrCreateManager(ctx) }.getOrElse { ex ->
+            _state.update {
+                it.copy(isBusy = false, statusMessage = "Lỗi khởi tạo khoá ADB (${ex.message ?: ex.javaClass.simpleName}) — thử bấm 'Đặt lại khoá'")
+            }
+            return@withContext false
+        }
+
+        val pairError: Throwable? = try {
+            val ok = mgr.pair(reachablePairHost, pairPort, code)
+            if (ok) null else IllegalStateException("Thiết bị từ chối mã ghép nối")
+        } catch (ex: Throwable) {
+            ex
+        }
+
+        if (pairError != null) {
+            val detail = formatFriendlyAdbError(pairError)
             _state.update {
                 it.copy(
                     isBusy = false,
-                    statusMessage = "Ghép nối thất bại (${ex.message ?: ex.javaClass.simpleName}) — kiểm tra lại mã 6 số & cổng ghép nối"
+                    statusMessage = "Ghép nối thất bại ($detail). Hãy mở lại 'Ghép nối bằng mã' để lấy cổng & mã 6 số mới!"
                 )
             }
             return@withContext false
         }
 
-        if (!pairedOk) {
-            _state.update { it.copy(isBusy = false, statusMessage = "Mã ghép nối hoặc cổng không đúng — hãy thử lại") }
-            return@withContext false
-        }
-
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_PAIRED, true)
-            .putString(KEY_LAST_HOST, host)
+            .putString(KEY_LAST_HOST, reachablePairHost)
             .apply()
 
-        _state.update { it.copy(isPaired = true, statusMessage = "Ghép nối thành công! Đang tự động kết nối...") }
-
-        // Thử kết nối bằng cổng đã nhập, cổng dò được, hoặc autoConnect TLS tự động!
-        val candidatePort = manualConnectPort ?: _state.value.discoveredConnectPort.toIntOrNull()
-        val connected = if (candidatePort != null && candidatePort in 1..65535) {
-            connectInternal(host, candidatePort) || autoConnectInternal(ctx)
-        } else {
-            autoConnectInternal(ctx)
+        _state.update {
+            it.copy(
+                isPaired = true,
+                discoveredHost = reachablePairHost,
+                statusMessage = "Ghép nối thành công ✅ Đang tự động kết nối Gỡ lỗi Wi-Fi..."
+            )
         }
+
+        // Chờ adbd lưu khoá RSA xuống /data/misc/adb/adb_keys rồi mới kết nối TLS!
+        delay(650L)
+
+        val connected = attemptFullConnectSequence(
+            ctx = ctx,
+            preferredHost = reachablePairHost,
+            explicitConnectPort = manualConnectPort
+        )
 
         _state.update {
             it.copy(
@@ -349,9 +522,10 @@ object WirelessAdbEngine {
                 isConnected = connected,
                 isPairingModeActive = if (connected) false else it.isPairingModeActive,
                 statusMessage = if (connected) {
-                    "Đã ghép nối & kích hoạt vĩnh viễn! Toàn bộ nút nhanh & DeX chạy trực tiếp ✅"
+                    "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp ✅ (Nút nhanh ngầm & DeX sẵn sàng!)"
                 } else {
-                    "Đã ghép nối xong ✅ Hãy chạm 'Kết nối lại' (hoặc nhập cổng kết nối trên màn hình Gỡ lỗi không dây)"
+                    val reason = lastConnectError?.let { e -> " ($e)" } ?: ""
+                    "Đã ghép nối xong ✅ Nhưng chưa bắt được cổng kết nối$reason — hãy nhập 'Cổng kết nối' trên màn hình Gỡ lỗi không dây rồi bấm 'Kết nối ngay'."
                 }
             )
         }
@@ -363,6 +537,9 @@ object WirelessAdbEngine {
         connected
     }
 
+    /**
+     * Kết nối trực tiếp tới Gỡ lỗi không dây (dùng sau khi đã ghép nối 1 lần, hoặc nhập thẳng IP + Cổng kết nối).
+     */
     suspend fun reconnect(
         context: Context,
         hostRaw: String = "",
@@ -370,68 +547,139 @@ object WirelessAdbEngine {
     ): Boolean = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         init(ctx)
-        if (isConnected()) {
+        if (isConnected() && verifyShellAlive()) {
             _state.update { it.copy(isConnected = true, isBusy = false, statusMessage = "Đang kết nối Gỡ lỗi Wi-Fi ✅") }
             return@withContext true
         }
-        _state.update { it.copy(isBusy = true, statusMessage = "Đang tự động kết nối Gỡ lỗi Wi-Fi...") }
-        val host = hostRaw.trim().ifBlank { _state.value.discoveredHost.ifBlank { "127.0.0.1" } }
-        val port = connectPortRaw.trim().toIntOrNull()
-            ?: _state.value.discoveredConnectPort.toIntOrNull()
-            ?: ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_LAST_CONNECT_PORT, 0).takeIf { it > 0 }
+        _state.update { it.copy(isBusy = true, statusMessage = "Đang dò & kết nối Gỡ lỗi Wi-Fi...") }
+        val preferredHost = hostRaw.trim().takeIf { it.isNotBlank() && !it.contains(':') }
+            ?: _state.value.discoveredHost.takeIf { it.isNotBlank() && !it.contains(':') }
+            ?: detectLocalIpv4Address()
+            ?: "127.0.0.1"
+        val explicitPort = connectPortRaw.trim().toIntOrNull()
 
-        val ok = autoConnectInternal(ctx) ||
-            (port != null && connectInternal(host, port)) ||
-            connectInternal("127.0.0.1", 5555)
+        val ok = attemptFullConnectSequence(ctx, preferredHost, explicitPort)
 
         _state.update {
             it.copy(
                 isBusy = false,
                 isConnected = ok,
                 statusMessage = if (ok) {
-                    "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp ✅ (Tự bật nút nhanh & DeX thực thụ)"
+                    "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp ✅ (Nút nhanh & DeX thực thụ đã kích hoạt)"
                 } else {
-                    "Không tìm thấy cổng Gỡ lỗi Wi-Fi — hãy kiểm tra công tắc 'Gỡ lỗi không dây' đang Bật"
+                    val reason = lastConnectError ?: "Chưa thấy cổng Gỡ lỗi không dây đang bật"
+                    "Chưa kết nối được ($reason). Hãy bật 'Gỡ lỗi không dây' trên máy và nhập đúng Cổng kết nối."
                 }
             )
         }
         ok
     }
 
+    private suspend fun attemptFullConnectSequence(
+        ctx: Context,
+        preferredHost: String,
+        explicitConnectPort: Int?
+    ): Boolean {
+        lastConnectError = null
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val discoveredPort = _state.value.discoveredConnectPort.toIntOrNull()
+        val savedPort = prefs.getInt(KEY_LAST_CONNECT_PORT, 0).takeIf { it > 0 }
+
+        // 1. Nếu người dùng nhập tay cổng kết nối -> thử kết nối thẳng trước tiên!
+        if (explicitConnectPort != null && explicitConnectPort in 1..65535) {
+            if (connectWithHostFallbacks(preferredHost, explicitConnectPort)) return true
+        }
+
+        // 2. Thử cổng NSD đã dò được sẵn (nhanh nhất, < 300ms!)
+        if (discoveredPort != null && discoveredPort in 1..65535 && discoveredPort != explicitConnectPort) {
+            if (connectWithHostFallbacks(preferredHost, discoveredPort)) return true
+        }
+
+        // 3. Dùng libadb connectTls(ctx, 4000ms) (tự dò _adb-tls-connect._tcp)
+        if (autoConnectTlsInternal(ctx, 4200L)) return true
+
+        // 4. Thử lại sau 500ms nếu adbd vừa mở lại cổng sau khi ghép nối
+        delay(500L)
+        val latestDiscovered = _state.value.discoveredConnectPort.toIntOrNull()
+        if (latestDiscovered != null && latestDiscovered in 1..65535) {
+            if (connectWithHostFallbacks(preferredHost, latestDiscovered)) return true
+        }
+        if (savedPort != null && savedPort != explicitConnectPort && savedPort != discoveredPort) {
+            if (connectWithHostFallbacks(preferredHost, savedPort)) return true
+        }
+        if (isTcpPortReachable("127.0.0.1", 5555, 600)) {
+            if (connectInternal("127.0.0.1", 5555)) return true
+        }
+        return false
+    }
+
     fun tryAutoReconnectAsync(context: Context) {
         val ctx = context.applicationContext
         init(ctx)
-        if (!isPaired(ctx) || isConnected() || autoReconnecting) return
-        autoReconnecting = true
-        Thread {
-            runCatching {
-                if (!autoConnectInternal(ctx)) {
-                    val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    val host = prefs.getString(KEY_LAST_HOST, "127.0.0.1") ?: "127.0.0.1"
-                    val lastPort = prefs.getInt(KEY_LAST_CONNECT_PORT, 0)
-                    if (lastPort > 0) connectInternal(host, lastPort)
+        if (!isPaired(ctx) || isConnected()) return
+        if (!autoReconnecting.compareAndSet(false, true)) return
+        ioScope.launch {
+            try {
+                val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val host = prefs.getString(KEY_LAST_HOST, null)?.takeIf { it.isNotBlank() && !it.contains(':') }
+                    ?: detectLocalIpv4Address()
+                    ?: "127.0.0.1"
+                val lastPort = prefs.getInt(KEY_LAST_CONNECT_PORT, 0)
+                val ok = (lastPort > 0 && isTcpPortReachable(host, lastPort, 700) && connectWithHostFallbacks(host, lastPort)) ||
+                    autoConnectTlsInternal(ctx, 3500L)
+                if (ok) {
+                    _state.update { it.copy(isConnected = true, isPaired = true) }
                 }
+            } finally {
+                autoReconnecting.set(false)
             }
-            autoReconnecting = false
-        }.start()
+        }
     }
 
-    private fun autoConnectInternal(context: Context): Boolean {
-        return runCatching {
+    private fun autoConnectTlsInternal(context: Context, timeoutMs: Long): Boolean {
+        return try {
             val mgr = getOrCreateManager(context)
-            val ok = mgr.autoConnect(context, 4000L)
-            if (ok) onConnectedBootstrap(context)
+            runCatching { if (!mgr.isConnected) mgr.disconnect() }
+            val ok = mgr.connectTls(context, timeoutMs)
+            if (ok) {
+                val h = mgr.hostAddress.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_LAST_HOST, h)
+                    .apply()
+                onConnectedBootstrap(context)
+            }
             ok
-        }.getOrDefault(false)
+        } catch (ex: AdbPairingRequiredException) {
+            lastConnectError = "Cần ghép nối lại bằng mã 6 số"
+            false
+        } catch (ex: Throwable) {
+            lastConnectError = formatFriendlyAdbError(ex)
+            false
+        }
+    }
+
+    private fun connectWithHostFallbacks(preferredHost: String, port: Int): Boolean {
+        val hosts = buildCandidateHosts(preferredHost)
+        val reachable = hosts.filter { isTcpPortReachable(it, port, 1000) }
+        val ordered = if (reachable.isNotEmpty()) reachable else hosts
+        for (h in ordered) {
+            if (connectInternal(h, port)) return true
+        }
+        return false
     }
 
     private fun connectInternal(host: String, port: Int): Boolean {
         val ctx = appContext ?: return false
-        return runCatching {
+        return try {
             val mgr = getOrCreateManager(ctx)
+            if (mgr.isConnected) {
+                if (verifyShellAlive()) return true
+                runCatching { mgr.disconnect() }
+            }
             val ok = mgr.connect(host, port)
             if (ok) {
                 ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_PAIRED, true)
                     .putString(KEY_LAST_HOST, host)
                     .putInt(KEY_LAST_CONNECT_PORT, port)
                     .apply()
@@ -439,14 +687,33 @@ object WirelessAdbEngine {
                 onConnectedBootstrap(ctx)
             }
             ok
-        }.getOrDefault(false)
+        } catch (ex: AdbPairingRequiredException) {
+            lastConnectError = "Thiết bị yêu cầu ghép nối mã 6 số"
+            false
+        } catch (ex: Throwable) {
+            lastConnectError = formatFriendlyAdbError(ex)
+            false
+        }
+    }
+
+    private fun verifyShellAlive(): Boolean {
+        val idOut = execShell("id -u")
+        return !idOut.isNullOrBlank()
     }
 
     /**
-     * Ngay sau khi kết nối thành công -> tự cấp WRITE_SECURE_SETTINGS và bật đầy đủ cờ Desktop Mode thực thụ trên màn rời!
+     * Ngay sau khi kết nối thành công -> xác minh shell + tự cấp WRITE_SECURE_SETTINGS + bật cờ Desktop DeX thực thụ!
      */
     private fun onConnectedBootstrap(context: Context) {
-        _state.update { it.copy(isConnected = true, isPaired = true, statusMessage = "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp ✅") }
+        val idOut = execShell("id -un").orEmpty().ifBlank { "shell" }
+        _state.update {
+            it.copy(
+                isConnected = true,
+                isPaired = true,
+                lastShellIdentity = idOut,
+                statusMessage = "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp ✅ (UID: $idOut)"
+            )
+        }
         execShell("pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS")
         val f1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
         val f2 = execShellOk("settings put global enable_freeform_support 1")
@@ -460,15 +727,15 @@ object WirelessAdbEngine {
     }
 
     fun execShellOk(command: String): Boolean {
-        val res = execShell(command)
-        return res != null
+        val out = execShell("($command) >/dev/null 2>&1 && echo __OK__ || echo __ERR__") ?: return false
+        return out.contains("__OK__") && !out.contains("__ERR__")
     }
 
     fun execShell(command: String): String? {
         val ctx = appContext ?: return null
         val mgr = getOrCreateManager(ctx)
         if (!mgr.isConnected) return null
-        return runCatching {
+        return try {
             val stream: AdbStream = mgr.openStream("shell:$command")
             val baos = ByteArrayOutputStream()
             stream.openInputStream().use { input ->
@@ -482,7 +749,22 @@ object WirelessAdbEngine {
             }
             runCatching { stream.close() }
             baos.toString("UTF-8").trim()
-        }.getOrNull()
+        } catch (_: Throwable) {
+            if (!runCatching { mgr.isConnected }.getOrDefault(false)) {
+                runCatching { mgr.disconnect() }
+                _state.update { it.copy(isConnected = false) }
+            }
+            null
+        }
+    }
+
+    fun execShellAsync(command: String, onDone: ((String?) -> Unit)? = null) {
+        ioScope.launch {
+            val out = execShell(command)
+            if (onDone != null) {
+                mainHandler.post { onDone(out) }
+            }
+        }
     }
 
     // =========================================================================
@@ -500,11 +782,18 @@ object WirelessAdbEngine {
 
     fun setHotspotEnabledDirect(enabled: Boolean): Boolean {
         if (!enabled) {
-            return execShellOk("cmd wifi stop-softap")
+            return execShellOk("cmd wifi stop-softap") ||
+                execShellOk("cmd tethering stop wifi") ||
+                execShellOk("cmd connectivity stop-tethering wifi")
         }
         return execShellOk("cmd wifi start-softap Pixdesk_ZFlip5 wpa2 12345678") ||
+            execShellOk("cmd tethering start wifi") ||
+            execShellOk("cmd connectivity start-tethering wifi") ||
             execShellOk("cmd wifi start-softap Pixdesk_ZFlip5 open")
     }
+
+    fun setAutoRotateEnabledDirect(enabled: Boolean): Boolean =
+        execShellOk("settings put system accelerometer_rotation ${if (enabled) "1" else "0"}")
 
     fun setLocationEnabledDirect(enabled: Boolean): Boolean =
         execShellOk("cmd location set-location-enabled ${if (enabled) "true" else "false"}")
@@ -519,8 +808,45 @@ object WirelessAdbEngine {
         execShellOk("svc nfc ${if (enabled) "enable" else "disable"}")
 
     /**
-     * Khởi chạy ứng dụng THẲNG LÊN MÀN HÌNH RỜI DeX (cửa sổ PC độc lập, KHÔNG chuyển về màn điện thoại!).
+     * Thay đổi DPI / tỷ lệ hiển thị thực tế cho màn hình ngoài Flex Window hoặc màn hình rời DeX qua `wm density -d <displayId>`!
+     * Chạy hoàn toàn trên IO thread -> 0% giật lag UI!
      */
+    fun applyDisplayDensityAsync(displayId: Int, dpi: Int?, onDone: ((Boolean) -> Unit)? = null) {
+        if (!isConnected()) {
+            onDone?.let { mainHandler.post { it(false) } }
+            return
+        }
+        ioScope.launch {
+            val cmd = if (dpi == null || dpi <= 0) {
+                "wm density reset -d $displayId"
+            } else {
+                "wm density ${dpi.coerceIn(140, 480)} -d $displayId"
+            }
+            val ok = execShellOk(cmd)
+            onDone?.let { cb -> mainHandler.post { cb(ok) } }
+        }
+    }
+
+    /**
+     * Khởi chạy ứng dụng THẲNG LÊN MÀN HÌNH RỜI DeX bất đồng bộ (KHÔNG block Main Thread!).
+     */
+    fun launchAppOnExternalDisplayAsync(
+        packageName: String,
+        activityName: String?,
+        displayId: Int,
+        freeform: Boolean = false,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        if (!isConnected()) {
+            mainHandler.post { onResult(false) }
+            return
+        }
+        ioScope.launch {
+            val ok = launchAppOnExternalDisplay(packageName, activityName, displayId, freeform)
+            mainHandler.post { onResult(ok) }
+        }
+    }
+
     fun launchAppOnExternalDisplay(
         packageName: String,
         activityName: String?,
@@ -528,15 +854,35 @@ object WirelessAdbEngine {
         freeform: Boolean = false
     ): Boolean {
         if (!isConnected()) return false
-        val component = if (!activityName.isNullOrBlank()) "$packageName/$activityName" else packageName
-        val modeArg = if (freeform) "--windowingMode 5 " else ""
-        val cmd = if (!activityName.isNullOrBlank()) {
-            "am start --display $displayId $modeArg-n \"$component\""
+        val resolvedComponent = if (!activityName.isNullOrBlank()) {
+            "$packageName/$activityName"
         } else {
-            "monkey -p $packageName -c android.intent.category.LAUNCHER 1"
+            val resolved = execShell("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $packageName")
+                ?.lines()
+                ?.lastOrNull { it.contains('/') }
+                ?.trim()
+            resolved?.takeIf { it.isNotBlank() }
         }
-        val out = execShell(cmd) ?: return false
-        return !out.contains("Error", ignoreCase = true) && !out.contains("Exception", ignoreCase = true)
+
+        if (!resolvedComponent.isNullOrBlank()) {
+            if (freeform) {
+                val outFreeform = execShell("am start --display $displayId --windowingMode 5 -f 0x10200000 -n \"$resolvedComponent\"")
+                if (outFreeform != null && !outFreeform.contains("Error", ignoreCase = true) && !outFreeform.contains("Exception", ignoreCase = true)) {
+                    return true
+                }
+            }
+            val outFull = execShell("am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\"")
+            if (outFull != null && !outFull.contains("Error", ignoreCase = true) && !outFull.contains("Exception", ignoreCase = true)) {
+                return true
+            }
+            val outCmd = execShell("cmd activity start-activity --display $displayId -n \"$resolvedComponent\"")
+            if (outCmd != null && !outCmd.contains("Error", ignoreCase = true) && !outCmd.contains("Exception", ignoreCase = true)) {
+                return true
+            }
+        }
+
+        val outMonkey = execShell("monkey -p $packageName -c android.intent.category.LAUNCHER 1") ?: return false
+        return !outMonkey.contains("Error", ignoreCase = true) && !outMonkey.contains("Exception", ignoreCase = true)
     }
 
     fun enableTrueDesktopFlagsNow(): Boolean {
@@ -552,8 +898,86 @@ object WirelessAdbEngine {
         return anyOk
     }
 
+    private fun buildCandidateHosts(preferredHost: String): List<String> {
+        val list = LinkedHashSet<String>()
+        if (preferredHost.isNotBlank() && !preferredHost.contains(':')) {
+            list.add(preferredHost)
+        }
+        detectLocalIpv4Address()?.let { list.add(it) }
+        list.add("127.0.0.1")
+        return list.toList()
+    }
+
+    private fun isTcpPortReachable(host: String, port: Int, timeoutMs: Int): Boolean {
+        return runCatching {
+            Socket().use { sock ->
+                sock.connect(InetSocketAddress(host, port), timeoutMs)
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun stripIpv6Scope(raw: String?): String =
+        raw?.substringBefore('%')?.trim().orEmpty()
+
+    private fun getAllLocalDeviceIpStrings(): Set<String> {
+        val set = HashSet<String>()
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (ifaces.hasMoreElements()) {
+                val nif = ifaces.nextElement()
+                if (!nif.isUp) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val raw = stripIpv6Scope(addrs.nextElement().hostAddress)
+                    if (raw.isNotBlank()) set.add(raw)
+                }
+            }
+        }
+        return set
+    }
+
+    private fun detectLocalIpv4Address(): String? {
+        return runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
+            var fallback: String? = null
+            while (ifaces.hasMoreElements()) {
+                val nif = ifaces.nextElement()
+                if (!nif.isUp || nif.isLoopback) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        if (nif.name.startsWith("wlan", ignoreCase = true)) return@runCatching ip
+                        if (fallback == null) fallback = ip
+                    }
+                }
+            }
+            fallback
+        }.getOrNull()
+    }
+
+    private fun formatFriendlyAdbError(ex: Throwable): String {
+        val msg = ex.message.orEmpty()
+        return when {
+            msg.contains("ECONNREFUSED", ignoreCase = true) || msg.contains("Connection refused", ignoreCase = true) ->
+                "Cổng chưa mở hoặc đã hết hạn"
+            msg.contains("timed out", ignoreCase = true) || ex is InterruptedException ->
+                "Quá thời gian chờ — kiểm tra Gỡ lỗi không dây đang Bật"
+            msg.contains("Exchanging message", ignoreCase = true) || msg.contains("cipher", ignoreCase = true) ->
+                "Sai mã 6 số hoặc cổng ghép nối"
+            msg.contains("Unauthorised", ignoreCase = true) || msg.contains("Unauthorized", ignoreCase = true) ->
+                "Chưa được cấp phép — hãy ghép nối lại mã 6 số"
+            msg.isNotBlank() -> msg.take(72)
+            else -> ex.javaClass.simpleName
+        }
+    }
+
     /**
-     * Triển khai AbsAdbConnectionManager của libadb-android với khoá RSA 2048-bit & chứng chỉ X.509 lưu vĩnh viễn.
+     * Triển khai AbsAdbConnectionManager chuẩn của libadb-android 3.1.1:
+     * - Timeout 5 giây + ThrowOnUnauthorised = true -> KHÔNG BAO GIỜ treo/deadlock mLock!
+     * - Khoá RSA 2048-bit & chứng chỉ X.509 V3 kiểm tra tính hợp lệ mỗi lần nạp.
      */
     private class PixdeskAdbConnectionManager(context: Context) : AbsAdbConnectionManager() {
         private val privKey: PrivateKey
@@ -561,15 +985,21 @@ object WirelessAdbEngine {
 
         init {
             setApi(Build.VERSION.SDK_INT)
+            setTimeout(5L, TimeUnit.SECONDS)
+            setThrowOnUnauthorised(true)
+
             val keyFile = File(context.filesDir, PRIV_KEY_FILE)
             val certFile = File(context.filesDir, CERT_FILE)
 
             val loaded = runCatching {
-                if (keyFile.exists() && certFile.exists()) {
+                if (keyFile.exists() && certFile.exists() && keyFile.length() > 64 && certFile.length() > 64) {
                     val kf = KeyFactory.getInstance("RSA")
                     val pk = kf.generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
                     val cf = CertificateFactory.getInstance("X.509")
                     val cert = cf.generateCertificate(certFile.inputStream())
+                    if (cert is X509Certificate) {
+                        cert.checkValidity()
+                    }
                     pk to cert
                 } else {
                     null
@@ -595,7 +1025,7 @@ object WirelessAdbEngine {
 
             val subject = "CN=PixdeskZFlip5"
             val alg = "SHA512withRSA"
-            val now = Date()
+            val now = Date(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(5L))
             val expiry = Date(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(3650L))
 
             val exts = CertificateExtensions().apply {
@@ -603,11 +1033,11 @@ object WirelessAdbEngine {
                 set("PrivateKeyUsage", PrivateKeyUsageExtension(now, expiry))
             }
             val x500 = X500Name(subject)
+            val serial = (SecureRandom().nextInt() and Int.MAX_VALUE).coerceAtLeast(1)
             val info = X509CertInfo().apply {
                 set(X509CertInfo.VERSION, CertificateVersion(CertificateVersion.V3))
-                set(X509CertInfo.SERIAL_NUMBER, CertificateSerialNumber((System.currentTimeMillis() and 0x7FFFFFFFL).toInt()))
+                set(X509CertInfo.SERIAL_NUMBER, CertificateSerialNumber(serial))
                 set(X509CertInfo.ALGORITHM_ID, CertificateAlgorithmId(AlgorithmId.get(alg)))
-                // sun-security-android (cổng Java 6/7) bắt buộc bọc X500Name trong CertificateSubjectName / CertificateIssuerName!
                 set(X509CertInfo.SUBJECT, CertificateSubjectName(x500))
                 set(X509CertInfo.KEY, CertificateX509Key(pub))
                 set(X509CertInfo.VALIDITY, CertificateValidity(now, expiry))

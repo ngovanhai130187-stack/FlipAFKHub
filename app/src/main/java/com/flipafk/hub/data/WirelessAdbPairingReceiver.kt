@@ -120,8 +120,9 @@ class WirelessAdbPairingReceiver : BroadcastReceiver() {
  */
 object WirelessAdbNotificationHelper {
 
-    const val CHANNEL_ID = "pixdesk_wireless_adb_pairing"
+    const val CHANNEL_ID = "pixdesk_wireless_adb_pairing_v2"
     const val NOTIFICATION_ID = 7919
+    const val CODE_INPUT_NOTIFICATION_ID = 7920
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -184,6 +185,7 @@ object WirelessAdbNotificationHelper {
             .addAction(0, "Hủy", stopPi)
             .build()
 
+        nm.cancel(CODE_INPUT_NOTIFICATION_ID)
         nm.notify(NOTIFICATION_ID, notification)
     }
 
@@ -223,7 +225,9 @@ object WirelessAdbNotificationHelper {
             .addAction(0, "Hủy", stopPi)
             .build()
 
-        nm.notify(NOTIFICATION_ID, notification)
+        // Huỷ thông báo chờ cũ & bật ID mới để One UI luôn thả Heads-up nhập mã nổi ngay trên màn hình Cài đặt!
+        nm.cancel(NOTIFICATION_ID)
+        nm.notify(CODE_INPUT_NOTIFICATION_ID, notification)
     }
 
     fun showPairingInProgressNotification(context: Context, pairPort: String) {
@@ -242,7 +246,7 @@ object WirelessAdbNotificationHelper {
             .setOnlyAlertOnce(true)
             .build()
 
-        nm.notify(NOTIFICATION_ID, notification)
+        nm.notify(CODE_INPUT_NOTIFICATION_ID, notification)
     }
 
     fun showPairingResultNotification(
@@ -280,12 +284,14 @@ object WirelessAdbNotificationHelper {
             )
         }
 
+        nm.cancel(CODE_INPUT_NOTIFICATION_ID)
         nm.notify(NOTIFICATION_ID, builder.build())
     }
 
     fun cancel(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(NOTIFICATION_ID)
+        nm.cancel(CODE_INPUT_NOTIFICATION_ID)
     }
 
     private fun buildPairingReplyAction(

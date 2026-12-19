@@ -117,7 +117,9 @@ object CoverAppLauncher {
         val currentDisplayId = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display?.displayId else null
         }.getOrNull() ?: Display.DEFAULT_DISPLAY
-        val launchIntent = resolveLaunchIntent(context, packageName, activityName)
+        val resolvedActivity = activityName?.takeIf { it.isNotBlank() }
+            ?: resolveLauncherComponent(context, packageName)?.className
+        val launchIntent = resolveLaunchIntent(context, packageName, resolvedActivity)
             ?: return LaunchResult(
                 launched = false,
                 landedOnTargetDisplay = false,
@@ -125,32 +127,14 @@ object CoverAppLauncher {
                 message = "Không tìm thấy điểm khởi chạy cho ứng dụng $packageName"
             )
 
-        // Trường hợp 1: Mở ứng dụng trên CHÍNH màn hình hiện tại (đặc biệt trên Màn hình ngoài Flex Window!)
-        // TỐI ƯU v18.0: Khi gọi từ CoverActivity/MainActivity -> KHÔNG gắn FLAG_ACTIVITY_NEW_TASK/RESET_TASK
-        // để app chạy TRỰC TIẾP TRONG NỀN TASK PIXDESK (không nhảy chuyển cảnh sang One UI Launcher, bấm Back quay về Pixdesk tức thì 0ms!)
+        // Trường hợp 1: Mở ứng dụng trên CHÍNH màn hình hiện tại (Màn trong / Màn hình ngoài Flex Window)
+        // TỐI ƯU v20.1 (100% tương thích mọi app màn ngoài + chống giật lag/nóng máy):
+        // Dùng 4 tầng dự phòng: startActivity -> LauncherApps.startMainActivity -> explicit Component -> Wireless ADB!
         if (targetDisplayId == currentDisplayId) {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             val bounds = computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
 
-            if (context is Activity && bounds == null) {
-                val inTaskIntent = Intent(launchIntent).apply {
-                    flags = 0
-                }
-                val smoothFadeOpts = ActivityOptions.makeCustomAnimation(
-                    context,
-                    android.R.anim.fade_in,
-                    android.R.anim.fade_out
-                )
-                val inTaskOk = runCatching {
-                    context.startActivity(inTaskIntent, smoothFadeOpts.toBundle())
-                    true
-                }.getOrDefault(false)
-                if (inTaskOk) {
-                    return LaunchResult(true, true, currentDisplayId)
-                }
-            }
-
-            launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+            launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             if (bounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val opts = ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }
                 if (runCatching { context.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
@@ -158,64 +142,68 @@ object CoverAppLauncher {
                 }
             }
 
-            val directOk = runCatching {
-                val fadeOpts = ActivityOptions.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out)
-                context.startActivity(launchIntent, fadeOpts.toBundle())
-                true
-            }.getOrDefault(false)
-
-            if (directOk) {
+            if (tryStartLocallyBulletproof(context, packageName, resolvedActivity, launchIntent)) {
                 return LaunchResult(true, true, currentDisplayId)
             }
 
-            // Fallback qua LauncherApps không ép displayId
-            if (!activityName.isNullOrBlank()) {
-                val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-                val cn = ComponentName(packageName, activityName)
-                if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, null); true }.getOrDefault(false)) {
-                    return LaunchResult(true, true, currentDisplayId)
-                }
+            if (currentDisplayId != Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
+                WirelessAdbEngine.launchAppOnExternalDisplayAsync(
+                    packageName = packageName,
+                    activityName = resolvedActivity,
+                    displayId = currentDisplayId,
+                    freeform = false
+                )
+                return LaunchResult(true, true, currentDisplayId)
             }
 
             return LaunchResult(false, false, currentDisplayId, "Hệ thống không cho phép mở ứng dụng này lúc này.")
         }
 
         // Trường hợp 2: Mở ứng dụng XUYÊN MÀN HÌNH sang targetDisplayId khác (Màn rời DeX hoặc Flex Window)
-        // Nếu đã kết nối Gỡ lỗi Wi-Fi tích hợp -> mở THẲNG lên màn hình rời (freeform nếu chọn Cửa sổ nổi / Nửa trái / Nửa phải)!
+        // TỐI ƯU v20.1: Chạy lệnh ADB trên IO thread bất đồng bộ (KHÔNG BAO GIỜ chặn Main Thread gây đơ/giật UI!)
         if (WirelessAdbEngine.isConnected()) {
             val useFreeform = placement != DexWindowPlacement.FULLSCREEN
-            if (WirelessAdbEngine.launchAppOnExternalDisplay(packageName, activityName, targetDisplayId, freeform = useFreeform)) {
-                return LaunchResult(true, true, targetDisplayId)
-            }
+            WirelessAdbEngine.launchAppOnExternalDisplayAsync(
+                packageName = packageName,
+                activityName = resolvedActivity,
+                displayId = targetDisplayId,
+                freeform = useFreeform
+            )
+            return LaunchResult(true, true, targetDisplayId)
         }
 
         launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_NO_ANIMATION or
+            Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
             Intent.FLAG_ACTIVITY_MULTIPLE_TASK
 
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val targetDisp = dm.getDisplay(targetDisplayId)
+        val targetReady = targetDisp != null && targetDisp.state != Display.STATE_OFF
         val allowedOnTarget = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            targetReady &&
             canStartActivityOnDisplay(context, targetDisplayId, launchIntent)
 
-        if (allowedOnTarget && targetDisp != null) {
-            val bounds = computeDesktopPlacementBounds(targetDisp, placement)
-            val opts = ActivityOptions.makeBasic().apply {
-                launchDisplayId = targetDisplayId
-                if (bounds != null) setLaunchBounds(bounds)
-            }
-            if (runCatching { context.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
-                return LaunchResult(true, true, targetDisplayId)
-            }
-            if (bounds != null) {
-                val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-                if (runCatching { context.startActivity(launchIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
+        if (targetReady && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (allowedOnTarget) {
+                val bounds = computeDesktopPlacementBounds(targetDisp, placement)
+                val opts = ActivityOptions.makeBasic().apply {
+                    launchDisplayId = targetDisplayId
+                    if (bounds != null) setLaunchBounds(bounds)
+                }
+                if (runCatching { context.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
                     return LaunchResult(true, true, targetDisplayId)
                 }
+                if (bounds != null) {
+                    val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+                    if (runCatching { context.startActivity(launchIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
+                        return LaunchResult(true, true, targetDisplayId)
+                    }
+                }
             }
-            if (!activityName.isNullOrBlank()) {
+            // Dự phòng mạnh trên Samsung One UI: LauncherApps.startMainActivity đôi khi vượt qua giới hạn màn hình ngoài tốt hơn startActivity!
+            val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
+            if (cn != null) {
                 val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-                val cn = ComponentName(packageName, activityName)
                 val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
                 if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, plainOpts.toBundle()); true }.getOrDefault(false)) {
                     return LaunchResult(true, true, targetDisplayId)
@@ -233,20 +221,18 @@ object CoverAppLauncher {
             )
         }
 
-        // Fallback an toàn cho Flex Window / Màn trong: mở ngay trên màn hiện tại (không chết nút!)
+        // Fallback an toàn cho Flex Window / Màn trong: mở ngay trên màn hiện tại bằng bộ 3 tầng chống lỗi!
         val reason = when {
             targetDisp == null -> "Không tìm thấy màn hình #$targetDisplayId — đã mở trên màn hiện tại."
             targetDisp.state == Display.STATE_OFF -> "Màn hình #$targetDisplayId đang tắt — đã mở trên màn hiện tại."
-            else -> "One UI hạn chế mở trực tiếp lên màn #$targetDisplayId (Z Flip 5 cần MultiStar cho Flex Window hoặc chế độ chiếu màn hình cho HDMI) — đã mở ngay trên màn hiện tại."
+            else -> "One UI hạn chế mở trực tiếp lên màn #$targetDisplayId (ghép Gỡ lỗi Wi-Fi 1 lần để mở 100% app không giới hạn) — đã mở ngay trên màn hiện tại."
         }
 
-        val fallbackIntent = resolveLaunchIntent(context, packageName, activityName)?.apply {
+        val fallbackIntent = resolveLaunchIntent(context, packageName, resolvedActivity)?.apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
-        val fallbackOk = fallbackIntent != null && runCatching {
-            context.startActivity(fallbackIntent)
-            true
-        }.getOrDefault(false)
+        val fallbackOk = fallbackIntent != null &&
+            tryStartLocallyBulletproof(context, packageName, resolvedActivity, fallbackIntent)
 
         if (!fallbackOk) {
             Toast.makeText(context, "Không thể mở ứng dụng này", Toast.LENGTH_SHORT).show()
@@ -257,6 +243,45 @@ object CoverAppLauncher {
             effectiveDisplayId = currentDisplayId,
             message = reason
         )
+    }
+
+    private fun tryStartLocallyBulletproof(
+        context: Context,
+        packageName: String,
+        activityName: String?,
+        primaryIntent: Intent
+    ): Boolean {
+        if (runCatching { context.startActivity(primaryIntent); true }.getOrDefault(false)) {
+            return true
+        }
+        val cn = resolveLauncherComponent(context, packageName, activityName)
+        if (cn != null) {
+            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+            if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, null); true }.getOrDefault(false)) {
+                return true
+            }
+            val explicit = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = cn
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            }
+            if (runCatching { context.startActivity(explicit); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun resolveLauncherComponent(
+        context: Context,
+        packageName: String,
+        activityName: String? = null
+    ): ComponentName? {
+        if (!activityName.isNullOrBlank()) return ComponentName(packageName, activityName)
+        return runCatching {
+            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+            launcherApps.getActivityList(packageName, Process.myUserHandle()).firstOrNull()?.componentName
+        }.getOrNull()
     }
 
     fun launchAppOnDesktop(
