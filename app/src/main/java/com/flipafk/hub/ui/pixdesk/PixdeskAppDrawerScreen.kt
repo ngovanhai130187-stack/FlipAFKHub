@@ -101,6 +101,7 @@ fun PixdeskAppDrawerScreen(
         widthDp >= 350 -> 5
         else -> 4
     }
+    val chunkedGridRows = remember(visibleApps, columns) { visibleApps.chunked(columns) }
 
     if (settings.uiStyle.isAppllama) {
         val palette = AppllamaTheme.paletteFor(settings)
@@ -302,9 +303,8 @@ fun PixdeskAppDrawerScreen(
                         }
                     }
                 } else {
-                    val rows = remember(visibleApps, columns) { visibleApps.chunked(columns) }
-                    items(rows.size, key = { idx -> "al_grow_$idx" }) { rowIndex ->
-                        val rowApps = rows[rowIndex]
+                    items(chunkedGridRows.size, key = { idx -> "al_grow_$idx" }) { rowIndex ->
+                        val rowApps = chunkedGridRows[rowIndex]
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -461,10 +461,9 @@ fun PixdeskAppDrawerScreen(
                 )
             }
 
-            // 4. Lưới biểu tượng ứng dụng mượt mà (dùng remember chunked rows + ImageBitmap đệm để giữ 120fps!)
-            val rows = remember(visibleApps, columns) { visibleApps.chunked(columns) }
-            items(rows.size, key = { idx -> "row_$idx" }) { rowIndex ->
-                val rowApps = rows[rowIndex]
+            // 4. Lưới biểu tượng ứng dụng mượt mà (dùng chunkedGridRows + ImageBitmap đệm để giữ 120fps!)
+            items(chunkedGridRows.size, key = { idx -> "row_$idx" }) { rowIndex ->
+                val rowApps = chunkedGridRows[rowIndex]
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
