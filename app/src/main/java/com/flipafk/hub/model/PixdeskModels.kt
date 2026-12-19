@@ -85,6 +85,7 @@ enum class PixdeskWallpaperPreset(
     val isDark: Boolean = false
 ) {
     APPLLAMA_OBSIDIAN("appllama_obsidian", "Obsidian Đen", 0xFF141414, 0xFF1B1918, 0xFF0E0E0F, 0xFF231F1D, true),
+    S24_ULTRA_TITANIUM("s24_ultra_titanium", "S24 Ultra Titanium", 0xFF090D18, 0xFF1A2942, 0xFF121826, 0xFF2B3548, true),
     CHAMPAGNE_DUSK("champagne_dusk", "Hoàng Hôn Champagne", 0xFF1B1410, 0xFF3E2C1E, 0xFF141114, 0xFF5C422A, true),
     MIDNIGHT_OCEAN("midnight_ocean", "Đại Dương Đêm", 0xFF0B1628, 0xFF13315C, 0xFF0A1F38, 0xFF1D4E89, true),
     FOREST_EMERALD("forest_emerald", "Rừng Ngọc Lục Bảo", 0xFF0B1E1A, 0xFF14453D, 0xFF071713, 0xFF1E5F51, true),
@@ -114,8 +115,13 @@ data class PixdeskSettings(
     // Cài đặt giao diện & tuỳ chỉnh (Ảnh 2 cũ)
     val pixdeskEnabled: Boolean = true,
     val uiScalePercent: Int = 85,
+    val coverUiScalePercent: Int = 85,               // Cỡ giao diện riêng cho màn hình ngoài Flex Window (65%–125%)
+    val coverLayoutMode: String = "fit_full",        // Tỷ lệ khung hình màn ngoài: fit_full / safe_4_3 / natural
+    val coverGridColumns: Int = 4,                   // Số cột ứng dụng trên màn hình ngoài (3 / 4 / 5 cột)
     val iconScalePercent: Int = 90,
-    val keyboardHeightPercent: Int = 32,
+    val keyboardHeightPercent: Int = 34,             // Kích cỡ bàn phím nổi & DeX (20%–55%)
+    val taskScalePercent: Int = 100,                 // Kích cỡ thanh tác vụ, điều hướng & thẻ đa nhiệm (70%–140%)
+    val touchSensitivity: Float = 1.35f,             // Độ nhạy chạm & con trỏ bàn di chuột (0.6x–3.0x)
     val showNotificationBadge: Boolean = true,
     val dockPinMode: DockPinMode = DockPinMode.AUTO,
     val uiStyle: PixdeskUiStyle = PixdeskUiStyle.APPLLAMA_DARK,
@@ -132,6 +138,7 @@ data class PixdeskSettings(
     val advancedCoverLauncher: Boolean = true,       // Màn ngoài nâng cao (thanh mép trái)
     val replaceSamsungCoverHome: Boolean = true,     // Mặc định BẬT: thay thế Good Lock & tự khởi chạy Pixdesk khi gập Z Flip 5!
     val virtualNavBarEnabled: Boolean = false,       // Thanh điều hướng ảo
+    val virtualNavBarCoverOnly: Boolean = false,     // false = hiện ngay trên màn đang dùng (cả màn trong & màn ngoài Flex!)
     val doubleTapToSleepEnabled: Boolean = true,     // Nhấp 2 lần vào màn hình để tắt/khoá màn hình
     val coverAutoRotateEnabled: Boolean = true,      // Tự xoay màn hình ngoài Flex Window theo cảm biến
     val coverRotationDegrees: Int = 0,               // Góc xoay thủ công màn ngoài (0, 90, 180, 270)
