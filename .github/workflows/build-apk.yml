@@ -72,21 +72,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v16.${{ github.run_number }}"
+          TAG="v17.${{ github.run_number }}"
           REL_APK="release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
           DBG_APK="release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Bản rà soát toàn diện & đại tu **Pixdesk v16** cho Galaxy Z Flip 5:
-          - Sửa dứt điểm bật/tắt **Bluetooth** & **Điểm truy cập cá nhân** trực tiếp ngay trên app (chuẩn hoá xuống dòng/bỏ dấu tiếng Việt, bung dọc One UI 7/8/9 + lật trang One UI 6.1, bấm chuẩn icon trái không mở bảng chi tiết, loại bỏ lỗi tự bấm ngược công tắc ô khác, xác minh trạng thái thật `getWifiApState`/`swlan0` và xin quyền `BLUETOOTH_CONNECT`).
-          - Hoàn thiện tự chạy toàn diện khi gập máy (loại bỏ xung đột 2 lớp Cover Overlay, sửa nhận diện Flex Window cả khi có `FLAG_PRESENTATION` và phân biệt `STATE_ON` với AOD `STATE_DOZE`, chặn xung đột Home với Quick Panel/âm lượng/màn khóa, đồng bộ cài đặt thời gian thực Màn trong ↔ Màn ngoài, thêm thanh điều hướng ảo Flex & Bàn di chuột DeX ngay trên màn ngoài).
-          - Lưu ảnh nền vĩnh viễn không mất quyền URI, bỏ lỗi chạm đúp nhầm khoá màn, khử trùng 2 con trỏ & 2 thanh Taskbar trên DeX.
+          Bản nâng cấp giao diện điện thoại mới **Pixdesk v17 — Appllama Edition** (lấy cảm hứng trực tiếp từ https://appllama.io/) cho Samsung Galaxy Z Flip 5:
+          - **Hệ thống giao diện Appllama Đen (Obsidian `#141414` + Champagne `#F0DCC8`) & Appllama Sáng (`#FFFFFF`)**: chuyển đổi 1 chạm với Pastel Cổ điển ngay trên thanh tiêu đề hoặc phần Cài đặt / Hình nền.
+          - **Thanh điều hướng 2 tầng chuẩn Mobile appllama.io**: Avatar bo góc vuông (nhấp đúp tắt màn), thanh tìm kiếm viên thuốc, thông báo tròn góc phải và thanh tab chữ có gạch chân sắc nét 2dp.
+          - **Trang chủ Editorial & Thẻ `.AppLens` Bento**: Tiêu đề hiện đại nhấn màu Champagne, cặp nút CTA viên thuốc `.btn-accent` & kính mờ `.btn-glass`, thẻ thông số lớn dạng số thẳng hàng (Pin/Nhiệt/App ngoài/AFK), lối tắt icon squircle và chân trang Champagne ấm áp đặc trưng.
+          - **Kho ứng dụng chuẩn Mobile Gallery appllama.io**: Thanh tìm kiếm viên thuốc, hàng chip danh mục có số đếm (`Tất cả`, `Đã ghim`, `Màn ngoài`, `AFK`), và nút chuyển chế độ xem **Thẻ ngang (.AppLens Row) ↔ Lưới (Grid)** viền Champagne.
+          - Giữ trọn toàn bộ tính năng v16 (bật/tắt Bluetooth & Điểm truy cập trực tiếp One UI 6–9, tự chạy toàn diện khi gập máy, DeX PC & Bàn di chuột S24 Ultra).
           EOF
           printf "\n- Tải file **\`Pixdesk-Build%s-release.apk\`** và bấm **Cập nhật** đè trực tiếp.\n- Commit: \`%s\`\n" "${{ github.run_number }}" "${{ github.sha }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk v16.${{ github.run_number }} (Bluetooth/Hotspot Direct Fix & Comprehensive Auto-Fold)" \
+              --title "Pixdesk v17.${{ github.run_number }} (Appllama Phone UI Edition for Z Flip 5)" \
               --notes-file release-notes.md \
               --latest
           fi

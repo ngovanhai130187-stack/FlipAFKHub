@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -32,6 +33,8 @@ import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.PixdeskUiStyle
+import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.service.AfkSessionState
 import com.flipafk.hub.service.PixdeskNotificationListenerService
@@ -71,11 +74,14 @@ fun PixdeskQuickSettingsScreen(
     onOpenPermissionWizard: () -> Unit
 ) {
     val context = LocalContext.current
-    val isDark = settings.wallpaperPreset.isDark
-    val cardBg = PixdeskColors.cardSurface(isDark)
-    val btnBg = PixdeskColors.softButtonSurface(isDark)
-    val textMain = PixdeskColors.primaryText(isDark)
-    val textSub = PixdeskColors.secondaryText(isDark)
+    val isAppllama = settings.uiStyle.isAppllama
+    val palette = AppllamaTheme.paletteFor(settings)
+    val isDark = if (isAppllama) palette.isDark else settings.wallpaperPreset.isDark
+    val cardBg = if (isAppllama) palette.lensCard else PixdeskColors.cardSurface(isDark)
+    val btnBg = if (isAppllama) palette.surfaceRaised else PixdeskColors.softButtonSurface(isDark)
+    val textMain = if (isAppllama) palette.labelPrimary else PixdeskColors.primaryText(isDark)
+    val textSub = if (isAppllama) palette.labelSecondary else PixdeskColors.secondaryText(isDark)
+    val cardBorderMod = if (isAppllama) Modifier.border(1.dp, palette.hairlineStrong, RoundedCornerShape(28.dp)) else Modifier
 
     val columns = if (widthDp < 270) 2 else 4
 
@@ -221,6 +227,7 @@ fun PixdeskQuickSettingsScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
                     .background(cardBg)
+                    .then(cardBorderMod)
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 SquigglyMediaProgressBar(progress = progress, isDark = isDark)
@@ -258,7 +265,10 @@ fun PixdeskQuickSettingsScreen(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
-                                .background(PixdeskColors.ActiveGlowBrush)
+                                .then(
+                                    if (isAppllama) Modifier.background(palette.accent)
+                                    else Modifier.background(PixdeskColors.ActiveGlowBrush)
+                                )
                                 .clickable {
                                     PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                                 },
@@ -268,7 +278,7 @@ fun PixdeskQuickSettingsScreen(
                                 if (mediaSnapshot.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                 contentDescription = "Phát / Tạm dừng",
                                 modifier = Modifier.size(24.dp),
-                                tint = Color(0xFF111827)
+                                tint = if (isAppllama) palette.accentInk else Color(0xFF111827)
                             )
                         }
 
@@ -325,6 +335,10 @@ fun PixdeskQuickSettingsScreen(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(24.dp))
                                     .background(cardBg)
+                                    .then(
+                                        if (isAppllama) Modifier.border(1.dp, if (tile.active) palette.brandChampagne.copy(alpha = 0.55f) else palette.hairline, RoundedCornerShape(24.dp))
+                                        else Modifier
+                                    )
                                     .combinedClickable(
                                         onClick = tile.onClick,
                                         onLongClick = tile.onLongClick
@@ -337,8 +351,11 @@ fun PixdeskQuickSettingsScreen(
                                         .size(44.dp)
                                         .clip(CircleShape)
                                         .then(
-                                            if (tile.active) Modifier.background(PixdeskColors.ActiveGlowBrush)
-                                            else Modifier.background(btnBg)
+                                            when {
+                                                tile.active && isAppllama -> Modifier.background(palette.accent)
+                                                tile.active -> Modifier.background(PixdeskColors.ActiveGlowBrush)
+                                                else -> Modifier.background(btnBg)
+                                            }
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -346,7 +363,11 @@ fun PixdeskQuickSettingsScreen(
                                         imageVector = tile.icon,
                                         contentDescription = tile.label,
                                         modifier = Modifier.size(21.dp),
-                                        tint = if (tile.active) Color(0xFF111827) else textMain
+                                        tint = when {
+                                            tile.active && isAppllama -> palette.accentInk
+                                            tile.active -> Color(0xFF111827)
+                                            else -> textMain
+                                        }
                                     )
                                 }
                                 Spacer(Modifier.height(7.dp))
@@ -375,6 +396,7 @@ fun PixdeskQuickSettingsScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
                     .background(cardBg)
+                    .then(cardBorderMod)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -410,6 +432,22 @@ fun PixdeskQuickSettingsScreen(
                     highlightAmber = settings.showNotificationBadge,
                     isDark = isDark,
                     onClick = { onUpdateSettings(settings.copy(showNotificationBadge = !settings.showNotificationBadge)) }
+                )
+
+                ActionPillRow(
+                    title = "Phong cách giao diện",
+                    pillText = settings.uiStyle.label,
+                    highlightAmber = settings.uiStyle.isAppllama,
+                    isDark = isDark,
+                    onClick = {
+                        val nextStyle = settings.uiStyle.next()
+                        val nextWp = when (nextStyle) {
+                            PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN
+                            PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
+                            PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
+                        }
+                        onUpdateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp))
+                    }
                 )
 
                 ActionPillRow(title = "Hình nền", pillText = "Đổi", isDark = isDark, onClick = onOpenWallpaperDialog)

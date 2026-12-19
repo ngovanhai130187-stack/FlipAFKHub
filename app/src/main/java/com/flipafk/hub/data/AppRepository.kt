@@ -58,6 +58,7 @@ class AppRepository(private val context: Context) {
             keyboardHeightPercent = prefs.getInt(KEY_KB_HEIGHT, 32).coerceIn(20, 50),
             showNotificationBadge = prefs.getBoolean(KEY_NOTIF_BADGE, true),
             dockPinMode = DockPinMode.fromId(prefs.getString(KEY_DOCK_PIN, null)),
+            uiStyle = PixdeskUiStyle.fromId(prefs.getString(KEY_UI_STYLE, null)),
             wallpaperPreset = PixdeskWallpaperPreset.fromId(prefs.getString(KEY_PIXDESK_WP, null)),
             customWallpaperUri = prefs.getString(KEY_PIXDESK_CUSTOM_WP, null),
             hiddenPackages = hidden,
@@ -100,6 +101,7 @@ class AppRepository(private val context: Context) {
             .putInt(KEY_KB_HEIGHT, s.keyboardHeightPercent)
             .putBoolean(KEY_NOTIF_BADGE, s.showNotificationBadge)
             .putString(KEY_DOCK_PIN, s.dockPinMode.id)
+            .putString(KEY_UI_STYLE, s.uiStyle.id)
             .putString(KEY_PIXDESK_WP, s.wallpaperPreset.id)
             .putString(KEY_PIXDESK_CUSTOM_WP, s.customWallpaperUri)
             .putStringSet(KEY_HIDDEN_APPS, s.hiddenPackages)
@@ -352,6 +354,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_KB_HEIGHT = "pix_kb_height"
         private const val KEY_NOTIF_BADGE = "pix_notif_badge"
         private const val KEY_DOCK_PIN = "pix_dock_pin"
+        private const val KEY_UI_STYLE = "pix_ui_style"
         private const val KEY_PIXDESK_WP = "pix_wp"
         private const val KEY_PIXDESK_CUSTOM_WP = "pix_custom_wp"
         private const val KEY_HIDDEN_APPS = "pix_hidden"

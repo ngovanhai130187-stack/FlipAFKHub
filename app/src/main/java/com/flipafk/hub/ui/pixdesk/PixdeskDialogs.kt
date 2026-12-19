@@ -36,6 +36,7 @@ import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.PixdeskUiStyle
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import kotlinx.coroutines.launch
 
@@ -299,6 +300,55 @@ fun PixdeskWallpaperDialog(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Đổi hình nền & Giao diện Pixdesk", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Đóng") }
+                }
+
+                // Bộ chọn phong cách giao diện điện thoại (Appllama Đen / Appllama Sáng / Pastel Cổ điển)
+                Text("Phong cách giao diện điện thoại", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PixdeskUiStyle.entries.forEach { st ->
+                        val isSel = settings.uiStyle == st
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    when {
+                                        isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFF141414)
+                                        isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFFF0DCC8)
+                                        isSel -> Color(0xFF2563EB)
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                )
+                                .border(
+                                    width = if (isSel) 1.5.dp else 0.8.dp,
+                                    color = if (isSel) Color(0xFFF0DCC8) else Color.Gray.copy(alpha = 0.3f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    val matchingWp = when (st) {
+                                        PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN
+                                        PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
+                                        PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
+                                    }
+                                    onUpdate(settings.copy(uiStyle = st, wallpaperPreset = matchingWp, customWallpaperUri = null))
+                                }
+                                .padding(vertical = 9.dp, horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = st.label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFFF0DCC8)
+                                    isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFF221C16)
+                                    isSel -> Color.White
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

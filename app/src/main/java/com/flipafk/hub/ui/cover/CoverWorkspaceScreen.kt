@@ -66,6 +66,7 @@ import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.InnerScreenSnapshot
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.TouchpadModeOverlay
+import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
 import com.flipafk.hub.ui.pixdesk.PixdeskColors
 import kotlinx.coroutines.Dispatchers
@@ -163,11 +164,13 @@ fun CoverWorkspaceScreen(
         }
     }
 
-    val isDark = settings.wallpaperPreset.isDark
-    val cardBg = PixdeskColors.cardSurface(isDark)
-    val btnBg = PixdeskColors.softButtonSurface(isDark)
-    val textMain = PixdeskColors.primaryText(isDark)
-    val textSub = PixdeskColors.secondaryText(isDark)
+    val isAppllama = settings.uiStyle.isAppllama
+    val alPalette = AppllamaTheme.paletteFor(settings)
+    val isDark = if (isAppllama) alPalette.isDark else settings.wallpaperPreset.isDark
+    val cardBg = if (isAppllama) alPalette.lensCard.copy(alpha = 0.92f) else PixdeskColors.cardSurface(isDark)
+    val btnBg = if (isAppllama) alPalette.surfaceRaised else PixdeskColors.softButtonSurface(isDark)
+    val textMain = if (isAppllama) alPalette.labelPrimary else PixdeskColors.primaryText(isDark)
+    val textSub = if (isAppllama) alPalette.labelSecondary else PixdeskColors.secondaryText(isDark)
 
     fun refreshTogglesAsync() {
         scope.launch {
@@ -316,7 +319,8 @@ fun CoverWorkspaceScreen(
             PixdeskBackdrop(
                 preset = settings.wallpaperPreset,
                 customWallpaperUri = settings.customWallpaperUri,
-                appRepository = appRepository
+                appRepository = appRepository,
+                uiStyle = settings.uiStyle
             ) {
                 Column(
                     modifier = Modifier

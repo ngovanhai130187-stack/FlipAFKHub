@@ -3,20 +3,26 @@ package com.flipafk.hub.ui.pixdesk
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -63,11 +69,28 @@ fun PixdeskAppDrawerScreen(
     val textSub = PixdeskColors.secondaryText(isDark)
 
     var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("ALL") }
+    var isGridView by remember { mutableStateOf(true) }
 
-    val visibleApps = remember(allApps, settings.hiddenPackages, query) {
-        allApps.filter { app ->
-            app.packageName !in settings.hiddenPackages &&
-                (query.isBlank() || app.label.contains(query, ignoreCase = true))
+    val baseVisible = remember(allApps, settings.hiddenPackages) {
+        allApps.filter { it.packageName !in settings.hiddenPackages }
+    }
+    val pinnedCount = remember(baseVisible) { baseVisible.count { it.isPinned } }
+    val afkCount = remember(baseVisible) { baseVisible.count { it.isAfkTagged } }
+    val coverCount = remember(baseVisible, settings.coverAllowedPackages) {
+        if (settings.coverAllowedPackages.isEmpty()) baseVisible.size
+        else baseVisible.count { it.packageName in settings.coverAllowedPackages }
+    }
+
+    val visibleApps = remember(baseVisible, selectedCategory, settings.coverAllowedPackages, query) {
+        baseVisible.filter { app ->
+            val catOk = when (selectedCategory) {
+                "PINNED" -> app.isPinned
+                "COVER" -> settings.coverAllowedPackages.isEmpty() || app.packageName in settings.coverAllowedPackages
+                "AFK" -> app.isAfkTagged
+                else -> true
+            }
+            catOk && (query.isBlank() || app.label.contains(query, ignoreCase = true))
         }
     }
 
@@ -77,6 +100,266 @@ fun PixdeskAppDrawerScreen(
         widthDp >= 480 -> 6
         widthDp >= 350 -> 5
         else -> 4
+    }
+
+    if (settings.uiStyle.isAppllama) {
+        val palette = AppllamaTheme.paletteFor(settings)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp)
+        ) {
+            Spacer(Modifier.height(8.dp))
+
+            // 1. Thanh tìm kiếm viên thuốc chuẩn mobile appllama.io (#212020 + viền hairline)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(palette.field)
+                    .border(1.dp, palette.hairlineStrong, CircleShape)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.Search, null, Modifier.size(18.dp), tint = palette.labelTertiary)
+                Spacer(Modifier.width(10.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("Thử tìm “Zalo”, “YouTube”...", fontSize = 13.sp, color = palette.labelTertiary)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = palette.labelPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(palette.brandChampagne),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Outlined.Close, "Xoá", Modifier.size(15.dp), tint = palette.labelSecondary)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 2. Hàng Chip danh mục chuẩn appllama.io ("Tất cả 128" trắng đặc + các chip phụ & thư mục)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item(key = "cat_all") {
+                    AppllamaCategoryChip("Tất cả", baseVisible.size, selectedCategory == "ALL", palette) { selectedCategory = "ALL" }
+                }
+                item(key = "cat_pin") {
+                    AppllamaCategoryChip("Đã ghim", pinnedCount, selectedCategory == "PINNED", palette) { selectedCategory = "PINNED" }
+                }
+                item(key = "cat_cov") {
+                    AppllamaCategoryChip("Màn ngoài", coverCount, selectedCategory == "COVER", palette) { selectedCategory = "COVER" }
+                }
+                item(key = "cat_afk") {
+                    AppllamaCategoryChip("AFK", afkCount, selectedCategory == "AFK", palette) { selectedCategory = "AFK" }
+                }
+                items(settings.folders, key = { "al_dfld_${it.id}" }) { folder ->
+                    AppllamaCategoryChip(folder.name, folder.packageNames.size, false, palette) { onOpenFolder(folder) }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = palette.hairline, thickness = 1.dp)
+            Spacer(Modifier.height(8.dp))
+
+            // 3. Thanh công cụ số lượng + nút tạo thư mục tròn + bộ chuyển Row/Grid viền Champagne chuẩn appllama.io!
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "${visibleApps.size} ứng dụng",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.labelTertiary
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(palette.field)
+                            .border(1.dp, palette.hairlineStrong, CircleShape)
+                            .clickable(onClick = onCreateFolderClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Add, "Tạo thư mục", Modifier.size(18.dp), tint = palette.labelPrimary)
+                    }
+                    AppllamaSegmentedViewToggle(
+                        isGridView = isGridView,
+                        palette = palette,
+                        onSelectGrid = { isGridView = it }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 4. Danh sách ứng dụng dạng Lưới (Grid) hoặc Thẻ ngang (.AppLens Row)
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 18.dp)
+            ) {
+                if (!isGridView) {
+                    items(visibleApps, key = { "al_row_${it.packageName}" }) { app ->
+                        var menuExpanded by remember { mutableStateOf(false) }
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(palette.lensCard)
+                                    .border(1.dp, palette.hairline, RoundedCornerShape(22.dp))
+                                    .combinedClickable(
+                                        onClick = { onLaunchApp(app) },
+                                        onLongClick = { menuExpanded = true }
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(percent = 24))
+                                        .background(palette.surfaceRaised)
+                                        .border(1.dp, palette.hairlineStrong, RoundedCornerShape(percent = 24))
+                                        .padding(2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    app.iconBitmap?.let {
+                                        Image(
+                                            bitmap = it.asImageBitmap(),
+                                            contentDescription = app.label,
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(percent = 22))
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = app.label,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.labelPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            if (app.isPinned) append("Đã ghim · ")
+                                            if (app.isAfkTagged) append("AFK · ")
+                                            append(app.packageName.substringAfterLast('.'))
+                                        },
+                                        fontSize = 11.sp,
+                                        color = palette.labelTertiary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onTogglePin(app.packageName) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (app.isPinned) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                        contentDescription = "Ghim",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (app.isPinned) palette.brandChampagne else palette.labelTertiary
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(palette.accent)
+                                        .clickable { onLaunchApp(app) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Mở", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.accentInk)
+                                }
+                            }
+                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                DropdownMenuItem(text = { Text("Mở ứng dụng") }, onClick = { menuExpanded = false; onLaunchApp(app) })
+                                DropdownMenuItem(text = { Text(if (app.isPinned) "Bỏ ghim Dock" else "Ghim lên Dock & DeX") }, onClick = { menuExpanded = false; onTogglePin(app.packageName) })
+                                DropdownMenuItem(text = { Text(if (app.isAfkTagged) "Bỏ thẻ AFK" else "Thêm vào App AFK") }, onClick = { menuExpanded = false; onToggleAfk(app.packageName) })
+                                DropdownMenuItem(text = { Text("Ẩn khỏi ngăn kéo") }, onClick = { menuExpanded = false; onHideApp(app.packageName) })
+                            }
+                        }
+                    }
+                } else {
+                    val rows = visibleApps.chunked(columns)
+                    items(rows.size, key = { idx -> "al_grow_$idx" }) { rowIndex ->
+                        val rowApps = rows[rowIndex]
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowApps.forEach { app ->
+                                var menuExpanded by remember { mutableStateOf(false) }
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(palette.lensCard)
+                                            .border(1.dp, palette.hairline, RoundedCornerShape(18.dp))
+                                            .combinedClickable(
+                                                onClick = { onLaunchApp(app) },
+                                                onLongClick = { menuExpanded = true }
+                                            )
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        app.iconBitmap?.let {
+                                            Image(
+                                                bitmap = it.asImageBitmap(),
+                                                contentDescription = app.label,
+                                                modifier = Modifier
+                                                    .size(iconDp)
+                                                    .clip(RoundedCornerShape(percent = 24))
+                                                    .border(1.dp, palette.hairlineStrong, RoundedCornerShape(percent = 24))
+                                            )
+                                        }
+                                        Spacer(Modifier.height(5.dp))
+                                        Text(
+                                            text = app.label,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.labelPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                        DropdownMenuItem(text = { Text("Mở ứng dụng") }, onClick = { menuExpanded = false; onLaunchApp(app) })
+                                        DropdownMenuItem(text = { Text(if (app.isPinned) "Bỏ ghim Dock" else "Ghim lên Dock & DeX") }, onClick = { menuExpanded = false; onTogglePin(app.packageName) })
+                                        DropdownMenuItem(text = { Text(if (app.isAfkTagged) "Bỏ thẻ AFK" else "Thêm vào App AFK") }, onClick = { menuExpanded = false; onToggleAfk(app.packageName) })
+                                        DropdownMenuItem(text = { Text("Ẩn khỏi ngăn kéo") }, onClick = { menuExpanded = false; onHideApp(app.packageName) })
+                                    }
+                                }
+                            }
+                            repeat(columns - rowApps.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     Column(

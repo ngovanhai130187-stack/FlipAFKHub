@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.PixdeskUiStyle
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -84,18 +85,27 @@ fun PixdeskBackdrop(
     preset: PixdeskWallpaperPreset,
     customWallpaperUri: String?,
     appRepository: AppRepository,
+    uiStyle: PixdeskUiStyle = PixdeskUiStyle.PASTEL_CLASSIC,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val bgBrush = remember(preset) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color(preset.topLeftHex),
-                Color(preset.topRightHex),
-                Color(preset.bottomLeftHex),
-                Color(preset.bottomRightHex)
+    val bgBrush = remember(preset, uiStyle) {
+        when (uiStyle) {
+            PixdeskUiStyle.APPLLAMA_DARK -> Brush.verticalGradient(
+                colors = listOf(Color(0xFF141414), Color(0xFF111111), Color(0xFF161514))
             )
-        )
+            PixdeskUiStyle.APPLLAMA_LIGHT -> Brush.verticalGradient(
+                colors = listOf(Color(0xFFFFFFFF), Color(0xFFFAFAFA), Color(0xFFF6F3EF))
+            )
+            PixdeskUiStyle.PASTEL_CLASSIC -> Brush.linearGradient(
+                colors = listOf(
+                    Color(preset.topLeftHex),
+                    Color(preset.topRightHex),
+                    Color(preset.bottomLeftHex),
+                    Color(preset.bottomRightHex)
+                )
+            )
+        }
     }
 
     val customBitmap by produceState<ImageBitmap?>(initialValue = null, customWallpaperUri) {

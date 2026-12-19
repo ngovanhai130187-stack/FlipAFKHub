@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -272,12 +273,27 @@ fun PixdeskApp(
     }
 
     val badgeCount = if (realNotifications.isNotEmpty()) realNotifications.size else if (!isNotifListenerConnected) 1 else 0
+    val isAppllama = settings.uiStyle.isAppllama
+    val appllamaPalette = AppllamaTheme.paletteFor(settings)
+    val effectiveIsDark = if (isAppllama) appllamaPalette.isDark else settings.wallpaperPreset.isDark
+
+    fun cycleUiStyleQuick() {
+        val nextStyle = settings.uiStyle.next()
+        val nextWp = when (nextStyle) {
+            PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN
+            PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
+            PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
+        }
+        updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp))
+        Toast.makeText(context, "Giao diện: ${nextStyle.label}", Toast.LENGTH_SHORT).show()
+    }
 
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
         PixdeskBackdrop(
             preset = settings.wallpaperPreset,
             customWallpaperUri = settings.customWallpaperUri,
-            appRepository = appRepository
+            appRepository = appRepository,
+            uiStyle = settings.uiStyle
         ) {
             Box(
                 modifier = Modifier
@@ -355,18 +371,36 @@ fun PixdeskApp(
                         else -> Column(
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            PixdeskTopBar(
-                                activeTab = activeTab,
-                                toggleState = toggleState,
-                                notificationCount = badgeCount,
-                                settings = settings,
-                                onSelectTab = { activeTab = it },
-                                onDoubleTapClock = {
-                                    if (settings.doubleTapToSleepEnabled) {
-                                        FlipControlAccessibilityService.performLockScreen()
+                            if (isAppllama) {
+                                AppllamaMobileTopBar(
+                                    activeTab = activeTab,
+                                    toggleState = toggleState,
+                                    notificationCount = badgeCount,
+                                    settings = settings,
+                                    palette = appllamaPalette,
+                                    onSelectTab = { activeTab = it },
+                                    onSearchBarClick = { activeTab = PixdeskTab.APPS },
+                                    onQuickStyleCycle = ::cycleUiStyleQuick,
+                                    onDoubleTapAvatar = {
+                                        if (settings.doubleTapToSleepEnabled) {
+                                            FlipControlAccessibilityService.performLockScreen()
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            } else {
+                                PixdeskTopBar(
+                                    activeTab = activeTab,
+                                    toggleState = toggleState,
+                                    notificationCount = badgeCount,
+                                    settings = settings,
+                                    onSelectTab = { activeTab = it },
+                                    onDoubleTapClock = {
+                                        if (settings.doubleTapToSleepEnabled) {
+                                            FlipControlAccessibilityService.performLockScreen()
+                                        }
+                                    }
+                                )
+                            }
 
                             // Chuyển cảnh vuốt lướt ngang 120Hz (HorizontalPager) giữa 5 trang chính!
                             HorizontalPager(
@@ -400,6 +434,7 @@ fun PixdeskApp(
                                             },
                                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
+                                            onCycleUiStyle = ::cycleUiStyleQuick,
                                             onCheckAutoUpdate = { scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) } },
                                             onInstallAutoUpdate = { upd -> scope.launch { PixdeskAutoUpdater.downloadAndInstallUpdate(context, upd) } },
                                             onStartAfk = onStartAfk,
@@ -448,7 +483,7 @@ fun PixdeskApp(
                                     PixdeskTab.WINDOWS -> PixdeskWindowsScreen(
                                         sessions = sessions,
                                         appsByPackage = appsByPackage,
-                                        isDark = settings.wallpaperPreset.isDark,
+                                        isDark = effectiveIsDark,
                                         onResumeSession = { card ->
                                             if (card.packageName == "com.flipafk.hub") {
                                                 activeTab = PixdeskTab.HOME
@@ -493,7 +528,7 @@ fun PixdeskApp(
                                             toggleState = toggleState,
                                             afkState = afkState,
                                             appsByPackage = appsByPackage,
-                                            isDark = settings.wallpaperPreset.isDark,
+                                            isDark = effectiveIsDark,
                                             onDismissOne = { key -> PixdeskNotificationListenerService.dismissNotification(key) },
                                             onDismissAll = { PixdeskNotificationListenerService.dismissAllNotifications() },
                                             onOpenNotificationAccess = { quickActions.openNotificationListenerSettings() },
@@ -521,6 +556,8 @@ fun PixdeskApp(
                             ) {
                                 PixdeskFloatingDock(
                                     isDark = settings.wallpaperPreset.isDark,
+                                    uiStyle = settings.uiStyle,
+                                    palette = appllamaPalette,
                                     pinnedApps = pinnedApps,
                                     onHomeClick = { activeTab = PixdeskTab.HOME },
                                     onDrawerClick = { activeTab = PixdeskTab.APPS },
@@ -644,14 +681,17 @@ fun PixdeskApp(
 @Composable
 private fun PixdeskFloatingDock(
     isDark: Boolean,
+    uiStyle: PixdeskUiStyle,
+    palette: AppllamaPalette,
     pinnedApps: List<AppItem>,
     onHomeClick: () -> Unit,
     onDrawerClick: () -> Unit,
     onAirMouseClick: () -> Unit,
     onLaunchApp: (AppItem) -> Unit
 ) {
-    val cardBg = PixdeskColors.cardSurface(isDark)
-    val textMain = PixdeskColors.primaryText(isDark)
+    val useAppllama = uiStyle.isAppllama
+    val cardBg = if (useAppllama) palette.lensCard.copy(alpha = 0.96f) else PixdeskColors.cardSurface(isDark)
+    val textMain = if (useAppllama) palette.labelPrimary else PixdeskColors.primaryText(isDark)
 
     Row(
         modifier = Modifier
@@ -659,6 +699,10 @@ private fun PixdeskFloatingDock(
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(cardBg)
+            .then(
+                if (useAppllama) Modifier.border(1.dp, palette.hairlineStrong, RoundedCornerShape(24.dp))
+                else Modifier
+            )
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -667,7 +711,10 @@ private fun PixdeskFloatingDock(
             painter = painterResource(id = R.drawable.app_avatar),
             contentDescription = "Pixdesk Home",
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onHomeClick)
+            modifier = Modifier
+                .size(34.dp)
+                .clip(if (useAppllama) RoundedCornerShape(10.dp) else CircleShape)
+                .clickable(onClick = onHomeClick)
         )
 
         IconButton(onClick = onDrawerClick, modifier = Modifier.size(34.dp)) {
@@ -694,11 +741,19 @@ private fun PixdeskFloatingDock(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(PixdeskColors.ActiveGlowBrush)
+                .then(
+                    if (useAppllama) Modifier.background(palette.accent)
+                    else Modifier.background(PixdeskColors.ActiveGlowBrush)
+                )
                 .clickable(onClick = onAirMouseClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Outlined.Mouse, "Chuột Bay DeX", tint = Color(0xFF111827), modifier = Modifier.size(18.dp))
+            Icon(
+                Icons.Outlined.Mouse,
+                "Chuột Bay DeX",
+                tint = if (useAppllama) palette.accentInk else Color(0xFF111827),
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

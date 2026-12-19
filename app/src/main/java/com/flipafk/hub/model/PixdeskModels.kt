@@ -55,6 +55,26 @@ enum class SplitLayoutPreset(val id: String, val label: String) {
     }
 }
 
+enum class PixdeskUiStyle(val id: String, val label: String) {
+    APPLLAMA_DARK("appllama_dark", "Appllama Đen"),
+    APPLLAMA_LIGHT("appllama_light", "Appllama Sáng"),
+    PASTEL_CLASSIC("pastel_classic", "Pastel Cổ điển");
+
+    val isAppllama: Boolean get() = this == APPLLAMA_DARK || this == APPLLAMA_LIGHT
+    val isDarkStyle: Boolean get() = this == APPLLAMA_DARK
+
+    fun next(): PixdeskUiStyle = when (this) {
+        APPLLAMA_DARK -> APPLLAMA_LIGHT
+        APPLLAMA_LIGHT -> PASTEL_CLASSIC
+        PASTEL_CLASSIC -> APPLLAMA_DARK
+    }
+
+    companion object {
+        fun fromId(id: String?): PixdeskUiStyle =
+            entries.firstOrNull { it.id == id } ?: APPLLAMA_DARK
+    }
+}
+
 enum class PixdeskWallpaperPreset(
     val id: String,
     val title: String,
@@ -64,6 +84,8 @@ enum class PixdeskWallpaperPreset(
     val bottomRightHex: Long,
     val isDark: Boolean = false
 ) {
+    APPLLAMA_OBSIDIAN("appllama_obsidian", "Appllama Obsidian", 0xFF141414, 0xFF191919, 0xFF121212, 0xFF1C1917, true),
+    APPLLAMA_LIGHT("appllama_light", "Appllama Trắng Sáng", 0xFFFFFFFF, 0xFFFAFAFA, 0xFFF8F6F2, 0xFFF3EFEA, false),
     PASTEL_SKY_CREAM("pastel_sky", "Pixdesk Sáng Pastel", 0xFFF7F7FA, 0xFFB8E6FE, 0xFFFFEAB5, 0xFFDADFFF, false),
     MINT_SUNSHINE("mint_sun", "Bạc Hà & Nắng", 0xFFE6FFF4, 0xFFC4F1FF, 0xFFFFF3C4, 0xFFE9D8FD, false),
     SAKURA_ROSE("sakura", "Hồng Phấn Avatar", 0xFFFFE4EC, 0xFFE0E7FF, 0xFFFFF1D6, 0xFFFBCFE8, false),
@@ -72,7 +94,7 @@ enum class PixdeskWallpaperPreset(
 
     companion object {
         fun fromId(id: String?): PixdeskWallpaperPreset =
-            entries.firstOrNull { it.id == id } ?: PASTEL_SKY_CREAM
+            entries.firstOrNull { it.id == id } ?: APPLLAMA_OBSIDIAN
     }
 }
 
@@ -92,7 +114,8 @@ data class PixdeskSettings(
     val keyboardHeightPercent: Int = 32,
     val showNotificationBadge: Boolean = true,
     val dockPinMode: DockPinMode = DockPinMode.AUTO,
-    val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.PASTEL_SKY_CREAM,
+    val uiStyle: PixdeskUiStyle = PixdeskUiStyle.APPLLAMA_DARK,
+    val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN,
     val customWallpaperUri: String? = null,
     val hiddenPackages: Set<String> = emptySet(),
     val coverAllowedPackages: Set<String> = emptySet(), // Danh sách app chạy trên màn ngoài
