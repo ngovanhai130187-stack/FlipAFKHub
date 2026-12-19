@@ -55,10 +55,14 @@ class CoverComposePresentation(
     override val viewModelStore: ViewModelStore get() = store
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    init {
+        // Phải đặt TYPE_APPLICATION_OVERLAY TRƯỚC khi show() được gọi từ Service trên Android 8+!
         if (useOverlayWindowType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(hostContext)) {
             window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         savedStateController.performAttach()
@@ -90,6 +94,7 @@ class CoverComposePresentation(
                                 quickActions.openTvMirrorOrSmartView()
                             }
                         },
+                        onAppLaunched = { onClosePresentation() },
                         onCloseCoverMode = onClosePresentation
                     )
                 }

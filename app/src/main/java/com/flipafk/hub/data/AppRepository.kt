@@ -15,7 +15,12 @@ import android.os.Process
 import android.util.LruCache
 import com.flipafk.hub.model.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Kho dữ liệu Pixdesk v8.0 tối ưu hiệu năng cao (chống giật lag & nóng máy):
@@ -46,7 +51,7 @@ class AppRepository(private val context: Context) {
         val hidden = prefs.getStringSet(KEY_HIDDEN_APPS, emptySet())?.toSet() ?: emptySet()
         val coverAllowed = prefs.getStringSet(KEY_COVER_ALLOWED, emptySet())?.toSet() ?: emptySet()
         val folders = parseFolders(prefs.getString(KEY_FOLDERS_RAW, "").orEmpty())
-        return PixdeskSettings(
+        val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
             iconScalePercent = prefs.getInt(KEY_ICON_SCALE, 90).coerceIn(70, 130),
@@ -80,9 +85,14 @@ class AppRepository(private val context: Context) {
             desktopLandscape = prefs.getBoolean(KEY_LANDSCAPE, true),
             autoFitDesktopScreen = prefs.getBoolean(KEY_AUTO_FIT, true)
         )
+        if (_settingsFlow.value != loaded) {
+            _settingsFlow.value = loaded
+        }
+        return loaded
     }
 
     fun savePixdeskSettings(s: PixdeskSettings) {
+        _settingsFlow.value = s
         prefs.edit()
             .putBoolean(KEY_ENABLED, s.pixdeskEnabled)
             .putInt(KEY_UI_SCALE, s.uiScalePercent)
@@ -222,6 +232,29 @@ class AppRepository(private val context: Context) {
         }
 
     /**
+     * Lưu bản sao vĩnh viễn ảnh nền đã xoay chuẩn EXIF vào bộ nhớ trong của ứng dụng
+     * -> tránh 100% lỗi mất quyền URI (SecurityException) khi gập máy sang CoverActivity, DeX hoặc mở lại app!
+     */
+    suspend fun persistPickedWallpaper(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val decoded = decodeOrientedBitmap(uri, maxDimPx = 1920) ?: return@runCatching null
+            val outFile = File(context.filesDir, "pixdesk_custom_wallpaper_${System.currentTimeMillis()}.jpg")
+            // Dọn ảnh nền cũ trong filesDir để không tốn bộ nhớ
+            context.filesDir.listFiles()?.forEach { f ->
+                if (f.name.startsWith("pixdesk_custom_wallpaper_") && f.name != outFile.name) {
+                    runCatching { f.delete() }
+                }
+            }
+            FileOutputStream(outFile).use { fos ->
+                decoded.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+            }
+            decoded.recycle()
+            wallpaperCache.evictAll()
+            Uri.fromFile(outFile).toString()
+        }.getOrNull()
+    }
+
+    /**
      * Giải mã ảnh nền an toàn trên Dispatchers.IO với inSampleSize để không bao giờ gây treo máy hay tràn RAM.
      */
     suspend fun loadSampledWallpaper(uriString: String?, maxDimPx: Int): Bitmap? =
@@ -230,51 +263,60 @@ class AppRepository(private val context: Context) {
             val cacheKey = "${uriString}_$maxDimPx"
             wallpaperCache.get(cacheKey)?.let { return@withContext it }
 
-            runCatching {
-                val uri = Uri.parse(uriString)
-                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, boundsOpts)
-                }
-                val rawW = boundsOpts.outWidth
-                val rawH = boundsOpts.outHeight
-                if (rawW <= 0 || rawH <= 0) return@runCatching null
+            val finalBmp = decodeOrientedBitmap(Uri.parse(uriString), maxDimPx) ?: return@withContext null
+            wallpaperCache.put(cacheKey, finalBmp)
+            finalBmp
+        }
 
-                var sample = 1
-                while ((rawW / sample) > maxDimPx || (rawH / sample) > maxDimPx) {
-                    sample *= 2
-                }
-                val decodeOpts = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.RGB_565 // Tiết kiệm 50% RAM & GPU bandwidth
-                }
-                val rawBmp = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, decodeOpts)
-                } ?: return@runCatching null
+    private fun decodeOrientedBitmap(uri: Uri, maxDimPx: Int): Bitmap? {
+        return runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            openUriStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val rawW = boundsOpts.outWidth
+            val rawH = boundsOpts.outHeight
+            if (rawW <= 0 || rawH <= 0) return@runCatching null
 
-                // SỬA LỖI ẢNH NỀN BỊ XOAY NGANG 90° (video 01:08): đọc góc EXIF và xoay đứng chuẩn xác!
-                val exifDegrees = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { exStream ->
-                        when (ExifInterface(exStream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                            else -> 0f
-                        }
-                    } ?: 0f
-                }.getOrDefault(0f)
+            var sample = 1
+            while ((rawW / sample) > maxDimPx || (rawH / sample) > maxDimPx) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val rawBmp = openUriStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@runCatching null
 
-                val finalBmp = if (exifDegrees != 0f) {
-                    val m = Matrix().apply { postRotate(exifDegrees) }
-                    val rotated = Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, m, true)
-                    if (rotated !== rawBmp) rawBmp.recycle()
-                    rotated
-                } else {
-                    rawBmp
-                }
-                wallpaperCache.put(cacheKey, finalBmp)
-                finalBmp
-            }.getOrNull()
+            val exifDegrees = runCatching {
+                openUriStream(uri)?.use { exStream ->
+                    when (ExifInterface(exStream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } ?: 0f
+            }.getOrDefault(0f)
+
+            if (exifDegrees != 0f) {
+                val m = Matrix().apply { postRotate(exifDegrees) }
+                val rotated = Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, m, true)
+                if (rotated !== rawBmp) rawBmp.recycle()
+                rotated
+            } else {
+                rawBmp
+            }
+        }.getOrNull()
+    }
+
+    private fun openUriStream(uri: Uri) =
+        if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+            File(uri.path!!).takeIf { it.exists() }?.inputStream()
+        } else {
+            context.contentResolver.openInputStream(uri)
         }
 
     private fun drawableToSmallBitmap(drawable: Drawable, sizePx: Int): Bitmap {
@@ -286,6 +328,10 @@ class AppRepository(private val context: Context) {
     }
 
     companion object {
+        // Đồng bộ cài đặt thời gian thực xuyên suốt MainActivity, CoverActivity, DexPcPresentation và Service!
+        private val _settingsFlow = MutableStateFlow(PixdeskSettings())
+        val settingsFlow: StateFlow<PixdeskSettings> = _settingsFlow.asStateFlow()
+
         // Chia sẻ icon & wallpaper cache xuyên suốt cả MainActivity và DexDesktopActivity (chống load lại gây nóng máy!)
         private val iconCache = object : LruCache<String, Bitmap>(220) {}
         private val wallpaperCache = object : LruCache<String, Bitmap>(3) {}

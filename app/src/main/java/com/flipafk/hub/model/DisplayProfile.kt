@@ -91,15 +91,16 @@ data class DisplayProfile(
             if (looksExternalName) return false
 
             // Flex Window Z Flip 5: ~720x748 (gần vuông), hoặc tên màn hình tích hợp/cover/sub có kích thước nhỏ
-            val looksSquareCover = maxPx in 360..960 && ratio <= 1.28f && !isPresentationFlag
-            val looksCoverName = isBuiltInPhoneDisplayName(disp.name) && maxPx <= 1050 && !isPresentationFlag
+            // KHÔNG chặn bởi FLAG_PRESENTATION vì One UI 6/7/8/9 có thể gắn cờ này cho Display #1 Flex Window!
+            val looksSquareCover = maxPx in 360..960 && ratio <= 1.32f
+            val looksCoverName = isBuiltInPhoneDisplayName(disp.name) && maxPx <= 1050
             return looksSquareCover || looksCoverName
         }
 
         @Suppress("DEPRECATION")
         fun isRealExternalDisplay(disp: Display, presentationIds: Set<Int>): Boolean {
             if (disp.displayId == Display.DEFAULT_DISPLAY) return false
-            if (disp.state == Display.STATE_OFF) return false
+            if (disp.state != Display.STATE_ON) return false
             if (isBuiltInCoverDisplay(disp)) return false
             // TUYỆT ĐỐI KHÔNG nhận nhầm "Màn hình tích hợp" / "Built-in Screen" (màn trong/ngoài của Z Flip 5) làm màn hình rời DeX!
             if (isBuiltInPhoneDisplayName(disp.name)) return false
@@ -147,7 +148,7 @@ data class DisplayProfile(
                 runCatching { disp.getRealMetrics(metrics) }
                 val wPx = metrics.widthPixels
                 val hPx = metrics.heightPixels
-                val isActiveOn = disp.state != Display.STATE_OFF
+                val isActiveOn = disp.state == Display.STATE_ON
                 val isBuiltInCover = isBuiltInCoverDisplay(disp)
 
                 // Màn hình rời DeX / Phản chiếu TV THỰC: loại trừ 100% "Màn hình tích hợp" / Flex Window!

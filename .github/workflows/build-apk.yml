@@ -72,15 +72,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v15.${{ github.run_number }}"
+          TAG="v16.${{ github.run_number }}"
           REL_APK="release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
           DBG_APK="release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
-          NOTES="Bản sửa lỗi từ video thực tế **Pixdesk v15.${{ github.run_number }}** cho Galaxy Z Flip 5 (sửa ảnh nền xoay ngang EXIF, sửa xoay màn ngoài 4 chiều đồng bộ nút Tự xoay, sửa thông báo mở thẳng Cover Workspace, sửa Bluetooth/Dữ liệu/Điểm truy cập/Vị trí trên màn ngoài, sửa chạm Home quay về Pixdesk thay Good Lock, cải thiện độ tương phản chữ & xuất DeX full-screen tràn viền).\n\n- Tải file **\`Pixdesk-Build${{ github.run_number }}-release.apk\`** và bấm **Cập nhật** đè trực tiếp.\n- Commit: \`${{ github.sha }}\`"
+          NOTES="Bản rà soát toàn diện & đại tu **Pixdesk v16.${{ github.run_number }}** cho Galaxy Z Flip 5:\n- Sửa dứt điểm bật/tắt **Bluetooth** & **Điểm truy cập cá nhân** trực tiếp ngay trên app (chuẩn hoá xuống dòng/bỏ dấu tiếng Việt, bung dọc One UI 7/8/9 + lật trang One UI 6.1, bấm chuẩn icon trái không mở bảng chi tiết, loại bỏ lỗi tự bấm ngược công tắc ô khác, xác minh trạng thái thật `getWifiApState`/`swlan0` và xin quyền `BLUETOOTH_CONNECT`).\n- Hoàn thiện tự chạy toàn diện khi gập máy (loại bỏ xung đột 2 lớp Cover Overlay, sửa nhận diện Flex Window cả khi có `FLAG_PRESENTATION` và phân biệt `STATE_ON` với AOD `STATE_DOZE`, chặn xung đột Home với Quick Panel/âm lượng/màn khóa, đồng bộ cài đặt thời gian thực Màn trong ↔ Màn ngoài, thêm thanh điều hướng ảo Flex & Bàn di chuột DeX ngay trên màn ngoài).\n- Lưu ảnh nền vĩnh viễn không mất quyền URI, bỏ lỗi chạm đúp nhầm khoá màn, khử trùng 2 con trỏ & 2 thanh Taskbar trên DeX.\n\n- Tải file **\`Pixdesk-Build${{ github.run_number }}-release.apk\`** và bấm **Cập nhật** đè trực tiếp.\n- Commit: \`${{ github.sha }}\`"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk v15.${{ github.run_number }} (Z Flip 5 Flex Fix & Full-Screen DeX)" \
+              --title "Pixdesk v16.${{ github.run_number }} (Bluetooth/Hotspot Direct Fix & Comprehensive Auto-Fold)" \
               --notes "$(printf '%b' "$NOTES")" \
               --latest
           fi

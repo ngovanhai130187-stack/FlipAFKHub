@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -66,6 +65,7 @@ import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.InnerScreenSnapshot
 import com.flipafk.hub.service.PixdeskNotificationListenerService
+import com.flipafk.hub.ui.TouchpadModeOverlay
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
 import com.flipafk.hub.ui.pixdesk.PixdeskColors
 import kotlinx.coroutines.Dispatchers
@@ -105,22 +105,38 @@ fun CoverWorkspaceScreen(
     onExpandToInnerScreen: () -> Unit,
     onKeepOnCoverScreen: () -> Unit,
     onLaunchExternalDex: () -> Unit,
+    onAppLaunched: () -> Unit = {},
     onCloseCoverMode: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var settings by remember { mutableStateOf(appRepository.loadPixdeskSettings()) }
+    // Đồng bộ cài đặt thời gian thực xuyên suốt Màn trong ↔ Màn ngoài (nạp đồng bộ ngay khung hình đầu chống nháy)!
+    remember(appRepository) { appRepository.loadPixdeskSettings() }
+    val settings by AppRepository.settingsFlow.collectAsState()
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var toggleState by remember { mutableStateOf(quickActions.readState()) }
     var searchQuery by remember { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var innerSnapshot by remember { mutableStateOf(InnerScreenSnapshot()) }
     var virtualTouchMarker by remember { mutableStateOf<Offset?>(null) }
+    var isCoverDexTouchpadOpen by remember { mutableStateOf(false) }
 
     val sharedState by CoverSessionStore.state.collectAsState()
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
+
+    // Tự động chuyển màn ngoài sang Bàn di chuột S24 Ultra sau 5 giây CHỈ KHI đang kết nối màn rời/TV DeX!
+    LaunchedEffect(displayProfile.hasExternalDexDisplay, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
+        if (displayProfile.hasExternalDexDisplay && settings.turnOffPhoneScreenOnDex && settings.coverAsTouchpadOnDex) {
+            if (!isCoverDexTouchpadOpen) {
+                delay(5000L)
+                isCoverDexTouchpadOpen = true
+            }
+        } else if (!displayProfile.hasExternalDexDisplay && isCoverDexTouchpadOpen) {
+            isCoverDexTouchpadOpen = false
+        }
+    }
 
     val coverTabs = CoverTab.entries
     val pagerState = rememberPagerState(
@@ -162,7 +178,6 @@ fun CoverWorkspaceScreen(
     }
 
     fun updateSettings(next: PixdeskSettings) {
-        settings = next
         appRepository.savePixdeskSettings(next)
         FlipControlAccessibilityService.syncCoverConfig()
         onCoverRotationChanged(next.coverAutoRotateEnabled, next.coverRotationDegrees)
@@ -222,6 +237,7 @@ fun CoverWorkspaceScreen(
                     locationLabel = if (res.effectiveDisplayId == displayProfile.coverDisplayId || displayProfile.isCompactCover) "Màn ngoài Flex" else "Màn trong"
                 )
             )
+            onAppLaunched()
         } else {
             val err = res.message ?: "Không thể mở '${app.label}' lúc này."
             CoverSessionStore.setSystemBlockMessage(err)
@@ -277,6 +293,26 @@ fun CoverWorkspaceScreen(
 
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
         Box(modifier = rotationModifier) {
+            if (isCoverDexTouchpadOpen && displayProfile.hasExternalDexDisplay) {
+                TouchpadModeOverlay(
+                    connectedTargetName = displayProfile.externalDisplayName ?: "Màn hình rời DeX",
+                    targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
+                    pointerScale = settings.pointerSize.scale,
+                    onOpenPermissionWizard = { quickActions.openAccessibilitySettings() },
+                    onCursorMove = { x, y -> CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y) },
+                    onCursorClick = { CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true },
+                    onCursorDoubleClick = { CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true },
+                    onCursorRightClick = { CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true },
+                    onCursorScroll = { dx, dy -> CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true },
+                    onCursorDragHold = { active -> CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true },
+                    onShowDesktopDex = {
+                        CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
+                        onLaunchExternalDex()
+                    },
+                    onToggleDexStartMenu = { CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() },
+                    onExitMouseMode = { isCoverDexTouchpadOpen = false }
+                )
+            } else {
             PixdeskBackdrop(
                 preset = settings.wallpaperPreset,
                 customWallpaperUri = settings.customWallpaperUri,
@@ -285,7 +321,7 @@ fun CoverWorkspaceScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .then(if (normalizedRot == 0) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier.padding(6.dp))
                         .padding(bottom = if (displayProfile.isCompactCover) 6.dp else 4.dp)
                 ) {
                     // 1. THANH TRẠNG THÁI & ĐIỀU HƯỚNG GỌN ĐẸP (NHẤP 2 LẦN VÀO GIỜ ĐỂ TẮT MÀN HÌNH!)
@@ -350,15 +386,13 @@ fun CoverWorkspaceScreen(
                     }
 
                     // 2. NỘI DUNG 5 TRANG VUỐT LƯỚT NGANG MƯỢT MÀ 120HZ (HorizontalPager)
+                    // (Không gắn double-tap toàn trang để tránh chạm nhanh vào nút bị tắt màn hình nhầm!)
                     HorizontalPager(
                         state = pagerState,
                         beyondViewportPageCount = 1,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .pointerInput(settings.doubleTapToSleepEnabled) {
-                                detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
-                            }
                     ) { page ->
                         when (coverTabs[page]) {
                             // TRANG 0 (MẶC ĐỊNH KHI GẬP MÁY): LƯỚI ỨNG DỤNG MÀN NGOÀI SIÊU GỌN ĐẸP!
@@ -642,22 +676,6 @@ fun CoverWorkspaceScreen(
                                                     }
                                                 }
                                             }
-                                            .pointerInput(Unit) {
-                                                var dragStart = Offset.Zero
-                                                var dragEnd = Offset.Zero
-                                                detectDragGestures(
-                                                    onDragStart = { start -> dragStart = start; dragEnd = start },
-                                                    onDrag = { change, _ -> dragEnd = change.position },
-                                                    onDragEnd = {
-                                                        val w = size.width.coerceAtLeast(1).toFloat()
-                                                        val h = size.height.coerceAtLeast(1).toFloat()
-                                                        FlipControlAccessibilityService.dispatchInnerDisplaySwipe(
-                                                            dragStart.x / w, dragStart.y / h,
-                                                            dragEnd.x / w, dragEnd.y / h
-                                                        )
-                                                    }
-                                                )
-                                            }
                                             .padding(10.dp)
                                     ) {
                                         Column(
@@ -731,7 +749,7 @@ fun CoverWorkspaceScreen(
                                         virtualTouchMarker?.let { pt ->
                                             Box(
                                                 modifier = Modifier
-                                                    .offset(x = (pt.x / baseDensity.density - 10f).dp, y = (pt.y / baseDensity.density - 10f).dp)
+                                                    .offset(x = (pt.x / scaledDensity.density - 10f).dp, y = (pt.y / scaledDensity.density - 10f).dp)
                                                     .size(20.dp)
                                                     .clip(CircleShape)
                                                     .background(Color(0x8860A5FA))
@@ -747,7 +765,7 @@ fun CoverWorkspaceScreen(
                                             .clip(RoundedCornerShape(22.dp))
                                             .background(cardBg)
                                             .padding(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Text("Điều khiển", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain)
 
@@ -756,6 +774,14 @@ fun CoverWorkspaceScreen(
                                                 innerSnapshot = withContext(Dispatchers.IO) {
                                                     FlipControlAccessibilityService.readInnerScreenSnapshot()
                                                 }
+                                            }
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            CoverPillBtn("Cuộn ↑", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                FlipControlAccessibilityService.dispatchInnerDisplaySwipe(0.5f, 0.3f, 0.5f, 0.78f)
+                                            }
+                                            CoverPillBtn("Cuộn ↓", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                FlipControlAccessibilityService.dispatchInnerDisplaySwipe(0.5f, 0.78f, 0.5f, 0.3f)
                                             }
                                         }
                                         CoverPillBtn("Kéo app ra ngoài", false, btnBg, textMain, Modifier.fillMaxWidth()) {
@@ -930,8 +956,13 @@ fun CoverWorkspaceScreen(
                                     ) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             CoverPillBtn("Mở màn trong", true, btnBg, textMain, Modifier.weight(1f)) { onExpandToInnerScreen() }
+                                            if (displayProfile.hasExternalDexDisplay) {
+                                                CoverPillBtn("Chuột DeX", true, btnBg, textMain, Modifier.weight(1f)) {
+                                                    isCoverDexTouchpadOpen = true
+                                                }
+                                            }
                                             CoverPillBtn(
-                                                if (displayProfile.hasExternalDexDisplay) "Mở DeX rời ✅" else "Chiếu TV DeX",
+                                                if (displayProfile.hasExternalDexDisplay) "Mở DeX ✅" else "Chiếu TV DeX",
                                                 false, btnBg, textMain, Modifier.weight(1f)
                                             ) { onLaunchExternalDex() }
                                         }
@@ -976,6 +1007,7 @@ fun CoverWorkspaceScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

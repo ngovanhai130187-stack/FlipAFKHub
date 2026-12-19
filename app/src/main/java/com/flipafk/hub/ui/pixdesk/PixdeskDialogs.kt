@@ -30,12 +30,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
+import kotlinx.coroutines.launch
 
 /**
  * Trình Hướng Dẫn Mở Khoá Quyền Trợ Năng (Restricted Settings) trên Samsung Galaxy Z Flip 5:
@@ -273,12 +275,17 @@ fun PixdeskCoverAppsDialog(
 @Composable
 fun PixdeskWallpaperDialog(
     settings: PixdeskSettings,
+    appRepository: AppRepository,
     onUpdate: (PixdeskSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            onUpdate(settings.copy(customWallpaperUri = uri.toString()))
+            scope.launch {
+                val persisted = appRepository.persistPickedWallpaper(uri) ?: uri.toString()
+                onUpdate(settings.copy(customWallpaperUri = persisted))
+            }
         }
     }
 

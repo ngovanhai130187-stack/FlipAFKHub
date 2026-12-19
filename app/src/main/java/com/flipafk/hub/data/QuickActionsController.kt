@@ -1,11 +1,14 @@
 package com.flipafk.hub.data
 
+import android.Manifest
 import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.LocationManager
@@ -17,11 +20,14 @@ import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,7 +66,6 @@ data class SystemToggleState(
 
 class QuickActionsController(private val context: Context) {
 
-    private var torchEnabled = false
     private var currentTorchStrength = 2
     private var cachedIp: String = "Chưa có Wi-Fi"
     private var lastIpCheckMs: Long = 0L
@@ -68,6 +73,10 @@ class QuickActionsController(private val context: Context) {
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    init {
+        registerGlobalTorchObserver(cameraManager)
+    }
 
     private val backCameraId: String? by lazy {
         runCatching {
@@ -104,20 +113,21 @@ class QuickActionsController(private val context: Context) {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork)
 
-        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        val cellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val wifiEnabledFlag = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wm.isWifiEnabled
+        }.getOrDefault(false)
+        val wifi = wifiEnabledFlag || caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val cellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true || runCatching {
+            Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1
+        }.getOrDefault(false)
 
         val bt = runCatching {
             val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
             bm.adapter?.isEnabled == true
         }.getOrDefault(false)
 
-        val hotspotOn = runCatching {
-            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val m = wm.javaClass.getDeclaredMethod("isWifiApEnabled")
-            m.isAccessible = true
-            (m.invoke(wm) as? Boolean) == true
-        }.getOrDefault(false)
+        val hotspotOn = isPersonalHotspotActive()
 
         val autoRotate = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
@@ -178,7 +188,7 @@ class QuickActionsController(private val context: Context) {
             bluetoothEnabled = bt,
             mobileDataConnected = cellular,
             hotspotEnabled = hotspotOn,
-            flashlightOn = torchEnabled,
+            flashlightOn = sharedTorchEnabled,
             torchStrength = currentTorchStrength.coerceIn(1, maxTorchStrength.coerceAtLeast(1)),
             maxTorchStrength = maxTorchStrength,
             ringerMode = audioManager.ringerMode,
@@ -203,6 +213,56 @@ class QuickActionsController(private val context: Context) {
         )
     }
 
+    /**
+     * Phát hiện chuẩn xác Điểm truy cập cá nhân / Mobile Hotspot đang BẬT trên Samsung Galaxy Z Flip 5
+     * (Android 13/14/15/16 chặn reflection isWifiApEnabled -> kiểm tra thêm getWifiApState + interface swlan0/ap0/softap!).
+     */
+    fun isPersonalHotspotActive(): Boolean {
+        val viaReflection = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val enabledMethod = runCatching { wm.javaClass.getDeclaredMethod("isWifiApEnabled") }.getOrNull()
+            if (enabledMethod != null) {
+                enabledMethod.isAccessible = true
+                if ((enabledMethod.invoke(wm) as? Boolean) == true) return@runCatching true
+            }
+            val stateMethod = runCatching { wm.javaClass.getDeclaredMethod("getWifiApState") }.getOrNull()
+            if (stateMethod != null) {
+                stateMethod.isAccessible = true
+                val st = (stateMethod.invoke(wm) as? Int) ?: -1
+                if (st == 13 || st == 12) return@runCatching true // 13 = ENABLED, 12 = ENABLING
+            }
+            false
+        }.getOrDefault(false)
+        if (viaReflection) return true
+
+        return runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val nif = interfaces.nextElement()
+                if (!nif.isUp || nif.isLoopback) continue
+                val n = nif.name.lowercase()
+                if (n.startsWith("swlan") || n.startsWith("ap0") || n.startsWith("softap") || n == "wlan1" || n.startsWith("wlan2")) {
+                    val addrs = nif.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val a = addrs.nextElement()
+                        if (a is Inet4Address && !a.isLoopbackAddress) return@runCatching true
+                    }
+                }
+            }
+            false
+        }.getOrDefault(false)
+    }
+
+    fun isBluetoothActive(): Boolean = runCatching {
+        val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        bm.adapter?.isEnabled == true
+    }.getOrDefault(false)
+
+    fun isWifiActive(): Boolean = runCatching {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        wm.isWifiEnabled
+    }.getOrDefault(false)
+
     private fun queryLocalWifiIp(): String {
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces()
@@ -222,14 +282,23 @@ class QuickActionsController(private val context: Context) {
     }
 
     // =========================================================================
-    // BẬT / TẮT TRỰC TIẾP NGAY TRÊN THANH TIỆN ÍCH (TUYỆT ĐỐI KHÔNG NHẢY SANG CÀI ĐẶT!)
+    // BẬT / TẮT TRỰC TIẾP NGAY TRÊN THANH TIỆN ÍCH (KHÔNG NHẢY SANG TRANG CÀI ĐẶT!)
     // =========================================================================
 
     fun toggleWifiDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("wi-fi", "wifi", "wlan"), "Wi-Fi", onRefreshed) {
-                // Nếu màn ngoài không có ô Quick Panel -> hiện bảng nổi Wi-Fi/Internet ngay đè lên Pixdesk (không văng app!)
-                openWifiDetail()
+            return toggleViaOneUiTileSmart(
+                keywords = listOf("wi-fi", "wifi", "wlan"),
+                friendlyName = "Wi-Fi",
+                stateReader = { isWifiActive() },
+                onRefreshed = onRefreshed
+            ) {
+                // Chỉ hiện bảng nổi Wi-Fi nếu Quick Panel thực sự không có ô Wi-Fi
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    openWifiDetail()
+                } else {
+                    Toast.makeText(context, "Chưa thấy nút Wi-Fi trên bảng nhanh (nhấn giữ để mở cài đặt)", Toast.LENGTH_SHORT).show()
+                }
             }
         }
         Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Wi-Fi trực tiếp", Toast.LENGTH_SHORT).show()
@@ -239,18 +308,46 @@ class QuickActionsController(private val context: Context) {
 
     @Suppress("DEPRECATION")
     fun toggleBluetoothDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
-        val directSilent = runCatching {
-            val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-            val adapter = bm.adapter ?: return@runCatching false
-            if (adapter.isEnabled) adapter.disable() else adapter.enable()
-        }.getOrDefault(false)
-        if (directSilent) {
-            onRefreshed()
-            return true
+        val wasEnabled = isBluetoothActive()
+        val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+        if (hasBtPerm) {
+            val directSilent = runCatching {
+                val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+                val adapter = bm.adapter ?: return@runCatching false
+                if (wasEnabled) adapter.disable() else adapter.enable()
+            }.getOrDefault(false)
+            if (directSilent) {
+                onRefreshed()
+                return true
+            }
         }
+
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("bluetooth", "bt"), "Bluetooth", onRefreshed) {
-                openBluetoothDetail()
+            return toggleViaOneUiTileSmart(
+                keywords = listOf("bluetooth", "bt"),
+                friendlyName = "Bluetooth",
+                stateReader = { isBluetoothActive() },
+                onRefreshed = onRefreshed
+            ) {
+                // Nếu đang TẮT và có quyền BT -> bật hộp thoại nhỏ gọn ngay trên app (không chuyển sang Cài đặt!)
+                if (!wasEnabled && hasBtPerm) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                        return@toggleViaOneUiTileSmart
+                    }
+                }
+                Toast.makeText(context, "Chưa tìm thấy ô Bluetooth trên Quick Panel — hãy thêm Bluetooth vào Bảng nhanh hoặc nhấn giữ nút để mở", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        if (!wasEnabled && hasBtPerm) {
+            runCatching {
+                context.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
             }
         }
         Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Bluetooth trực tiếp", Toast.LENGTH_SHORT).show()
@@ -260,8 +357,13 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleMobileDataDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("dữ liệu di động", "mobile data", "dữ liệu", "cellular"), "Dữ liệu di động", onRefreshed) {
-                openMobileDataDetail()
+            return toggleViaOneUiTileSmart(
+                keywords = listOf("dữ liệu di động", "du lieu di dong", "mobile data", "dữ liệu", "du lieu", "cellular"),
+                friendlyName = "Dữ liệu di động",
+                stateReader = null,
+                onRefreshed = onRefreshed
+            ) {
+                Toast.makeText(context, "Thêm ô 'Dữ liệu di động' lên Bảng nhanh One UI để bật/tắt 1 chạm (nhấn giữ để mở cài đặt)", Toast.LENGTH_LONG).show()
             }
         }
         Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt 4G/5G trực tiếp", Toast.LENGTH_SHORT).show()
@@ -271,8 +373,32 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleHotspotDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("điểm truy cập di động", "điểm truy cập", "điểm phát sóng", "mobile hotspot", "hotspot", "điểm phát"), "Điểm truy cập", onRefreshed) {
-                openHotspotDetail()
+            return toggleViaOneUiTileSmart(
+                keywords = listOf(
+                    "điểm truy cập di động",
+                    "diem truy cap di dong",
+                    "điểm truy cập cá nhân",
+                    "diem truy cap ca nhan",
+                    "điểm truy cập",
+                    "diem truy cap",
+                    "điểm phát sóng",
+                    "diem phat song",
+                    "mobile hotspot",
+                    "personal hotspot",
+                    "hotspot",
+                    "chia sẻ kết nối",
+                    "chia se ket noi",
+                    "điểm phát"
+                ),
+                friendlyName = "Điểm truy cập cá nhân",
+                stateReader = { isPersonalHotspotActive() },
+                onRefreshed = onRefreshed
+            ) {
+                Toast.makeText(
+                    context,
+                    "Chưa thấy 'Điểm truy cập di động' trên Bảng nhanh One UI — thêm ô này lên Quick Panel để bật/tắt 1 chạm (hoặc nhấn giữ nút để mở cài đặt)",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
         Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Điểm truy cập trực tiếp", Toast.LENGTH_SHORT).show()
@@ -294,8 +420,13 @@ class QuickActionsController(private val context: Context) {
             return true
         }
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("vị trí", "location", "gps"), "Vị trí", onRefreshed) {
-                openLocationDetail()
+            return toggleViaOneUiTileSmart(
+                keywords = listOf("vị trí", "vi tri", "location", "gps"),
+                friendlyName = "Vị trí",
+                stateReader = null,
+                onRefreshed = onRefreshed
+            ) {
+                Toast.makeText(context, "Thêm ô 'Vị trí' vào Bảng nhanh One UI để bật/tắt 1 chạm (nhấn giữ để mở cài đặt)", Toast.LENGTH_LONG).show()
             }
         }
         Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Vị trí trực tiếp", Toast.LENGTH_SHORT).show()
@@ -313,8 +444,13 @@ class QuickActionsController(private val context: Context) {
             return true
         }
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("tiết kiệm pin", "power saving", "battery saver"), "Tiết kiệm pin", onRefreshed) {
-                openBatterySaverDetail()
+            return toggleViaOneUiTileSmart(
+                keywords = listOf("tiết kiệm pin", "tiet kiem pin", "power saving", "battery saver"),
+                friendlyName = "Tiết kiệm pin",
+                stateReader = null,
+                onRefreshed = onRefreshed
+            ) {
+                Toast.makeText(context, "Nhấn giữ để mở cài đặt Tiết kiệm pin", Toast.LENGTH_SHORT).show()
             }
         }
         onNeedUnlockWizard()
@@ -323,7 +459,9 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleNfcDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("nfc"), "NFC", onRefreshed) { openNfcDetail() }
+            return toggleViaOneUiTileSmart(listOf("nfc"), "NFC", null, onRefreshed) {
+                Toast.makeText(context, "Nhấn giữ để mở cài đặt NFC", Toast.LENGTH_SHORT).show()
+            }
         }
         onNeedUnlockWizard()
         return false
@@ -331,8 +469,13 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleAirplaneDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("chế độ máy bay", "máy bay", "airplane", "flight mode"), "Chế độ máy bay", onRefreshed) {
-                openAirplaneDetail()
+            return toggleViaOneUiTileSmart(
+                keywords = listOf("chế độ máy bay", "che do may bay", "máy bay", "may bay", "airplane", "flight mode"),
+                friendlyName = "Chế độ máy bay",
+                stateReader = null,
+                onRefreshed = onRefreshed
+            ) {
+                Toast.makeText(context, "Nhấn giữ để mở cài đặt Chế độ máy bay", Toast.LENGTH_SHORT).show()
             }
         }
         Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Máy bay trực tiếp", Toast.LENGTH_SHORT).show()
@@ -343,12 +486,21 @@ class QuickActionsController(private val context: Context) {
     private fun toggleViaOneUiTileSmart(
         keywords: List<String>,
         friendlyName: String,
+        stateReader: (() -> Boolean)?,
         onRefreshed: () -> Unit,
         onNotOnQuickPanelFallback: () -> Unit
     ): Boolean {
-        return FlipControlAccessibilityService.toggleOneUiQuickTile(keywords) { ok ->
+        val beforeState = stateReader?.invoke()
+        return FlipControlAccessibilityService.toggleOneUiQuickTile(
+            keywords = keywords,
+            friendlyName = friendlyName,
+            stateChangedVerifier = if (beforeState != null && stateReader != null) {
+                { stateReader.invoke() != beforeState }
+            } else {
+                null
+            }
+        ) { ok ->
             if (!ok) {
-                // Nếu bảng nhanh One UI (đặc biệt màn ngoài Flex) không có sẵn ô này -> mở ngay bảng bật/tắt gọn thay vì báo lỗi đứng yên!
                 onNotOnQuickPanelFallback()
             }
             onRefreshed()
@@ -387,15 +539,16 @@ class QuickActionsController(private val context: Context) {
     fun toggleFlashlight(): Boolean {
         val camId = backCameraId ?: return false
         return runCatching {
-            torchEnabled = !torchEnabled
-            if (torchEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && maxTorchStrength > 1) {
+            val next = !sharedTorchEnabled
+            if (next && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && maxTorchStrength > 1) {
                 cameraManager.turnOnTorchWithStrengthLevel(camId, currentTorchStrength.coerceIn(1, maxTorchStrength))
             } else {
-                cameraManager.setTorchMode(camId, torchEnabled)
+                cameraManager.setTorchMode(camId, next)
             }
-            torchEnabled
+            sharedTorchEnabled = next
+            next
         }.getOrElse {
-            torchEnabled = false
+            sharedTorchEnabled = false
             Toast.makeText(context, "Không thể bật đèn pin lúc này", Toast.LENGTH_SHORT).show()
             false
         }
@@ -406,7 +559,7 @@ class QuickActionsController(private val context: Context) {
         currentTorchStrength = level.coerceIn(1, maxTorchStrength.coerceAtLeast(1))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && maxTorchStrength > 1) {
             runCatching {
-                torchEnabled = true
+                sharedTorchEnabled = true
                 cameraManager.turnOnTorchWithStrengthLevel(camId, currentTorchStrength)
             }
         }
@@ -544,6 +697,28 @@ class QuickActionsController(private val context: Context) {
         val ok = runCatching { context.startActivity(primary); true }.getOrDefault(false)
         if (!ok && fallbackAction != null) {
             runCatching { context.startActivity(Intent(fallbackAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var sharedTorchEnabled = false
+        @Volatile
+        private var torchCallbackRegistered = false
+
+        private fun registerGlobalTorchObserver(cm: CameraManager) {
+            if (torchCallbackRegistered) return
+            torchCallbackRegistered = true
+            runCatching {
+                cm.registerTorchCallback(
+                    object : CameraManager.TorchCallback() {
+                        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                            sharedTorchEnabled = enabled
+                        }
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+            }
         }
     }
 }

@@ -88,6 +88,12 @@ class DexPcPresentation(
     private lateinit var quickTrayOverlay: LinearLayout
     private lateinit var quickTrayHeader: TextView
     private lateinit var quickTrayVolLabel: TextView
+    private lateinit var trayWifiBtn: TextView
+    private lateinit var trayBtBtn: TextView
+    private lateinit var trayDataBtn: TextView
+    private lateinit var trayHotspotBtn: TextView
+    private lateinit var trayFlashBtn: TextView
+    private val placementChipMap = mutableMapOf<DexWindowPlacement, TextView>()
     private lateinit var rightClickMenuOverlay: LinearLayout
     private lateinit var tempText: TextView
     private lateinit var wifiStatusText: TextView
@@ -293,6 +299,7 @@ class DexPcPresentation(
         }
         topRow.addView(startMenuTitle)
 
+        placementChipMap.clear()
         DexWindowPlacement.entries.forEach { mode ->
             val chip = TextView(context).apply {
                 text = mode.label
@@ -306,9 +313,13 @@ class DexPcPresentation(
                 background = pillBg(if (mode == currentPlacement) "#2563EB" else "#1F2937", 14)
                 setOnClickListener {
                     currentPlacement = mode
+                    placementChipMap.forEach { (m, view) ->
+                        view.background = pillBg(if (m == currentPlacement) "#2563EB" else "#1F2937", 14)
+                    }
                     Toast.makeText(hostContext, "Chế độ cửa sổ DeX: ${mode.label}", Toast.LENGTH_SHORT).show()
                 }
             }
+            placementChipMap[mode] = chip
             topRow.addView(chip)
         }
 
@@ -398,10 +409,16 @@ class DexPcPresentation(
             setOnClickListener { action() }
         }
 
-        toggleRow.addView(trayBtn("Wi-Fi") { quickActions.toggleWifiDirect(onRefreshed = { refreshStatusAsync() }) })
-        toggleRow.addView(trayBtn("BT") { quickActions.toggleBluetoothDirect(onRefreshed = { refreshStatusAsync() }) })
-        toggleRow.addView(trayBtn("4G/5G") { quickActions.toggleMobileDataDirect(onRefreshed = { refreshStatusAsync() }) })
-        toggleRow.addView(trayBtn("Đèn pin") { quickActions.toggleFlashlight(); refreshStatusAsync() })
+        trayWifiBtn = trayBtn("Wi-Fi") { quickActions.toggleWifiDirect(onRefreshed = { refreshStatusAsync() }) }
+        trayBtBtn = trayBtn("BT") { quickActions.toggleBluetoothDirect(onRefreshed = { refreshStatusAsync() }) }
+        trayDataBtn = trayBtn("4G/5G") { quickActions.toggleMobileDataDirect(onRefreshed = { refreshStatusAsync() }) }
+        trayHotspotBtn = trayBtn("Phát") { quickActions.toggleHotspotDirect(onRefreshed = { refreshStatusAsync() }) }
+        trayFlashBtn = trayBtn("Đèn") { quickActions.toggleFlashlight(); refreshStatusAsync() }
+        toggleRow.addView(trayWifiBtn)
+        toggleRow.addView(trayBtBtn)
+        toggleRow.addView(trayDataBtn)
+        toggleRow.addView(trayHotspotBtn)
+        toggleRow.addView(trayFlashBtn)
         quickTrayOverlay.addView(toggleRow)
 
         // Hàng chỉnh Âm lượng - / +
@@ -682,6 +699,13 @@ class DexPcPresentation(
         batteryPill.text = "${st.batteryPercent}"
         quickTrayHeader.text = "Pixdesk PC • Pin ${st.batteryPercent}% • ${st.batteryTempC.toInt()}°C"
         quickTrayVolLabel.text = "Âm lượng: ${(st.mediaVolumeFraction * 100).toInt()}%"
+        if (::trayWifiBtn.isInitialized) {
+            trayWifiBtn.background = pillBg(if (st.wifiConnected) "#2563EB" else "#1E293B", 14)
+            trayBtBtn.background = pillBg(if (st.bluetoothEnabled) "#2563EB" else "#1E293B", 14)
+            trayDataBtn.background = pillBg(if (st.mobileDataConnected) "#2563EB" else "#1E293B", 14)
+            trayHotspotBtn.background = pillBg(if (st.hotspotEnabled) "#2563EB" else "#1E293B", 14)
+            trayFlashBtn.background = pillBg(if (st.flashlightOn) "#2563EB" else "#1E293B", 14)
+        }
 
         val cal = Calendar.getInstance()
         val h24 = cal.get(Calendar.HOUR_OF_DAY)
@@ -866,7 +890,11 @@ class DexPcPresentation(
         cursorNormX = xNorm.coerceIn(0f, 1f)
         cursorNormY = yNorm.coerceIn(0f, 1f)
         if (::cursorOverlay.isInitialized) {
-            cursorOverlay.setNormalizedPosition(cursorNormX, cursorNormY)
+            // Tránh 2 con trỏ chuột đè lên nhau: ẩn con trỏ nội bộ khi Trợ năng đã vẽ con trỏ hệ thống trên màn rời!
+            cursorOverlay.visibility = if (FlipControlAccessibilityService.isSystemCursorActive) View.GONE else View.VISIBLE
+            if (cursorOverlay.visibility == View.VISIBLE) {
+                cursorOverlay.setNormalizedPosition(cursorNormX, cursorNormY)
+            }
         }
         if (isDragging) {
             dispatchMotion(MotionEvent.ACTION_MOVE, dragDownTime, SystemClock.uptimeMillis())

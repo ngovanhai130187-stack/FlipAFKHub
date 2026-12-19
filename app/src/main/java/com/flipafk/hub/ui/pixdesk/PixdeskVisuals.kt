@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -125,6 +127,7 @@ fun PixdeskTopBar(
     notificationCount: Int,
     settings: PixdeskSettings,
     onSelectTab: (PixdeskTab) -> Unit,
+    onDoubleTapClock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = settings.wallpaperPreset.isDark
@@ -158,7 +161,12 @@ fun PixdeskTopBar(
             modifier = Modifier
                 .clip(RoundedCornerShape(22.dp))
                 .background(cardBg)
-                .clickable { onSelectTab(PixdeskTab.SETTINGS) }
+                .pointerInput(onSelectTab, onDoubleTapClock) {
+                    detectTapGestures(
+                        onTap = { onSelectTab(PixdeskTab.SETTINGS) },
+                        onDoubleTap = { onDoubleTapClock() }
+                    )
+                }
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             Row(

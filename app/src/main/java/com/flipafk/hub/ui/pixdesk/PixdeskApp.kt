@@ -87,7 +87,9 @@ fun PixdeskApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var settings by remember { mutableStateOf(appRepository.loadPixdeskSettings()) }
+    // Đồng bộ cài đặt thời gian thực giữa Màn trong ↔ Màn ngoài Flex (nạp đồng bộ ngay khung hình đầu chống nháy)!
+    remember(appRepository) { appRepository.loadPixdeskSettings() }
+    val settings by AppRepository.settingsFlow.collectAsState()
     var flexScaleMode by remember { mutableStateOf(appRepository.loadFlexScaleMode()) }
     // Mở app lên ngay Trang chủ kích hoạt Màn hình ngoài & DeX gọn đẹp!
     var activeTab by remember { mutableStateOf(PixdeskTab.HOME) }
@@ -142,7 +144,6 @@ fun PixdeskApp(
     val pinnedApps = remember(allApps) { allApps.filter { it.isPinned } }
 
     fun updateSettings(next: PixdeskSettings) {
-        settings = next
         appRepository.savePixdeskSettings(next)
         // Đồng bộ TỨC THÌ xuống Trợ năng & bộ xoay màn hình ngoài!
         FlipControlAccessibilityService.syncCoverConfig()
@@ -352,22 +353,19 @@ fun PixdeskApp(
                         )
 
                         else -> Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(settings.doubleTapToSleepEnabled) {
-                                    detectTapGestures(onDoubleTap = {
-                                        if (settings.doubleTapToSleepEnabled) {
-                                            FlipControlAccessibilityService.performLockScreen()
-                                        }
-                                    })
-                                }
+                            modifier = Modifier.fillMaxSize()
                         ) {
                             PixdeskTopBar(
                                 activeTab = activeTab,
                                 toggleState = toggleState,
                                 notificationCount = badgeCount,
                                 settings = settings,
-                                onSelectTab = { activeTab = it }
+                                onSelectTab = { activeTab = it },
+                                onDoubleTapClock = {
+                                    if (settings.doubleTapToSleepEnabled) {
+                                        FlipControlAccessibilityService.performLockScreen()
+                                    }
+                                }
                             )
 
                             // Chuyển cảnh vuốt lướt ngang 120Hz (HorizontalPager) giữa 5 trang chính!
@@ -537,7 +535,7 @@ fun PixdeskApp(
                 }
 
                 if (showWallpaperDialog) {
-                    PixdeskWallpaperDialog(settings, ::updateSettings) { showWallpaperDialog = false }
+                    PixdeskWallpaperDialog(settings, appRepository, ::updateSettings) { showWallpaperDialog = false }
                 }
 
                 if (showHiddenAppsDialog) {

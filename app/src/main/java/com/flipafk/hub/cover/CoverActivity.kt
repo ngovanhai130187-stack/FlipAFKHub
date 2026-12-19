@@ -142,8 +142,14 @@ class CoverActivity : ComponentActivity() {
         val sysRot = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.rotation else windowManager.defaultDisplay?.rotation
         }.getOrNull() ?: Surface.ROTATION_0
-        // Nếu One UI đã tự xoay hệ thống (!= ROTATION_0) thì không xoay trùng; nếu One UI khóa hướng 0° trên Flex thì xoay bằng Compose!
-        fallbackRotationState.intValue = if (sysRot == Surface.ROTATION_0) desiredDeg else 0
+        val sysDeg = when (sysRot) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        // Tính góc xoay bù chính xác: nếu One UI đã tự xoay đúng góc mong muốn -> 0°, nếu One UI khoá hướng hoặc lệch góc -> bù chính xác!
+        fallbackRotationState.intValue = ((desiredDeg - sysDeg) % 360 + 360) % 360
     }
 
     override fun onStart() {
@@ -151,6 +157,8 @@ class CoverActivity : ComponentActivity() {
         displayManager.registerDisplayListener(displayListener, null)
         orientationListener?.enable()
         refreshProfile()
+        val latest = appRepository.loadPixdeskSettings()
+        applyCoverOrientationPolicy(latest.coverAutoRotateEnabled, latest.coverRotationDegrees)
     }
 
     override fun onStop() {
