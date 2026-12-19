@@ -16,8 +16,10 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
@@ -40,8 +42,10 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.PixdeskSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -77,6 +81,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var cachedAppsForOverlay: List<AppItem> = emptyList()
+    @Volatile private var cachedSettings: PixdeskSettings = PixdeskSettings()
+    @Volatile private var cachedFoldedCoverId: Int? = null
     @Volatile private var lastRedirectedPkg: String? = null
     @Volatile private var lastRedirectMs: Long = 0L
     @Volatile private var lastHomeReplaceMs: Long = 0L
@@ -84,6 +90,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Volatile private var lastFoldAutoLaunchMs: Long = 0L
     @Volatile private var lastQuickTileActionMs: Long = 0L
     @Volatile private var isRunningQuickTile: Boolean = false
+    private var lastOverlayTopologySig: String = ""
+    private val debouncedOverlaySyncRunnable = Runnable { syncAllDisplayOverlays(force = false) }
 
     // --- Multi-Display System Mouse Cursor Overlay (0,0 tip-aligned, coalesced updates) ---
     private var cursorView: DeXSystemCursorView? = null
@@ -120,12 +128,27 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private var coverDrawerWm: WindowManager? = null
     private var virtualNavBarView: View? = null
     private var virtualNavBarWm: WindowManager? = null
+    private var virtualNavBarParams: WindowManager.LayoutParams? = null
+    private var virtualNavBarDensity: Float = 1f
+    private var virtualNavBarDragHandle: TextView? = null
+    private val virtualNavBarButtons = mutableListOf<Pair<TextView, Float>>()
     private var virtualNavBarDisplayId: Int = Display.DEFAULT_DISPLAY
+    private var virtualNavBarAppliedScale: Int = -1
+    private val pendingHideNavBarRunnable = Runnable { hideVirtualNavBarSync() }
+    private val debouncedConfigSyncRunnable = Runnable { syncAllDisplayOverlays(force = true) }
+
+    // --- Resizable Floating Compact Keyboard Overlay (điều khiển trực tiếp bằng thanh kích cỡ bàn phím!) ---
+    private var floatingKeyboardView: View? = null
+    private var floatingKeyboardWm: WindowManager? = null
+    private var floatingKeyboardDisplayId: Int = Display.DEFAULT_DISPLAY
+    private var floatingKeyboardAppliedPct: Int = -1
+    private var floatingKeyboardShiftOn: Boolean = false
 
     // --- Persistent Samsung DeX Taskbar Overlay on External Display (CHỈ hiện khi App full-screen che DexPcPresentation!) ---
     private var dexTaskbarView: View? = null
     private var dexTaskbarWm: WindowManager? = null
     private var dexTaskbarDisplayId: Int = Display.DEFAULT_DISPLAY
+    private var dexTaskbarAppliedScale: Int = -1
     private var dexTaskbarClockView: TextView? = null
     private val dexTaskbarClockRunnable = object : Runnable {
         override fun run() {
@@ -140,9 +163,19 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private var innerLockView: View? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = syncAllDisplayOverlays()
-        override fun onDisplayRemoved(displayId: Int) = syncAllDisplayOverlays()
-        override fun onDisplayChanged(displayId: Int) = syncAllDisplayOverlays()
+        override fun onDisplayAdded(displayId: Int) = scheduleOverlaySync(force = true)
+        override fun onDisplayRemoved(displayId: Int) = scheduleOverlaySync(force = true)
+        override fun onDisplayChanged(displayId: Int) = scheduleOverlaySync(force = false)
+    }
+
+    private fun scheduleOverlaySync(force: Boolean) {
+        mainHandler.removeCallbacks(debouncedOverlaySyncRunnable)
+        if (force) {
+            syncAllDisplayOverlays(force = true)
+        } else {
+            // Bỏ qua bão sự kiện LTPO 24Hz↔120Hz của Z Flip 5 -> giảm mạnh CPU, chống giật lag & nóng máy!
+            mainHandler.postDelayed(debouncedOverlaySyncRunnable, 260L)
+        }
     }
 
     override fun onServiceConnected() {
@@ -151,51 +184,46 @@ class FlipControlAccessibilityService : AccessibilityService() {
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         appRepository = AppRepository(applicationContext)
+        cachedSettings = appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
         refreshCursorDisplayMetrics(Display.DEFAULT_DISPLAY)
         instanceRef = WeakReference(this)
 
         displayManager.registerDisplayListener(displayListener, mainHandler)
         preloadAppsAsync()
-        syncAllDisplayOverlays()
+        syncAllDisplayOverlays(force = true)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val et = event.eventType
-        if (et != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && et != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
-        val settings = appRepository.loadPixdeskSettings()
+        // Siêu nhẹ 0.001ms: đọc từ biến bộ nhớ đệm thay vì đọc 30 SharedPreferences & DisplayManager IPC trên Main Thread!
+        val settings = cachedSettings
         if (!settings.pixdeskEnabled) return
+        val coverId = cachedFoldedCoverId ?: return
 
         val now = System.currentTimeMillis()
-        val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
-        val isInnerAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
-        val pkg = event.packageName?.toString().orEmpty()
-        val clsName = event.className?.toString().orEmpty()
-
-        val coverDisp = findActiveCoverDisplay() ?: return
-        val phoneFolded = !isInnerAwake
-        if (!phoneFolded) return
-
         // Nếu đang thao tác bật/tắt Quick Tile hoặc màn hình đang khóa PIN -> TUYỆT ĐỐI không tranh giành cửa sổ!
         if (isRunningQuickTile || (now - lastQuickTileActionMs < 2600L)) return
         if (keyguardManager.isKeyguardLocked) return
 
+        val pkg = event.packageName?.toString().orEmpty()
+        val clsName = event.className?.toString().orEmpty()
         if (pkg == packageName) return
 
         // Nếu đang mở Quick Panel / Bảng âm lượng / Thông báo trên màn ngoài thì giữ nguyên, không đè Pixdesk lên!
         if (isTransientSystemOverlay(pkg, clsName)) return
 
         // 1. THAY THẾ MẶC ĐỊNH GOOD LOCK / SAMSUNG COVER HOME KHI BẤM NÚT HOME (phản hồi nhanh 280ms, không nháy chuyển cảnh One UI!):
-        val activeCoverPkg = if (pkg.isNotBlank()) pkg else detectTopPackageOnDisplay(coverDisp.displayId)
+        val activeCoverPkg = if (pkg.isNotBlank()) pkg else detectTopPackageOnDisplay(coverId)
         if (activeCoverPkg == packageName) return
         if (settings.replaceSamsungCoverHome && isSamsungOrGoodLockCoverHome(activeCoverPkg, clsName)) {
             if (now - lastHomeReplaceMs > 280L) {
                 lastHomeReplaceMs = now
                 mainHandler.post {
                     if (!isRunningQuickTile && !keyguardManager.isKeyguardLocked) {
-                        launchCoverWorkspaceOnDisplay(coverDisp.displayId)
+                        launchCoverWorkspaceOnDisplay(coverId)
                     }
                 }
             }
@@ -218,7 +246,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         CoverAppLauncher.launchAppDetailed(
                             context = this,
                             packageName = pkg,
-                            targetDisplayId = coverDisp.displayId,
+                            targetDisplayId = coverId,
                             placement = DexWindowPlacement.FULLSCREEN
                         )
                     }
@@ -246,10 +274,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         hideMouseCursorSync()
-        hideCoverDrawerInternal()
-        hideFlexEdgePillInternal()
-        hideVirtualNavBarInternal()
-        hideDexTaskbarInternal()
+        hideCoverDrawerSync()
+        hideFlexEdgePillSync()
+        hideVirtualNavBarSync()
+        hideFloatingKeyboardSync()
+        hideDexTaskbarSync()
         hideInnerTouchLockInternal()
         serviceScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
@@ -265,7 +294,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 if (dexTaskbarView != null) {
                     findActiveExternalDexDisplay()?.let { ext ->
                         if (!CoverWorkspaceService.isDexPresentationShowing) {
-                            showDexTaskbarInternal(ext)
+                            showDexTaskbarSync(ext, cachedSettings.taskScalePercent)
                         }
                     }
                 }
@@ -344,38 +373,66 @@ class FlipControlAccessibilityService : AccessibilityService() {
      * - Gắn Thanh mép trái Flex & Thanh điều hướng ảo đúng lên Display #1
      * - Gắn Thanh Taskbar DeX cố định trên màn rời CHỈ KHI DexPcPresentation đang ẩn (tránh đè 2 Taskbar!)
      */
-    private fun syncAllDisplayOverlays() {
+    private fun syncAllDisplayOverlays(force: Boolean = false) {
         mainHandler.post {
-            val settings = appRepository.loadPixdeskSettings()
+            val settings = AppRepository.settingsFlow.value
+            cachedSettings = settings
+
+            val topologySig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" } +
+                "#${settings.pixdeskEnabled}:${settings.advancedCoverLauncher}:${settings.virtualNavBarEnabled}:${settings.virtualNavBarCoverOnly}:${settings.taskScalePercent}:${settings.keyboardHeightPercent}:${CoverWorkspaceService.isDexPresentationShowing}"
+            if (!force && topologySig == lastOverlayTopologySig) return@post
+            lastOverlayTopologySig = topologySig
+
             val activeCover = findActiveCoverDisplay()
             val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
             val isNowCoverAwakeFolded = activeCover != null && (defaultDisp == null || defaultDisp.state != Display.STATE_ON)
+            cachedFoldedCoverId = if (isNowCoverAwakeFolded) activeCover?.displayId else null
 
             // 1. Đồng bộ Thanh mép trái Flex Window
             if (settings.pixdeskEnabled && settings.advancedCoverLauncher && isNowCoverAwakeFolded) {
                 val targetCoverId = activeCover!!.displayId
                 if (edgePillView == null || edgePillDisplayId != targetCoverId) {
-                    hideFlexEdgePillInternal()
-                    showFlexEdgePillInternal(activeCover)
+                    hideFlexEdgePillSync()
+                    showFlexEdgePillSync(activeCover)
                 }
-            } else if (settings.pixdeskEnabled && settings.advancedCoverLauncher && activeCover == null) {
-                // Khi mở máy về màn trong, ẩn thanh mép trái để không vướng màn chính
-                hideCoverDrawerInternal()
-                hideFlexEdgePillInternal()
             } else {
-                hideCoverDrawerInternal()
-                hideFlexEdgePillInternal()
+                hideCoverDrawerSync()
+                hideFlexEdgePillSync()
             }
 
-            // 1.5. Đồng bộ Thanh điều hướng ảo trên màn hình ngoài khi bật virtualNavBarEnabled
-            if (settings.pixdeskEnabled && settings.virtualNavBarEnabled && isNowCoverAwakeFolded) {
-                val targetCoverId = activeCover!!.displayId
-                if (virtualNavBarView == null || virtualNavBarDisplayId != targetCoverId) {
-                    hideVirtualNavBarInternal()
-                    showVirtualNavBarInternal(activeCover)
+            // 1.5. Đồng bộ Thanh điều hướng ảo 0% chớp nháy:
+            // - Đổi cỡ TẠI CHỖ (updateViewLayout) không gỡ/tạo lại cửa sổ!
+            // - Chống nháy khi chuyển cảnh/gập mở máy bằng trễ ẩn 380ms (chỉ ẩn ngay khi người dùng chủ động tắt!)
+            val navTargetDisplay: Display? = when {
+                !settings.pixdeskEnabled || !settings.virtualNavBarEnabled -> null
+                isNowCoverAwakeFolded -> activeCover
+                !settings.virtualNavBarCoverOnly && defaultDisp != null && defaultDisp.state == Display.STATE_ON -> defaultDisp
+                else -> null
+            }
+            if (navTargetDisplay != null) {
+                mainHandler.removeCallbacks(pendingHideNavBarRunnable)
+                if (virtualNavBarView != null && virtualNavBarDisplayId == navTargetDisplay.displayId) {
+                    if (virtualNavBarAppliedScale != settings.taskScalePercent) {
+                        updateVirtualNavBarScaleInPlace(settings.taskScalePercent)
+                    }
+                } else {
+                    showVirtualNavBarSync(navTargetDisplay, settings.taskScalePercent)
                 }
             } else {
-                hideVirtualNavBarInternal()
+                mainHandler.removeCallbacks(pendingHideNavBarRunnable)
+                if (!settings.pixdeskEnabled || !settings.virtualNavBarEnabled) {
+                    hideVirtualNavBarSync()
+                } else if (virtualNavBarView != null) {
+                    mainHandler.postDelayed(pendingHideNavBarRunnable, 380L)
+                }
+            }
+
+            // 1.6. Cập nhật trực tiếp kích cỡ Bàn phím nổi nếu đang mở khi người dùng kéo thanh chỉnh kích cỡ bàn phím!
+            if (floatingKeyboardView != null && floatingKeyboardAppliedPct != settings.keyboardHeightPercent) {
+                val targetDisp = displayManager.getDisplay(floatingKeyboardDisplayId) ?: defaultDisp
+                if (targetDisp != null) {
+                    showFloatingKeyboardSync(targetDisp, settings.keyboardHeightPercent)
+                }
             }
 
             // 2. TỰ ĐỘNG KÍCH HOẠT & CHẠY PIXDESK TOÀN DIỆN KHI GẬP MÁY / ĐÁNH THỨC MÀN HÌNH NGOÀI Z FLIP 5!
@@ -389,7 +446,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         if (stillCover != null && stillCover.displayId == coverId && !isRunningQuickTile) {
                             val topBefore = detectTopPackageOnDisplay(coverId)
                             if (topBefore != packageName) {
-                                // Thử mở thẳng CoverActivity lên màn hình ngoài Flex (KHÔNG bị chặn giả bởi canStartActivityOnDisplay!)
                                 val coverIntent = Intent(this, CoverActivity::class.java).apply {
                                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -402,7 +458,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
                                     runCatching { startActivity(coverIntent) }
                                 }
 
-                                // Kiểm tra lại sau 480ms: nếu One UI chưa bật MultiStar chặn CoverActivity -> bật ngay Ngăn kéo + Điều khiển nhanh nổi trên Flex!
                                 mainHandler.postDelayed({
                                     val stillAwake = findActiveCoverDisplay()
                                     if (stillAwake != null && stillAwake.displayId == coverId && !keyguardManager.isKeyguardLocked) {
@@ -417,19 +472,21 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     }, 360L)
                 }
             } else if (!isNowCoverAwakeFolded && wasCoverAwakeFolded) {
-                hideCoverDrawerInternal()
+                hideCoverDrawerSync()
             }
             wasCoverAwakeFolded = isNowCoverAwakeFolded
 
-            // 3. Đồng bộ Thanh Taskbar DeX cố định CHỈ KHI có màn rời HDMI/TV VÀ DexPcPresentation đang ẩn (không đè 2 Taskbar!)
+            // 3. Đồng bộ Thanh Taskbar Samsung DeX S24 Ultra cố định CHỈ KHI có màn rời HDMI/TV VÀ DexPcPresentation đang ẩn
             val activeExt = findActiveExternalDexDisplay()
             if (settings.pixdeskEnabled && activeExt != null && !CoverWorkspaceService.isDexPresentationShowing) {
-                if (dexTaskbarView == null || dexTaskbarDisplayId != activeExt.displayId) {
-                    hideDexTaskbarInternal()
-                    showDexTaskbarInternal(activeExt)
+                if (dexTaskbarView == null ||
+                    dexTaskbarDisplayId != activeExt.displayId ||
+                    dexTaskbarAppliedScale != settings.taskScalePercent
+                ) {
+                    showDexTaskbarSync(activeExt, settings.taskScalePercent)
                 }
             } else {
-                hideDexTaskbarInternal()
+                hideDexTaskbarSync()
             }
         }
     }
@@ -1305,6 +1362,17 @@ class FlipControlAccessibilityService : AccessibilityService() {
         return (cursorX / cursorScreenW.coerceAtLeast(1)) to (cursorY / cursorScreenH.coerceAtLeast(1))
     }
 
+    private fun setCursorNormalizedInternal(xNorm: Float, yNorm: Float): Pair<Float, Float> {
+        val nx = xNorm.coerceIn(0f, 1f)
+        val ny = yNorm.coerceIn(0f, 1f)
+        cursorX = (nx * (cursorScreenW - 4).coerceAtLeast(1)).coerceIn(0f, (cursorScreenW - 4).toFloat())
+        cursorY = (ny * (cursorScreenH - 4).coerceAtLeast(1)).coerceIn(0f, (cursorScreenH - 4).toFloat())
+        if (cursorUpdateScheduled.compareAndSet(false, true)) {
+            mainHandler.post(cursorLayoutRunnable)
+        }
+        return nx to ny
+    }
+
     private fun recenterCursorInternal(): Pair<Float, Float> {
         refreshCursorDisplayMetrics(cursorDisplayId)
         cursorX = cursorScreenW * 0.5f
@@ -1357,74 +1425,83 @@ class FlipControlAccessibilityService : AccessibilityService() {
     // 4. THANH MÉP TRÁI MÀN NGOÀI + NGĂN KÉO APP NỔI TRỰC TIẾP TRÊN FLEX WINDOW!
     // =========================================================================
 
-    private fun showFlexEdgePillInternal(explicitCover: Display? = findActiveCoverDisplay()) {
-        mainHandler.post {
-            if (edgePillView != null) return@post
+    private fun showFlexEdgePillSync(explicitCover: Display? = findActiveCoverDisplay()) {
+        if (edgePillView != null) return
 
-            val targetCtx = if (explicitCover != null) createDisplayContext(explicitCover) else this
-            val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            edgePillDisplayId = explicitCover?.displayId ?: Display.DEFAULT_DISPLAY
+        val targetCtx = if (explicitCover != null) createDisplayContext(explicitCover) else this
+        val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        edgePillDisplayId = explicitCover?.displayId ?: Display.DEFAULT_DISPLAY
 
-            val pill = View(targetCtx).apply {
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#E6141414"))
-                    cornerRadii = floatArrayOf(0f, 0f, 24f, 24f, 24f, 24f, 0f, 0f)
-                    setStroke(3, Color.parseColor("#F0DCC8"))
-                }
-            }
-
-            val params = WindowManager.LayoutParams(
-                24,
-                140,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                x = 0
-                y = 0
-            }
-
-            var startX = 0f
-            var startTime = 0L
-
-            pill.setOnTouchListener { _, ev ->
-                when (ev.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        startX = ev.rawX
-                        startTime = System.currentTimeMillis()
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        val dx = ev.rawX - startX
-                        val elapsed = System.currentTimeMillis() - startTime
-                        when {
-                            dx > 55f -> performGlobalAction(GLOBAL_ACTION_RECENTS)
-                            elapsed >= 450L -> performGlobalAction(GLOBAL_ACTION_BACK)
-                            else -> toggleFloatingCoverDrawer(explicitCover)
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
-
-            val added = runCatching {
-                targetWm.addView(pill, params)
-                edgePillView = pill
-                edgePillWm = targetWm
-                true
-            }.getOrDefault(false)
-
-            if (!added && targetWm !== defaultWindowManager) {
-                runCatching {
-                    defaultWindowManager.addView(pill, params)
-                    edgePillView = pill
-                    edgePillWm = defaultWindowManager
-                    edgePillDisplayId = Display.DEFAULT_DISPLAY
-                }
+        val pill = View(targetCtx).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E6141414"))
+                cornerRadii = floatArrayOf(0f, 0f, 24f, 24f, 24f, 24f, 0f, 0f)
+                setStroke(3, Color.parseColor("#F0DCC8"))
             }
         }
+
+        val params = WindowManager.LayoutParams(
+            24,
+            140,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            x = 0
+            y = 0
+            windowAnimations = 0
+        }
+
+        var startX = 0f
+        var startTime = 0L
+
+        pill.setOnTouchListener { _, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = ev.rawX
+                    startTime = System.currentTimeMillis()
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = ev.rawX - startX
+                    val elapsed = System.currentTimeMillis() - startTime
+                    when {
+                        dx > 55f -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+                        elapsed >= 450L -> performGlobalAction(GLOBAL_ACTION_BACK)
+                        else -> toggleFloatingCoverDrawer(explicitCover)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        val added = runCatching {
+            targetWm.addView(pill, params)
+            edgePillView = pill
+            edgePillWm = targetWm
+            true
+        }.getOrDefault(false)
+
+        if (!added && targetWm !== defaultWindowManager) {
+            runCatching {
+                defaultWindowManager.addView(pill, params)
+                edgePillView = pill
+                edgePillWm = defaultWindowManager
+                edgePillDisplayId = Display.DEFAULT_DISPLAY
+            }
+        }
+    }
+
+    private fun hideFlexEdgePillSync() {
+        val v = edgePillView
+        val wm = edgePillWm
+        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
+        edgePillView = null
+        edgePillWm = null
     }
 
     /**
@@ -1433,7 +1510,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
      */
     private fun toggleFloatingCoverDrawer(coverDisp: Display?) {
         if (coverDrawerView != null) {
-            hideCoverDrawerInternal()
+            hideCoverDrawerSync()
             return
         }
         val activeCover = coverDisp ?: findActiveCoverDisplay()
@@ -1444,7 +1521,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             val allApps = if (cachedAppsForOverlay.isNotEmpty()) cachedAppsForOverlay else appRepository.loadInstalledApps()
             cachedAppsForOverlay = allApps
-            val settings = appRepository.loadPixdeskSettings()
+            val settings = cachedSettings
             val allowedApps = allApps.filter { app ->
                 app.packageName !in settings.hiddenPackages &&
                     (settings.coverAllowedPackages.isEmpty() || app.packageName in settings.coverAllowedPackages)
@@ -1462,11 +1539,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
         targetDisplayId: Int,
         apps: List<AppItem>
     ) {
-        hideCoverDrawerInternal()
+        // SỬA TRIỆT ĐỂ RACE CONDITION: Gỡ view cũ đồng bộ ngay lập tức trước khi addView mới!
+        hideCoverDrawerSync()
 
         val root = FrameLayout(targetCtx).apply {
             setBackgroundColor(Color.parseColor("#B00F172A"))
-            setOnClickListener { hideCoverDrawerInternal() }
+            setOnClickListener { hideCoverDrawerSync() }
         }
 
         val card = LinearLayout(targetCtx).apply {
@@ -1479,7 +1557,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             setOnClickListener { /* Nuốt click bên trong thẻ */ }
         }
 
-        // Thanh tiêu đề + nút mở Cover Workspace đầy đủ + nút Đóng
         val header = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1489,6 +1566,33 @@ class FlipControlAccessibilityService : AccessibilityService() {
             textSize = 14f
             setTextColor(Color.parseColor("#0F172A"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val openInnerBtn = TextView(targetCtx).apply {
+            text = "Màn trong"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setPadding(16, 8, 16, 8)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2563EB"))
+                cornerRadius = 24f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = 8 }
+            setOnClickListener {
+                hideCoverDrawerSync()
+                val innerIntent = Intent(this@FlipControlAccessibilityService, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(MainActivity.EXTRA_FORCE_INNER, true)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val opts = ActivityOptions.makeBasic().apply { launchDisplayId = Display.DEFAULT_DISPLAY }
+                    runCatching { startActivity(innerIntent, opts.toBundle()) }
+                } else {
+                    runCatching { startActivity(innerIntent) }
+                }
+            }
         }
         val openHubBtn = TextView(targetCtx).apply {
             text = "Mở Hub"
@@ -1500,7 +1604,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 cornerRadius = 24f
             }
             setOnClickListener {
-                hideCoverDrawerInternal()
+                hideCoverDrawerSync()
                 launchCoverWorkspaceOnDisplay(targetDisplayId)
             }
         }
@@ -1508,14 +1612,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
             text = "  ✕"
             textSize = 16f
             setTextColor(Color.parseColor("#64748B"))
-            setOnClickListener { hideCoverDrawerInternal() }
+            setOnClickListener { hideCoverDrawerSync() }
         }
         header.addView(title)
+        header.addView(openInnerBtn)
         header.addView(openHubBtn)
         header.addView(closeBtn)
         card.addView(header)
 
-        // Hàng 4 phím bật/tắt nhanh trực tiếp ngay trong Ngăn kéo nổi khi gập máy (Wi-Fi / BT / Điểm phát / Đèn pin)
         val quickBar = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -1537,7 +1641,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 setMargins(4, 0, 4, 0)
             }
             setOnClickListener {
-                hideCoverDrawerInternal()
+                hideCoverDrawerSync()
                 onTap()
             }
         }
@@ -1547,7 +1651,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
         quickBar.addView(coverQuickChip("Đèn pin") { quickActions.toggleFlashlight() })
         card.addView(quickBar)
 
-        // Lưới app 4 cột gọn nhẹ cuộn mượt
         val scroll = ScrollView(targetCtx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1558,7 +1661,10 @@ class FlipControlAccessibilityService : AccessibilityService() {
             orientation = LinearLayout.VERTICAL
         }
 
-        apps.chunked(4).forEach { rowApps ->
+        val coverCols = cachedSettings.coverGridColumns.coerceIn(3, 5)
+        val iconPx = (82f * (cachedSettings.iconScalePercent / 100f)).toInt().coerceIn(54, 118)
+
+        apps.chunked(coverCols).forEach { rowApps ->
             val row = LinearLayout(targetCtx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -1573,7 +1679,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setPadding(4, 6, 4, 6)
                     setOnClickListener {
-                        hideCoverDrawerInternal()
+                        hideCoverDrawerSync()
                         val res = CoverAppLauncher.launchAppDetailed(
                             context = this@FlipControlAccessibilityService,
                             packageName = app.packageName,
@@ -1588,7 +1694,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 }
                 val iconView = ImageView(targetCtx).apply {
                     app.iconBitmap?.let { setImageBitmap(it) }
-                    layoutParams = LinearLayout.LayoutParams(82, 82)
+                    layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
                 }
                 val nameView = TextView(targetCtx).apply {
                     text = app.label
@@ -1605,7 +1711,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 cell.addView(nameView)
                 row.addView(cell)
             }
-            repeat(4 - rowApps.size) {
+            repeat(coverCols - rowApps.size) {
                 row.addView(View(targetCtx).apply {
                     layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
                 })
@@ -1628,7 +1734,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         )
 
@@ -1639,14 +1745,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun hideCoverDrawerInternal() {
-        mainHandler.post {
-            val v = coverDrawerView
-            val wm = coverDrawerWm
-            if (v != null && wm != null) runCatching { wm.removeView(v) }
-            coverDrawerView = null
-            coverDrawerWm = null
-        }
+    private fun hideCoverDrawerSync() {
+        val v = coverDrawerView
+        val wm = coverDrawerWm
+        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
+        coverDrawerView = null
+        coverDrawerWm = null
     }
 
     private fun launchCoverWorkspaceOnDisplay(displayId: Int) {
@@ -1654,8 +1758,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val intent = Intent(this, targetCls).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                Intent.FLAG_ACTIVITY_NO_ANIMATION
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && displayId != Display.DEFAULT_DISPLAY) {
             val opts = ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
@@ -1664,125 +1767,459 @@ class FlipControlAccessibilityService : AccessibilityService() {
         runCatching { startActivity(intent) }
     }
 
-    private fun hideFlexEdgePillInternal() {
-        mainHandler.post {
-            val v = edgePillView
-            val wm = edgePillWm
-            if (v != null && wm != null) runCatching { wm.removeView(v) }
-            edgePillView = null
-            edgePillWm = null
-        }
-    }
-
     // =========================================================================
-    // 4.5. THANH ĐIỀU HƯỚNG ẢO TRÊN MÀN HÌNH NGOÀI (<  ○  III) KHI BẬT virtualNavBarEnabled
+    // 4.5. THANH ĐIỀU HƯỚNG ẢO 0% CHỚP NHÁY (<  ○  ▢  ⌨) — ĐỔI CỠ TẠI CHỖ KHÔNG TẠO LẠI CỬA SỔ!
     // =========================================================================
 
-    private fun showVirtualNavBarInternal(coverDisp: Display) {
-        hideVirtualNavBarInternal()
-        val targetCtx = createDisplayContext(coverDisp)
+    private fun showVirtualNavBarSync(targetDisp: Display, taskScalePct: Int) {
+        hideVirtualNavBarSync()
+        val targetCtx = if (targetDisp.displayId != Display.DEFAULT_DISPLAY) createDisplayContext(targetDisp) else this
         val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val density = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+        val scale = (taskScalePct / 100f).coerceIn(0.70f, 1.40f)
+        fun sdp(v: Int): Int = (v * density * scale).toInt().coerceAtLeast(1)
 
         val bar = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(22, 6, 22, 6)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(sdp(12), sdp(5), sdp(12), sdp(5))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#CC0F172A"))
-                cornerRadius = 36f
-                setStroke(1, Color.parseColor("#44FFFFFF"))
+                setColor(Color.parseColor("#E6101520"))
+                cornerRadius = sdp(26).toFloat()
+                setStroke(sdp(1), Color.parseColor("#40FFFFFF"))
             }
         }
-        fun navPillBtn(label: String, action: () -> Unit): TextView = TextView(targetCtx).apply {
-            text = label
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(24, 4, 24, 4)
-            setOnClickListener { action() }
-        }
-        bar.addView(navPillBtn("◁") { performGlobalAction(GLOBAL_ACTION_BACK) })
-        bar.addView(navPillBtn("○") { performHome() })
-        bar.addView(navPillBtn("▢") { performGlobalAction(GLOBAL_ACTION_RECENTS) })
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 10
+            y = sdp(14)
+            windowAnimations = 0
         }
 
-        runCatching {
+        virtualNavBarButtons.clear()
+        fun navPillBtn(label: String, textSp: Float = 15f, action: () -> Unit): TextView = TextView(targetCtx).apply {
+            text = label
+            textSize = textSp * scale
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(sdp(14), sdp(5), sdp(14), sdp(5))
+            setOnClickListener { action() }
+        }.also { virtualNavBarButtons.add(it to textSp) }
+
+        // Tay nắm kéo di chuyển lên/xuống mượt không vướng nội dung
+        val dragHandle = TextView(targetCtx).apply {
+            text = "⋮⋮"
+            textSize = 11f * scale
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(sdp(6), sdp(4), sdp(8), sdp(4))
+            var startY = 0f
+            var initY = 0
+            setOnTouchListener { _, ev ->
+                val curParams = virtualNavBarParams ?: params
+                val curWm = virtualNavBarWm ?: targetWm
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startY = ev.rawY
+                        initY = curParams.y
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = (startY - ev.rawY).toInt()
+                        curParams.y = (initY + dy).coerceIn((4 * density).toInt(), (260 * density).toInt())
+                        runCatching { curWm.updateViewLayout(bar, curParams) }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+
+        bar.addView(dragHandle)
+        bar.addView(navPillBtn("◁") { performGlobalAction(GLOBAL_ACTION_BACK) })
+        bar.addView(navPillBtn("○") { performHome() })
+        bar.addView(navPillBtn("▢") { performGlobalAction(GLOBAL_ACTION_RECENTS) })
+        bar.addView(navPillBtn("⌨", 13f) { toggleFloatingKeyboardInternal(targetDisp.displayId) })
+
+        val added = runCatching {
             targetWm.addView(bar, params)
             virtualNavBarView = bar
             virtualNavBarWm = targetWm
-            virtualNavBarDisplayId = coverDisp.displayId
+            virtualNavBarParams = params
+            virtualNavBarDensity = density
+            virtualNavBarDragHandle = dragHandle
+            virtualNavBarDisplayId = targetDisp.displayId
+            virtualNavBarAppliedScale = taskScalePct
+            true
+        }.getOrDefault(false)
+
+        if (!added && targetWm !== defaultWindowManager) {
+            runCatching {
+                defaultWindowManager.addView(bar, params)
+                virtualNavBarView = bar
+                virtualNavBarWm = defaultWindowManager
+                virtualNavBarParams = params
+                virtualNavBarDensity = density
+                virtualNavBarDragHandle = dragHandle
+                virtualNavBarDisplayId = Display.DEFAULT_DISPLAY
+                virtualNavBarAppliedScale = taskScalePct
+            }
         }
     }
 
-    private fun hideVirtualNavBarInternal() {
+    private fun updateVirtualNavBarScaleInPlace(taskScalePct: Int) {
+        val bar = virtualNavBarView as? LinearLayout ?: return
+        val wm = virtualNavBarWm ?: return
+        val params = virtualNavBarParams ?: return
+        val density = virtualNavBarDensity.coerceAtLeast(1f)
+        val scale = (taskScalePct / 100f).coerceIn(0.70f, 1.40f)
+        fun sdp(v: Int): Int = (v * density * scale).toInt().coerceAtLeast(1)
+
+        bar.setPadding(sdp(12), sdp(5), sdp(12), sdp(5))
+        (bar.background as? GradientDrawable)?.apply {
+            cornerRadius = sdp(26).toFloat()
+            setStroke(sdp(1), Color.parseColor("#40FFFFFF"))
+        }
+        virtualNavBarDragHandle?.apply {
+            textSize = 11f * scale
+            setPadding(sdp(6), sdp(4), sdp(8), sdp(4))
+        }
+        virtualNavBarButtons.forEach { (btn, baseSp) ->
+            btn.textSize = baseSp * scale
+            btn.setPadding(sdp(14), sdp(5), sdp(14), sdp(5))
+        }
+        virtualNavBarAppliedScale = taskScalePct
+        runCatching { wm.updateViewLayout(bar, params) }
+    }
+
+    private fun hideVirtualNavBarSync() {
+        mainHandler.removeCallbacks(pendingHideNavBarRunnable)
+        val v = virtualNavBarView
+        val wm = virtualNavBarWm
+        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
+        virtualNavBarView = null
+        virtualNavBarWm = null
+        virtualNavBarParams = null
+        virtualNavBarDragHandle = null
+        virtualNavBarButtons.clear()
+        virtualNavBarAppliedScale = -1
+    }
+
+    // =========================================================================
+    // 4.6. BÀN PHÍM NỔI PIXDESK ĐỔI KÍCH CỠ TRỰC TIẾP (20%–55%) CHO FLEX & DeX!
+    // =========================================================================
+
+    private fun toggleFloatingKeyboardInternal(explicitDisplayId: Int? = null) {
         mainHandler.post {
-            val v = virtualNavBarView
-            val wm = virtualNavBarWm
-            if (v != null && wm != null) runCatching { wm.removeView(v) }
-            virtualNavBarView = null
-            virtualNavBarWm = null
+            if (floatingKeyboardView != null) {
+                hideFloatingKeyboardSync()
+                return@post
+            }
+            val dispId = explicitDisplayId ?: getActiveInteractiveDisplayId()
+            val disp = displayManager.getDisplay(dispId)
+                ?: displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+                ?: return@post
+            showFloatingKeyboardSync(disp, cachedSettings.keyboardHeightPercent)
         }
     }
 
-    // =========================================================================
-    // 5. THANH TASKBAR SAMSUNG DeX CỐ ĐỊNH Ở ĐÁY MÀN HÌNH RỜI (HDMI / TV)
-    // =========================================================================
-
-    private fun showDexTaskbarInternal(extDisplay: Display) {
-        hideDexTaskbarInternal()
-        val targetCtx = createDisplayContext(extDisplay)
+    @Suppress("DEPRECATION")
+    private fun showFloatingKeyboardSync(targetDisp: Display, heightPercent: Int) {
+        hideFloatingKeyboardSync()
+        val targetCtx = if (targetDisp.displayId != Display.DEFAULT_DISPLAY) createDisplayContext(targetDisp) else this
         val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val dm = DisplayMetrics()
+        runCatching { targetDisp.getRealMetrics(dm) }
+        val screenH = dm.heightPixels.takeIf { it > 0 } ?: 748
+        val density = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+        val clampedPct = heightPercent.coerceIn(20, 55)
+        val kbHeightPx = (screenH * (clampedPct / 100f)).toInt().coerceIn((160 * density).toInt(), (screenH * 0.62f).toInt())
+        val keyFontSp = (11.5f + (clampedPct - 20) * 0.16f).coerceIn(11f, 18f)
 
-        val bar = LinearLayout(targetCtx).apply {
+        val root = LinearLayout(targetCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((6 * density).toInt(), (6 * density).toInt(), (6 * density).toInt(), (8 * density).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F4111622"))
+                cornerRadii = floatArrayOf(24f, 24f, 24f, 24f, 0f, 0f, 0f, 0f)
+                setStroke(2, Color.parseColor("#38FFFFFF"))
+            }
+        }
+
+        // Thanh tiêu đề bàn phím có nút tăng/giảm cỡ trực tiếp & nút đóng
+        val header = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(24, 6, 24, 6)
-            setBackgroundColor(Color.parseColor("#E0111827"))
+            setPadding((6 * density).toInt(), 0, (6 * density).toInt(), (4 * density).toInt())
+        }
+        val titleTv = TextView(targetCtx).apply {
+            text = "Bàn phím Pixdesk · Cỡ $clampedPct%"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        fun headerChip(label: String, bgHex: String = "#1F2937", onClick: () -> Unit): TextView = TextView(targetCtx).apply {
+            text = label
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setPadding((10 * density).toInt(), (3 * density).toInt(), (10 * density).toInt(), (3 * density).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(bgHex))
+                cornerRadius = 14f * density
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = (6 * density).toInt() }
+            setOnClickListener { onClick() }
+        }
+        header.addView(titleTv)
+        header.addView(headerChip("−") {
+            val next = cachedSettings.copy(keyboardHeightPercent = (cachedSettings.keyboardHeightPercent - 3).coerceIn(20, 55))
+            cachedSettings = next
+            appRepository.savePixdeskSettings(next)
+            showFloatingKeyboardSync(targetDisp, next.keyboardHeightPercent)
+        })
+        header.addView(headerChip("+") {
+            val next = cachedSettings.copy(keyboardHeightPercent = (cachedSettings.keyboardHeightPercent + 3).coerceIn(20, 55))
+            cachedSettings = next
+            appRepository.savePixdeskSettings(next)
+            showFloatingKeyboardSync(targetDisp, next.keyboardHeightPercent)
+        })
+        header.addView(headerChip("✕", "#7F1D1D") { hideFloatingKeyboardSync() })
+        root.addView(header)
+
+        val rows = listOf(
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
+            listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+            listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+            listOf("⇧", "z", "x", "c", "v", "b", "n", "m", "⌫"),
+            listOf(",", "Dấu cách", ".", "↵")
+        )
+
+        rows.forEachIndexed { rowIdx, keys ->
+            val rowLayout = LinearLayout(targetCtx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                ).apply { topMargin = (3 * density).toInt() }
+            }
+            keys.forEach { key ->
+                val weight = when (key) {
+                    "Dấu cách" -> 4.2f
+                    "⇧", "⌫", "↵" -> 1.5f
+                    else -> 1f
+                }
+                val displayLabel = if (floatingKeyboardShiftOn && key.length == 1 && key[0].isLetter()) key.uppercase() else key
+                val btn = TextView(targetCtx).apply {
+                    text = displayLabel
+                    textSize = keyFontSp
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    background = GradientDrawable().apply {
+                        val bg = when {
+                            key == "↵" -> "#2563EB"
+                            key == "⇧" && floatingKeyboardShiftOn -> "#3B82F6"
+                            key in setOf("⇧", "⌫", ",", ".") -> "#263244"
+                            else -> "#1E2635"
+                        }
+                        setColor(Color.parseColor(bg))
+                        cornerRadius = 8f * density
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        weight
+                    ).apply { setMargins((2 * density).toInt(), 0, (2 * density).toInt(), 0) }
+                    setOnClickListener {
+                        when (key) {
+                            "⇧" -> {
+                                floatingKeyboardShiftOn = !floatingKeyboardShiftOn
+                                showFloatingKeyboardSync(targetDisp, clampedPct)
+                            }
+                            "⌫" -> injectKeyboardBackspace()
+                            "↵" -> injectKeyboardEnter()
+                            "Dấu cách" -> injectKeyboardText(" ")
+                            else -> {
+                                val out = if (floatingKeyboardShiftOn) key.uppercase() else key
+                                injectKeyboardText(out)
+                                if (floatingKeyboardShiftOn) {
+                                    floatingKeyboardShiftOn = false
+                                    showFloatingKeyboardSync(targetDisp, clampedPct)
+                                }
+                            }
+                        }
+                    }
+                }
+                rowLayout.addView(btn)
+            }
+            if (rowIdx == 2) {
+                rowLayout.setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+            }
+            root.addView(rowLayout)
         }
 
-        fun makeNavBtn(label: String, onClick: () -> Unit): TextView = TextView(targetCtx).apply {
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            kbHeightPx,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM
+            windowAnimations = 0
+        }
+
+        runCatching {
+            targetWm.addView(root, params)
+            floatingKeyboardView = root
+            floatingKeyboardWm = targetWm
+            floatingKeyboardDisplayId = targetDisp.displayId
+            floatingKeyboardAppliedPct = clampedPct
+        }
+    }
+
+    private fun hideFloatingKeyboardSync() {
+        val v = floatingKeyboardView
+        val wm = floatingKeyboardWm
+        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
+        floatingKeyboardView = null
+        floatingKeyboardWm = null
+        floatingKeyboardAppliedPct = -1
+    }
+
+    private fun injectKeyboardText(textToInsert: String) {
+        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (focused != null && focused.isEditable) {
+            val cur = focused.text?.toString().orEmpty()
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cur + textToInsert)
+            }
+            if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
+        }
+        if (WirelessAdbEngine.isConnected()) {
+            val cmd = if (textToInsert == " ") "input keyevent 62" else {
+                val safe = textToInsert.replace("\"", "\\\"").replace("'", "\\'")
+                "input text \"$safe\""
+            }
+            WirelessAdbEngine.execShellAsync(cmd)
+        }
+    }
+
+    private fun injectKeyboardBackspace() {
+        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (focused != null && focused.isEditable) {
+            val cur = focused.text?.toString().orEmpty()
+            if (cur.isNotEmpty()) {
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cur.dropLast(1))
+                }
+                if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
+            }
+        }
+        if (WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.execShellAsync("input keyevent 67")
+        }
+    }
+
+    private fun injectKeyboardEnter() {
+        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (focused != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                return
+            }
+        }
+        if (WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.execShellAsync("input keyevent 66")
+        }
+    }
+
+    // =========================================================================
+    // 5. THANH TASKBAR ONE UI 8 SAMSUNG DeX CỐ ĐỊNH Ở ĐÁY MÀN HÌNH RỜI (HDMI / TV)
+    //    Khớp 100% bố cục 5 ảnh mẫu: [III ○ <] bên trái · [🔍 ⋮⋮⋮ App ghim] căn giữa · [📷 ⌨ Pin Giờ/Ngày] bên phải!
+    // =========================================================================
+
+    private fun showDexTaskbarSync(extDisplay: Display, taskScalePct: Int) {
+        hideDexTaskbarSync()
+        val targetCtx = createDisplayContext(extDisplay)
+        val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val scale = (taskScalePct / 100f).coerceIn(0.75f, 1.35f)
+        val density = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+        fun sdp(v: Int): Int = (v * density * scale).toInt().coerceAtLeast(1)
+
+        val bar = FrameLayout(targetCtx).apply {
+            setPadding(sdp(12), sdp(3), sdp(12), sdp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EE141518"))
+                setStroke(1, Color.parseColor("#24FFFFFF"))
+            }
+        }
+
+        fun makeBarBtn(label: String, textSp: Float = 13.5f, onClick: () -> Unit): TextView = TextView(targetCtx).apply {
             text = label
-            textSize = 15f
+            textSize = textSp * scale
+            gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setPadding(18, 6, 18, 6)
+            setPadding(sdp(9), sdp(4), sdp(9), sdp(4))
             setOnClickListener { onClick() }
         }
 
-        bar.addView(makeNavBtn("III") { performGlobalAction(GLOBAL_ACTION_RECENTS) })
-        bar.addView(makeNavBtn("○") {
-            // Đưa Pixdesk DeX Desktop trở lại mặt trước màn hình rời!
+        fun showDexHome() {
             val showIntent = Intent(this, CoverWorkspaceService::class.java).setAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(showIntent) else startService(showIntent)
             }
             CoverAppLauncher.launchDexDesktopOnDisplay(this, extDisplay.displayId, allowFallbackToCurrent = false)
-        })
-        bar.addView(makeNavBtn("<") { performGlobalAction(GLOBAL_ACTION_BACK) })
-
-        val appsScroll = HorizontalScrollView(targetCtx).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = 16
-                marginEnd = 16
-            }
         }
-        val appsRow = LinearLayout(targetCtx).apply {
+
+        // BÊN TRÁI: Cụm điều hướng One UI 8 DeX (III  ○  <)
+        val leftNav = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val quickApps = cachedAppsForOverlay.filter { it.isPinned }.ifEmpty { cachedAppsForOverlay }.take(8)
+        leftNav.addView(makeBarBtn("III", 13f) { performGlobalAction(GLOBAL_ACTION_RECENTS) })
+        leftNav.addView(makeBarBtn("○", 14f) { showDexHome() })
+        leftNav.addView(makeBarBtn("<", 15f) { performGlobalAction(GLOBAL_ACTION_BACK) })
+        bar.addView(
+            leftNav,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.START or Gravity.CENTER_VERTICAL
+            )
+        )
+
+        // CHÍNH GIỮA: [🔍] [⋮⋮⋮] + Các ứng dụng ghim One UI 8
+        val centerDock = LinearLayout(targetCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        centerDock.addView(makeBarBtn("⌕", 17f) {
+            showDexHome()
+            mainHandler.postDelayed({ CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() }, 240L)
+        })
+        centerDock.addView(makeBarBtn("⋮⋮⋮", 15f) {
+            showDexHome()
+            mainHandler.postDelayed({ CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() }, 240L)
+        })
+
+        val iconPx = sdp(28)
+        val quickApps = cachedAppsForOverlay.filter { it.isPinned }.ifEmpty { cachedAppsForOverlay }.take(7)
         quickApps.forEach { app ->
             val iv = ImageView(targetCtx).apply {
                 app.iconBitmap?.let { setImageBitmap(it) }
-                layoutParams = LinearLayout.LayoutParams(42, 42).apply { setMargins(8, 0, 8, 0) }
+                layoutParams = LinearLayout.LayoutParams(iconPx, iconPx).apply { setMargins(sdp(5), 0, sdp(5), 0) }
                 setOnClickListener {
                     CoverWorkspaceService.activeDexPresentation?.dismiss()
                     CoverAppLauncher.launchAppDetailed(
@@ -1790,32 +2227,74 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         packageName = app.packageName,
                         targetDisplayId = extDisplay.displayId,
                         placement = DexWindowPlacement.FULLSCREEN,
-                        activityName = app.activityName
+                        activityName = app.activityName,
+                        allowFallbackToPhone = false
                     )
                 }
             }
-            appsRow.addView(iv)
+            centerDock.addView(iv)
         }
-        appsScroll.addView(appsRow)
-        bar.addView(appsScroll)
+        bar.addView(
+            centerDock,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+
+        // BÊN PHẢI: Chụp màn hình + Bàn phím nổi + Pin viên thuốc trắng + Đồng hồ 2 dòng
+        val rightTray = LinearLayout(targetCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        rightTray.addView(makeBarBtn("⊞", 13f) { performTakeScreenshot() })
+        rightTray.addView(makeBarBtn("⌨", 13f) { toggleFloatingKeyboardInternal(extDisplay.displayId) })
+
+        val battPill = TextView(targetCtx).apply {
+            text = "${QuickActionsController.lastKnownState.batteryPercent}"
+            textSize = 10f * scale
+            setTextColor(Color.parseColor("#111827"))
+            setPadding(sdp(6), sdp(1), sdp(6), sdp(1))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F8FAFC"))
+                cornerRadius = sdp(10).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = sdp(4); marginEnd = sdp(6) }
+        }
+        rightTray.addView(battPill)
 
         val clockTv = TextView(targetCtx).apply {
             text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            textSize = 13f
+            textSize = 11.5f * scale
             setTextColor(Color.WHITE)
-            setPadding(12, 0, 8, 0)
+            setPadding(sdp(4), 0, sdp(2), 0)
         }
         dexTaskbarClockView = clockTv
-        bar.addView(clockTv)
+        rightTray.addView(clockTv)
+        bar.addView(
+            rightTray,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END or Gravity.CENTER_VERTICAL
+            )
+        )
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            62,
+            sdp(46),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM
+            windowAnimations = 0
         }
 
         runCatching {
@@ -1823,21 +2302,21 @@ class FlipControlAccessibilityService : AccessibilityService() {
             dexTaskbarView = bar
             dexTaskbarWm = targetWm
             dexTaskbarDisplayId = extDisplay.displayId
+            dexTaskbarAppliedScale = taskScalePct
             mainHandler.removeCallbacks(dexTaskbarClockRunnable)
             mainHandler.postDelayed(dexTaskbarClockRunnable, 30_000L)
         }
     }
 
-    private fun hideDexTaskbarInternal() {
-        mainHandler.post {
-            mainHandler.removeCallbacks(dexTaskbarClockRunnable)
-            dexTaskbarClockView = null
-            val v = dexTaskbarView
-            val wm = dexTaskbarWm
-            if (v != null && wm != null) runCatching { wm.removeView(v) }
-            dexTaskbarView = null
-            dexTaskbarWm = null
-        }
+    private fun hideDexTaskbarSync() {
+        mainHandler.removeCallbacks(dexTaskbarClockRunnable)
+        dexTaskbarClockView = null
+        val v = dexTaskbarView
+        val wm = dexTaskbarWm
+        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
+        dexTaskbarView = null
+        dexTaskbarWm = null
+        dexTaskbarAppliedScale = -1
     }
 
     companion object {
@@ -1845,17 +2324,36 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         val isEnabled: Boolean get() = instanceRef?.get() != null
         val isFlexEdgePillActive: Boolean get() = instanceRef?.get()?.edgePillView != null
+        val isVirtualNavBarActive: Boolean get() = instanceRef?.get()?.virtualNavBarView != null
+        val isFloatingKeyboardActive: Boolean get() = instanceRef?.get()?.floatingKeyboardView != null
         val isInnerTouchLockOverlayActive: Boolean get() = instanceRef?.get()?.innerLockView != null
         val isSystemCursorActive: Boolean get() = instanceRef?.get()?.isMouseOverlayVisible == true
 
         fun syncCoverConfig() {
             val svc = instanceRef?.get() ?: return
-            svc.preloadAppsAsync()
-            svc.syncAllDisplayOverlays()
+            val prev = svc.cachedSettings
+            val next = AppRepository.settingsFlow.value
+            svc.cachedSettings = next
+            val toggleChanged = prev.pixdeskEnabled != next.pixdeskEnabled ||
+                prev.virtualNavBarEnabled != next.virtualNavBarEnabled ||
+                prev.virtualNavBarCoverOnly != next.virtualNavBarCoverOnly ||
+                prev.advancedCoverLauncher != next.advancedCoverLauncher
+            svc.mainHandler.removeCallbacks(svc.debouncedConfigSyncRunnable)
+            if (toggleChanged) {
+                svc.syncAllDisplayOverlays(force = true)
+            } else {
+                svc.mainHandler.postDelayed(svc.debouncedConfigSyncRunnable, 90L)
+            }
         }
 
         fun notifyDexPresentationVisibilityChanged() {
-            instanceRef?.get()?.syncAllDisplayOverlays()
+            instanceRef?.get()?.syncAllDisplayOverlays(force = true)
+        }
+
+        fun toggleFloatingKeyboard(targetDisplayId: Int? = null): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            svc.toggleFloatingKeyboardInternal(targetDisplayId)
+            return true
         }
 
         fun isServiceActive(context: Context): Boolean {
@@ -1875,7 +2373,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             val cover = svc.findActiveCoverDisplay()
             val def = svc.displayManager.getDisplay(Display.DEFAULT_DISPLAY)
             val folded = cover != null && (def == null || def.state != Display.STATE_ON)
-            val settings = svc.appRepository.loadPixdeskSettings()
+            val settings = svc.cachedSettings
             if (folded && settings.replaceSamsungCoverHome) {
                 svc.launchCoverWorkspaceOnDisplay(cover!!.displayId)
                 return true
@@ -1939,6 +2437,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
         fun moveSystemCursorBy(dxPx: Float, dyPx: Float): Pair<Float, Float>? =
             instanceRef?.get()?.moveCursorByInternal(dxPx, dyPx)
 
+        fun setSystemCursorNormalized(xNorm: Float, yNorm: Float): Pair<Float, Float>? =
+            instanceRef?.get()?.setCursorNormalizedInternal(xNorm, yNorm)
+
         fun recenterSystemCursor(): Pair<Float, Float>? =
             instanceRef?.get()?.recenterCursorInternal()
 
@@ -1968,9 +2469,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         fun setFlexEdgePillVisible(visible: Boolean): Boolean {
             val svc = instanceRef?.get() ?: return false
-            if (visible) svc.showFlexEdgePillInternal() else {
-                svc.hideCoverDrawerInternal()
-                svc.hideFlexEdgePillInternal()
+            svc.mainHandler.post {
+                if (visible) svc.showFlexEdgePillSync() else {
+                    svc.hideCoverDrawerSync()
+                    svc.hideFlexEdgePillSync()
+                }
             }
             return true
         }
