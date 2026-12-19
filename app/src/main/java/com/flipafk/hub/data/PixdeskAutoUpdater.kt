@@ -1,10 +1,12 @@
 package com.flipafk.hub.data
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.Display
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.flipafk.hub.BuildConfig
@@ -124,20 +126,41 @@ object PixdeskAutoUpdater {
         }
     }
 
-    suspend fun downloadAndInstallUpdate(context: Context, info: AppUpdateInfo) {
+    suspend fun downloadAndInstallUpdate(
+        context: Context,
+        info: AppUpdateInfo,
+        targetDisplayId: Int? = null
+    ): Boolean {
+        val resolvedDisplayId = targetDisplayId ?: runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display?.displayId else null
+        }.getOrNull() ?: Display.DEFAULT_DISPLAY
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "Bật 'Cài đặt ứng dụng không xác định' cho Pixdesk để tự cập nhật", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    context,
+                    "Bật 'Cài đặt ứng dụng không xác định' cho Pixdesk để tự cập nhật trực tiếp",
+                    Toast.LENGTH_LONG
+                ).show()
                 val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                     data = Uri.parse("package:${context.packageName}")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            if (resolvedDisplayId != Display.DEFAULT_DISPLAY) Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0
+                    )
                 }
-                runCatching { context.startActivity(permIntent) }
+                startIntentOnDisplay(context, permIntent, resolvedDisplayId)
             }
-            return
+            return false
         }
 
-        _state.update { it.copy(downloading = true, downloadProgress = 0.02f, statusMessage = "Đang tải ${info.assetName}...") }
+        _state.update {
+            it.copy(
+                downloading = true,
+                downloadProgress = 0.02f,
+                statusMessage = "Đang tải ${info.assetName}..."
+            )
+        }
 
         val downloadedFile = withContext(Dispatchers.IO) {
             runCatching {
@@ -187,22 +210,71 @@ object PixdeskAutoUpdater {
 
         if (downloadedFile == null || !downloadedFile.exists() || downloadedFile.length() < 100_000L) {
             _state.update { it.copy(downloading = false, downloadProgress = 0f, statusMessage = "Tải bản cập nhật thất bại — kiểm tra kết nối mạng") }
-            return
+            return false
         }
 
-        _state.update { it.copy(downloading = false, downloadProgress = 1f, statusMessage = "Đã tải xong — đang mở trình cài đặt cập nhật...") }
+        _state.update {
+            it.copy(
+                downloading = false,
+                downloadProgress = 1f,
+                statusMessage = "Đã tải xong — đang mở trình cài đặt trực tiếp..."
+            )
+        }
 
-        withContext(Dispatchers.Main) {
+        return withContext(Dispatchers.Main) {
             runCatching {
                 val apkUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", downloadedFile)
                 val installIntent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(apkUri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                            if (resolvedDisplayId != Display.DEFAULT_DISPLAY) Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0
+                    )
                 }
-                context.startActivity(installIntent)
-            }.onFailure {
+                val landedOnTarget = startIntentOnDisplay(context, installIntent, resolvedDisplayId)
+                if (!landedOnTarget && resolvedDisplayId != Display.DEFAULT_DISPLAY) {
+                    Toast.makeText(
+                        context,
+                        "One UI giới hạn mở trình cài đặt trực tiếp trên màn hình #$resolvedDisplayId — đã mở ở màn hình chính.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                landedOnTarget
+            }.getOrElse {
                 Toast.makeText(context, "Không thể mở bộ cài APK cập nhật", Toast.LENGTH_SHORT).show()
+                false
             }
         }
+    }
+
+    /**
+     * Khởi chạy Intent (trình cài APK / màn cấp quyền cài nguồn lạ) trực tiếp lên đúng màn hình đang xem
+     * (Flex Window màn ngoài hoặc màn hình rời DeX) bằng ActivityOptions.launchDisplayId.
+     * Trả về true nếu đã mở đúng lên màn hình mục tiêu.
+     */
+    private fun startIntentOnDisplay(context: Context, intent: Intent, targetDisplayId: Int): Boolean {
+        if (targetDisplayId != Display.DEFAULT_DISPLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val allowed = CoverAppLauncher.canStartActivityOnDisplay(context, targetDisplayId, intent)
+            if (allowed) {
+                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+                val ok = runCatching {
+                    context.startActivity(intent, opts.toBundle())
+                    true
+                }.getOrDefault(false)
+                if (ok) return true
+            }
+            // Một số bản Samsung One UI vẫn chấp nhận launchDisplayId dù isActivityStartAllowedOnDisplay trả false
+            val directAttempt = runCatching {
+                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+                context.startActivity(intent, opts.toBundle())
+                true
+            }.getOrDefault(false)
+            if (directAttempt) return true
+        }
+        return runCatching {
+            context.startActivity(intent)
+            targetDisplayId == Display.DEFAULT_DISPLAY
+        }.getOrDefault(false)
     }
 }

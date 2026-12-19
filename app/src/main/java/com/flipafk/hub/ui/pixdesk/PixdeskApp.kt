@@ -468,7 +468,15 @@ fun PixdeskApp(
                                             onOpenPermissionWizard = { showPermissionWizard = true },
                                             onCycleUiStyle = ::cycleUiStyleQuick,
                                             onCheckAutoUpdate = { scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) } },
-                                            onInstallAutoUpdate = { upd -> scope.launch { PixdeskAutoUpdater.downloadAndInstallUpdate(context, upd) } },
+                                            onInstallAutoUpdate = { upd ->
+                                                scope.launch {
+                                                    PixdeskAutoUpdater.downloadAndInstallUpdate(
+                                                        context = context,
+                                                        info = upd,
+                                                        targetDisplayId = displayProfile.displayId
+                                                    )
+                                                }
+                                            },
                                             onStartAfk = onStartAfk,
                                             onTogglePauseAfk = onTogglePauseAfk,
                                             onStopAfk = onStopAfk,

@@ -33,8 +33,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.DexWindowPlacement
+import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.AppItem
@@ -281,6 +283,7 @@ private class DexDesktopSurface(
     private lateinit var quickTrayOverlay: LinearLayout
     private lateinit var quickTrayHeader: TextView
     private lateinit var quickTrayVolLabel: TextView
+    private lateinit var trayUpdateBtn: TextView
     private lateinit var trayWifiBtn: TextView
     private lateinit var trayBtBtn: TextView
     private lateinit var trayDataBtn: TextView
@@ -614,6 +617,22 @@ private class DexDesktopSurface(
         volRow.addView(volUp)
         quickTrayOverlay.addView(volRow)
 
+        trayUpdateBtn = TextView(uiContext).apply {
+            text = "Kiểm tra & Cập nhật Pixdesk"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = pillBg("#1E293B", 14)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener { handleDexUpdateButtonClick() }
+        }
+        quickTrayOverlay.addView(trayUpdateBtn)
+
         val wpBtn = TextView(uiContext).apply {
             text = "Đổi chủ đề hình nền Desktop"
             textSize = 12f
@@ -790,8 +809,69 @@ private class DexDesktopSurface(
         }
     }
 
+    private fun handleDexUpdateButtonClick() {
+        val st = PixdeskAutoUpdater.state.value
+        if (st.downloading || st.checking) return
+        val upd = st.availableUpdate
+        if (upd != null) {
+            scope.launch {
+                val landed = PixdeskAutoUpdater.downloadAndInstallUpdate(
+                    context = hostContext,
+                    info = upd,
+                    targetDisplayId = externalDisplay.displayId
+                )
+                if (landed) {
+                    withContext(Dispatchers.Main) {
+                        quickTrayOverlay.visibility = View.GONE
+                        onAppLaunchedHide()
+                    }
+                }
+            }
+        } else {
+            scope.launch {
+                PixdeskAutoUpdater.checkForUpdates(force = true)
+                val msg = PixdeskAutoUpdater.state.value.statusMessage
+                if (!msg.isNullOrBlank()) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyUpdateButtonState(st: AppUpdateUiState) {
+        if (!::trayUpdateBtn.isInitialized) return
+        when {
+            st.downloading -> {
+                trayUpdateBtn.text = "Đang tải cập nhật ${(st.downloadProgress * 100).toInt()}%..."
+                trayUpdateBtn.background = pillBg("#0284C7", 14)
+            }
+            st.checking -> {
+                trayUpdateBtn.text = "Đang kiểm tra bản cập nhật..."
+                trayUpdateBtn.background = pillBg("#334155", 14)
+            }
+            st.availableUpdate != null -> {
+                trayUpdateBtn.text = "Tải & Cài ${st.availableUpdate.tagName} ngay trên DeX"
+                trayUpdateBtn.background = pillBg("#16A34A", 14)
+            }
+            else -> {
+                trayUpdateBtn.text = "Kiểm tra & Cập nhật Pixdesk"
+                trayUpdateBtn.background = pillBg("#1E293B", 14)
+            }
+        }
+    }
+
     fun startDataSyncLoop() {
         loadWallpaperAsync()
+        scope.launch {
+            PixdeskAutoUpdater.state.collect { updState ->
+                withContext(Dispatchers.Main) { applyUpdateButtonState(updState) }
+            }
+        }
+        scope.launch {
+            PixdeskAutoUpdater.checkForUpdates(force = false)
+        }
         scope.launch {
             val loaded = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
             val settings = appRepository.loadPixdeskSettings()

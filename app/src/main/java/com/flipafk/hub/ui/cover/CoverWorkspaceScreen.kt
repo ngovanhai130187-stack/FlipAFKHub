@@ -718,30 +718,82 @@ fun CoverWorkspaceScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(bottom = 14.dp)
                             ) {
-                                // Thẻ Tự cập nhật khi có phiên bản mới trên GitHub Releases
-                                updateState.availableUpdate?.let { upd ->
-                                    item(key = "cover_auto_update") {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .background(PixdeskColors.ActiveGlowBrush)
-                                                .padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                // Thẻ Tự cập nhật & kiểm tra bản mới ngay trên màn hình ngoài (cài trực tiếp trên Display hiện tại!)
+                                item(key = "cover_auto_update") {
+                                    val upd = updateState.availableUpdate
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(if (upd != null) PixdeskColors.ActiveGlowBrush else cardBg)
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("Có bản cập nhật ${upd.tagName}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827))
-                                            if (updateState.downloading) {
-                                                LinearProgressIndicator(progress = { updateState.downloadProgress }, modifier = Modifier.fillMaxWidth())
-                                                Text("Đang tải ${(updateState.downloadProgress * 100).toInt()}%...", fontSize = 10.sp, color = Color(0xFF1E293B))
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .background(Color(0xFF111827))
-                                                        .clickable { scope.launch { PixdeskAutoUpdater.downloadAndInstallUpdate(context, upd) } }
-                                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            Text(
+                                                text = if (upd != null) "Có bản mới ${upd.tagName}" else "Cập nhật Pixdesk",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (upd != null) Color(0xFF111827) else textMain
+                                            )
+                                            Text(
+                                                text = "Màn #$targetCoverDisplayId",
+                                                fontSize = 9.sp,
+                                                color = if (upd != null) Color(0xFF334155) else textSub
+                                            )
+                                        }
+                                        if (updateState.downloading) {
+                                            LinearProgressIndicator(progress = { updateState.downloadProgress }, modifier = Modifier.fillMaxWidth())
+                                            Text(
+                                                "Đang tải ${(updateState.downloadProgress * 100).toInt()}%...",
+                                                fontSize = 10.sp,
+                                                color = if (upd != null) Color(0xFF1E293B) else textSub
+                                            )
+                                        } else if (upd != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color(0xFF111827))
+                                                    .clickable {
+                                                        scope.launch {
+                                                            PixdeskAutoUpdater.downloadAndInstallUpdate(
+                                                                context = context,
+                                                                info = upd,
+                                                                targetDisplayId = targetCoverDisplayId
+                                                            )
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Text("Tải & Cài đặt ngay trên màn ngoài", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = updateState.statusMessage ?: "Kiểm tra bản APK mới trực tiếp trên màn ngoài",
+                                                    fontSize = 10.sp,
+                                                    color = textSub,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                )
+                                                CoverPillBtn(
+                                                    label = if (updateState.checking) "Đang tìm..." else "Kiểm tra",
+                                                    highlight = false,
+                                                    btnBg = btnBg,
+                                                    textMain = textMain
                                                 ) {
-                                                    Text("Cập nhật tự động ngay", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                    if (!updateState.checking) {
+                                                        scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) }
+                                                    }
                                                 }
                                             }
                                         }
