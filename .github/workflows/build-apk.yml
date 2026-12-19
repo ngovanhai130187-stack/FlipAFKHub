@@ -75,12 +75,18 @@ jobs:
           TAG="v16.${{ github.run_number }}"
           REL_APK="release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
           DBG_APK="release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
-          NOTES="Bản rà soát toàn diện & đại tu **Pixdesk v16.${{ github.run_number }}** cho Galaxy Z Flip 5:\n- Sửa dứt điểm bật/tắt **Bluetooth** & **Điểm truy cập cá nhân** trực tiếp ngay trên app (chuẩn hoá xuống dòng/bỏ dấu tiếng Việt, bung dọc One UI 7/8/9 + lật trang One UI 6.1, bấm chuẩn icon trái không mở bảng chi tiết, loại bỏ lỗi tự bấm ngược công tắc ô khác, xác minh trạng thái thật `getWifiApState`/`swlan0` và xin quyền `BLUETOOTH_CONNECT`).\n- Hoàn thiện tự chạy toàn diện khi gập máy (loại bỏ xung đột 2 lớp Cover Overlay, sửa nhận diện Flex Window cả khi có `FLAG_PRESENTATION` và phân biệt `STATE_ON` với AOD `STATE_DOZE`, chặn xung đột Home với Quick Panel/âm lượng/màn khóa, đồng bộ cài đặt thời gian thực Màn trong ↔ Màn ngoài, thêm thanh điều hướng ảo Flex & Bàn di chuột DeX ngay trên màn ngoài).\n- Lưu ảnh nền vĩnh viễn không mất quyền URI, bỏ lỗi chạm đúp nhầm khoá màn, khử trùng 2 con trỏ & 2 thanh Taskbar trên DeX.\n\n- Tải file **\`Pixdesk-Build${{ github.run_number }}-release.apk\`** và bấm **Cập nhật** đè trực tiếp.\n- Commit: \`${{ github.sha }}\`"
+          cat <<'EOF' > release-notes.md
+          Bản rà soát toàn diện & đại tu **Pixdesk v16** cho Galaxy Z Flip 5:
+          - Sửa dứt điểm bật/tắt **Bluetooth** & **Điểm truy cập cá nhân** trực tiếp ngay trên app (chuẩn hoá xuống dòng/bỏ dấu tiếng Việt, bung dọc One UI 7/8/9 + lật trang One UI 6.1, bấm chuẩn icon trái không mở bảng chi tiết, loại bỏ lỗi tự bấm ngược công tắc ô khác, xác minh trạng thái thật `getWifiApState`/`swlan0` và xin quyền `BLUETOOTH_CONNECT`).
+          - Hoàn thiện tự chạy toàn diện khi gập máy (loại bỏ xung đột 2 lớp Cover Overlay, sửa nhận diện Flex Window cả khi có `FLAG_PRESENTATION` và phân biệt `STATE_ON` với AOD `STATE_DOZE`, chặn xung đột Home với Quick Panel/âm lượng/màn khóa, đồng bộ cài đặt thời gian thực Màn trong ↔ Màn ngoài, thêm thanh điều hướng ảo Flex & Bàn di chuột DeX ngay trên màn ngoài).
+          - Lưu ảnh nền vĩnh viễn không mất quyền URI, bỏ lỗi chạm đúp nhầm khoá màn, khử trùng 2 con trỏ & 2 thanh Taskbar trên DeX.
+          EOF
+          printf "\n- Tải file **\`Pixdesk-Build%s-release.apk\`** và bấm **Cập nhật** đè trực tiếp.\n- Commit: \`%s\`\n" "${{ github.run_number }}" "${{ github.sha }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
               --title "Pixdesk v16.${{ github.run_number }} (Bluetooth/Hotspot Direct Fix & Comprehensive Auto-Fold)" \
-              --notes "$(printf '%b' "$NOTES")" \
+              --notes-file release-notes.md \
               --latest
           fi
