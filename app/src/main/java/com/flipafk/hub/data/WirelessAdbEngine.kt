@@ -47,6 +47,7 @@ data class WirelessAdbUiState(
     val isPaired: Boolean = false,
     val isConnected: Boolean = false,
     val isBusy: Boolean = false,
+    val isPairingModeActive: Boolean = false,
     val discoveredHost: String = "127.0.0.1",
     val discoveredPairPort: String = "",
     val discoveredConnectPort: String = "",
@@ -91,6 +92,7 @@ object WirelessAdbEngine {
     private var pairingDiscoveryListener: NsdManager.DiscoveryListener? = null
     private var connectDiscoveryListener: NsdManager.DiscoveryListener? = null
     private var autoReconnecting = false
+    @Volatile private var lastNotifiedPairPort: Int = -1
 
     fun init(context: Context) {
         val ctx = context.applicationContext
@@ -170,6 +172,54 @@ object WirelessAdbEngine {
         runCatching { nsd.discoverServices(NSD_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, connectDiscoveryListener) }
     }
 
+    /**
+     * Kích hoạt chế độ thông báo nhập mã ghép nối trực tiếp (giống Shizuku):
+     * - Giữ NSD listener chạy liên tục khi người dùng chuyển sang Cài đặt hệ thống
+     * - Ngay khi người dùng chạm "Ghép nối thiết bị bằng mã ghép nối", tự bật thông báo nổi có ô nhập mã 6 số!
+     */
+    fun startPairingNotificationFlow(context: Context) {
+        val ctx = context.applicationContext
+        init(ctx)
+        lastNotifiedPairPort = -1
+        _state.update {
+            it.copy(
+                isPairingModeActive = true,
+                statusMessage = "Đang chờ bạn bấm 'Ghép nối thiết bị bằng mã ghép nối' — ô nhập mã sẽ tự hiện trên thông báo!"
+            )
+        }
+        startPortDiscovery(ctx)
+        val curPairPort = _state.value.discoveredPairPort.toIntOrNull()
+        if (curPairPort != null && curPairPort > 0) {
+            lastNotifiedPairPort = curPairPort
+            WirelessAdbNotificationHelper.showCodeInputNotification(
+                ctx,
+                _state.value.discoveredHost.ifBlank { "127.0.0.1" },
+                curPairPort.toString()
+            )
+        } else {
+            WirelessAdbNotificationHelper.showSearchingNotification(ctx)
+        }
+    }
+
+    fun stopPairingNotificationFlow(context: Context, cancelNotification: Boolean = true) {
+        val ctx = context.applicationContext
+        lastNotifiedPairPort = -1
+        _state.update { it.copy(isPairingModeActive = false) }
+        stopPortDiscovery()
+        if (cancelNotification) {
+            WirelessAdbNotificationHelper.cancel(ctx)
+        }
+    }
+
+    /**
+     * Chỉ dừng dò NSD khi người dùng KHÔNG ở chế độ chờ thông báo nhập mã.
+     */
+    fun stopPortDiscoveryIfIdle() {
+        if (!_state.value.isPairingModeActive) {
+            stopPortDiscovery()
+        }
+    }
+
     fun stopPortDiscovery() {
         val nsd = nsdManager ?: return
         pairingDiscoveryListener?.let { runCatching { nsd.stopServiceDiscovery(it) } }
@@ -203,6 +253,18 @@ object WirelessAdbEngine {
                                     )
                                 }
                             }
+                            // Khi người dùng vừa chọn "Ghép nối thiết bị bằng mã ghép nối" trên màn hình Cài đặt:
+                            // NSD phát hiện cổng pairing mới -> bật ngay thông báo Heads-up có ô nhập mã 6 số trực tiếp!
+                            if (isPairing && _state.value.isPairingModeActive && !isConnected() && !_state.value.isBusy) {
+                                if (port != lastNotifiedPairPort) {
+                                    lastNotifiedPairPort = port
+                                    appContext?.let { ctx ->
+                                        mainHandler.post {
+                                            WirelessAdbNotificationHelper.showCodeInputNotification(ctx, host, port.toString())
+                                        }
+                                    }
+                                }
+                            }
                             // Nếu đã ghép nối từ trước và vừa thấy cổng kết nối -> tự động kết nối ngầm luôn!
                             if (!isPairing && isPaired() && !isConnected() && !autoReconnecting) {
                                 autoReconnecting = true
@@ -230,7 +292,8 @@ object WirelessAdbEngine {
         hostRaw: String,
         pairingPortRaw: String,
         pairingCodeRaw: String,
-        connectPortRaw: String = ""
+        connectPortRaw: String = "",
+        fromNotification: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         init(ctx)
@@ -282,12 +345,18 @@ object WirelessAdbEngine {
             it.copy(
                 isBusy = false,
                 isConnected = connected,
+                isPairingModeActive = if (connected) false else it.isPairingModeActive,
                 statusMessage = if (connected) {
                     "Đã ghép nối & kích hoạt vĩnh viễn! Toàn bộ nút nhanh & DeX chạy trực tiếp ✅"
                 } else {
                     "Đã ghép nối xong ✅ Hãy chạm 'Kết nối lại' (hoặc nhập cổng kết nối trên màn hình Gỡ lỗi không dây)"
                 }
             )
+        }
+        if (connected && !fromNotification) {
+            WirelessAdbNotificationHelper.cancel(ctx)
+            lastNotifiedPairPort = -1
+            stopPortDiscovery()
         }
         connected
     }

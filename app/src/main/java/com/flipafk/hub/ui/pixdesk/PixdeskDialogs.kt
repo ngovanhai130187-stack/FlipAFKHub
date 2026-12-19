@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
@@ -36,6 +38,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.data.WirelessAdbNotificationHelper
 import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
@@ -313,10 +316,21 @@ fun PixdeskWirelessAdbDialog(
     var pairPortInput by remember { mutableStateOf(adbState.discoveredPairPort) }
     var pairCodeInput by remember { mutableStateOf("") }
     var connectPortInput by remember { mutableStateOf(adbState.discoveredConnectPort) }
+    var hasNotifPermission by remember { mutableStateOf(WirelessAdbNotificationHelper.hasNotificationPermission(context)) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+        if (granted) {
+            WirelessAdbEngine.startPairingNotificationFlow(context)
+            quickActions.openWirelessDebuggingSettings()
+        }
+    }
 
     DisposableEffect(Unit) {
         WirelessAdbEngine.startPortDiscovery(context)
-        onDispose { WirelessAdbEngine.stopPortDiscovery() }
+        onDispose { WirelessAdbEngine.stopPortDiscoveryIfIdle() }
     }
 
     LaunchedEffect(adbState.discoveredHost, adbState.discoveredPairPort, adbState.discoveredConnectPort) {
@@ -333,7 +347,7 @@ fun PixdeskWirelessAdbDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f),
+            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp),
             shape = RoundedCornerShape(26.dp),
             color = Color(0xFF141414),
             contentColor = Color(0xFFF7F7F7)
@@ -341,6 +355,7 @@ fun PixdeskWirelessAdbDialog(
             Column(
                 modifier = Modifier
                     .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(26.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -390,18 +405,63 @@ fun PixdeskWirelessAdbDialog(
                 }
 
                 Text(
-                    text = "Cách làm nhanh (chỉ 1 lần):\n1. Bấm 'Mở Gỡ lỗi không dây' → gạt Bật.\n2. Chia đôi màn hình hoặc mở cửa sổ nổi Pixdesk.\n3. Bấm 'Ghép nối thiết bị bằng mã ghép nối' → cổng tự điền, nhập mã 6 số bên dưới.",
+                    text = "Cách ghép nối siêu nhanh (KHÔNG cần chia đôi màn hình):\n1. Bấm nút vàng 'Bật thông báo nhập mã & Mở Cài đặt' bên dưới.\n2. Bật 'Gỡ lỗi không dây' → chọn 'Ghép nối thiết bị bằng mã ghép nối'.\n3. Ngay tại màn hình mã 6 số, thông báo Pixdesk sẽ tự bật lên → kéo xuống nhập thẳng mã 6 số rồi bấm Gửi!",
                     fontSize = 11.sp,
                     color = Color(0xFFADADAD),
                     lineHeight = 16.sp
                 )
 
-                OutlinedButton(
-                    onClick = { quickActions.openWirelessDebuggingSettings() },
+                Button(
+                    onClick = {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                            notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            WirelessAdbEngine.startPairingNotificationFlow(context)
+                            quickActions.openWirelessDebuggingSettings()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFF0DCC8),
+                        contentColor = Color(0xFF2B2725)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Mở Cài đặt Gỡ lỗi không dây", fontSize = 12.sp, color = Color(0xFFF0DCC8))
+                    Text(
+                        text = if (adbState.isPairingModeActive) {
+                            "Đang chờ mã qua thông báo · Mở lại Gỡ lỗi Wi-Fi"
+                        } else {
+                            "Bật thông báo nhập mã & Mở Cài đặt"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
+
+                if (adbState.isPairingModeActive) {
+                    OutlinedButton(
+                        onClick = { WirelessAdbEngine.stopPairingNotificationFlow(context, cancelNotification = true) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Tắt thông báo chờ mã", fontSize = 11.sp, color = Color(0xFFADADAD))
+                    }
+                }
+
+                if (!hasNotifPermission && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    Text(
+                        text = "Lưu ý: Cần cấp quyền Thông báo để Pixdesk hiện ô nhập mã 6 số ngay trên màn hình Ghép nối.",
+                        fontSize = 10.sp,
+                        color = Color(0xFFFBBF24),
+                        lineHeight = 14.sp
+                    )
+                }
+
+                HorizontalDivider(color = Color(0x1FFFFFFF))
+
+                Text(
+                    text = "Hoặc nhập thủ công ngay tại đây:",
+                    fontSize = 10.sp,
+                    color = Color(0xFF8C8C8C)
+                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(

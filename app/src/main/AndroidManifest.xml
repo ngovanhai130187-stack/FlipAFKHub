@@ -107,6 +107,11 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Receiver nhận mã ghép nối 6 số Gỡ lỗi Wi-Fi nhập trực tiếp từ thông báo (RemoteInput) -->
+        <receiver
+            android:name=".data.WirelessAdbPairingReceiver"
+            android:exported="false" />
+
         <!-- Widget mở nhanh Pixdesk trên Flex Window & Màn hình chính -->
         <receiver
             android:name=".widget.FlipCoverWidgetProvider"
