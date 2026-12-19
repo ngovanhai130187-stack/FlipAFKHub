@@ -4,11 +4,15 @@ import android.app.Presentation
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Display
+import android.view.OrientationEventListener
 import android.view.WindowManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -49,6 +53,12 @@ class CoverComposePresentation(
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val store = ViewModelStore()
     private val savedStateController = SavedStateRegistryController.create(this)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val fallbackRotationState = mutableIntStateOf(0)
+    private var autoRotateSensorEnabled = true
+    private var lastSensorDeg = 0
+    private var lastSensorUpdateMs = 0L
+    private var orientationListener: OrientationEventListener? = null
     private var destroyed = false
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
@@ -62,12 +72,49 @@ class CoverComposePresentation(
         }
     }
 
+    private fun applyOrientationPolicy(autoSensor: Boolean) {
+        autoRotateSensorEnabled = autoSensor
+        if (autoSensor) {
+            runCatching { orientationListener?.enable() }
+            mainHandler.post { fallbackRotationState.intValue = lastSensorDeg }
+        } else {
+            runCatching { orientationListener?.disable() }
+            mainHandler.post { fallbackRotationState.intValue = 0 }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         savedStateController.performAttach()
         savedStateController.performRestore(savedInstanceState)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+
+        val initSettings = appRepository.loadPixdeskSettings()
+        autoRotateSensorEnabled = initSettings.coverAutoRotateEnabled
+        orientationListener = object : OrientationEventListener(hostContext) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (!autoRotateSensorEnabled || orientation == ORIENTATION_UNKNOWN) return
+                val now = System.currentTimeMillis()
+                if (now - lastSensorUpdateMs < 220L) return
+                val snapped = when {
+                    orientation >= 330 || orientation <= 30 -> 0
+                    orientation in 60..120 -> 270
+                    orientation in 150..210 -> 180
+                    orientation in 240..300 -> 90
+                    else -> lastSensorDeg
+                }
+                if (snapped != lastSensorDeg) {
+                    lastSensorDeg = snapped
+                    lastSensorUpdateMs = now
+                    mainHandler.post {
+                        if (autoRotateSensorEnabled) {
+                            fallbackRotationState.intValue = snapped
+                        }
+                    }
+                }
+            }
+        }
 
         val displayCtx = hostContext.createDisplayContext(coverDisplay)
         val profile = DisplayProfile.from(displayCtx, displayCtx.resources.configuration)
@@ -84,6 +131,8 @@ class CoverComposePresentation(
                         runningViaPresentation = true,
                         appRepository = appRepository,
                         quickActions = quickActions,
+                        fallbackRotationDegrees = fallbackRotationState.intValue,
+                        onCoverRotationChanged = { autoSensor, _ -> applyOrientationPolicy(autoSensor) },
                         onExpandToInnerScreen = onExpandToInnerScreen,
                         onKeepOnCoverScreen = { /* Đang chạy trực tiếp trên Cover Presentation */ },
                         onLaunchExternalDex = {
@@ -115,10 +164,12 @@ class CoverComposePresentation(
         if (!destroyed) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            applyOrientationPolicy(appRepository.loadPixdeskSettings().coverAutoRotateEnabled)
         }
     }
 
     override fun onStop() {
+        runCatching { orientationListener?.disable() }
         if (!destroyed && lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
@@ -127,6 +178,8 @@ class CoverComposePresentation(
     }
 
     override fun dismiss() {
+        runCatching { orientationListener?.disable() }
+        mainHandler.removeCallbacksAndMessages(null)
         super.dismiss()
         if (!destroyed) {
             destroyed = true

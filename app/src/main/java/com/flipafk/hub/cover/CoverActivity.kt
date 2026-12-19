@@ -45,11 +45,30 @@ class CoverActivity : ComponentActivity() {
     private var lastSensorDeg = 0
     private var lastSensorUpdateMs = 0L
     private var orientationListener: OrientationEventListener? = null
+    private var lastDisplayTopologySig: String = ""
+    private val debouncedProfileRunnable = Runnable { refreshProfile(force = false) }
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = refreshProfile()
-        override fun onDisplayRemoved(displayId: Int) = refreshProfile()
-        override fun onDisplayChanged(displayId: Int) = refreshProfile()
+        override fun onDisplayAdded(displayId: Int) = scheduleProfileRefresh(force = true)
+        override fun onDisplayRemoved(displayId: Int) = scheduleProfileRefresh(force = true)
+        override fun onDisplayChanged(displayId: Int) = scheduleProfileRefresh(force = false)
+    }
+
+    private fun scheduleProfileRefresh(force: Boolean) {
+        mainHandler.removeCallbacks(debouncedProfileRunnable)
+        if (force) {
+            refreshProfile(force = true)
+        } else {
+            mainHandler.postDelayed(debouncedProfileRunnable, 260L)
+        }
+    }
+
+    private fun syncCoverSensorState() {
+        if (autoRotateSensorEnabled) {
+            runCatching { orientationListener?.enable() }
+        } else {
+            runCatching { orientationListener?.disable() }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,12 +126,12 @@ class CoverActivity : ComponentActivity() {
             override fun onOrientationChanged(orientation: Int) {
                 if (!autoRotateSensorEnabled || orientation == ORIENTATION_UNKNOWN) return
                 val now = System.currentTimeMillis()
-                if (now - lastSensorUpdateMs < 400L) return
+                if (now - lastSensorUpdateMs < 220L) return
                 val snapped = when {
-                    orientation >= 335 || orientation <= 25 -> 0
-                    orientation in 65..115 -> 270
-                    orientation in 155..205 -> 180
-                    orientation in 245..295 -> 90
+                    orientation >= 330 || orientation <= 30 -> 0
+                    orientation in 60..120 -> 270
+                    orientation in 150..210 -> 180
+                    orientation in 240..300 -> 90
                     else -> lastSensorDeg
                 }
                 if (snapped != lastSensorDeg) {
@@ -130,8 +149,9 @@ class CoverActivity : ComponentActivity() {
 
     private fun applyCoverOrientationPolicy(autoSensor: Boolean, manualDeg: Int) {
         autoRotateSensorEnabled = autoSensor
-        manualRotationDeg = ((manualDeg % 360) + 360) % 360
-        val desired = if (autoSensor) lastSensorDeg else manualRotationDeg
+        manualRotationDeg = if (autoSensor) 0 else ((manualDeg % 360) + 360) % 360
+        syncCoverSensorState()
+        val desired = if (autoSensor) lastSensorDeg else 0
         mainHandler.post {
             fallbackRotationState.intValue = desired
         }
@@ -140,13 +160,13 @@ class CoverActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, mainHandler)
-        runCatching { orientationListener?.enable() }
-        refreshProfile()
+        refreshProfile(force = true)
         val latest = appRepository.loadPixdeskSettings()
         applyCoverOrientationPolicy(latest.coverAutoRotateEnabled, latest.coverRotationDegrees)
     }
 
     override fun onStop() {
+        mainHandler.removeCallbacks(debouncedProfileRunnable)
         runCatching { orientationListener?.disable() }
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         super.onStop()
@@ -180,8 +200,14 @@ class CoverActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshProfile() {
-        displayProfileState.value = DisplayProfile.from(this, resources.configuration)
+    private fun refreshProfile(force: Boolean = false) {
+        val sig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" }
+        if (!force && sig == lastDisplayTopologySig && displayProfileState.value != null) return
+        lastDisplayTopologySig = sig
+        val next = DisplayProfile.from(this, resources.configuration)
+        if (displayProfileState.value != next) {
+            displayProfileState.value = next
+        }
     }
 
     private fun expandToInnerScreen() {
