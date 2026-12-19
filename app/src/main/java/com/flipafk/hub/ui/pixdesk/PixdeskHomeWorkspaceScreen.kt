@@ -589,8 +589,9 @@ fun PixdeskHomeWorkspaceScreen(
                                     .padding(4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                app.iconBitmap?.let {
-                                    Image(bitmap = it.asImageBitmap(), contentDescription = app.label, modifier = Modifier.size(iconDp).clip(RoundedCornerShape(13.dp)))
+                                val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                                cachedImg?.let {
+                                    Image(bitmap = it, contentDescription = app.label, modifier = Modifier.size(iconDp).clip(RoundedCornerShape(13.dp)))
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(app.label, fontSize = 10.sp, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1160,9 +1161,10 @@ private fun AppllamaHomeWorkspaceContent(
                                         .padding(2.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    app.iconBitmap?.let {
+                                    val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                                    cachedImg?.let {
                                         Image(
-                                            bitmap = it.asImageBitmap(),
+                                            bitmap = it,
                                             contentDescription = app.label,
                                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(percent = 23))
                                         )

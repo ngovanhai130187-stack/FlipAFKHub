@@ -37,6 +37,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.R
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
@@ -72,6 +75,7 @@ fun PixdeskApp(
     onStopAfk: () -> Unit,
     onSetWindowBrightness: (Float) -> Unit,
     onLaunchDexDesktop: (Int) -> Unit,
+    onLaunchMirrorDex: () -> Unit = {},
     onOpenCoverWorkspace: () -> Unit,
     onShowCoverPresentation: () -> Unit,
     onCoverRotationChanged: (Boolean, Int) -> Unit = { _, _ -> },
@@ -87,6 +91,7 @@ fun PixdeskApp(
     onToggleCoverService: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     // Đồng bộ cài đặt thời gian thực giữa Màn trong ↔ Màn ngoài Flex (nạp đồng bộ ngay khung hình đầu chống nháy)!
@@ -187,33 +192,34 @@ fun PixdeskApp(
         refreshTogglesAsync()
     }
 
-    // Quét app, kiểm tra tự động cập nhật GitHub Releases & đọc trạng thái trên IO thread
-    LaunchedEffect(Unit) {
+    fun setVirtualNavBarEnabled(enable: Boolean) {
+        updateSettings(settings.copy(virtualNavBarEnabled = enable))
+        if (enable && !FlipControlAccessibilityService.isEnabled) {
+            Toast.makeText(context, "Hãy bật Trợ năng 'Pixdesk Quick Control' để hiển thị Thanh điều hướng ảo!", Toast.LENGTH_LONG).show()
+            showPermissionWizard = true
+        } else {
+            Toast.makeText(
+                context,
+                if (enable) "Đã bật Thanh điều hướng ảo (◁ ○ ▢ ⌨)" else "Đã tắt Thanh điều hướng ảo",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        refreshTogglesAsync()
+    }
+
+    // Quét app, kiểm tra tự động cập nhật & đọc trạng thái CHỈ KHI app đang hiển thị (repeatOnLifecycle STARTED -> cực mát máy!)
+    LaunchedEffect(lifecycleOwner) {
         allApps = appRepository.loadInstalledApps()
         launch { PixdeskAutoUpdater.checkForUpdates(force = false) }
         if (settings.advancedCoverLauncher && FlipControlAccessibilityService.isEnabled) {
             FlipControlAccessibilityService.setFlexEdgePillVisible(true)
         }
-        while (true) {
-            toggleState = quickActions.readStateAsync()
-            delay(10_000L)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                toggleState = quickActions.readStateAsync()
+                delay(15_000L)
+            }
         }
-    }
-
-    LaunchedEffect(settings.wallpaperPreset, settings.customWallpaperUri, toggleState.batteryPercent, allApps, pinnedApps) {
-        val dexPreset = when (settings.wallpaperPreset) {
-            PixdeskWallpaperPreset.AMOLED_PURE -> DexWallpaperPreset.OBSIDIAN_AMOLED
-            PixdeskWallpaperPreset.ONE_UI_9_AURORA -> DexWallpaperPreset.ONE_UI_9_AURORA
-            PixdeskWallpaperPreset.SAKURA_ROSE -> DexWallpaperPreset.SUNSET_FOLD
-            else -> DexWallpaperPreset.OCEAN_GLASS
-        }
-        val dexCfg = DexCustomization(
-            wallpaperPreset = dexPreset,
-            customWallpaperUri = settings.customWallpaperUri,
-            autoMouseAfter5s = settings.turnOffPhoneScreenOnDex
-        )
-        val dockApps = if (pinnedApps.size >= 4) pinnedApps else (pinnedApps + allApps).distinctBy { it.packageName }.take(7)
-        onSyncExternalDex(dexCfg, toggleState.batteryPercent, toggleState.batteryTempC, dockApps)
     }
 
     // Khi thực sự cắm màn rời HDMI/USB-C hoặc TV Smart View -> sau 3 giây chuyển hẳn điện thoại thành Bàn di chuột DeX
@@ -336,6 +342,8 @@ fun PixdeskApp(
                             targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
                             pinnedApps = if (pinnedApps.isNotEmpty()) pinnedApps else allApps.take(6),
                             pointerScale = settings.pointerSize.scale,
+                            initialSensitivity = settings.touchSensitivity,
+                            onSensitivityChanged = { updateSettings(settings.copy(touchSensitivity = it)) },
                             isWirelessAdbConnected = wirelessAdbState.isConnected,
                             onOpenWirelessAdb = { showWirelessAdbDialog = true },
                             onOpenPermissionWizard = { showPermissionWizard = true },
@@ -375,6 +383,7 @@ fun PixdeskApp(
                                 }
                             },
                             onOpenDexSettings = { showWallpaperDialog = true },
+                            onOpenBluetoothSettings = { quickActions.openBluetoothDetail() },
                             onExitMouseMode = { isMouseModeActive = false }
                         )
 
@@ -413,6 +422,10 @@ fun PixdeskApp(
                                     onSelectTab = ::navigateToTab,
                                     onSearchBarClick = { navigateToTab(PixdeskTab.APPS) },
                                     onQuickStyleCycle = ::cycleUiStyleQuick,
+                                    onOpenCoverWorkspace = {
+                                        CoverSessionStore.selectTab(CoverTab.APPS)
+                                        onOpenCoverWorkspace()
+                                    },
                                     onDoubleTapAvatar = {
                                         if (settings.doubleTapToSleepEnabled) {
                                             FlipControlAccessibilityService.performLockScreen()
@@ -426,6 +439,10 @@ fun PixdeskApp(
                                     notificationCount = badgeCount,
                                     settings = settings,
                                     onSelectTab = ::navigateToTab,
+                                    onOpenCoverWorkspace = {
+                                        CoverSessionStore.selectTab(CoverTab.APPS)
+                                        onOpenCoverWorkspace()
+                                    },
                                     onDoubleTapClock = {
                                         if (settings.doubleTapToSleepEnabled) {
                                             FlipControlAccessibilityService.performLockScreen()
@@ -434,10 +451,10 @@ fun PixdeskApp(
                                 )
                             }
 
-                            // Chuyển cảnh vuốt lướt ngang 120Hz (HorizontalPager) giữa 5 trang chính!
+                            // Chuyển cảnh vuốt lướt ngang 120Hz (beyondViewportPageCount = 0 chống giữ nóng cả 5 tab cùng lúc!)
                             HorizontalPager(
                                 state = mainPagerState,
-                                beyondViewportPageCount = 2,
+                                beyondViewportPageCount = 0,
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             ) { pageIndex ->
                                 when (mainTabs[pageIndex]) {
@@ -524,6 +541,7 @@ fun PixdeskApp(
                                         sessions = sessions,
                                         appsByPackage = appsByPackage,
                                         isDark = effectiveIsDark,
+                                        taskScalePercent = settings.taskScalePercent,
                                         onResumeSession = { card ->
                                             if (card.packageName == "com.flipafk.hub") {
                                                 navigateToTab(PixdeskTab.HOME)
@@ -539,6 +557,7 @@ fun PixdeskApp(
                                         val afkState by AfkForegroundService.state.collectAsState()
                                         PixdeskQuickSettingsScreen(
                                             settings = settings,
+                                            displayProfile = displayProfile,
                                             toggleState = toggleState,
                                             afkState = afkState,
                                             mediaSnapshot = mediaSnapshot,
@@ -547,7 +566,7 @@ fun PixdeskApp(
                                             onUpdateSettings = ::updateSettings,
                                             onRefreshToggles = ::refreshTogglesAsync,
                                             onToggleInnerLock = ::setInnerTouchLocked,
-                                            onToggleNavBarOverlay = { setAdvancedCoverBar(!settings.advancedCoverLauncher) },
+                                            onToggleNavBarOverlay = { setVirtualNavBarEnabled(!settings.virtualNavBarEnabled) },
                                             onOpenWallpaperDialog = { showWallpaperDialog = true },
                                             onOpenHiddenAppsDialog = { showHiddenAppsDialog = true },
                                             onOpenFullPixdeskSettings = { showFullControlScreen = true },
@@ -595,6 +614,7 @@ fun PixdeskApp(
                                     uiStyle = settings.uiStyle,
                                     palette = appllamaPalette,
                                     pinnedApps = pinnedApps,
+                                    taskScalePercent = settings.taskScalePercent,
                                     onHomeClick = { navigateToTab(PixdeskTab.HOME) },
                                     onDrawerClick = { navigateToTab(PixdeskTab.APPS) },
                                     onAirMouseClick = {
@@ -670,18 +690,24 @@ fun PixdeskApp(
                 if (showConnectDexDialog) {
                     AlertDialog(
                         onDismissRequest = { showConnectDexDialog = false },
-                        title = { Text("Chưa kết nối màn hình ngoài / TV") },
+                        title = { Text("Kết nối Màn hình rời / TV DeX") },
                         text = {
-                            Text("Chế độ PC DeX chỉ kích hoạt khi Z Flip 5 đang liên kết với màn hình rời (cáp USB-C / HDMI) hoặc đang phản chiếu lên TV (Smart View / Miracast). Hãy kết nối TV hoặc cắm cáp — DeX sẽ tự bật ngay lập tức!")
+                            Text("• Cắm cáp USB-C / Hub HDMI (gắn thêm chuột, phím có dây) hoặc bật Smart View để tự xuất One UI 8 DeX.\n• Nếu TV đang phản chiếu gương (Mirror) trực tiếp màn hình điện thoại, bấm 'Mở DeX chiếu TV' để chạy giao diện PC ngay lập tức!")
                         },
                         confirmButton = {
                             TextButton(onClick = {
                                 showConnectDexDialog = false
-                                quickActions.openTvMirrorOrSmartView()
-                            }) { Text("Chiếu lên TV (Smart View)") }
+                                onLaunchMirrorDex()
+                            }) { Text("Mở DeX chiếu TV") }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showConnectDexDialog = false }) { Text("Đóng") }
+                            Row {
+                                TextButton(onClick = {
+                                    showConnectDexDialog = false
+                                    quickActions.openTvMirrorOrSmartView()
+                                }) { Text("Mở Smart View") }
+                                TextButton(onClick = { showConnectDexDialog = false }) { Text("Đóng") }
+                            }
                         }
                     )
                 }
@@ -736,6 +762,7 @@ private fun PixdeskFloatingDock(
     uiStyle: PixdeskUiStyle,
     palette: AppllamaPalette,
     pinnedApps: List<AppItem>,
+    taskScalePercent: Int = 100,
     onHomeClick: () -> Unit,
     onDrawerClick: () -> Unit,
     onAirMouseClick: () -> Unit,
@@ -744,6 +771,7 @@ private fun PixdeskFloatingDock(
     val useAppllama = uiStyle.isAppllama
     val cardBg = if (useAppllama) palette.lensCard.copy(alpha = 0.96f) else PixdeskColors.cardSurface(isDark)
     val textMain = if (useAppllama) palette.labelPrimary else PixdeskColors.primaryText(isDark)
+    val scale = (taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
 
     Row(
         modifier = Modifier
@@ -755,7 +783,7 @@ private fun PixdeskFloatingDock(
                 if (useAppllama) Modifier.border(1.dp, palette.hairlineStrong, RoundedCornerShape(24.dp))
                 else Modifier
             )
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = (5f * scale).dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -764,13 +792,13 @@ private fun PixdeskFloatingDock(
             contentDescription = "Pixdesk Home",
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(34.dp)
+                .size((34f * scale).dp)
                 .clip(if (useAppllama) RoundedCornerShape(10.dp) else CircleShape)
                 .clickable(onClick = onHomeClick)
         )
 
-        IconButton(onClick = onDrawerClick, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Outlined.GridView, "Ngăn kéo ứng dụng", tint = textMain, modifier = Modifier.size(20.dp))
+        IconButton(onClick = onDrawerClick, modifier = Modifier.size((34f * scale).dp)) {
+            Icon(Icons.Outlined.GridView, "Ngăn kéo ứng dụng", tint = textMain, modifier = Modifier.size((20f * scale).dp))
         }
 
         LazyRow(
@@ -784,7 +812,7 @@ private fun PixdeskFloatingDock(
                     Image(
                         bitmap = it,
                         contentDescription = app.label,
-                        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).clickable { onLaunchApp(app) }
+                        modifier = Modifier.size((32f * scale).dp).clip(RoundedCornerShape(10.dp)).clickable { onLaunchApp(app) }
                     )
                 }
             }
@@ -792,7 +820,7 @@ private fun PixdeskFloatingDock(
 
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size((34f * scale).dp)
                 .clip(CircleShape)
                 .then(
                     if (useAppllama) Modifier.background(palette.accent)
@@ -805,7 +833,7 @@ private fun PixdeskFloatingDock(
                 Icons.Outlined.Mouse,
                 "Chuột Bay DeX",
                 tint = if (useAppllama) palette.accentInk else Color(0xFF111827),
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size((18f * scale).dp)
             )
         }
     }

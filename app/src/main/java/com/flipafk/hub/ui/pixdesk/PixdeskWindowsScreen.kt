@@ -39,6 +39,7 @@ fun PixdeskWindowsScreen(
     sessions: List<WindowSessionCard>,
     appsByPackage: Map<String, AppItem>,
     isDark: Boolean,
+    taskScalePercent: Int = 100,
     onResumeSession: (WindowSessionCard) -> Unit,
     onCloseSession: (String) -> Unit,
     onCloseAll: () -> Unit
@@ -46,6 +47,7 @@ fun PixdeskWindowsScreen(
     val cardBg = PixdeskColors.cardSurface(isDark)
     val textMain = PixdeskColors.primaryText(isDark)
     val textSub = PixdeskColors.secondaryText(isDark)
+    val scale = (taskScalePercent / 100f).coerceIn(0.70f, 1.40f)
 
     Column(
         modifier = Modifier
@@ -79,10 +81,11 @@ fun PixdeskWindowsScreen(
             ) {
                 items(sessions, key = { it.packageName }) { session ->
                     val app = appsByPackage[session.packageName]
+                    val cachedImg = app?.iconImageBitmap ?: app?.iconBitmap?.asImageBitmap()
                     Box(
                         modifier = Modifier
-                            .width(114.dp)
-                            .height(178.dp)
+                            .width((114f * scale).dp)
+                            .height((178f * scale).dp)
                             .clip(RoundedCornerShape(28.dp))
                             .background(cardBg)
                             .clickable { onResumeSession(session) }
@@ -92,12 +95,12 @@ fun PixdeskWindowsScreen(
                             onClick = { onCloseSession(session.packageName) },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .size(26.dp)
+                                .size((26f * scale).dp)
                         ) {
                             Icon(
                                 Icons.Outlined.Close,
                                 contentDescription = "Đóng thẻ",
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size((16f * scale).dp),
                                 tint = textSub
                             )
                         }
@@ -113,13 +116,13 @@ fun PixdeskWindowsScreen(
                                     painter = painterResource(id = R.drawable.app_avatar),
                                     contentDescription = session.label,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(54.dp).clip(CircleShape)
+                                    modifier = Modifier.size((54f * scale).dp).clip(CircleShape)
                                 )
-                            } else if (app?.iconBitmap != null) {
+                            } else if (cachedImg != null) {
                                 Image(
-                                    bitmap = app.iconBitmap.asImageBitmap(),
+                                    bitmap = cachedImg,
                                     contentDescription = session.label,
-                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp))
+                                    modifier = Modifier.size((54f * scale).dp).clip(RoundedCornerShape(16.dp))
                                 )
                             }
 

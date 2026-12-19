@@ -31,6 +31,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.PixdeskSettings
@@ -144,6 +147,7 @@ fun PixdeskTopBar(
     notificationCount: Int,
     settings: PixdeskSettings,
     onSelectTab: (PixdeskTab) -> Unit,
+    onOpenCoverWorkspace: () -> Unit = {},
     onDoubleTapClock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -152,11 +156,14 @@ fun PixdeskTopBar(
     val textMain = PixdeskColors.primaryText(isDark)
     val textSub = PixdeskColors.secondaryText(isDark)
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            nowMillis = System.currentTimeMillis()
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                nowMillis = System.currentTimeMillis()
+                delay(30_000L)
+            }
         }
     }
 
@@ -235,7 +242,29 @@ fun PixdeskTopBar(
             }
         }
 
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
+
+        // Nút chuyển nhanh từ Màn trong -> Màn hình ngoài Flex luôn hiển thị rõ ràng ở thanh trên!
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(PixdeskColors.ActiveGlowBrush)
+                .clickable(onClick = onOpenCoverWorkspace)
+                .padding(horizontal = 9.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(Icons.Outlined.Smartphone, null, Modifier.size(14.dp), tint = Color(0xFF111827))
+            Text(
+                text = "Màn ngoài",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF111827),
+                maxLines = 1
+            )
+        }
+
+        Spacer(Modifier.width(4.dp))
 
         Row(
             modifier = Modifier
