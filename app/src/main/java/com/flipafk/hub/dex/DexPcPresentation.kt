@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -51,17 +52,29 @@ import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 /**
- * Giao diện Samsung DeX PC bằng Native Android View thuần trên android.app.Presentation (v12.0):
- * - Đảm bảo HIỂN THỊ 100% FULL-SCREEN trên màn hình rời HDMI/USB-C (Dell) & TV Miracast từ Galaxy Z Flip 5
- *   (KHÔNG bị lỗi Compose Recomposer trên màn phụ, KHÔNG bị Samsung khóa DeX gốc!)
- * - Đầy đủ 100% giao diện & tính năng giống Samsung DeX Ảnh 1:
- *   + Hình nền HD (ảnh từ Thư viện hoặc preset Samsung DeX)
- *   + Lưới 15 lối tắt ứng dụng trực tiếp trên Desktop bên trái
- *   + Thanh Dock nổi ở giữa phía trên Taskbar (7 app + nút 9 chấm ⊞ mở Menu Start)
- *   + Menu Start toàn màn hình hiển thị TOÀN BỘ 100% ứng dụng trên Z Flip 5 (cuộn mượt + chọn chế độ cửa sổ)
- *   + Thanh Taskbar cạnh dưới: III / ○ / < • Tìm kiếm / ⊞ / App đang chạy có gạch xanh • Nhiệt độ / Wi-Fi / Pin / Giờ-Ngày TV
- *   + Quick Tray góc dưới phải: Wi-Fi / Bluetooth / Dữ liệu / Đèn pin / Âm lượng - + / Đổi hình nền / Thoát DeX
- *   + Con trỏ Chuột PC căn đỉnh (0,0) + bơm MotionEvent trực tiếp -> bấm, cuộn, click đúp, chuột phải 100% chính xác!
+ * Giao diện chung cho cả 2 chế độ xuất màn hình rời Samsung DeX PC:
+ * 1. DexPcPresentation (android.app.Presentation — ưu tiên)
+ * 2. DexWindowOverlayHost (WindowManager.addView trực tiếp — dự phòng tuyệt đối chống NPE trên Z Flip 5 / One UI!)
+ */
+interface DexDesktopHost {
+    val isHostShowing: Boolean
+    val targetDisplayId: Int
+    fun updateCursorPosition(xNorm: Float, yNorm: Float)
+    fun dispatchLeftClick(): Boolean
+    fun dispatchDoubleClick(): Boolean
+    fun dispatchRightClickContextMenu(): Boolean
+    fun dispatchScroll(deltaX: Float, deltaY: Float): Boolean
+    fun setDragHold(active: Boolean): Boolean
+    fun toggleStartMenuFromTouchpad()
+    fun showDesktopFromTouchpad()
+    fun dismiss()
+}
+
+/**
+ * Tier 1: Presentation chuẩn trên màn hình rời HDMI/USB-C (Dell) & TV Miracast.
+ * ĐÃ SỬA TRIỆT ĐỂ lỗi NullPointerException từ ảnh lỗi người dùng:
+ * - Gọi setContentView(surface.rootLayout) TRƯỚC khi đụng vào window.insetsController!
+ * - Toàn bộ truy cập window.setType / attributes / insetsController được bọc an toàn bằng runCatching!
  */
 class DexPcPresentation(
     private val hostContext: Context,
@@ -71,17 +84,197 @@ class DexPcPresentation(
     private val useOverlayWindowType: Boolean = false,
     private val onAppLaunchedHidePresentation: () -> Unit = {},
     private val onExitDesktop: () -> Unit = {}
-) : Presentation(hostContext, externalDisplay) {
+) : Presentation(hostContext, externalDisplay), DexDesktopHost {
 
+    private var surface: DexDesktopSurface? = null
+
+    override val isHostShowing: Boolean get() = isShowing
+    override val targetDisplayId: Int get() = externalDisplay.displayId
+
+    init {
+        if (useOverlayWindowType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(hostContext)) {
+            runCatching { window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) }
+        }
+        runCatching {
+            window?.addFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+            )
+            window?.setDimAmount(0f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window?.attributes = window?.attributes?.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val built = DexDesktopSurface(
+            uiContext = context,
+            hostContext = hostContext,
+            externalDisplay = externalDisplay,
+            appRepository = appRepository,
+            quickActions = quickActions,
+            isShowingProvider = { isShowing },
+            onAppLaunchedHide = onAppLaunchedHidePresentation,
+            onExitDesktop = onExitDesktop
+        )
+        surface = built
+        // QUAN TRỌNG: Phải gọi setContentView TRƯỚC khi đụng vào window.insetsController (tránh NPE trên Android 11-16 One UI!)
+        setContentView(built.rootLayout)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            built.rootLayout.post {
+                runCatching {
+                    window?.insetsController?.let { c ->
+                        c.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                        c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    }
+                }
+            }
+        }
+        built.startDataSyncLoop()
+    }
+
+    override fun updateCursorPosition(xNorm: Float, yNorm: Float) {
+        surface?.updateCursorPosition(xNorm, yNorm)
+    }
+
+    override fun dispatchLeftClick(): Boolean = surface?.dispatchLeftClick() == true
+    override fun dispatchDoubleClick(): Boolean = surface?.dispatchDoubleClick() == true
+    override fun dispatchRightClickContextMenu(): Boolean = surface?.dispatchRightClickContextMenu() == true
+    override fun dispatchScroll(deltaX: Float, deltaY: Float): Boolean = surface?.dispatchScroll(deltaX, deltaY) == true
+    override fun setDragHold(active: Boolean): Boolean = surface?.setDragHold(active) == true
+    override fun toggleStartMenuFromTouchpad() { surface?.toggleStartMenuFromTouchpad() }
+    override fun showDesktopFromTouchpad() { surface?.showDesktopFromTouchpad() }
+
+    override fun dismiss() {
+        surface?.dispose()
+        surface = null
+        runCatching { super.dismiss() }
+    }
+}
+
+/**
+ * Tier 2 (Chống màn hình đen 100%): Gắn thẳng giao diện Samsung DeX PC lên màn hình rời bằng
+ * WindowManager.addView() qua WindowContext — KHÔNG đi qua Dialog/Presentation/PhoneWindow nên
+ * MIỄN NHIỄM hoàn toàn với lỗi NullPointerException trên các bản One UI / Display ID động (#62)!
+ */
+class DexWindowOverlayHost(
+    private val hostContext: Context,
+    private val externalDisplay: Display,
+    private val appRepository: AppRepository,
+    private val quickActions: QuickActionsController,
+    private val onAppLaunchedHidePresentation: () -> Unit = {},
+    private val onExitDesktop: () -> Unit = {}
+) : DexDesktopHost {
+
+    private var windowManager: WindowManager? = null
+    private var surface: DexDesktopSurface? = null
+    @Volatile private var showing = false
+
+    override val isHostShowing: Boolean get() = showing
+    override val targetDisplayId: Int get() = externalDisplay.displayId
+
+    fun show() {
+        if (showing) return
+        val displayCtx = hostContext.createDisplayContext(externalDisplay)
+        val overlayCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                displayCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+            }.getOrDefault(displayCtx)
+        } else {
+            displayCtx
+        }
+        val wm = overlayCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+        val built = DexDesktopSurface(
+            uiContext = overlayCtx,
+            hostContext = hostContext,
+            externalDisplay = externalDisplay,
+            appRepository = appRepository,
+            quickActions = quickActions,
+            isShowingProvider = { showing },
+            onAppLaunchedHide = onAppLaunchedHidePresentation,
+            onExitDesktop = onExitDesktop
+        )
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        wm.addView(built.rootLayout, params)
+        windowManager = wm
+        surface = built
+        showing = true
+        built.startDataSyncLoop()
+    }
+
+    override fun updateCursorPosition(xNorm: Float, yNorm: Float) {
+        surface?.updateCursorPosition(xNorm, yNorm)
+    }
+
+    override fun dispatchLeftClick(): Boolean = surface?.dispatchLeftClick() == true
+    override fun dispatchDoubleClick(): Boolean = surface?.dispatchDoubleClick() == true
+    override fun dispatchRightClickContextMenu(): Boolean = surface?.dispatchRightClickContextMenu() == true
+    override fun dispatchScroll(deltaX: Float, deltaY: Float): Boolean = surface?.dispatchScroll(deltaX, deltaY) == true
+    override fun setDragHold(active: Boolean): Boolean = surface?.setDragHold(active) == true
+    override fun toggleStartMenuFromTouchpad() { surface?.toggleStartMenuFromTouchpad() }
+    override fun showDesktopFromTouchpad() { surface?.showDesktopFromTouchpad() }
+
+    override fun dismiss() {
+        val view = surface?.rootLayout
+        surface?.dispose()
+        surface = null
+        if (view != null && windowManager != null) {
+            runCatching { windowManager?.removeViewImmediate(view) }
+        }
+        windowManager = null
+        showing = false
+    }
+}
+
+/**
+ * Lõi giao diện Native Android View thuần dùng chung cho cả DexPcPresentation & DexWindowOverlayHost.
+ */
+private class DexDesktopSurface(
+    private val uiContext: Context,
+    private val hostContext: Context,
+    private val externalDisplay: Display,
+    private val appRepository: AppRepository,
+    private val quickActions: QuickActionsController,
+    private val isShowingProvider: () -> Boolean,
+    private val onAppLaunchedHide: () -> Unit,
+    private val onExitDesktop: () -> Unit
+) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var refreshJob: Job? = null
 
-    private lateinit var rootLayout: FrameLayout
-    private lateinit var wallpaperImage: ImageView
-    private lateinit var desktopGridContainer: LinearLayout
-    private lateinit var centerDockRow: LinearLayout
-    private lateinit var taskbarAppsRow: LinearLayout
+    val rootLayout: FrameLayout
+    private val wallpaperImage: ImageView
+    private val desktopGridContainer: LinearLayout
+    private val centerDockRow: LinearLayout
+    private val taskbarAppsRow: LinearLayout
     private lateinit var startMenuOverlay: FrameLayout
     private lateinit var startMenuGrid: LinearLayout
     private lateinit var startMenuTitle: TextView
@@ -99,10 +292,10 @@ class DexPcPresentation(
     private lateinit var wifiStatusText: TextView
     private lateinit var batteryPill: TextView
     private lateinit var clockDateText: TextView
-    private lateinit var cursorOverlay: PcCursorView
+    private val cursorOverlay: PcCursorView
 
     private var allApps: List<AppItem> = emptyList()
-    private var runningApps: MutableList<AppItem> = mutableListOf()
+    private val runningApps: MutableList<AppItem> = mutableListOf()
     private var currentToggleState: SystemToggleState = SystemToggleState()
     private var currentPlacement: DexWindowPlacement = DexWindowPlacement.FULLSCREEN
 
@@ -112,42 +305,14 @@ class DexPcPresentation(
     private var dragDownTime = 0L
 
     init {
-        // Phải đặt TYPE_APPLICATION_OVERLAY TRƯỚC khi show() chạy trên Android 8+ khi mở từ Service!
-        if (useOverlayWindowType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(hostContext)) {
-            window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
-        }
-        window?.addFlags(
-            WindowManager.LayoutParams.FLAG_FULLSCREEN or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        )
-        window?.setDimAmount(0f)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window?.attributes = window?.attributes?.apply {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window?.insetsController?.let { c ->
-                c.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
-        }
-
-        rootLayout = FrameLayout(context).apply {
+        rootLayout = FrameLayout(uiContext).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#1A365D"), Color.parseColor("#0F172A"), Color.parseColor("#070B14"))
+                intArrayOf(Color.parseColor("#1A365D"), Color.parseColor("#0F172A"), Color.parseColor("#0B1628"))
             )
             setOnClickListener {
                 startMenuOverlay.visibility = View.GONE
@@ -157,7 +322,7 @@ class DexPcPresentation(
         }
 
         // 1. Hình nền toàn màn hình HD
-        wallpaperImage = ImageView(context).apply {
+        wallpaperImage = ImageView(uiContext).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(
@@ -168,10 +333,10 @@ class DexPcPresentation(
         rootLayout.addView(wallpaperImage)
 
         // 2. Lưới lối tắt ứng dụng trên mặt Desktop bên trái (3 cột x 5 hàng = 15 app giống PC!)
-        val desktopScroll = ScrollView(context).apply {
+        val desktopScroll = ScrollView(uiContext).apply {
             isVerticalScrollBarEnabled = false
         }
-        desktopGridContainer = LinearLayout(context).apply {
+        desktopGridContainer = LinearLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
         }
         desktopScroll.addView(desktopGridContainer)
@@ -188,8 +353,8 @@ class DexPcPresentation(
             }
         )
 
-        // 3. Hàng icon nổi ở giữa phía trên Taskbar (khớp Ảnh 1 Samsung DeX)
-        centerDockRow = LinearLayout(context).apply {
+        // 3. Hàng icon nổi ở giữa phía trên Taskbar (khớp giao diện Samsung DeX)
+        centerDockRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -219,7 +384,7 @@ class DexPcPresentation(
             }
         )
 
-        // 5. Bảng Quick Tray góc dưới phải (Wi-Fi, BT, 4G, Đèn pin, Âm lượng, Hình nền, Thoát DeX)
+        // 5. Bảng Quick Tray góc dưới phải
         buildQuickTrayOverlay()
         rootLayout.addView(
             quickTrayOverlay,
@@ -233,7 +398,7 @@ class DexPcPresentation(
             }
         )
 
-        // 5.5. Menu Chuột phải ngữ cảnh chuẩn S24 Ultra DeX (hiện đúng tại vị trí con trỏ khi chạm 2 ngón!)
+        // 5.5. Menu Chuột phải ngữ cảnh chuẩn S24 Ultra DeX
         buildRightClickMenuOverlay()
         rootLayout.addView(
             rightClickMenuOverlay,
@@ -251,21 +416,18 @@ class DexPcPresentation(
             )
         )
 
-        // 7. Lớp con trỏ Chuột PC trên cùng (đỉnh mũi tên căn chính xác tại (0, 0)!)
-        cursorOverlay = PcCursorView(context).apply {
+        // 7. Lớp con trỏ Chuột PC trên cùng
+        cursorOverlay = PcCursorView(uiContext).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
         rootLayout.addView(cursorOverlay)
-
-        setContentView(rootLayout)
-        startDataSyncLoop()
     }
 
     private fun buildStartMenuOverlay() {
-        startMenuOverlay = FrameLayout(context).apply {
+        startMenuOverlay = FrameLayout(uiContext).apply {
             visibility = View.GONE
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#F2111827"))
@@ -276,7 +438,7 @@ class DexPcPresentation(
             setOnClickListener { /* Giữ menu mở khi bấm vùng trống */ }
         }
 
-        val container = LinearLayout(context).apply {
+        val container = LinearLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -284,15 +446,14 @@ class DexPcPresentation(
             )
         }
 
-        // Thanh tiêu đề Start Menu + Chọn chế độ mở cửa sổ + Nút Đóng
-        val topRow = LinearLayout(context).apply {
+        val topRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(10))
         }
 
-        startMenuTitle = TextView(context).apply {
-            text = "Tất cả ứng dụng Galaxy Z Flip 5"
+        startMenuTitle = TextView(uiContext).apply {
+            text = "Đang tải ứng dụng Galaxy Z Flip 5..."
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -302,7 +463,7 @@ class DexPcPresentation(
 
         placementChipMap.clear()
         DexWindowPlacement.entries.forEach { mode ->
-            val chip = TextView(context).apply {
+            val chip = TextView(uiContext).apply {
                 text = mode.label
                 textSize = 11f
                 setTextColor(Color.WHITE)
@@ -324,7 +485,7 @@ class DexPcPresentation(
             topRow.addView(chip)
         }
 
-        val closeBtn = TextView(context).apply {
+        val closeBtn = TextView(uiContext).apply {
             text = "✕"
             textSize = 16f
             setTextColor(Color.parseColor("#CBD5E1"))
@@ -334,14 +495,14 @@ class DexPcPresentation(
         topRow.addView(closeBtn)
         container.addView(topRow)
 
-        val appsScroll = ScrollView(context).apply {
+        val appsScroll = ScrollView(uiContext).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
             )
         }
-        startMenuGrid = LinearLayout(context).apply {
+        startMenuGrid = LinearLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
         }
         appsScroll.addView(startMenuGrid)
@@ -350,7 +511,7 @@ class DexPcPresentation(
     }
 
     private fun buildQuickTrayOverlay() {
-        quickTrayOverlay = LinearLayout(context).apply {
+        quickTrayOverlay = LinearLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -362,18 +523,18 @@ class DexPcPresentation(
             setOnClickListener { /* Nuốt click */ }
         }
 
-        val headerRow = LinearLayout(context).apply {
+        val headerRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        quickTrayHeader = TextView(context).apply {
+        quickTrayHeader = TextView(uiContext).apply {
             text = "Pixdesk PC • Galaxy Z Flip 5"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val exitBtn = TextView(context).apply {
+        val exitBtn = TextView(uiContext).apply {
             text = "Thoát DeX"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
@@ -389,15 +550,14 @@ class DexPcPresentation(
         headerRow.addView(exitBtn)
         quickTrayOverlay.addView(headerRow)
 
-        // Hàng 4 nút nhanh không nhảy sang Cài đặt
-        val toggleRow = LinearLayout(context).apply {
+        val toggleRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        fun trayBtn(label: String, action: () -> Unit): TextView = TextView(context).apply {
+        fun trayBtn(label: String, action: () -> Unit): TextView = TextView(uiContext).apply {
             text = label
             textSize = 11f
             gravity = Gravity.CENTER
@@ -422,8 +582,7 @@ class DexPcPresentation(
         toggleRow.addView(trayFlashBtn)
         quickTrayOverlay.addView(toggleRow)
 
-        // Hàng chỉnh Âm lượng - / +
-        val volRow = LinearLayout(context).apply {
+        val volRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -431,7 +590,7 @@ class DexPcPresentation(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        quickTrayVolLabel = TextView(context).apply {
+        quickTrayVolLabel = TextView(uiContext).apply {
             text = "Âm lượng: 50%"
             textSize = 12f
             setTextColor(Color.parseColor("#E2E8F0"))
@@ -455,8 +614,7 @@ class DexPcPresentation(
         volRow.addView(volUp)
         quickTrayOverlay.addView(volRow)
 
-        // Nút đổi chủ đề hình nền DeX
-        val wpBtn = TextView(context).apply {
+        val wpBtn = TextView(uiContext).apply {
             text = "Đổi chủ đề hình nền Desktop"
             textSize = 12f
             gravity = Gravity.CENTER
@@ -480,14 +638,14 @@ class DexPcPresentation(
     }
 
     private fun buildTaskbar(): LinearLayout {
-        val taskbar = LinearLayout(context).apply {
+        val taskbar = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(4), dp(14), dp(4))
             setBackgroundColor(Color.parseColor("#D9181E28"))
         }
 
-        fun navBtn(label: String, onClick: () -> Unit): TextView = TextView(context).apply {
+        fun navBtn(label: String, onClick: () -> Unit): TextView = TextView(uiContext).apply {
             text = label
             textSize = 15f
             setTextColor(Color.WHITE)
@@ -495,11 +653,11 @@ class DexPcPresentation(
             setOnClickListener { onClick() }
         }
 
-        // Nhóm trái: Gần đây / Desktop / Quay lại
         taskbar.addView(navBtn("III") { FlipControlAccessibilityService.performRecents() })
         taskbar.addView(navBtn("○") {
             startMenuOverlay.visibility = View.GONE
             quickTrayOverlay.visibility = View.GONE
+            rightClickMenuOverlay.visibility = View.GONE
         })
         taskbar.addView(navBtn("<") {
             if (startMenuOverlay.visibility == View.VISIBLE || quickTrayOverlay.visibility == View.VISIBLE) {
@@ -509,28 +667,24 @@ class DexPcPresentation(
                 FlipControlAccessibilityService.performBack()
             }
         })
-
-        // Nút Tìm kiếm + Nút 9 chấm ⊞ Menu Start
         taskbar.addView(navBtn("🔍") { toggleStartMenu() })
         taskbar.addView(navBtn("⊞") { toggleStartMenu() })
 
-        // Hàng app ghim / đang chạy trên Taskbar
-        val barScroll = HorizontalScrollView(context).apply {
+        val barScroll = HorizontalScrollView(uiContext).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(8)
                 marginEnd = dp(8)
             }
         }
-        taskbarAppsRow = LinearLayout(context).apply {
+        taskbarAppsRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
         barScroll.addView(taskbarAppsRow)
         taskbar.addView(barScroll)
 
-        // Khay trạng thái bên phải (Nhiệt độ, Wi-Fi, Pin, Giờ/Ngày)
-        val rightTray = LinearLayout(context).apply {
+        val rightTray = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(2), dp(6), dp(2))
@@ -540,19 +694,19 @@ class DexPcPresentation(
             }
         }
 
-        tempText = TextView(context).apply {
+        tempText = TextView(uiContext).apply {
             text = "36°C "
             textSize = 11f
             setTextColor(Color.parseColor("#E2E8F0"))
             setPadding(0, 0, dp(8), 0)
         }
-        wifiStatusText = TextView(context).apply {
+        wifiStatusText = TextView(uiContext).apply {
             text = "Wi-Fi"
             textSize = 11f
             setTextColor(Color.parseColor("#93C5FD"))
             setPadding(0, 0, dp(8), 0)
         }
-        batteryPill = TextView(context).apply {
+        batteryPill = TextView(uiContext).apply {
             text = "95"
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
@@ -560,7 +714,7 @@ class DexPcPresentation(
             setPadding(dp(7), dp(2), dp(7), dp(2))
             background = pillBg("#FFFFFF", 10)
         }
-        clockDateText = TextView(context).apply {
+        clockDateText = TextView(uiContext).apply {
             text = "12:00 CH\nThứ 6, 18/12"
             textSize = 10f
             setTextColor(Color.WHITE)
@@ -578,7 +732,7 @@ class DexPcPresentation(
     }
 
     private fun buildRightClickMenuOverlay() {
-        rightClickMenuOverlay = LinearLayout(context).apply {
+        rightClickMenuOverlay = LinearLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -590,7 +744,7 @@ class DexPcPresentation(
             setOnClickListener { /* Giữ menu mở */ }
         }
 
-        fun menuItem(label: String, danger: Boolean = false, onClick: () -> Unit): TextView = TextView(context).apply {
+        fun menuItem(label: String, danger: Boolean = false, onClick: () -> Unit): TextView = TextView(uiContext).apply {
             text = label
             textSize = 12f
             setTextColor(if (danger) Color.parseColor("#FCA5A5") else Color.WHITE)
@@ -623,12 +777,12 @@ class DexPcPresentation(
     }
 
     fun toggleStartMenuFromTouchpad() {
-        if (!isShowing || !::startMenuOverlay.isInitialized) return
+        if (!isShowingProvider()) return
         mainHandler.post { toggleStartMenu() }
     }
 
     fun showDesktopFromTouchpad() {
-        if (!isShowing || !::startMenuOverlay.isInitialized) return
+        if (!isShowingProvider()) return
         mainHandler.post {
             startMenuOverlay.visibility = View.GONE
             quickTrayOverlay.visibility = View.GONE
@@ -636,7 +790,7 @@ class DexPcPresentation(
         }
     }
 
-    private fun startDataSyncLoop() {
+    fun startDataSyncLoop() {
         loadWallpaperAsync()
         scope.launch {
             val loaded = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
@@ -652,9 +806,7 @@ class DexPcPresentation(
         refreshJob = scope.launch {
             while (isActive) {
                 val st = runCatching { quickActions.readState() }.getOrDefault(SystemToggleState())
-                withContext(Dispatchers.Main) {
-                    applyStatusState(st)
-                }
+                withContext(Dispatchers.Main) { applyStatusState(st) }
                 delay(10_000L)
             }
         }
@@ -679,15 +831,22 @@ class DexPcPresentation(
                 } else {
                     wallpaperImage.visibility = View.GONE
                     val wp = settings.wallpaperPreset
-                    rootLayout.background = GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
+                    // Tránh màn hình rời trông như "màn đen tắt nguồn" nếu user chọn AMOLED_PURE
+                    val colors = if (wp == PixdeskWallpaperPreset.AMOLED_PURE) {
+                        intArrayOf(
+                            Color.parseColor("#0F172A"),
+                            Color.parseColor("#1E293B"),
+                            Color.parseColor("#0B1628")
+                        )
+                    } else {
                         intArrayOf(
                             wp.topLeftHex.toInt(),
                             wp.topRightHex.toInt(),
                             wp.bottomLeftHex.toInt(),
                             wp.bottomRightHex.toInt()
                         )
-                    )
+                    }
+                    rootLayout.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors)
                 }
             }
         }
@@ -731,37 +890,33 @@ class DexPcPresentation(
     private fun renderAppViews() {
         startMenuTitle.text = "Tất cả ứng dụng Z Flip 5 (${allApps.size})"
 
-        // 1. Lưới 15 lối tắt bên trái Desktop (3 cột)
         desktopGridContainer.removeAllViews()
         allApps.take(15).chunked(3).forEach { rowApps ->
-            val row = LinearLayout(context).apply {
+            val row = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(8) }
             }
-            rowApps.forEach { app ->
-                row.addView(buildDesktopIconTile(app))
-            }
+            rowApps.forEach { app -> row.addView(buildDesktopIconTile(app)) }
             repeat(3 - rowApps.size) {
-                row.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                row.addView(View(uiContext).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
             }
             desktopGridContainer.addView(row)
         }
 
-        // 2. Thanh Dock nổi ở giữa phía trên Taskbar (7 app + nút ⊞ Tất cả ứng dụng)
         val dockApps = pickCenterDockApps()
         centerDockRow.removeAllViews()
         dockApps.forEach { app ->
-            val iv = ImageView(context).apply {
+            val iv = ImageView(uiContext).apply {
                 app.iconBitmap?.let { setImageBitmap(it) }
                 layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(7), 0, dp(7), 0) }
                 setOnClickListener { launchAppFromDex(app) }
             }
             centerDockRow.addView(iv)
         }
-        val allAppsDockBtn = TextView(context).apply {
+        val allAppsDockBtn = TextView(uiContext).apply {
             text = "⊞"
             textSize = 22f
             gravity = Gravity.CENTER
@@ -772,24 +927,20 @@ class DexPcPresentation(
         }
         centerDockRow.addView(allAppsDockBtn)
 
-        // 3. Hàng Taskbar ở đáy
         renderTaskbarApps(dockApps)
 
-        // 4. Lưới toàn bộ ứng dụng trong Menu Start (6 cột)
         startMenuGrid.removeAllViews()
         allApps.chunked(6).forEach { rowApps ->
-            val row = LinearLayout(context).apply {
+            val row = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(10) }
             }
-            rowApps.forEach { app ->
-                row.addView(buildDesktopIconTile(app, darkCard = false))
-            }
+            rowApps.forEach { app -> row.addView(buildDesktopIconTile(app, darkCard = false)) }
             repeat(6 - rowApps.size) {
-                row.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                row.addView(View(uiContext).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
             }
             startMenuGrid.addView(row)
         }
@@ -799,17 +950,17 @@ class DexPcPresentation(
         taskbarAppsRow.removeAllViews()
         val displayList = if (runningApps.isNotEmpty()) runningApps.take(8) else fallbackApps.take(5)
         displayList.forEach { app ->
-            val wrap = LinearLayout(context).apply {
+            val wrap = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(6), dp(2), dp(6), dp(2))
                 setOnClickListener { launchAppFromDex(app) }
             }
-            val iv = ImageView(context).apply {
+            val iv = ImageView(uiContext).apply {
                 app.iconBitmap?.let { setImageBitmap(it) }
                 layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
             }
-            val dot = View(context).apply {
+            val dot = View(uiContext).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(12), dp(2)).apply { topMargin = dp(2) }
                 setBackgroundColor(if (runningApps.any { it.packageName == app.packageName }) Color.parseColor("#60A5FA") else Color.TRANSPARENT)
             }
@@ -832,7 +983,7 @@ class DexPcPresentation(
     }
 
     private fun buildDesktopIconTile(app: AppItem, darkCard: Boolean = true): LinearLayout {
-        return LinearLayout(context).apply {
+        return LinearLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(4), dp(7), dp(4), dp(7))
@@ -844,11 +995,11 @@ class DexPcPresentation(
             }
             setOnClickListener { launchAppFromDex(app) }
 
-            val iv = ImageView(context).apply {
+            val iv = ImageView(uiContext).apply {
                 app.iconBitmap?.let { setImageBitmap(it) }
                 layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
             }
-            val tv = TextView(context).apply {
+            val tv = TextView(uiContext).apply {
                 text = app.label
                 textSize = 11f
                 maxLines = 1
@@ -884,8 +1035,7 @@ class DexPcPresentation(
             runningApps.removeAll { it.packageName == app.packageName }
             runningApps.add(0, app)
             renderTaskbarApps(pickCenterDockApps())
-            // Chỉ ẩn Presentation SAU KHI ứng dụng đã mở thật trên màn hình rời DeX!
-            onAppLaunchedHidePresentation()
+            onAppLaunchedHide()
         } else {
             Toast.makeText(
                 hostContext,
@@ -895,19 +1045,12 @@ class DexPcPresentation(
         }
     }
 
-    // =========================================================================
-    // ĐIỀU KHIỂN CHUỘT PC CHUẨN XÁC 100% TRÊN MÀN HÌNH RỜI (MotionEvent TRỰC TIẾP)
-    // =========================================================================
-
     fun updateCursorPosition(xNorm: Float, yNorm: Float) {
         cursorNormX = xNorm.coerceIn(0f, 1f)
         cursorNormY = yNorm.coerceIn(0f, 1f)
-        if (::cursorOverlay.isInitialized) {
-            // Tránh 2 con trỏ chuột đè lên nhau: ẩn con trỏ nội bộ khi Trợ năng đã vẽ con trỏ hệ thống trên màn rời!
-            cursorOverlay.visibility = if (FlipControlAccessibilityService.isSystemCursorActive) View.GONE else View.VISIBLE
-            if (cursorOverlay.visibility == View.VISIBLE) {
-                cursorOverlay.setNormalizedPosition(cursorNormX, cursorNormY)
-            }
+        cursorOverlay.visibility = if (FlipControlAccessibilityService.isSystemCursorActive) View.GONE else View.VISIBLE
+        if (cursorOverlay.visibility == View.VISIBLE) {
+            cursorOverlay.setNormalizedPosition(cursorNormX, cursorNormY)
         }
         if (isDragging) {
             dispatchMotion(MotionEvent.ACTION_MOVE, dragDownTime, SystemClock.uptimeMillis())
@@ -915,7 +1058,7 @@ class DexPcPresentation(
     }
 
     fun dispatchLeftClick(): Boolean {
-        if (!isShowing || !::rootLayout.isInitialized) return false
+        if (!isShowingProvider()) return false
         mainHandler.post {
             cursorOverlay.triggerClickPulse()
             val downTime = SystemClock.uptimeMillis()
@@ -928,14 +1071,14 @@ class DexPcPresentation(
     }
 
     fun dispatchDoubleClick(): Boolean {
-        if (!isShowing || !::rootLayout.isInitialized) return false
+        if (!isShowingProvider()) return false
         dispatchLeftClick()
         mainHandler.postDelayed({ dispatchLeftClick() }, 105L)
         return true
     }
 
     fun dispatchRightClickContextMenu(): Boolean {
-        if (!isShowing || !::rootLayout.isInitialized) return false
+        if (!isShowingProvider()) return false
         mainHandler.post {
             cursorOverlay.triggerClickPulse()
             val x = (cursorNormX * rootLayout.width).toInt().coerceIn(dp(12), (rootLayout.width - dp(232)).coerceAtLeast(dp(12)))
@@ -950,7 +1093,7 @@ class DexPcPresentation(
     }
 
     fun dispatchScroll(deltaX: Float, deltaY: Float): Boolean {
-        if (!isShowing || !::rootLayout.isInitialized || rootLayout.width <= 0) return false
+        if (!isShowingProvider() || rootLayout.width <= 0) return false
         mainHandler.post {
             val startX = (cursorNormX * rootLayout.width).coerceIn(20f, (rootLayout.width - 20).toFloat())
             val startY = (cursorNormY * rootLayout.height).coerceIn(20f, (rootLayout.height - 20).toFloat())
@@ -975,7 +1118,7 @@ class DexPcPresentation(
     }
 
     fun setDragHold(active: Boolean): Boolean {
-        if (!isShowing || !::rootLayout.isInitialized) return false
+        if (!isShowingProvider()) return false
         mainHandler.post {
             if (active && !isDragging) {
                 isDragging = true
@@ -990,7 +1133,7 @@ class DexPcPresentation(
     }
 
     private fun dispatchMotion(action: Int, downTime: Long, eventTime: Long) {
-        if (!::rootLayout.isInitialized || rootLayout.width <= 0 || rootLayout.height <= 0) return
+        if (rootLayout.width <= 0 || rootLayout.height <= 0) return
         val x = (cursorNormX * rootLayout.width).coerceIn(2f, (rootLayout.width - 2).toFloat())
         val y = (cursorNormY * rootLayout.height).coerceIn(2f, (rootLayout.height - 2).toFloat())
         sendTouch(action, downTime, eventTime, x, y)
@@ -1009,14 +1152,16 @@ class DexPcPresentation(
         cornerRadius = dp(radiusDp).toFloat()
     }
 
-    private fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+    private fun dp(v: Int): Int {
+        val density = uiContext.resources?.displayMetrics?.density?.takeIf { it > 0f } ?: 1f
+        return (v * density).toInt().coerceAtLeast(1)
+    }
 
-    override fun dismiss() {
+    fun dispose() {
         refreshJob?.cancel()
         scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         isDragging = false
-        super.dismiss()
     }
 }
 

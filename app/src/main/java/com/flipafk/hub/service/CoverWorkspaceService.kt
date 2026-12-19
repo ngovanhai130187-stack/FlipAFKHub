@@ -24,7 +24,9 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.dex.DexDesktopHost
 import com.flipafk.hub.dex.DexPcPresentation
+import com.flipafk.hub.dex.DexWindowOverlayHost
 import com.flipafk.hub.model.DisplayProfile
 
 /**
@@ -42,7 +44,7 @@ class CoverWorkspaceService : Service() {
     private var coverPresentation: CoverComposePresentation? = null
     private var attachedCoverDisplayId: Int? = null
 
-    private var dexPresentation: DexPcPresentation? = null
+    private var dexPresentation: DexDesktopHost? = null
     private var attachedDexDisplayId: Int? = null
     private var listenerRegistered = false
     private var wasCoverAwakeInService = false
@@ -267,11 +269,18 @@ class CoverWorkspaceService : Service() {
             dismissDexPresentation()
             return
         }
-        if (attachedDexDisplayId == ext.displayId && dexPresentation?.isShowing == true) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return
+        if (attachedDexDisplayId == ext.displayId && dexPresentation?.isHostShowing == true) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) {
+            // Chưa có quyền Overlay -> thử mở DexDesktopActivity trực tiếp trên màn hình rời thay vì màn đen!
+            CoverAppLauncher.launchDexDesktopOnDisplay(this, ext.displayId, allowFallbackToCurrent = false)
+            return
+        }
 
         dismissDexPresentation()
-        runCatching {
+
+        // Tier 1: DexPcPresentation (đã sửa lỗi NPE insetsController gọi trước setContentView)
+        var tier1Error: Throwable? = null
+        val tier1Host = runCatching {
             val pres = DexPcPresentation(
                 hostContext = this,
                 externalDisplay = ext,
@@ -282,16 +291,52 @@ class CoverWorkspaceService : Service() {
                 onExitDesktop = { dismissDexPresentation() }
             )
             pres.show()
-            dexPresentation = pres
-            attachedDexDisplayId = ext.displayId
-            activeDexPresentation = pres
-            isDexPresentationShowing = true
-            FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
-        }.onFailure { ex ->
+            pres
+        }.onFailure { tier1Error = it }.getOrNull()
+
+        if (tier1Host != null) {
+            attachDexHost(tier1Host, ext.displayId)
+            return
+        }
+
+        // Tier 2 (Chống màn hình đen 100%): Gắn thẳng View Desktop bằng WindowManager.addView() qua WindowContext
+        var tier2Error: Throwable? = null
+        val tier2Host = runCatching {
+            val overlayHost = DexWindowOverlayHost(
+                hostContext = this,
+                externalDisplay = ext,
+                appRepository = appRepository,
+                quickActions = quickActions,
+                onAppLaunchedHidePresentation = { dismissDexPresentation() },
+                onExitDesktop = { dismissDexPresentation() }
+            )
+            overlayHost.show()
+            overlayHost
+        }.onFailure { tier2Error = it }.getOrNull()
+
+        if (tier2Host != null) {
+            attachDexHost(tier2Host, ext.displayId)
+            return
+        }
+
+        // Tier 3: Mở thẳng DexDesktopActivity lên màn hình rời nếu cả Presentation & Overlay đều bị One UI chặn
+        val launchedActivity = CoverAppLauncher.launchDexDesktopOnDisplay(this, ext.displayId, allowFallbackToCurrent = false)
+        if (!launchedActivity) {
+            val detail = (tier2Error ?: tier1Error)?.let {
+                "${it.javaClass.simpleName}: ${it.message?.take(60).orEmpty()}"
+            } ?: "Không rõ"
             mainHandler.post {
-                Toast.makeText(this, "Lỗi xuất DeX nền: ${ex.javaClass.simpleName}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Lỗi xuất DeX nền ($detail)", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun attachDexHost(host: DexDesktopHost, displayId: Int) {
+        dexPresentation = host
+        attachedDexDisplayId = displayId
+        activeDexPresentation = host
+        isDexPresentationShowing = true
+        FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
     }
 
     private fun dismissCoverPresentation() {
@@ -375,7 +420,7 @@ class CoverWorkspaceService : Service() {
         const val ACTION_STOP = "com.flipafk.hub.cover.STOP"
 
         @Volatile
-        var activeDexPresentation: DexPcPresentation? = null
+        var activeDexPresentation: DexDesktopHost? = null
 
         @Volatile
         var isDexPresentationShowing: Boolean = false
