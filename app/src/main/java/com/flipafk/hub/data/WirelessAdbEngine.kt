@@ -20,7 +20,9 @@ import org.conscrypt.Conscrypt
 import android.sun.security.x509.AlgorithmId
 import android.sun.security.x509.CertificateAlgorithmId
 import android.sun.security.x509.CertificateExtensions
+import android.sun.security.x509.CertificateIssuerName
 import android.sun.security.x509.CertificateSerialNumber
+import android.sun.security.x509.CertificateSubjectName
 import android.sun.security.x509.CertificateValidity
 import android.sun.security.x509.CertificateVersion
 import android.sun.security.x509.CertificateX509Key
@@ -605,10 +607,11 @@ object WirelessAdbEngine {
                 set(X509CertInfo.VERSION, CertificateVersion(CertificateVersion.V3))
                 set(X509CertInfo.SERIAL_NUMBER, CertificateSerialNumber((System.currentTimeMillis() and 0x7FFFFFFFL).toInt()))
                 set(X509CertInfo.ALGORITHM_ID, CertificateAlgorithmId(AlgorithmId.get(alg)))
-                set(X509CertInfo.SUBJECT, x500)
+                // sun-security-android (cổng Java 6/7) bắt buộc bọc X500Name trong CertificateSubjectName / CertificateIssuerName!
+                set(X509CertInfo.SUBJECT, CertificateSubjectName(x500))
                 set(X509CertInfo.KEY, CertificateX509Key(pub))
                 set(X509CertInfo.VALIDITY, CertificateValidity(now, expiry))
-                set(X509CertInfo.ISSUER, x500)
+                set(X509CertInfo.ISSUER, CertificateIssuerName(x500))
                 set(X509CertInfo.EXTENSIONS, exts)
             }
             val cert = X509CertImpl(info)

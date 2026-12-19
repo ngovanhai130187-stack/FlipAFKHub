@@ -13,7 +13,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.MainActivity
-import com.flipafk.hub.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -167,7 +166,8 @@ object WirelessAdbNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.app_avatar)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setColor(0xFF2563EB.toInt())
             .setContentTitle("Đang tìm cổng ghép nối Gỡ lỗi Wi-Fi...")
             .setContentText("Vào Gỡ lỗi không dây → bấm 'Ghép nối thiết bị bằng mã ghép nối', ô nhập mã sẽ tự hiện tại đây.")
             .setStyle(
@@ -203,7 +203,8 @@ object WirelessAdbNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.app_avatar)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setColor(0xFF2563EB.toInt())
             .setContentTitle("Nhập mã ghép nối (cổng $pairPort)")
             .setContentText("Kéo nhẹ thông báo này xuống → chạm 'Nhập mã 6 số' → Gửi")
             .setStyle(
@@ -213,7 +214,8 @@ object WirelessAdbNotificationHelper {
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setDefaults(NotificationCompat.DEFAULT_VIBRATE)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setOnlyAlertOnce(false)
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(buildOpenAppPi(context))
@@ -230,7 +232,8 @@ object WirelessAdbNotificationHelper {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.app_avatar)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setColor(0xFF2563EB.toInt())
             .setContentTitle("Đang ghép nối Gỡ lỗi Wi-Fi...")
             .setContentText("Đang xác thực mã 6 số với cổng $pairPort")
             .setProgress(0, 0, true)
@@ -254,7 +257,8 @@ object WirelessAdbNotificationHelper {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.app_avatar)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setColor(0xFF2563EB.toInt())
             .setContentTitle(
                 if (success) "Ghép nối Gỡ lỗi Wi-Fi thành công ✅" else "Ghép nối chưa thành công — thử lại"
             )

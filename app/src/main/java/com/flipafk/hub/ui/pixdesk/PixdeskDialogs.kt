@@ -345,16 +345,34 @@ fun PixdeskWirelessAdbDialog(
         }
     }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color(0xFFF3F4F6),
+        disabledTextColor = Color(0xFF9CA3AF),
+        focusedContainerColor = Color(0xFF242936),
+        unfocusedContainerColor = Color(0xFF1E222D),
+        focusedBorderColor = Color(0xFFFDE6C4),
+        unfocusedBorderColor = Color(0xFF6B7280),
+        focusedLabelColor = Color(0xFFFDE6C4),
+        unfocusedLabelColor = Color(0xFFE5E7EB),
+        focusedPlaceholderColor = Color(0xFF9CA3AF),
+        unfocusedPlaceholderColor = Color(0xFF9CA3AF),
+        cursorColor = Color(0xFFFDE6C4)
+    )
+    val statusFailed = adbState.statusMessage.contains("thất bại", ignoreCase = true) ||
+        adbState.statusMessage.contains("không đúng", ignoreCase = true) ||
+        adbState.statusMessage.contains("Không tìm thấy", ignoreCase = true)
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp),
             shape = RoundedCornerShape(26.dp),
-            color = Color(0xFF141414),
-            contentColor = Color(0xFFF7F7F7)
+            color = Color(0xFF161922),
+            contentColor = Color.White
         ) {
             Column(
                 modifier = Modifier
-                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(26.dp))
+                    .border(1.5.dp, Color(0xFF475569), RoundedCornerShape(26.dp))
                     .verticalScroll(rememberScrollState())
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -365,50 +383,61 @@ fun PixdeskWirelessAdbDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Gỡ lỗi Wi-Fi tích hợp", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF0DCC8))
-                        Text("Ghép nối 1 lần — thay thế hoàn toàn Shizuku", fontSize = 11.sp, color = Color(0xFFADADAD))
+                        Text("Gỡ lỗi Wi-Fi tích hợp", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFDE6C4))
+                        Text("Ghép nối 1 lần — thay thế hoàn toàn Shizuku", fontSize = 12.sp, color = Color(0xFFD1D5DB))
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Outlined.Close, "Đóng", tint = Color(0xFFADADAD))
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.Close, "Đóng", tint = Color(0xFFE5E7EB))
                     }
                 }
 
-                // Trạng thái hiện tại
+                // Trạng thái hiện tại tương phản cao
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(
                             when {
-                                adbState.isConnected -> Color(0x264AB384)
-                                adbState.isPaired -> Color(0x26F0DCC8)
-                                else -> Color(0xFF1F1F1F)
+                                adbState.isConnected -> Color(0xFF0E2F23)
+                                statusFailed -> Color(0xFF3A1619)
+                                adbState.isPaired -> Color(0xFF2D2518)
+                                else -> Color(0xFF222733)
                             }
                         )
-                        .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(16.dp))
+                        .border(
+                            1.dp,
+                            when {
+                                adbState.isConnected -> Color(0xFF22C55E)
+                                statusFailed -> Color(0xFFEF4444)
+                                adbState.isPaired -> Color(0xFFF59E0B)
+                                else -> Color(0xFF4B5563)
+                            },
+                            RoundedCornerShape(16.dp)
+                        )
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (adbState.isBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFF0DCC8))
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFFDE6C4))
                     } else if (adbState.isConnected) {
-                        Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF4AB384), modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(18.dp))
                     }
                     Text(
                         text = adbState.statusMessage,
-                        fontSize = 11.sp,
-                        color = Color(0xFFF7F7F7),
-                        lineHeight = 15.sp,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        lineHeight = 16.sp,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
                 Text(
-                    text = "Cách ghép nối siêu nhanh (KHÔNG cần chia đôi màn hình):\n1. Bấm nút vàng 'Bật thông báo nhập mã & Mở Cài đặt' bên dưới.\n2. Bật 'Gỡ lỗi không dây' → chọn 'Ghép nối thiết bị bằng mã ghép nối'.\n3. Ngay tại màn hình mã 6 số, thông báo Pixdesk sẽ tự bật lên → kéo xuống nhập thẳng mã 6 số rồi bấm Gửi!",
-                    fontSize = 11.sp,
-                    color = Color(0xFFADADAD),
-                    lineHeight = 16.sp
+                    text = "Cách ghép nối siêu nhanh (KHÔNG cần chia đôi màn hình):\n1. Bấm nút vàng 'Bật thông báo nhập mã & Mở Cài đặt' bên dưới.\n2. Bật 'Gỡ lỗi không dây' → chọn 'Ghép nối thiết bị bằng mã ghép nối'.\n3. Thông báo Pixdesk tự bật ngay trên màn hình mã → kéo nhẹ xuống nhập thẳng mã 6 số rồi bấm Gửi!",
+                    fontSize = 12.sp,
+                    color = Color(0xFFE5E7EB),
+                    lineHeight = 17.sp
                 )
 
                 Button(
@@ -421,8 +450,8 @@ fun PixdeskWirelessAdbDialog(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF0DCC8),
-                        contentColor = Color(0xFF2B2725)
+                        containerColor = Color(0xFFFDE6C4),
+                        contentColor = Color(0xFF111827)
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -432,7 +461,7 @@ fun PixdeskWirelessAdbDialog(
                         } else {
                             "Bật thông báo nhập mã & Mở Cài đặt"
                         },
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -442,42 +471,46 @@ fun PixdeskWirelessAdbDialog(
                         onClick = { WirelessAdbEngine.stopPairingNotificationFlow(context, cancelNotification = true) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Tắt thông báo chờ mã", fontSize = 11.sp, color = Color(0xFFADADAD))
+                        Text("Tắt thông báo chờ mã", fontSize = 12.sp, color = Color(0xFFE5E7EB))
                     }
                 }
 
                 if (!hasNotifPermission && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                     Text(
                         text = "Lưu ý: Cần cấp quyền Thông báo để Pixdesk hiện ô nhập mã 6 số ngay trên màn hình Ghép nối.",
-                        fontSize = 10.sp,
-                        color = Color(0xFFFBBF24),
-                        lineHeight = 14.sp
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFFCD34D),
+                        lineHeight = 15.sp
                     )
                 }
 
-                HorizontalDivider(color = Color(0x1FFFFFFF))
+                HorizontalDivider(color = Color(0x33FFFFFF))
 
                 Text(
                     text = "Hoặc nhập thủ công ngay tại đây:",
-                    fontSize = 10.sp,
-                    color = Color(0xFF8C8C8C)
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFD1D5DB)
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = pairPortInput,
                         onValueChange = { pairPortInput = it.filter { ch -> ch.isDigit() }.take(5) },
-                        label = { Text("Cổng ghép nối", fontSize = 11.sp) },
-                        placeholder = { Text("VD: 41235", fontSize = 11.sp) },
+                        label = { Text("Cổng ghép nối", fontSize = 12.sp) },
+                        placeholder = { Text("VD: 41235", fontSize = 12.sp) },
                         singleLine = true,
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = pairCodeInput,
                         onValueChange = { pairCodeInput = it.filter { ch -> ch.isDigit() }.take(6) },
-                        label = { Text("Mã 6 số", fontSize = 11.sp) },
-                        placeholder = { Text("123456", fontSize = 11.sp) },
+                        label = { Text("Mã 6 số", fontSize = 12.sp) },
+                        placeholder = { Text("123456", fontSize = 12.sp) },
                         singleLine = true,
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -486,16 +519,18 @@ fun PixdeskWirelessAdbDialog(
                     OutlinedTextField(
                         value = hostInput,
                         onValueChange = { hostInput = it },
-                        label = { Text("IP máy", fontSize = 11.sp) },
+                        label = { Text("IP máy", fontSize = 12.sp) },
                         singleLine = true,
+                        colors = fieldColors,
                         modifier = Modifier.weight(1.2f)
                     )
                     OutlinedTextField(
                         value = connectPortInput,
                         onValueChange = { connectPortInput = it.filter { ch -> ch.isDigit() }.take(5) },
-                        label = { Text("Cổng kết nối", fontSize = 11.sp) },
-                        placeholder = { Text("Tự dò", fontSize = 11.sp) },
+                        label = { Text("Cổng kết nối", fontSize = 12.sp) },
+                        placeholder = { Text("Tự dò", fontSize = 12.sp) },
                         singleLine = true,
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -515,8 +550,10 @@ fun PixdeskWirelessAdbDialog(
                     },
                     enabled = !adbState.isBusy && pairPortInput.isNotBlank() && pairCodeInput.length == 6,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF0DCC8),
-                        contentColor = Color(0xFF2B2725)
+                        containerColor = Color(0xFFFDE6C4),
+                        contentColor = Color(0xFF111827),
+                        disabledContainerColor = Color(0xFF374151),
+                        disabledContentColor = Color(0xFF9CA3AF)
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
