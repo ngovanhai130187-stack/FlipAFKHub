@@ -72,15 +72,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v14.${{ github.run_number }}"
+          TAG="v15.${{ github.run_number }}"
           REL_APK="release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
           DBG_APK="release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
-          NOTES="Bản nâng cấp **Pixdesk v14.${{ github.run_number }}** cho Samsung Galaxy Z Flip 5 (Mở thẳng App khi gập, Thay mặc định Good Lock, Vuốt ngang HorizontalPager, Màn trong ảo tỷ lệ chuẩn, Xoay màn ngoài 4 chiều, Nhấp 2 lần tắt màn, Sửa Bluetooth/Điểm truy cập, S24 Ultra DeX & Tự cập nhật trong app).\n\n- Tải file **\`Pixdesk-Build${{ github.run_number }}-release.apk\`** và bấm **Cập nhật** trực tiếp đè lên bản cũ (không mất dữ liệu).\n- Commit: \`${{ github.sha }}\`"
+          NOTES="Bản sửa lỗi từ video thực tế **Pixdesk v15.${{ github.run_number }}** cho Galaxy Z Flip 5 (sửa ảnh nền xoay ngang EXIF, sửa xoay màn ngoài 4 chiều đồng bộ nút Tự xoay, sửa thông báo mở thẳng Cover Workspace, sửa Bluetooth/Dữ liệu/Điểm truy cập/Vị trí trên màn ngoài, sửa chạm Home quay về Pixdesk thay Good Lock, cải thiện độ tương phản chữ & xuất DeX full-screen tràn viền).\n\n- Tải file **\`Pixdesk-Build${{ github.run_number }}-release.apk\`** và bấm **Cập nhật** đè trực tiếp.\n- Commit: \`${{ github.sha }}\`"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk v14.${{ github.run_number }} (Flex Launcher, Virtual Inner & S24 Ultra DeX)" \
+              --title "Pixdesk v15.${{ github.run_number }} (Z Flip 5 Flex Fix & Full-Screen DeX)" \
               --notes "$(printf '%b' "$NOTES")" \
               --latest
           fi

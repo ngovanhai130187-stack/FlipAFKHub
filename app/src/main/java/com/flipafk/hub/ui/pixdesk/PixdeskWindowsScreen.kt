@@ -55,11 +55,19 @@ fun PixdeskWindowsScreen(
     ) {
         if (sessions.isEmpty()) {
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "Chưa có cửa sổ ứng dụng nào đang mở",
-                    fontSize = 14.sp,
-                    color = textSub
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(cardBg)
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "Chưa có cửa sổ ứng dụng nào đang mở",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = textMain
+                    )
+                }
             }
         } else {
             LazyRow(

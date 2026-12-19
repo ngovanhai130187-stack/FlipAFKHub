@@ -72,6 +72,7 @@ fun PixdeskApp(
     onLaunchDexDesktop: (Int) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
     onShowCoverPresentation: () -> Unit,
+    onCoverRotationChanged: (Boolean, Int) -> Unit = { _, _ -> },
     onSyncExternalDex: (DexCustomization, Int, Float, List<AppItem>) -> Unit,
     onExternalCursorMove: (Float, Float) -> Unit,
     onExternalCursorClick: () -> Boolean,
@@ -143,8 +144,9 @@ fun PixdeskApp(
     fun updateSettings(next: PixdeskSettings) {
         settings = next
         appRepository.savePixdeskSettings(next)
-        // Đồng bộ TỨC THÌ xuống Trợ năng để các công tắc Màn ngoài có tác dụng ngay lập tức!
+        // Đồng bộ TỨC THÌ xuống Trợ năng & bộ xoay màn hình ngoài!
         FlipControlAccessibilityService.syncCoverConfig()
+        onCoverRotationChanged(next.coverAutoRotateEnabled, next.coverRotationDegrees)
     }
 
     fun refreshTogglesAsync() {
@@ -338,6 +340,10 @@ fun PixdeskApp(
                             onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
                             onOpenAirMouse = {
                                 if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
+                            },
+                            onLaunchDexNow = {
+                                val extId = displayProfile.externalDisplayId
+                                if (extId != null) onLaunchDexDesktop(extId) else showConnectDexDialog = true
                             },
                             onOpenWallpaper = { showWallpaperDialog = true },
                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },

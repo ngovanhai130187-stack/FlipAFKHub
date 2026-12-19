@@ -7,7 +7,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.drawable.Drawable
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Process
 import android.util.LruCache
@@ -246,11 +248,32 @@ class AppRepository(private val context: Context) {
                     inSampleSize = sample
                     inPreferredConfig = Bitmap.Config.RGB_565 // Tiết kiệm 50% RAM & GPU bandwidth
                 }
-                val bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
+                val rawBmp = context.contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return@runCatching null
+
+                // SỬA LỖI ẢNH NỀN BỊ XOAY NGANG 90° (video 01:08): đọc góc EXIF và xoay đứng chuẩn xác!
+                val exifDegrees = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { exStream ->
+                        when (ExifInterface(exStream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                            else -> 0f
+                        }
+                    } ?: 0f
+                }.getOrDefault(0f)
+
+                val finalBmp = if (exifDegrees != 0f) {
+                    val m = Matrix().apply { postRotate(exifDegrees) }
+                    val rotated = Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, m, true)
+                    if (rotated !== rawBmp) rawBmp.recycle()
+                    rotated
+                } else {
+                    rawBmp
                 }
-                if (bmp != null) wallpaperCache.put(cacheKey, bmp)
-                bmp
+                wallpaperCache.put(cacheKey, finalBmp)
+                finalBmp
             }.getOrNull()
         }
 

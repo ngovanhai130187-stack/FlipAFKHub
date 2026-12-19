@@ -117,9 +117,17 @@ fun PixdeskQuickSettingsScreen(
         PixTile(
             icon = Icons.Outlined.ScreenRotation,
             label = "Tự xoay",
-            active = toggleState.autoRotateEnabled,
-            onClick = { quickActions.toggleAutoRotate(onOpenPermissionWizard); onRefreshToggles() },
-            onLongClick = { quickActions.openWriteSettingsPermission() }
+            active = toggleState.autoRotateEnabled || settings.coverAutoRotateEnabled,
+            onClick = {
+                val nextAuto = !(toggleState.autoRotateEnabled && settings.coverAutoRotateEnabled)
+                quickActions.toggleAutoRotate(onOpenPermissionWizard)
+                onUpdateSettings(settings.copy(coverAutoRotateEnabled = nextAuto, coverRotationDegrees = 0))
+                onRefreshToggles()
+            },
+            onLongClick = {
+                val nextDeg = (settings.coverRotationDegrees + 90) % 360
+                onUpdateSettings(settings.copy(coverAutoRotateEnabled = false, coverRotationDegrees = nextDeg))
+            }
         ),
         PixTile(
             icon = Icons.Outlined.DoNotDisturbOn,

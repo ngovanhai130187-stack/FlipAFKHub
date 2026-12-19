@@ -20,10 +20,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.cover.CoverActivity
@@ -140,56 +146,79 @@ class MainActivity : ComponentActivity() {
                         onCloseCoverMode = { forceInnerUiState.value = true }
                     )
                 } else {
-                    PixdeskApp(
-                        displayProfile = profile,
-                        appRepository = appRepository,
-                        quickActions = quickActions,
-                        onStartAfk = { sendServiceAction(AfkForegroundService.ACTION_START) },
-                        onTogglePauseAfk = { sendServiceAction(AfkForegroundService.ACTION_TOGGLE_PAUSE) },
-                        onStopAfk = { sendServiceAction(AfkForegroundService.ACTION_STOP) },
-                        onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
-                        onLaunchDexDesktop = { targetId -> launchDexUnified(targetId) },
-                        onOpenCoverWorkspace = { launchCoverWorkspacePreferred(profile) },
-                        onShowCoverPresentation = { showCoverPresentationFromActivity(profile) },
-                        onSyncExternalDex = { _, _, _, _ -> },
-                        onExternalCursorMove = { x, y ->
-                            dexPresentation?.updateCursorPosition(x, y)
-                            CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
-                        },
-                        onExternalCursorClick = {
-                            (dexPresentation?.dispatchLeftClick() == true) ||
-                                (CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true)
-                        },
-                        onExternalCursorDoubleClick = {
-                            (dexPresentation?.dispatchDoubleClick() == true) ||
-                                (CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true)
-                        },
-                        onExternalCursorRightClick = {
-                            (dexPresentation?.dispatchRightClickContextMenu() == true) ||
-                                (CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true)
-                        },
-                        onExternalCursorScroll = { dx, dy ->
-                            (dexPresentation?.dispatchScroll(dx, dy) == true) ||
-                                (CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true)
-                        },
-                        onExternalCursorDragHold = { active ->
-                            (dexPresentation?.setDragHold(active) == true) ||
-                                (CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true)
-                        },
-                        onToggleDexStartMenu = {
-                            dexPresentation?.toggleStartMenuFromTouchpad()
-                            CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
-                        },
-                        onShowDexDesktopClean = {
-                            dexPresentation?.showDesktopFromTouchpad()
-                            CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
-                        },
-                        onToggleCoverService = { enable ->
-                            sendCoverServiceAction(
-                                if (enable) CoverWorkspaceService.ACTION_START else CoverWorkspaceService.ACTION_STOP
+                    // SỬA LỖI VIDEO 00:25–00:34: Ngay cả khi đang mở PixdeskApp đầy đủ trên màn ngoài Flex Window,
+                    // vẫn áp dụng bộ xoay 4 chiều cảm biến/thủ công để nghiêng máy là xoay ngay 100%!
+                    val deg = if (profile.isCompactCover) ((coverFallbackRotation.intValue % 360) + 360) % 360 else 0
+                    val rotMod = when (deg) {
+                        0 -> Modifier.fillMaxSize()
+                        180 -> Modifier.fillMaxSize().graphicsLayer { rotationZ = 180f }
+                        else -> Modifier.fillMaxSize().layout { measurable, constraints ->
+                            val swapped = Constraints(
+                                minWidth = constraints.minHeight,
+                                maxWidth = constraints.maxHeight,
+                                minHeight = constraints.minWidth,
+                                maxHeight = constraints.maxWidth
                             )
-                        }
-                    )
+                            val p = measurable.measure(swapped)
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                p.place((constraints.maxWidth - p.width) / 2, (constraints.maxHeight - p.height) / 2)
+                            }
+                        }.graphicsLayer { rotationZ = deg.toFloat() }
+                    }
+
+                    Box(modifier = rotMod) {
+                        PixdeskApp(
+                            displayProfile = profile,
+                            appRepository = appRepository,
+                            quickActions = quickActions,
+                            onStartAfk = { sendServiceAction(AfkForegroundService.ACTION_START) },
+                            onTogglePauseAfk = { sendServiceAction(AfkForegroundService.ACTION_TOGGLE_PAUSE) },
+                            onStopAfk = { sendServiceAction(AfkForegroundService.ACTION_STOP) },
+                            onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
+                            onLaunchDexDesktop = { targetId -> launchDexUnified(targetId) },
+                            onOpenCoverWorkspace = { launchCoverWorkspacePreferred(profile) },
+                            onShowCoverPresentation = { showCoverPresentationFromActivity(profile) },
+                            onCoverRotationChanged = { autoSensor, rDeg -> applyMainCoverOrientation(autoSensor, rDeg) },
+                            onSyncExternalDex = { _, _, _, _ -> },
+                            onExternalCursorMove = { x, y ->
+                                dexPresentation?.updateCursorPosition(x, y)
+                                CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
+                            },
+                            onExternalCursorClick = {
+                                (dexPresentation?.dispatchLeftClick() == true) ||
+                                    (CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true)
+                            },
+                            onExternalCursorDoubleClick = {
+                                (dexPresentation?.dispatchDoubleClick() == true) ||
+                                    (CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true)
+                            },
+                            onExternalCursorRightClick = {
+                                (dexPresentation?.dispatchRightClickContextMenu() == true) ||
+                                    (CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true)
+                            },
+                            onExternalCursorScroll = { dx, dy ->
+                                (dexPresentation?.dispatchScroll(dx, dy) == true) ||
+                                    (CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true)
+                            },
+                            onExternalCursorDragHold = { active ->
+                                (dexPresentation?.setDragHold(active) == true) ||
+                                    (CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true)
+                            },
+                            onToggleDexStartMenu = {
+                                dexPresentation?.toggleStartMenuFromTouchpad()
+                                CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
+                            },
+                            onShowDexDesktopClean = {
+                                dexPresentation?.showDesktopFromTouchpad()
+                                CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
+                            },
+                            onToggleCoverService = { enable ->
+                                sendCoverServiceAction(
+                                    if (enable) CoverWorkspaceService.ACTION_START else CoverWorkspaceService.ACTION_STOP
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }

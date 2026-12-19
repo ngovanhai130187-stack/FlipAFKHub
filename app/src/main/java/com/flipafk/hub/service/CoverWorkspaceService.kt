@@ -290,9 +290,13 @@ class CoverWorkspaceService : Service() {
             Intent(this, CoverWorkspaceService::class.java).setAction(ACTION_SHOW_DEX_PRESENTATION),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val openInnerIntent = PendingIntent.getActivity(
+        // SỬA LỖI VIDEO 00:09: KHÔNG truyền EXTRA_FORCE_INNER = true vào thông báo!
+        // Khi bấm thông báo ở màn ngoài Flex Window sẽ mở thẳng Cover Workspace (lưới app + xoay 4 chiều + Màn trong ảo)!
+        val openHubIntent = PendingIntent.getActivity(
             this, 11,
-            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_FORCE_INNER, true),
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val stopIntent = PendingIntent.getService(
@@ -307,7 +311,7 @@ class CoverWorkspaceService : Service() {
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(openInnerIntent)
+            .setContentIntent(openHubIntent)
             .addAction(0, "Màn ngoài", openCoverIntent)
             .addAction(0, "Về DeX", openDexIntent)
             .addAction(0, "Tắt", stopIntent)

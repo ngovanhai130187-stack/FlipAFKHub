@@ -415,8 +415,9 @@ fun CoverWorkspaceScreen(
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .clip(RoundedCornerShape(15.dp))
+                                                            .background(cardBg.copy(alpha = 0.72f))
                                                             .clickable { launchOnFlex(app) }
-                                                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                                                            .padding(vertical = 5.dp, horizontal = 3.dp),
                                                         horizontalAlignment = Alignment.CenterHorizontally
                                                     ) {
                                                         app.iconBitmap?.let {

@@ -77,6 +77,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Volatile private var lastHomeReplaceMs: Long = 0L
     @Volatile private var wasPhoneFolded: Boolean = false
     @Volatile private var lastFoldAutoLaunchMs: Long = 0L
+    @Volatile private var lastQuickTileActionMs: Long = 0L
 
     // --- Multi-Display System Mouse Cursor Overlay (0,0 tip-aligned, coalesced updates) ---
     private var cursorView: DeXSystemCursorView? = null
@@ -140,9 +141,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) return
+        if (event == null) return
+        val et = event.eventType
+        if (et != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && et != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
 
         val settings = appRepository.loadPixdeskSettings()
         if (!settings.pixdeskEnabled) return
@@ -153,13 +154,19 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (!phoneFolded) return
 
         val now = System.currentTimeMillis()
-        val clsName = event.className?.toString().orEmpty()
 
-        // 1. THAY THẾ MẶC ĐỊNH GOOD LOCK / SAMSUNG COVER HOME:
-        // Khi người dùng bấm Home trong bất kỳ app nào lúc đang gập máy -> One UI nhảy về Good Lock / SubLauncher
-        // -> Pixdesk chặn tức thì và đưa thẳng về giao diện ứng dụng Pixdesk Cover!
-        if (settings.replaceSamsungCoverHome && isSamsungOrGoodLockCoverHome(pkg, clsName)) {
-            if (now - lastHomeReplaceMs > 650L) {
+        // Nếu đang thao tác bấm Quick Tile thì tạm bỏ qua 2 giây để không tranh giành cửa sổ với Quick Panel!
+        if (now - lastQuickTileActionMs < 2200L) return
+
+        val pkg = event.packageName?.toString().orEmpty()
+        val clsName = event.className?.toString().orEmpty()
+        if (pkg == packageName) return
+
+        // 1. THAY THẾ MẶC ĐỊNH GOOD LOCK / SAMSUNG COVER WIDGET KHI BẤM NÚT HOME (video 01:46 & 02:21):
+        // Kiểm tra cả event package lẫn cửa sổ đang hoạt động trên Display #1 qua windowsOnAllDisplays!
+        val activeCoverPkg = if (pkg.isNotBlank()) pkg else detectTopPackageOnDisplay(coverDisp.displayId)
+        if (settings.replaceSamsungCoverHome && isSamsungOrGoodLockCoverHome(activeCoverPkg, clsName)) {
+            if (now - lastHomeReplaceMs > 700L) {
                 lastHomeReplaceMs = now
                 mainHandler.post {
                     launchCoverWorkspaceOnDisplay(coverDisp.displayId)
@@ -169,7 +176,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         // 2. Tự chuyển app/hộp thoại mở vào màn trong lúc gập máy ra màn ngoài Flex Window!
-        if (settings.autoMoveToCoverEnabled && !isSystemUiOrLauncher(pkg)) {
+        if (pkg.isNotBlank() && settings.autoMoveToCoverEnabled && !isSystemUiOrLauncher(pkg)) {
             val eventDisplayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 runCatching { event.source?.window?.displayId }.getOrNull()
             } else {
@@ -191,6 +198,20 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    private fun detectTopPackageOnDisplay(displayId: Int): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val wins = windowsOnAllDisplays.get(displayId) ?: return ""
+                val top = wins.firstOrNull { w ->
+                    w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        w.root?.packageName != null
+                } ?: wins.firstOrNull { it.root?.packageName != null }
+                return top?.root?.packageName?.toString().orEmpty()
+            }
+        }
+        return ""
     }
 
     override fun onInterrupt() {}
@@ -360,29 +381,27 @@ class FlipControlAccessibilityService : AccessibilityService() {
         onFinished: (Boolean) -> Unit
     ) {
         mainHandler.post {
+            lastQuickTileActionMs = System.currentTimeMillis()
             val activeDisplayId = getActiveInteractiveDisplayId()
             val isOnFlexCover = activeDisplayId != Display.DEFAULT_DISPLAY
 
-            // Trên màn ngoài Flex Window (Display #1): vuốt từ mép trên Display #1 để mở đúng SubScreen Quick Panel One UI!
-            // Trên màn trong (Display #0): gọi GLOBAL_ACTION_QUICK_SETTINGS chuẩn.
-            val opened = if (isOnFlexCover) {
-                swipeFromTopToOpenQuickPanel(activeDisplayId)
-                true
-            } else {
-                performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
-            }
-
+            // SỬA LỖI VIDEO 00:16–00:24: LUÔN gọi GLOBAL_ACTION_QUICK_SETTINGS trước vì nó mở được Quick Panel thật trên cả Flex Window lẫn màn trong!
+            val opened = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
             if (!opened) {
-                onFinished(false)
-                return@post
+                if (isOnFlexCover) {
+                    swipeFromTopToOpenQuickPanel(activeDisplayId)
+                } else {
+                    onFinished(false)
+                    return@post
+                }
             }
 
-            // Bước 1: Quét Quick Panel trên ĐÚNG màn hình đang sáng (activeDisplayId)
+            // Bước 1: Quét Quick Panel trên TẤT CẢ màn hình (windowsOnAllDisplays, ưu tiên activeDisplayId)
             mainHandler.postDelayed({
                 if (findAndClickQuickTile(keywords, activeDisplayId)) {
                     finishQuickTileToggle(activeDisplayId, onFinished)
                 } else if (isOnFlexCover) {
-                    // Trên Flex Window: vuốt sang trang 2 của bảng điều khiển màn ngoài
+                    // Trên Flex Window: thử vuốt sang trang 2 của bảng nhanh màn ngoài
                     swipeQuickPanelNextPage(activeDisplayId)
                     mainHandler.postDelayed({
                         val flexPage2 = findAndClickQuickTile(keywords, activeDisplayId)
@@ -392,7 +411,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                             collapseQuickPanel(activeDisplayId)
                             onFinished(false)
                         }
-                    }, 360L)
+                    }, 340L)
                 } else {
                     // Trên Màn trong: bung rộng toàn bộ Quick Panel One UI 6/7/8/9
                     expandQuickSettingsShadeSwipe(activeDisplayId)
@@ -415,13 +434,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
                                             collapseQuickPanel(activeDisplayId)
                                             onFinished(false)
                                         }
-                                    }, 360L)
+                                    }, 340L)
                                 }
-                            }, 360L)
+                            }, 350L)
                         }
-                    }, 400L)
+                    }, 380L)
                 }
-            }, 380L)
+            }, 400L)
         }
     }
 

@@ -150,14 +150,16 @@ fun PixdeskAppDrawerScreen(
                             Text(
                                 text = app.label,
                                 fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = textMain,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
-                                    .widthIn(max = 74.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .widthIn(max = 84.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(cardBg)
                                     .clickable { onLaunchApp(app) }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -190,11 +192,12 @@ fun PixdeskAppDrawerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
+                                    .background(cardBg.copy(alpha = 0.72f))
                                     .combinedClickable(
                                         onClick = { onLaunchApp(app) },
                                         onLongClick = { menuExpanded = true }
                                     )
-                                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                                    .padding(vertical = 6.dp, horizontal = 3.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 if (app.iconBitmap != null) {

@@ -66,6 +66,7 @@ fun PixdeskFullControlScreen(
     onToggleInnerLock: (Boolean) -> Unit,
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenAirMouse: () -> Unit,
+    onLaunchDexNow: () -> Unit = {},
     onOpenWallpaper: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
     onOpenPermissionWizard: () -> Unit,
@@ -240,7 +241,16 @@ fun PixdeskFullControlScreen(
                     }
                     Column {
                         Text("Desktop", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                        Text("Cắm màn hình rời là lên desktop", fontSize = 12.sp, color = textSub)
+                        Text(
+                            text = if (displayProfile.hasExternalDexDisplay) {
+                                "Chạm để xuất DeX (${displayProfile.externalResolutionText}) ›"
+                            } else {
+                                "Cắm màn hình rời hoặc chiếu TV là lên PC"
+                            },
+                            fontSize = 12.sp,
+                            color = if (displayProfile.hasExternalDexDisplay) accentBlue else textSub,
+                            modifier = Modifier.clickable(onClick = onLaunchDexNow)
+                        )
                     }
                     Column {
                         Text("Phát không dây", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
