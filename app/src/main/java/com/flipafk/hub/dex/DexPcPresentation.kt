@@ -274,7 +274,7 @@ private class DexDesktopSurface(
     private val wallpaperImage: ImageView
     private val desktopGridContainer: LinearLayout
     private val centerDockRow: LinearLayout
-    private val taskbarAppsRow: LinearLayout
+    private lateinit var taskbarAppsRow: LinearLayout
     private lateinit var startMenuOverlay: FrameLayout
     private lateinit var startMenuGrid: LinearLayout
     private lateinit var startMenuTitle: TextView
