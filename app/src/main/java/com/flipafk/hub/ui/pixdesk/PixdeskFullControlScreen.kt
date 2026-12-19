@@ -419,17 +419,6 @@ fun PixdeskFullControlScreen(
                 )
                 SettingsDivider(isDark)
                 SettingsSwitchItem(
-                    icon = Icons.Outlined.Smartphone,
-                    iconBg = Color(0xFF0EA5E9),
-                    title = "Màn trong ảo",
-                    subtitle = "Xem và bấm màn trong ngay trên desktop hoặc màn ngoài",
-                    checked = settings.virtualInnerEnabled,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(virtualInnerEnabled = it)) }
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
                     icon = Icons.Outlined.OpenInNew,
                     iconBg = Color(0xFF0284C7),
                     title = "Tự chuyển ra màn ngoài",

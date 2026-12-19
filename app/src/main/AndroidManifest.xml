@@ -72,6 +72,7 @@
         </activity>
 
         <!-- Activity chuyên biệt chạy mặc định thay thế Good Lock trên Màn hình ngoài Flex Window (Z Flip 5) -->
+        <!-- Cố định portrait ở tầng hệ thống để One UI KHÔNG BAO GIỜ crash/đóng băng khi xoay; mọi góc xoay 0/90/180/270 được xử lý mượt bằng GPU Compose -->
         <activity
             android:name=".cover.CoverActivity"
             android:exported="true"
@@ -79,7 +80,7 @@
             android:launchMode="singleTask"
             android:taskAffinity=".cover_workspace"
             android:resizeableActivity="true"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="portrait"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|keyboardHidden" />

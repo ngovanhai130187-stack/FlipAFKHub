@@ -1,3 +1,9 @@
 -keep class com.flipafk.hub.** { *; }
--keep class rikka.shizuku.** { *; }
--dontwarn rikka.shizuku.**
+-keep class io.github.muntashirakon.adb.** { *; }
+-dontwarn io.github.muntashirakon.adb.**
+-keep class org.conscrypt.** { *; }
+-dontwarn org.conscrypt.**
+-keep class sun.security.** { *; }
+-dontwarn sun.security.**
+-dontwarn java.lang.management.**
+-dontwarn javax.naming.**

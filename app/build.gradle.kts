@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // Tự động tăng versionCode mỗi lượt build GitHub Actions để Android luôn cho phép "Cập nhật" đè không cần gỡ app cũ!
         versionCode = 10 + ciRunNumber
-        versionName = "18.$ciRunNumber-Pixdesk-DirectSmoothPro"
+        versionName = "19.$ciRunNumber-Pixdesk-WirelessAdbDexPro"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -87,6 +87,9 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/DEPENDENCIES"
+            excludes += "/META-INF/LICENSE*"
+            excludes += "/META-INF/NOTICE*"
         }
     }
 }
@@ -106,7 +109,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    // Điều khiển hệ thống trực tiếp không cần qua Quick Panel One UI (khi bật Shizuku / Gỡ lỗi không dây)
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Gỡ lỗi Wi-Fi ADB tích hợp trực tiếp ngay trong Pixdesk (thay thế hoàn toàn Shizuku — ghép nối 1 lần dùng vĩnh viễn!)
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("com.github.MuntashirAkon:sun-security-android:1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
 }

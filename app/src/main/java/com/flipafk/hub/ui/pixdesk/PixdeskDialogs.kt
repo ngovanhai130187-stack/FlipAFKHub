@@ -25,6 +25,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +35,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
@@ -49,6 +52,7 @@ fun PixdeskPermissionWizardDialog(
     toggleState: SystemToggleState,
     isNotifConnected: Boolean,
     quickActions: QuickActionsController,
+    onOpenWirelessAdb: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -75,14 +79,21 @@ fun PixdeskPermissionWizardDialog(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // BƯỚC 0 (MỚI — KHUYÊN DÙNG): Chế độ bật/tắt hệ thống trực tiếp không qua bảng nhanh One UI (Shizuku)
-                    item(key = "step0_shizuku_direct") {
+                    // BƯỚC 0 (THAY SHIZUKU HOÀN TOÀN): Gỡ lỗi Wi-Fi tích hợp sẵn ngay trong Pixdesk — ghép nối 1 lần dùng vĩnh viễn!
+                    item(key = "step0_wireless_adb") {
                         PermissionStepCard(
-                            stepTitle = "BẬT/TẮT NGẦM TRỰC TIẾP (Shizuku — không qua One UI)",
-                            description = "Kích hoạt 1 lần bằng Gỡ lỗi không dây ngay trên Z Flip 5 (không cần PC, không root). Giúp Wi-Fi, Bluetooth, 4G/5G, Điểm truy cập cá nhân, Vị trí, Máy bay tự bật/tắt ngầm trong 30ms mà KHÔNG phải kéo bảng nhanh One UI!",
-                            granted = toggleState.shizukuReady,
-                            buttonText = if (toggleState.shizukuReady) "Đã kết nối Shizuku trực tiếp" else "Kết nối / Cấp quyền Shizuku",
-                            onClick = { quickActions.requestDirectModeShizuku() }
+                            stepTitle = "GỠ LỖI WI-FI TÍCH HỢP (Thay Shizuku — làm 1 lần)",
+                            description = "Ghép nối mã 6 số trực tiếp ngay trong Pixdesk (không cần cài Shizuku, không cần PC, không root). Tự động kích hoạt: Wi-Fi, Bluetooth, 4G/5G, Điểm truy cập, Vị trí, Máy bay ngầm 25ms + mở chế độ Desktop DeX thực thụ trên màn rời!",
+                            granted = toggleState.wirelessAdbConnected,
+                            buttonText = when {
+                                toggleState.wirelessAdbConnected -> "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp"
+                                toggleState.wirelessAdbPaired -> "Đã ghép nối · Kết nối lại ngay"
+                                else -> "Mở ghép nối Gỡ lỗi Wi-Fi (1 lần)"
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenWirelessAdb()
+                            }
                         )
                     }
 
@@ -284,6 +295,193 @@ fun PixdeskCoverAppsDialog(
     }
 }
 
+/**
+ * Hộp thoại Ghép nối Gỡ lỗi Wi-Fi tích hợp sẵn trong Pixdesk (thay thế hoàn toàn Shizuku!):
+ * Tự động dò IP / Cổng ghép nối / Cổng kết nối bằng NsdManager -> nhập mã 6 số 1 lần là chạy vĩnh viễn!
+ */
+@Composable
+fun PixdeskWirelessAdbDialog(
+    quickActions: QuickActionsController,
+    onConnected: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val adbState by WirelessAdbEngine.state.collectAsState()
+
+    var hostInput by remember { mutableStateOf(adbState.discoveredHost.ifBlank { "127.0.0.1" }) }
+    var pairPortInput by remember { mutableStateOf(adbState.discoveredPairPort) }
+    var pairCodeInput by remember { mutableStateOf("") }
+    var connectPortInput by remember { mutableStateOf(adbState.discoveredConnectPort) }
+
+    DisposableEffect(Unit) {
+        WirelessAdbEngine.startPortDiscovery(context)
+        onDispose { WirelessAdbEngine.stopPortDiscovery() }
+    }
+
+    LaunchedEffect(adbState.discoveredHost, adbState.discoveredPairPort, adbState.discoveredConnectPort) {
+        if (adbState.discoveredHost.isNotBlank() && hostInput == "127.0.0.1") {
+            hostInput = adbState.discoveredHost
+        }
+        if (adbState.discoveredPairPort.isNotBlank()) {
+            pairPortInput = adbState.discoveredPairPort
+        }
+        if (adbState.discoveredConnectPort.isNotBlank()) {
+            connectPortInput = adbState.discoveredConnectPort
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f),
+            shape = RoundedCornerShape(26.dp),
+            color = Color(0xFF141414),
+            contentColor = Color(0xFFF7F7F7)
+        ) {
+            Column(
+                modifier = Modifier
+                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(26.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Gỡ lỗi Wi-Fi tích hợp", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF0DCC8))
+                        Text("Ghép nối 1 lần — thay thế hoàn toàn Shizuku", fontSize = 11.sp, color = Color(0xFFADADAD))
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Outlined.Close, "Đóng", tint = Color(0xFFADADAD))
+                    }
+                }
+
+                // Trạng thái hiện tại
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            when {
+                                adbState.isConnected -> Color(0x264AB384)
+                                adbState.isPaired -> Color(0x26F0DCC8)
+                                else -> Color(0xFF1F1F1F)
+                            }
+                        )
+                        .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(16.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (adbState.isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFF0DCC8))
+                    } else if (adbState.isConnected) {
+                        Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF4AB384), modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        text = adbState.statusMessage,
+                        fontSize = 11.sp,
+                        color = Color(0xFFF7F7F7),
+                        lineHeight = 15.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(
+                    text = "Cách làm nhanh (chỉ 1 lần):\n1. Bấm 'Mở Gỡ lỗi không dây' → gạt Bật.\n2. Chia đôi màn hình hoặc mở cửa sổ nổi Pixdesk.\n3. Bấm 'Ghép nối thiết bị bằng mã ghép nối' → cổng tự điền, nhập mã 6 số bên dưới.",
+                    fontSize = 11.sp,
+                    color = Color(0xFFADADAD),
+                    lineHeight = 16.sp
+                )
+
+                OutlinedButton(
+                    onClick = { quickActions.openWirelessDebuggingSettings() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Mở Cài đặt Gỡ lỗi không dây", fontSize = 12.sp, color = Color(0xFFF0DCC8))
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pairPortInput,
+                        onValueChange = { pairPortInput = it.filter { ch -> ch.isDigit() }.take(5) },
+                        label = { Text("Cổng ghép nối", fontSize = 11.sp) },
+                        placeholder = { Text("VD: 41235", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = pairCodeInput,
+                        onValueChange = { pairCodeInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                        label = { Text("Mã 6 số", fontSize = 11.sp) },
+                        placeholder = { Text("123456", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hostInput,
+                        onValueChange = { hostInput = it },
+                        label = { Text("IP máy", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.2f)
+                    )
+                    OutlinedTextField(
+                        value = connectPortInput,
+                        onValueChange = { connectPortInput = it.filter { ch -> ch.isDigit() }.take(5) },
+                        label = { Text("Cổng kết nối", fontSize = 11.sp) },
+                        placeholder = { Text("Tự dò", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val ok = WirelessAdbEngine.pairAndConnect(
+                                context = context,
+                                hostRaw = hostInput,
+                                pairingPortRaw = pairPortInput,
+                                pairingCodeRaw = pairCodeInput,
+                                connectPortRaw = connectPortInput
+                            )
+                            if (ok) onConnected()
+                        }
+                    },
+                    enabled = !adbState.isBusy && pairPortInput.isNotBlank() && pairCodeInput.length == 6,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFF0DCC8),
+                        contentColor = Color(0xFF2B2725)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Ghép nối & Kích hoạt vĩnh viễn", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+
+                if (adbState.isPaired && !adbState.isConnected) {
+                    FilledTonalButton(
+                        onClick = {
+                            scope.launch {
+                                val ok = WirelessAdbEngine.reconnect(context, hostInput, connectPortInput)
+                                if (ok) onConnected()
+                            }
+                        },
+                        enabled = !adbState.isBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Kết nối lại ngay (không cần nhập mã)", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun PixdeskWallpaperDialog(
     settings: PixdeskSettings,
@@ -300,12 +498,17 @@ fun PixdeskWallpaperDialog(
             }
         }
     }
+    val customPreview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, settings.customWallpaperUri) {
+        value = if (settings.customWallpaperUri.isNullOrBlank()) null
+        else appRepository.loadSampledWallpaper(settings.customWallpaperUri, 480)?.asImageBitmap()
+    }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.92f),
+            modifier = Modifier.fillMaxWidth(0.94f),
             shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface
+            color = if (settings.wallpaperPreset.isDark) Color(0xFF1A1A1A) else Color(0xFFFFFFFF),
+            contentColor = if (settings.wallpaperPreset.isDark) Color(0xFFF7F7F7) else Color(0xFF111111)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -314,7 +517,7 @@ fun PixdeskWallpaperDialog(
                 }
 
                 // Bộ chọn phong cách giao diện điện thoại (Appllama Đen / Appllama Sáng / Pastel Cổ điển)
-                Text("Phong cách giao diện điện thoại", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Phong cách giao diện", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF94A3B8))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PixdeskUiStyle.entries.forEach { st ->
                         val isSel = settings.uiStyle == st
@@ -327,7 +530,7 @@ fun PixdeskWallpaperDialog(
                                         isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFF141414)
                                         isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFFF0DCC8)
                                         isSel -> Color(0xFF2563EB)
-                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                        else -> Color(0x22888888)
                                     }
                                 )
                                 .border(
@@ -337,11 +540,11 @@ fun PixdeskWallpaperDialog(
                                 )
                                 .clickable {
                                     val matchingWp = when (st) {
-                                        PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN
-                                        PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
-                                        PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
+                                        PixdeskUiStyle.APPLLAMA_DARK -> if (settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN
+                                        PixdeskUiStyle.APPLLAMA_LIGHT -> if (!settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.APPLLAMA_LIGHT
+                                        PixdeskUiStyle.PASTEL_CLASSIC -> if (!settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.PASTEL_SKY_CREAM
                                     }
-                                    onUpdate(settings.copy(uiStyle = st, wallpaperPreset = matchingWp, customWallpaperUri = null))
+                                    onUpdate(settings.copy(uiStyle = st, wallpaperPreset = matchingWp))
                                 }
                                 .padding(vertical = 9.dp, horizontal = 4.dp),
                             contentAlignment = Alignment.Center
@@ -354,7 +557,7 @@ fun PixdeskWallpaperDialog(
                                     isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFFF0DCC8)
                                     isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFF221C16)
                                     isSel -> Color.White
-                                    else -> MaterialTheme.colorScheme.onSurface
+                                    else -> if (settings.wallpaperPreset.isDark) Color(0xFFE5E5E5) else Color(0xFF222222)
                                 },
                                 maxLines = 1
                             )
@@ -362,12 +565,14 @@ fun PixdeskWallpaperDialog(
                     }
                 }
 
+                // Lưới ngang toàn bộ 11 mẫu màu gradient (đổi hình nền trực tiếp tức thì!)
+                Text("Mẫu màu nền (${PixdeskWallpaperPreset.entries.size} kiểu)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF94A3B8))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(PixdeskWallpaperPreset.entries, key = { it.id }) { wp ->
                         val selected = settings.customWallpaperUri == null && settings.wallpaperPreset == wp
                         Box(
                             modifier = Modifier
-                                .size(width = 108.dp, height = 68.dp)
+                                .size(width = 112.dp, height = 72.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     Brush.linearGradient(
@@ -376,10 +581,18 @@ fun PixdeskWallpaperDialog(
                                 )
                                 .border(
                                     width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) Color(0xFF2563EB) else Color.Gray.copy(alpha = 0.4f),
+                                    color = if (selected) Color(0xFFF0DCC8) else Color.Gray.copy(alpha = 0.4f),
                                     shape = RoundedCornerShape(16.dp)
                                 )
-                                .clickable { onUpdate(settings.copy(wallpaperPreset = wp, customWallpaperUri = null)) }
+                                .clickable {
+                                    // Tự đồng bộ style theo đúng nền sáng/tối để chữ luôn nổi rõ 100%!
+                                    val syncedStyle = when {
+                                        settings.uiStyle == PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskUiStyle.PASTEL_CLASSIC
+                                        wp.isDark -> PixdeskUiStyle.APPLLAMA_DARK
+                                        else -> PixdeskUiStyle.APPLLAMA_LIGHT
+                                    }
+                                    onUpdate(settings.copy(uiStyle = syncedStyle, wallpaperPreset = wp, customWallpaperUri = null))
+                                }
                                 .padding(8.dp),
                             contentAlignment = Alignment.BottomStart
                         ) {
@@ -394,13 +607,41 @@ fun PixdeskWallpaperDialog(
                     }
                 }
 
-                OutlinedButton(
+                // Xem trước ảnh nền thư viện nếu đang dùng + nút Gỡ ảnh
+                if (customPreview != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0x22888888))
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Image(
+                            bitmap = customPreview!!,
+                            contentDescription = "Ảnh nền hiện tại",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
+                        )
+                        Text("Đang dùng ảnh từ Thư viện", fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { onUpdate(settings.copy(customWallpaperUri = null)) }) {
+                            Text("Gỡ ảnh", color = Color(0xFFEF7759), fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                Button(
                     onClick = { picker.launch("image/*") },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFF0DCC8),
+                        contentColor = Color(0xFF2B2725)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Outlined.Image, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Chọn ảnh nền từ Thư viện máy", fontSize = 13.sp)
+                    Text("Chọn ảnh nền từ Thư viện máy", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

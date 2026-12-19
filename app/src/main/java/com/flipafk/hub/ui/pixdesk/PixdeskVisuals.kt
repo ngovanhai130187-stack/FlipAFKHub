@@ -89,27 +89,29 @@ fun PixdeskBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val bgBrush = remember(preset, uiStyle) {
-        when (uiStyle) {
-            PixdeskUiStyle.APPLLAMA_DARK -> Brush.verticalGradient(
-                colors = listOf(Color(0xFF141414), Color(0xFF111111), Color(0xFF161514))
+    // SỬA TRIỆT ĐỂ LỖI ĐỔI HÌNH NỀN: LUÔN tôn trọng gradient preset mà người dùng đã chọn, kể cả khi đang bật Appllama Đen / Sáng!
+    val bgBrush = remember(preset) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(preset.topLeftHex),
+                Color(preset.topRightHex),
+                Color(preset.bottomLeftHex),
+                Color(preset.bottomRightHex)
             )
-            PixdeskUiStyle.APPLLAMA_LIGHT -> Brush.verticalGradient(
-                colors = listOf(Color(0xFFFFFFFF), Color(0xFFFAFAFA), Color(0xFFF6F3EF))
-            )
-            PixdeskUiStyle.PASTEL_CLASSIC -> Brush.linearGradient(
-                colors = listOf(
-                    Color(preset.topLeftHex),
-                    Color(preset.topRightHex),
-                    Color(preset.bottomLeftHex),
-                    Color(preset.bottomRightHex)
-                )
-            )
-        }
+        )
     }
 
     val customBitmap by produceState<ImageBitmap?>(initialValue = null, customWallpaperUri) {
-        value = appRepository.loadSampledWallpaper(customWallpaperUri, maxDimPx = 960)?.asImageBitmap()
+        value = if (customWallpaperUri.isNullOrBlank()) {
+            null
+        } else {
+            appRepository.loadSampledWallpaper(customWallpaperUri, maxDimPx = 1280)?.asImageBitmap()
+        }
+    }
+
+    val scrimColor = remember(preset.isDark, uiStyle) {
+        val isDark = if (uiStyle.isAppllama) preset.isDark else preset.isDark
+        if (isDark) Color(0x4A000000) else Color(0x24FFFFFF)
     }
 
     Box(
@@ -122,8 +124,13 @@ fun PixdeskBackdrop(
                 bitmap = customBitmap!!,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                alpha = 0.80f
+                modifier = Modifier.fillMaxSize()
+            )
+            // Lớp phủ nhẹ giữ chữ sắc nét trên mọi ảnh sáng/tối từ thư viện
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimColor)
             )
         }
         content()

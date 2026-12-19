@@ -74,20 +74,20 @@ object AppllamaTheme {
     val Dark = AppllamaPalette(
         isDark = true,
         ink = Color(0xFF141414),
-        lensCard = Color(0xFF1A1A1A),
-        surface = Color(0xFF1F1F1F),
-        surfaceRaised = Color(0xFF282828),
-        field = Color(0xFF212020),
+        lensCard = Color(0xCC1A1A1A),
+        surface = Color(0xD61F1F1F),
+        surfaceRaised = Color(0xE02A2A2A),
+        field = Color(0xCC212020),
         labelPrimary = Color(0xFFF7F7F7),
-        labelSecondary = Color(0xFFADADAD),
-        labelTertiary = Color(0xFF7A7A7A),
+        labelSecondary = Color(0xFFBFBFBF),
+        labelTertiary = Color(0xFF949494),
         accent = Color(0xFFF0DCC8),
         accentInk = Color(0xFF2B2725),
         brandChampagne = Color(0xFFF0DCC8),
         brandInk = Color(0xFF221C16),
-        hairline = Color(0x14FFFFFF),
-        hairlineStrong = Color(0x26FFFFFF),
-        rimTop = Color(0x22FFFFFF),
+        hairline = Color(0x1CFFFFFF),
+        hairlineStrong = Color(0x30FFFFFF),
+        rimTop = Color(0x2EFFFFFF),
         footerBg = Color(0xFFF0DCC8),
         footerInk = Color(0xFF221C16),
         footerMuted = Color(0xFF57493B),
@@ -97,30 +97,34 @@ object AppllamaTheme {
     val Light = AppllamaPalette(
         isDark = false,
         ink = Color(0xFFFFFFFF),
-        lensCard = Color(0xFFF5F5F5),
-        surface = Color(0xFFF2F2F2),
-        surfaceRaised = Color(0xFFE8E8E8),
-        field = Color(0xFFF2F2F2),
+        lensCard = Color(0xD6FFFFFF),
+        surface = Color(0xD9F2F2F2),
+        surfaceRaised = Color(0xE6E8E8E8),
+        field = Color(0xCCF2F2F2),
         labelPrimary = Color(0xFF111111),
-        labelSecondary = Color(0xFF4B4B4B),
-        labelTertiary = Color(0xFF737373),
+        labelSecondary = Color(0xFF424242),
+        labelTertiary = Color(0xFF6B6B6B),
         accent = Color(0xFF111111),
         accentInk = Color(0xFFFFFFFF),
         brandChampagne = Color(0xFFF0DCC8),
         brandInk = Color(0xFF221C16),
-        hairline = Color(0x14000000),
-        hairlineStrong = Color(0x22000000),
-        rimTop = Color(0x18000000),
+        hairline = Color(0x1A000000),
+        hairlineStrong = Color(0x26000000),
+        rimTop = Color(0x1F000000),
         footerBg = Color(0xFFF5ECE2),
         footerInk = Color(0xFF221C16),
         footerMuted = Color(0xFF57493B),
         footerWatermark = Color(0xFFE4D2BC)
     )
 
-    fun paletteFor(settings: PixdeskSettings): AppllamaPalette = when (settings.uiStyle) {
-        PixdeskUiStyle.APPLLAMA_DARK -> Dark
-        PixdeskUiStyle.APPLLAMA_LIGHT -> Light
-        PixdeskUiStyle.PASTEL_CLASSIC -> if (settings.wallpaperPreset.isDark) Dark else Light
+    fun paletteFor(settings: PixdeskSettings): AppllamaPalette {
+        // Tự động thích nghi độ tương phản sáng/tối theo đúng hình nền người dùng chọn!
+        val darkBackground = if (settings.customWallpaperUri != null) {
+            settings.uiStyle.isDarkStyle || settings.wallpaperPreset.isDark
+        } else {
+            settings.wallpaperPreset.isDark
+        }
+        return if (darkBackground) Dark else Light
     }
 }
 
@@ -393,7 +397,7 @@ fun AppllamaMobileTopBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.ink.copy(alpha = 0.94f))
+            .background(if (palette.isDark) Color(0xB8141414) else Color(0xC2FFFFFF))
     ) {
         // Hàng 1: Avatar squircle + Pill Search Bar + Nút đổi giao diện / thông báo
         Row(

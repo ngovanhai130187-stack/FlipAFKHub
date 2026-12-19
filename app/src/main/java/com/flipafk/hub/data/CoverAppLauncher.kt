@@ -111,7 +111,8 @@ object CoverAppLauncher {
         packageName: String,
         targetDisplayId: Int,
         placement: DexWindowPlacement = DexWindowPlacement.FULLSCREEN,
-        activityName: String? = null
+        activityName: String? = null,
+        allowFallbackToPhone: Boolean = true
     ): LaunchResult {
         val currentDisplayId = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display?.displayId else null
@@ -179,10 +180,11 @@ object CoverAppLauncher {
             return LaunchResult(false, false, currentDisplayId, "Hệ thống không cho phép mở ứng dụng này lúc này.")
         }
 
-        // Trường hợp 2: Mở ứng dụng XUYÊN MÀN HÌNH sang targetDisplayId khác
-        // Nếu bật Shizuku -> đẩy thẳng Component lên đúng targetDisplayId (vượt hạn chế MultiStar của One UI!)
-        if (!activityName.isNullOrBlank() && DirectSystemControlEngine.isShizukuReady()) {
-            if (DirectSystemControlEngine.startComponentOnDisplayDirect(packageName, activityName, targetDisplayId)) {
+        // Trường hợp 2: Mở ứng dụng XUYÊN MÀN HÌNH sang targetDisplayId khác (Màn rời DeX hoặc Flex Window)
+        // Nếu đã kết nối Gỡ lỗi Wi-Fi tích hợp -> mở THẲNG lên màn hình rời (freeform nếu chọn Cửa sổ nổi / Nửa trái / Nửa phải)!
+        if (WirelessAdbEngine.isConnected()) {
+            val useFreeform = placement != DexWindowPlacement.FULLSCREEN
+            if (WirelessAdbEngine.launchAppOnExternalDisplay(packageName, activityName, targetDisplayId, freeform = useFreeform)) {
                 return LaunchResult(true, true, targetDisplayId)
             }
         }
@@ -221,7 +223,17 @@ object CoverAppLauncher {
             }
         }
 
-        // Fallback an toàn: nếu màn đích đang TẮT hoặc One UI chặn cross-display -> mở ngay trên màn hiện tại (không chết nút!)
+        // Nếu đang mở trên màn rời DeX mà allowFallbackToPhone == false -> TUYỆT ĐỐI KHÔNG ném app về màn điện thoại!
+        if (!allowFallbackToPhone) {
+            return LaunchResult(
+                launched = false,
+                landedOnTargetDisplay = false,
+                effectiveDisplayId = targetDisplayId,
+                message = "One UI chặn mở app trên màn rời #$targetDisplayId. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để mở MỌI ứng dụng trực tiếp trên màn DeX!"
+            )
+        }
+
+        // Fallback an toàn cho Flex Window / Màn trong: mở ngay trên màn hiện tại (không chết nút!)
         val reason = when {
             targetDisp == null -> "Không tìm thấy màn hình #$targetDisplayId — đã mở trên màn hiện tại."
             targetDisp.state == Display.STATE_OFF -> "Màn hình #$targetDisplayId đang tắt — đã mở trên màn hiện tại."

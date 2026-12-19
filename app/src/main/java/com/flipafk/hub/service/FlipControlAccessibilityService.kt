@@ -7,7 +7,6 @@ import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -85,9 +84,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Volatile private var lastFoldAutoLaunchMs: Long = 0L
     @Volatile private var lastQuickTileActionMs: Long = 0L
     @Volatile private var isRunningQuickTile: Boolean = false
-    @Volatile private var cachedInnerSnapshot: InnerScreenSnapshot = InnerScreenSnapshot()
-    @Volatile private var lastInnerCacheMs: Long = 0L
-    @Volatile private var lastInnerNonSelfPkg: String? = null
 
     // --- Multi-Display System Mouse Cursor Overlay (0,0 tip-aligned, coalesced updates) ---
     private var cursorView: DeXSystemCursorView? = null
@@ -177,21 +173,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val isInnerAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
         val pkg = event.packageName?.toString().orEmpty()
         val clsName = event.className?.toString().orEmpty()
-
-        // TỰ ĐỘNG GHI LẠI PHIÊN MÀN TRONG KHI ĐANG MỞ MÁY -> để khi gập lại, "Màn trong ảo" & "Kéo app ra ngoài" luôn hoạt động chuẩn 100%!
-        if (isInnerAwake && pkg.isNotBlank() && pkg != packageName && !isSystemUiOrLauncher(pkg)) {
-            lastInnerNonSelfPkg = pkg
-            if (now - lastInnerCacheMs > 1200L) {
-                lastInnerCacheMs = now
-                val snap = scanLiveInnerDisplayNodes()
-                if (snap.clickableItems.isNotEmpty() || snap.headlineTexts.isNotEmpty()) {
-                    cachedInnerSnapshot = snap.copy(
-                        isLiveDisplayAwake = true,
-                        statusHint = "Đã ghi nhận trực tiếp từ màn trong"
-                    )
-                }
-            }
-        }
 
         val coverDisp = findActiveCoverDisplay() ?: return
         val phoneFolded = !isInnerAwake
@@ -1178,253 +1159,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 1.5. BỘ QUÉT, CHỤP XEM TRƯỚC & ĐIỀU KHIỂN MÀN TRONG ẢO (DISPLAY #0 PROXY — v18.0!)
-    //      Hỗ trợ cả quét trực tiếp Display #0, giữ phiên gần nhất trước khi gập, và chụp xem trước live (API 30+)!
-    // =========================================================================
-
-    private fun scanLiveInnerDisplayNodes(): InnerScreenSnapshot {
-        val (innerW, innerH) = getDisplayDims(Display.DEFAULT_DISPLAY)
-        val innerRoots = mutableListOf<AccessibilityNodeInfo>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY)?.forEach { w ->
-                    val r = w.root ?: return@forEach
-                    if (r.packageName?.toString() != packageName) {
-                        innerRoots.add(r)
-                    }
-                }
-            }
-        } else {
-            runCatching {
-                windows?.forEach { w ->
-                    val r = w.root ?: return@forEach
-                    if (r.packageName?.toString() != packageName) innerRoots.add(r)
-                }
-            }
-        }
-
-        var activePkg = ""
-        val texts = mutableListOf<String>()
-        val actions = mutableListOf<InnerScreenActionItem>()
-
-        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 14 || actions.size >= 16) return
-            val pkg = node.packageName?.toString().orEmpty()
-            if (pkg == packageName) return
-            if (activePkg.isEmpty() && pkg.isNotEmpty() && pkg != "com.android.systemui") {
-                activePkg = pkg
-            }
-            val label = (node.text?.toString()?.trim().takeIf { !it.isNullOrBlank() }
-                ?: node.contentDescription?.toString()?.trim().takeIf { !it.isNullOrBlank() }).orEmpty()
-
-            if (label.isNotBlank() && label.length <= 46) {
-                if (node.isClickable) {
-                    val r = Rect()
-                    node.getBoundsInScreen(r)
-                    if (!r.isEmpty && innerW > 0f && innerH > 0f) {
-                        val nx = (r.exactCenterX() / innerW).coerceIn(0.05f, 0.95f)
-                        val ny = (r.exactCenterY() / innerH).coerceIn(0.05f, 0.95f)
-                        if (actions.none { it.label.equals(label, ignoreCase = true) }) {
-                            actions.add(InnerScreenActionItem(label, nx, ny, pkg))
-                        }
-                    }
-                } else if (texts.size < 6 && label !in texts) {
-                    texts.add(label)
-                }
-            }
-            for (i in 0 until node.childCount) {
-                walk(node.getChild(i), depth + 1)
-            }
-        }
-
-        innerRoots.forEach { walk(it, 0) }
-        val resolvedPkg = activePkg.ifBlank { lastInnerNonSelfPkg.orEmpty() }
-        val appFriendly = resolveAppFriendlyLabel(resolvedPkg)
-        return InnerScreenSnapshot(
-            activePackage = resolvedPkg.ifBlank { "Màn hình trong" },
-            appLabel = appFriendly,
-            headlineTexts = texts,
-            clickableItems = actions,
-            isLiveDisplayAwake = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON,
-            statusHint = if (actions.isNotEmpty() || texts.isNotEmpty()) {
-                "Quét trực tiếp: thấy ${actions.size} nút bấm"
-            } else {
-                ""
-            }
-        )
-    }
-
-    private fun resolveAppFriendlyLabel(pkg: String): String {
-        if (pkg.isBlank()) return "Màn hình trong"
-        cachedAppsForOverlay.firstOrNull { it.packageName == pkg }?.label?.let { return it }
-        return runCatching {
-            val ai = packageManager.getApplicationInfo(pkg, 0)
-            packageManager.getApplicationLabel(ai).toString()
-        }.getOrElse { pkg.substringAfterLast('.') }
-    }
-
-    private fun readInnerScreenSnapshotInternal(): InnerScreenSnapshot {
-        val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
-        val innerAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
-        val live = scanLiveInnerDisplayNodes()
-
-        if (live.clickableItems.isNotEmpty() || live.headlineTexts.isNotEmpty()) {
-            val enriched = live.copy(
-                isLiveDisplayAwake = innerAwake,
-                previewBitmap = cachedInnerSnapshot.previewBitmap,
-                statusHint = "Đã quét màn trong: ${live.appLabel} (${live.clickableItems.size} nút)"
-            )
-            cachedInnerSnapshot = enriched
-            return enriched
-        }
-
-        // Khi Z Flip 5 đang gập (Display #0 tắt), trả về bản quét gần nhất trước khi gập để vẫn xem & kéo app ra ngoài được!
-        if (cachedInnerSnapshot.clickableItems.isNotEmpty() || cachedInnerSnapshot.headlineTexts.isNotEmpty() || !lastInnerNonSelfPkg.isNullOrBlank()) {
-            val fallbackPkg = cachedInnerSnapshot.activePackage.takeIf { it.contains('.') } ?: lastInnerNonSelfPkg.orEmpty()
-            return cachedInnerSnapshot.copy(
-                activePackage = fallbackPkg.ifBlank { "Màn hình trong" },
-                appLabel = resolveAppFriendlyLabel(fallbackPkg),
-                isLiveDisplayAwake = innerAwake,
-                statusHint = if (innerAwake) {
-                    "Màn trong đang hiển thị Pixdesk · Hiện phiên gần nhất (${resolveAppFriendlyLabel(fallbackPkg)})"
-                } else {
-                    "Màn trong đang gập/tắt · Đang giữ phiên gần nhất (${resolveAppFriendlyLabel(fallbackPkg)})"
-                }
-            )
-        }
-
-        return InnerScreenSnapshot(
-            activePackage = "Màn hình trong",
-            appLabel = "Chưa có ứng dụng màn trong",
-            headlineTexts = listOf("Mở 1 app ở màn trong trước khi gập máy để Pixdesk tự lưu & quét nút bấm"),
-            clickableItems = emptyList(),
-            isLiveDisplayAwake = innerAwake,
-            statusHint = if (innerAwake) "Chưa thấy cửa sổ app khác trên màn trong" else "Màn trong đang ngủ (gập máy)"
-        )
-    }
-
-    private fun captureInnerScreenWithPreviewInternal(onResult: (InnerScreenSnapshot) -> Unit) {
-        val base = readInnerScreenSnapshotInternal()
-        val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
-        val innerAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && innerAwake) {
-            runCatching {
-                takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    mainExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            val preview = runCatching {
-                                val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                                val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
-                                hw?.recycle()
-                                screenshot.hardwareBuffer.close()
-                                if (soft != null && soft.width > 360) {
-                                    val targetH = ((soft.height * 360f) / soft.width).toInt().coerceAtLeast(120)
-                                    val scaled = Bitmap.createScaledBitmap(soft, 360, targetH, true)
-                                    if (scaled !== soft) soft.recycle()
-                                    scaled
-                                } else {
-                                    soft
-                                }
-                            }.getOrNull()
-                            val updated = base.copy(
-                                previewBitmap = preview ?: base.previewBitmap,
-                                statusHint = if (preview != null) "${base.statusHint} · Đã chụp xem trước" else base.statusHint
-                            )
-                            cachedInnerSnapshot = updated
-                            onResult(updated)
-                        }
-
-                        override fun onFailure(errorCode: Int) {
-                            onResult(base)
-                        }
-                    }
-                )
-            }.onFailure {
-                mainHandler.post { onResult(base) }
-            }
-        } else {
-            mainHandler.post { onResult(base) }
-        }
-    }
-
-    private fun clickInnerActionItemInternal(item: InnerScreenActionItem): Boolean {
-        // Ưu tiên 1: Bấm trực tiếp node có văn bản khớp trên Display #0 (chính xác ngay cả khi màn lệch tỷ lệ!)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val clickedNode = runCatching {
-                val wins = windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY) ?: return@runCatching false
-                for (w in wins) {
-                    val root = w.root ?: continue
-                    if (root.packageName?.toString() == packageName) continue
-                    val found = findClickableNodeByExactLabel(root, item.label, 0)
-                    if (found != null && found.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                        return@runCatching true
-                    }
-                }
-                false
-            }.getOrDefault(false)
-            if (clickedNode) return true
-        }
-        // Ưu tiên 2: Chạm theo toạ độ chuẩn hoá trên Display #0
-        dispatchInnerDisplayTapInternal(item.centerXNorm, item.centerYNorm)
-        return true
-    }
-
-    private fun findClickableNodeByExactLabel(node: AccessibilityNodeInfo?, targetLabel: String, depth: Int): AccessibilityNodeInfo? {
-        if (node == null || depth > 12) return null
-        val lbl = (node.text?.toString()?.trim() ?: node.contentDescription?.toString()?.trim()).orEmpty()
-        if (node.isClickable && lbl.equals(targetLabel, ignoreCase = true)) return node
-        for (i in 0 until node.childCount) {
-            val hit = findClickableNodeByExactLabel(node.getChild(i), targetLabel, depth + 1)
-            if (hit != null) return hit
-        }
-        return null
-    }
-
-    private fun dispatchInnerDisplayTapInternal(xNorm: Float, yNorm: Float) {
-        val (w, h) = getDisplayDims(Display.DEFAULT_DISPLAY)
-        val px = (xNorm.coerceIn(0.02f, 0.98f) * w)
-        val py = (yNorm.coerceIn(0.02f, 0.98f) * h)
-        val path = Path().apply { moveTo(px, py) }
-        val builder = GestureDescription.Builder()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            builder.setDisplayId(Display.DEFAULT_DISPLAY)
-        }
-        builder.addStroke(GestureDescription.StrokeDescription(path, 0L, 50L))
-        runCatching { dispatchGesture(builder.build(), null, null) }
-    }
-
-    private fun dispatchInnerDisplaySwipeInternal(x1Norm: Float, y1Norm: Float, x2Norm: Float, y2Norm: Float) {
-        val (w, h) = getDisplayDims(Display.DEFAULT_DISPLAY)
-        dispatchSwipeOnDisplay(
-            Display.DEFAULT_DISPLAY,
-            x1Norm.coerceIn(0.05f, 0.95f) * w,
-            y1Norm.coerceIn(0.05f, 0.95f) * h,
-            x2Norm.coerceIn(0.05f, 0.95f) * w,
-            y2Norm.coerceIn(0.05f, 0.95f) * h,
-            210L
-        )
-    }
-
-    private fun pullActiveInnerAppToCoverInternal(): Boolean {
-        val coverDisp = findActiveCoverDisplay() ?: return false
-        val snap = readInnerScreenSnapshotInternal()
-        val pkg = snap.activePackage.takeIf { it.contains('.') && it != packageName }
-            ?: lastInnerNonSelfPkg?.takeIf { it.contains('.') && it != packageName }
-            ?: return false
-        val appItem = cachedAppsForOverlay.firstOrNull { it.packageName == pkg }
-        return CoverAppLauncher.launchAppDetailed(
-            context = this,
-            packageName = pkg,
-            targetDisplayId = coverDisp.displayId,
-            placement = DexWindowPlacement.FULLSCREEN,
-            activityName = appItem?.activityName
-        ).launched
-    }
-
-    // =========================================================================
     // 2. KHOÁ CẢM ỨNG MÀN TRONG
     // =========================================================================
 
@@ -2149,43 +1883,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return svc.performGlobalAction(GLOBAL_ACTION_HOME)
         }
 
-        fun readInnerScreenSnapshot(): InnerScreenSnapshot =
-            instanceRef?.get()?.readInnerScreenSnapshotInternal() ?: InnerScreenSnapshot(
-                statusHint = "Bật Trợ năng Pixdesk Quick Control để quét màn hình trong"
-            )
-
-        fun captureInnerScreenWithPreview(onResult: (InnerScreenSnapshot) -> Unit) {
-            val svc = instanceRef?.get()
-            if (svc == null) {
-                onResult(
-                    InnerScreenSnapshot(
-                        appLabel = "Chưa bật Trợ năng",
-                        statusHint = "Bật Trợ năng Pixdesk Quick Control để quét & chụp xem trước màn trong"
-                    )
-                )
-                return
-            }
-            svc.captureInnerScreenWithPreviewInternal(onResult)
-        }
-
-        fun clickInnerActionItem(item: InnerScreenActionItem): Boolean =
-            instanceRef?.get()?.clickInnerActionItemInternal(item) ?: false
-
-        fun dispatchInnerDisplayTap(xNorm: Float, yNorm: Float): Boolean {
-            val svc = instanceRef?.get() ?: return false
-            svc.dispatchInnerDisplayTapInternal(xNorm, yNorm)
-            return true
-        }
-
-        fun dispatchInnerDisplaySwipe(x1: Float, y1: Float, x2: Float, y2: Float): Boolean {
-            val svc = instanceRef?.get() ?: return false
-            svc.dispatchInnerDisplaySwipeInternal(x1, y1, x2, y2)
-            return true
-        }
-
-        fun pullActiveInnerAppToCover(): Boolean =
-            instanceRef?.get()?.pullActiveInnerAppToCoverInternal() ?: false
-
         fun performRecents(): Boolean =
             instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_RECENTS) ?: false
 
@@ -2279,23 +1976,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 }
-
-data class InnerScreenActionItem(
-    val label: String,
-    val centerXNorm: Float,
-    val centerYNorm: Float,
-    val packageName: String
-)
-
-data class InnerScreenSnapshot(
-    val activePackage: String = "Màn hình trong",
-    val appLabel: String = "Đang chờ quét màn trong",
-    val headlineTexts: List<String> = emptyList(),
-    val clickableItems: List<InnerScreenActionItem> = emptyList(),
-    val isLiveDisplayAwake: Boolean = false,
-    val statusHint: String = "",
-    val previewBitmap: Bitmap? = null
-)
 
 /**
  * Con trỏ Chuột chuẩn PC với ĐỈNH MŨI TÊN ĐẶT CHÍNH XÁC TẠI (0f, 0f) -> Click đúng pixel đang chỉ!

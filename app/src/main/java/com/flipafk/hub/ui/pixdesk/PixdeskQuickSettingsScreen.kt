@@ -66,12 +66,12 @@ fun PixdeskQuickSettingsScreen(
     onUpdateSettings: (PixdeskSettings) -> Unit,
     onRefreshToggles: () -> Unit,
     onToggleInnerLock: (Boolean) -> Unit,
-    onActivateVirtualInnerDex: () -> Unit,
     onToggleNavBarOverlay: () -> Unit,
     onOpenWallpaperDialog: () -> Unit,
     onOpenHiddenAppsDialog: () -> Unit,
     onOpenFullPixdeskSettings: () -> Unit,
-    onOpenPermissionWizard: () -> Unit
+    onOpenPermissionWizard: () -> Unit,
+    onOpenWirelessAdbDialog: () -> Unit = onOpenPermissionWizard
 ) {
     val context = LocalContext.current
     val isAppllama = settings.uiStyle.isAppllama
@@ -164,10 +164,10 @@ fun PixdeskQuickSettingsScreen(
             onClick = { onToggleInnerLock(!settings.innerTouchLocked) }
         ),
         PixTile(
-            icon = Icons.Outlined.Smartphone,
-            label = "Màn trong ảo",
-            active = settings.virtualInnerEnabled,
-            onClick = onActivateVirtualInnerDex
+            icon = Icons.Outlined.WifiLock,
+            label = "Gỡ lỗi Wi-Fi",
+            active = toggleState.wirelessAdbConnected,
+            onClick = onOpenWirelessAdbDialog
         ),
         PixTile(
             icon = Icons.Outlined.Home,
@@ -184,22 +184,26 @@ fun PixdeskQuickSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 18.dp)
     ) {
-        // Banner Chế độ Bật/Tắt Trực tiếp (Shizuku — tự bật/tắt 30ms KHÔNG kéo Quick Panel One UI!)
-        if (!toggleState.shizukuReady) {
-            item(key = "direct_mode_shizuku_pill") {
+        // Banner Chế độ Bật/Tắt Trực tiếp (Gỡ lỗi Wi-Fi tích hợp sẵn — thay Shizuku, làm 1 lần chạy vĩnh viễn!)
+        if (!toggleState.wirelessAdbConnected) {
+            item(key = "direct_mode_wireless_adb_pill") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
                         .background(if (isAppllama) palette.brandChampagne else Color(0xFFDBEAFE))
-                        .clickable { quickActions.requestDirectModeShizuku() }
+                        .clickable { onOpenWirelessAdbDialog() }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.Bolt, null, tint = if (isAppllama) palette.brandInk else Color(0xFF1D4ED8), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.WifiLock, null, tint = if (isAppllama) palette.brandInk else Color(0xFF1D4ED8), modifier = Modifier.size(18.dp))
                     Text(
-                        text = "Bật Chế độ Trực tiếp (Shizuku) để tự bật/tắt ngầm Wi-Fi, BT, 4G, Điểm phát mà KHÔNG qua bảng nhanh One UI ›",
+                        text = if (toggleState.wirelessAdbPaired) {
+                            "Đã ghép nối Gỡ lỗi Wi-Fi · Chạm để kết nối lại & bật/tắt nhanh ngầm + mở DeX thực thụ ›"
+                        } else {
+                            "Ghép nối Gỡ lỗi Wi-Fi (1 lần, thay Shizuku) để tự bật/tắt ngầm Wi-Fi, BT, 4G, Điểm phát & xuất DeX thực thụ ›"
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (isAppllama) palette.brandInk else Color(0xFF1E3A8A),
@@ -471,7 +475,7 @@ fun PixdeskQuickSettingsScreen(
                             PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
                             PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
                         }
-                        onUpdateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp))
+                        onUpdateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
                     }
                 )
 

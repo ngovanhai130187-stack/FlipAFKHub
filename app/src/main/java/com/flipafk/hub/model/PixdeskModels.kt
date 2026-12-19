@@ -84,13 +84,17 @@ enum class PixdeskWallpaperPreset(
     val bottomRightHex: Long,
     val isDark: Boolean = false
 ) {
-    APPLLAMA_OBSIDIAN("appllama_obsidian", "Appllama Obsidian", 0xFF141414, 0xFF191919, 0xFF121212, 0xFF1C1917, true),
-    APPLLAMA_LIGHT("appllama_light", "Appllama Trắng Sáng", 0xFFFFFFFF, 0xFFFAFAFA, 0xFFF8F6F2, 0xFFF3EFEA, false),
-    PASTEL_SKY_CREAM("pastel_sky", "Pixdesk Sáng Pastel", 0xFFF7F7FA, 0xFFB8E6FE, 0xFFFFEAB5, 0xFFDADFFF, false),
+    APPLLAMA_OBSIDIAN("appllama_obsidian", "Obsidian Đen", 0xFF141414, 0xFF1B1918, 0xFF0E0E0F, 0xFF231F1D, true),
+    CHAMPAGNE_DUSK("champagne_dusk", "Hoàng Hôn Champagne", 0xFF1B1410, 0xFF3E2C1E, 0xFF141114, 0xFF5C422A, true),
+    MIDNIGHT_OCEAN("midnight_ocean", "Đại Dương Đêm", 0xFF0B1628, 0xFF13315C, 0xFF0A1F38, 0xFF1D4E89, true),
+    FOREST_EMERALD("forest_emerald", "Rừng Ngọc Lục Bảo", 0xFF0B1E1A, 0xFF14453D, 0xFF071713, 0xFF1E5F51, true),
+    ONE_UI_9_AURORA("aurora_dark", "Aurora Đêm Tím", 0xFF0A1024, 0xFF1E2B6B, 0xFF0A2A3B, 0xFF312E81, true),
+    AMOLED_PURE("amoled_black", "AMOLED Đen Tuyền", 0xFF000000, 0xFF070A10, 0xFF000000, 0xFF0E1117, true),
+    APPLLAMA_LIGHT("appllama_light", "Trắng Tối Giản", 0xFFFFFFFF, 0xFFFAFAFA, 0xFFF5F1EB, 0xFFEDE6DC, false),
+    WARM_LINEN("warm_linen", "Kem Ấm Champagne", 0xFFFAF3EA, 0xFFF3E4D2, 0xFFEEDCC8, 0xFFF9EFE4, false),
+    PASTEL_SKY_CREAM("pastel_sky", "Pastel Xanh Kem", 0xFFF4F7FE, 0xFFB8E6FE, 0xFFFFEAB5, 0xFFDADFFF, false),
     MINT_SUNSHINE("mint_sun", "Bạc Hà & Nắng", 0xFFE6FFF4, 0xFFC4F1FF, 0xFFFFF3C4, 0xFFE9D8FD, false),
-    SAKURA_ROSE("sakura", "Hồng Phấn Avatar", 0xFFFFE4EC, 0xFFE0E7FF, 0xFFFFF1D6, 0xFFFBCFE8, false),
-    ONE_UI_9_AURORA("aurora_dark", "One UI 9 Đêm Xanh", 0xFF0A1024, 0xFF162C5B, 0xFF0A2A3B, 0xFF1E1B4B, true),
-    AMOLED_PURE("amoled_black", "AMOLED Đen Tuyền", 0xFF000000, 0xFF070A10, 0xFF000000, 0xFF0A0F1A, true);
+    SAKURA_ROSE("sakura", "Hồng Phấn Sakura", 0xFFFFE4EC, 0xFFE0E7FF, 0xFFFFF1D6, 0xFFFBCFE8, false);
 
     companion object {
         fun fromId(id: String?): PixdeskWallpaperPreset =

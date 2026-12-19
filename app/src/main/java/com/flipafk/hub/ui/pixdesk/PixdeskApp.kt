@@ -45,6 +45,7 @@ import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.*
 import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -109,8 +110,10 @@ fun PixdeskApp(
     var showCoverAppsDialog by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showPermissionWizard by remember { mutableStateOf(false) }
+    var showWirelessAdbDialog by remember { mutableStateOf(false) }
     var showConnectDexDialog by remember { mutableStateOf(false) }
     var openFolder by remember { mutableStateOf<AppFolder?>(null) }
+    val wirelessAdbState by WirelessAdbEngine.state.collectAsState()
 
     val realNotifications by PixdeskNotificationListenerService.notifications.collectAsState()
     val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
@@ -213,12 +216,13 @@ fun PixdeskApp(
         onSyncExternalDex(dexCfg, toggleState.batteryPercent, toggleState.batteryTempC, dockApps)
     }
 
-    // Đếm ngược 5 giây chuyển sang Bàn di chuột Samsung DeX CHỈ KHI thực sự cắm màn hình rời / TV DeX
-    // Và TỰ ĐỘNG THOÁT bàn di chuột ngay lập tức khi rút cáp / ngắt TV (giống hệt S24 Ultra DeX!)
+    // Khi thực sự cắm màn rời HDMI/USB-C hoặc TV Smart View -> sau 3 giây chuyển hẳn điện thoại thành Bàn di chuột DeX
+    // (mọi ứng dụng hoạt động hoàn toàn trên màn rời DeX, điện thoại chỉ đóng vai trò chuột điều khiển!).
+    // Khi rút cáp / ngắt TV -> tự động thoát bàn di chuột ngay lập tức (giống hệt S24 Ultra DeX!)
     LaunchedEffect(isRealDexConnected, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
         if (isRealDexConnected && settings.turnOffPhoneScreenOnDex && settings.coverAsTouchpadOnDex) {
             if (!isMouseModeActive) {
-                for (sec in 5 downTo 1) {
+                for (sec in 3 downTo 1) {
                     mouseCountdownSeconds = sec
                     delay(1000L)
                 }
@@ -241,9 +245,9 @@ fun PixdeskApp(
         settings.floatingWindowsEnabled
     ) {
         { item ->
-            val usePopup = settings.floatingWindowsEnabled &&
-                displayProfile.externalDisplayId != null &&
+            val targetingExternalDex = displayProfile.externalDisplayId != null &&
                 selectedTargetDisplayId == displayProfile.externalDisplayId
+            val usePopup = settings.floatingWindowsEnabled && targetingExternalDex
 
             val placement = if (usePopup) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
             val res = CoverAppLauncher.launchAppDetailed(
@@ -251,12 +255,10 @@ fun PixdeskApp(
                 packageName = item.packageName,
                 targetDisplayId = selectedTargetDisplayId,
                 placement = placement,
-                activityName = item.activityName
+                activityName = item.activityName,
+                allowFallbackToPhone = !targetingExternalDex
             )
-            if (res.launched) {
-                if (!res.landedOnTargetDisplay && !res.message.isNullOrBlank()) {
-                    CoverSessionStore.setSystemBlockMessage(res.message)
-                }
+            if (res.launched && res.landedOnTargetDisplay) {
                 val locLabel = when {
                     displayProfile.externalDisplayId != null && res.effectiveDisplayId == displayProfile.externalDisplayId -> "Ở màn rời DeX"
                     displayProfile.coverDisplayId != null && res.effectiveDisplayId == displayProfile.coverDisplayId -> "Ở màn ngoài Flex"
@@ -264,6 +266,12 @@ fun PixdeskApp(
                 }
                 val newCard = WindowSessionCard(item.packageName, item.label, locLabel)
                 CoverSessionStore.recordSession(newCard)
+            } else if (!res.message.isNullOrBlank()) {
+                CoverSessionStore.setSystemBlockMessage(res.message)
+                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                if (targetingExternalDex && !WirelessAdbEngine.isConnected()) {
+                    showWirelessAdbDialog = true
+                }
             }
         }
     }
@@ -286,7 +294,7 @@ fun PixdeskApp(
             PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
             PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
         }
-        updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp))
+        updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
         Toast.makeText(context, "Giao diện: ${nextStyle.label}", Toast.LENGTH_SHORT).show()
     }
 
@@ -328,6 +336,8 @@ fun PixdeskApp(
                             targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
                             pinnedApps = if (pinnedApps.isNotEmpty()) pinnedApps else allApps.take(6),
                             pointerScale = settings.pointerSize.scale,
+                            isWirelessAdbConnected = wirelessAdbState.isConnected,
+                            onOpenWirelessAdb = { showWirelessAdbDialog = true },
                             onOpenPermissionWizard = { showPermissionWizard = true },
                             onCursorMove = onExternalCursorMove,
                             onCursorClick = onExternalCursorClick,
@@ -341,15 +351,28 @@ fun PixdeskApp(
                             },
                             onToggleDexStartMenu = onToggleDexStartMenu,
                             onLaunchAppExternal = { app ->
-                                val extId = displayProfile.externalDisplayId ?: selectedTargetDisplayId
-                                CoverAppLauncher.launchApp(
-                                    context = context,
-                                    packageName = app.packageName,
-                                    targetDisplayId = extId,
-                                    flexScaleMode = flexScaleMode,
-                                    useFreeformPopup = settings.floatingWindowsEnabled,
-                                    activityName = app.activityName
-                                )
+                                val extId = displayProfile.externalDisplayId
+                                if (extId == null) {
+                                    Toast.makeText(context, "Chưa phát hiện màn hình rời DeX.", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val placement = if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
+                                    val res = CoverAppLauncher.launchAppDetailed(
+                                        context = context,
+                                        packageName = app.packageName,
+                                        targetDisplayId = extId,
+                                        placement = placement,
+                                        activityName = app.activityName,
+                                        allowFallbackToPhone = false
+                                    )
+                                    if (!res.launched || !res.landedOnTargetDisplay) {
+                                        Toast.makeText(
+                                            context,
+                                            res.message ?: "Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần để mở app trực tiếp trên màn rời DeX.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        if (!WirelessAdbEngine.isConnected()) showWirelessAdbDialog = true
+                                    }
+                                }
                             },
                             onOpenDexSettings = { showWallpaperDialog = true },
                             onExitMouseMode = { isMouseModeActive = false }
@@ -516,16 +539,12 @@ fun PixdeskApp(
                                             onUpdateSettings = ::updateSettings,
                                             onRefreshToggles = ::refreshTogglesAsync,
                                             onToggleInnerLock = ::setInnerTouchLocked,
-                                            onActivateVirtualInnerDex = {
-                                                updateSettings(settings.copy(virtualInnerEnabled = true))
-                                                CoverSessionStore.selectTab(CoverTab.VIRTUAL_INNER)
-                                                onOpenCoverWorkspace()
-                                            },
                                             onToggleNavBarOverlay = { setAdvancedCoverBar(!settings.advancedCoverLauncher) },
                                             onOpenWallpaperDialog = { showWallpaperDialog = true },
                                             onOpenHiddenAppsDialog = { showHiddenAppsDialog = true },
                                             onOpenFullPixdeskSettings = { showFullControlScreen = true },
-                                            onOpenPermissionWizard = { showPermissionWizard = true }
+                                            onOpenPermissionWizard = { showPermissionWizard = true },
+                                            onOpenWirelessAdbDialog = { showWirelessAdbDialog = true }
                                         )
                                     }
 
@@ -664,7 +683,23 @@ fun PixdeskApp(
                         toggleState = toggleState,
                         isNotifConnected = isNotifListenerConnected,
                         quickActions = quickActions,
+                        onOpenWirelessAdb = { showWirelessAdbDialog = true },
                         onDismiss = { showPermissionWizard = false }
+                    )
+                }
+
+                if (showWirelessAdbDialog) {
+                    PixdeskWirelessAdbDialog(
+                        quickActions = quickActions,
+                        onConnected = {
+                            refreshTogglesAsync()
+                            Toast.makeText(
+                                context,
+                                "Đã bật Gỡ lỗi Wi-Fi trực tiếp — bật/tắt hệ thống & xuất DeX thực thụ sẵn sàng!",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        },
+                        onDismiss = { showWirelessAdbDialog = false }
                     )
                 }
 

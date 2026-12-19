@@ -4,12 +4,13 @@ import android.Manifest
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Display
 import android.view.OrientationEventListener
@@ -20,16 +21,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.cover.CoverActivity
@@ -38,6 +44,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.service.AfkForegroundService
@@ -58,6 +65,8 @@ class MainActivity : ComponentActivity() {
     private var coverAutoRotateOn = true
     private var coverManualRotDeg = 0
     private var lastCoverSensorDeg = 0
+    private var lastCoverRotateAtMs = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var orientationListener: OrientationEventListener? = null
 
     private var dexPresentation: DexPcPresentation? = null
@@ -83,6 +92,8 @@ class MainActivity : ComponentActivity() {
 
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
+        WirelessAdbEngine.init(applicationContext)
+        WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
         refreshDisplayAndRouting()
@@ -96,16 +107,19 @@ class MainActivity : ComponentActivity() {
                 if (!coverAutoRotateOn || orientation == ORIENTATION_UNKNOWN) return
                 val profile = displayProfileState.value ?: return
                 if (!profile.isCompactCover) return
+                val now = System.currentTimeMillis()
+                if (now - lastCoverRotateAtMs < 400L) return
                 val snapped = when {
-                    orientation >= 330 || orientation <= 30 -> 0
-                    orientation in 60..120 -> 270
-                    orientation in 150..210 -> 180
-                    orientation in 240..300 -> 90
+                    orientation >= 335 || orientation <= 25 -> 0
+                    orientation in 65..115 -> 270
+                    orientation in 155..205 -> 180
+                    orientation in 245..295 -> 90
                     else -> lastCoverSensorDeg
                 }
                 if (snapped != lastCoverSensorDeg) {
                     lastCoverSensorDeg = snapped
-                    updateMainCoverRotation(snapped)
+                    lastCoverRotateAtMs = now
+                    mainHandler.post { updateMainCoverRotation(snapped) }
                 }
             }
         }
@@ -137,7 +151,6 @@ class MainActivity : ComponentActivity() {
                         onExpandToInnerScreen = {
                             forceInnerUiState.value = true
                             coverFallbackRotation.intValue = 0
-                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                             routeToInnerDisplayIfNeeded(profile)
                         },
                         onKeepOnCoverScreen = { launchCoverWorkspacePreferred(profile) },
@@ -147,28 +160,31 @@ class MainActivity : ComponentActivity() {
                         onCloseCoverMode = { forceInnerUiState.value = true }
                     )
                 } else {
-                    // SỬA LỖI VIDEO 00:25–00:34: Ngay cả khi đang mở PixdeskApp đầy đủ trên màn ngoài Flex Window,
-                    // vẫn áp dụng bộ xoay 4 chiều cảm biến/thủ công để nghiêng máy là xoay ngay 100%!
+                    // Xoay 4 chiều bằng GPU Compose thuần (BoxWithConstraints + requiredSize) — KHÔNG gây crash/đóng băng One UI SubScreenWindow!
                     val deg = if (profile.isCompactCover) ((coverFallbackRotation.intValue % 360) + 360) % 360 else 0
-                    val rotMod = when (deg) {
-                        0 -> Modifier.fillMaxSize()
-                        180 -> Modifier.fillMaxSize().graphicsLayer { rotationZ = 180f }
-                        else -> Modifier.fillMaxSize().layout { measurable, constraints ->
-                            val swapped = Constraints(
-                                minWidth = constraints.minHeight,
-                                maxWidth = constraints.maxHeight,
-                                minHeight = constraints.minWidth,
-                                maxHeight = constraints.maxWidth
-                            )
-                            val p = measurable.measure(swapped)
-                            layout(constraints.maxWidth, constraints.maxHeight) {
-                                p.place((constraints.maxWidth - p.width) / 2, (constraints.maxHeight - p.height) / 2)
-                            }
-                        }.graphicsLayer { rotationZ = deg.toFloat() }
-                    }
+                    val smoothRot by animateFloatAsState(
+                        targetValue = deg.toFloat(),
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        label = "main_cover_gpu_rot"
+                    )
+                    val isQuarterTurn = deg == 90 || deg == 270
 
-                    Box(modifier = rotMod) {
-                        PixdeskApp(
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = if (isQuarterTurn) {
+                                Modifier
+                                    .requiredSize(width = maxHeight, height = maxWidth)
+                                    .graphicsLayer { rotationZ = smoothRot }
+                            } else {
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { rotationZ = smoothRot }
+                            }
+                        ) {
+                            PixdeskApp(
                             displayProfile = profile,
                             appRepository = appRepository,
                             quickActions = quickActions,
@@ -219,6 +235,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         )
+                        }
                     }
                 }
             }
@@ -238,6 +255,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, null)
         orientationListener?.enable()
+        WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
         refreshDisplayAndRouting()
         ensureCoverKeepAliveServiceIfEnabled()
     }
@@ -258,6 +276,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         dismissExternalPresentation()
         dismissCoverPresentation()
         super.onDestroy()
@@ -272,24 +291,17 @@ class MainActivity : ComponentActivity() {
             applyMainCoverOrientation(coverAutoRotateOn, coverManualRotDeg)
         } else {
             coverFallbackRotation.intValue = 0
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
     private fun applyMainCoverOrientation(autoSensor: Boolean, manualDeg: Int) {
         coverAutoRotateOn = autoSensor
         coverManualRotDeg = ((manualDeg % 360) + 360) % 360
-        if (displayProfileState.value?.isCompactCover != true) return
-        requestedOrientation = if (autoSensor) {
-            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-        } else {
-            when (coverManualRotDeg) {
-                90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-                270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
+        if (displayProfileState.value?.isCompactCover != true) {
+            coverFallbackRotation.intValue = 0
+            return
         }
+        // KHÔNG gọi requestedOrientation động trên Z Flip 5 Flex Window để tránh crash/đóng băng One UI SubScreenWindow!
         updateMainCoverRotation(if (autoSensor) lastCoverSensorDeg else coverManualRotDeg)
     }
 

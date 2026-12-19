@@ -57,7 +57,8 @@ data class SystemToggleState(
     val batteryTempC: Float = 32.0f,
     val isCharging: Boolean = false,
     val accessibilityReady: Boolean = false,
-    val shizukuReady: Boolean = false,
+    val wirelessAdbPaired: Boolean = false,
+    val wirelessAdbConnected: Boolean = false,
     val hasWriteSecureSettings: Boolean = false,
     val canWriteSettings: Boolean = false,
     val canDrawOverlays: Boolean = false,
@@ -185,10 +186,8 @@ class QuickActionsController(private val context: Context) {
             cachedIp = if (wifi) queryLocalWifiIp() else "Chưa có Wi-Fi"
         }
 
-        val shizukuOk = DirectSystemControlEngine.isShizukuReady()
-        if (shizukuOk) {
-            DirectSystemControlEngine.ensureWriteSecureSettingsGranted(context.packageName)
-        }
+        val adbConnected = WirelessAdbEngine.isConnected()
+        val adbPaired = WirelessAdbEngine.isPaired(context)
         val hasSecureWrite = ContextCompat.checkSelfPermission(
             context,
             "android.permission.WRITE_SECURE_SETTINGS"
@@ -216,7 +215,8 @@ class QuickActionsController(private val context: Context) {
             batteryTempC = tempTenths / 10f,
             isCharging = charging,
             accessibilityReady = FlipControlAccessibilityService.isServiceActive(context),
-            shizukuReady = shizukuOk,
+            wirelessAdbPaired = adbPaired,
+            wirelessAdbConnected = adbConnected,
             hasWriteSecureSettings = hasSecureWrite,
             canWriteSettings = Settings.System.canWrite(context),
             canDrawOverlays = Settings.canDrawOverlays(context),
@@ -297,9 +297,9 @@ class QuickActionsController(private val context: Context) {
     }
 
     // =========================================================================
-    // BẬT / TẮT HỆ THỐNG TRỰC TIẾP & IM LẶNG (v18.0 — KHÔNG KÉO / KHÔNG LIÊN KẾT QUICK PANEL ONE UI!)
-    // Thứ tự ưu tiên: 1. API hệ thống trực tiếp / WRITE_SECURE_SETTINGS  ->  2. Shizuku Binder (30ms, ngầm 100%)
-    // -> 3. Bảng nổi inline ngay trong app (Settings.Panel / ACTION_REQUEST_ENABLE) hoặc mở hướng dẫn bật Shizuku 1 chạm!
+    // BẬT / TẮT HỆ THỐNG TRỰC TIẾP QUA GỠ LỖI WI-FI TÍCH HỢP (THAY SHIZUKU — KHÔNG QUA ONE UI!)
+    // Thứ tự ưu tiên: 1. Gỡ lỗi Wi-Fi tích hợp (25ms, ngầm 100%) -> 2. API hệ thống / WRITE_SECURE_SETTINGS
+    // -> 3. Bảng nổi inline (Wi-Fi/Internet/BT) hoặc mở hộp thoại Ghép nối Gỡ lỗi Wi-Fi 1 lần!
     // =========================================================================
 
     private fun runDirectBackgroundToggle(
@@ -309,6 +309,9 @@ class QuickActionsController(private val context: Context) {
     ) {
         val mainHandler = Handler(Looper.getMainLooper())
         Thread {
+            if (!WirelessAdbEngine.isConnected() && WirelessAdbEngine.isPaired(context)) {
+                WirelessAdbEngine.tryAutoReconnectAsync(context)
+            }
             val ok = runCatching(action).getOrDefault(false)
             mainHandler.post {
                 if (ok) onSuccess() else onNeedSetup()
@@ -319,16 +322,14 @@ class QuickActionsController(private val context: Context) {
     @Suppress("DEPRECATION")
     fun toggleWifiDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         val next = !isWifiActive()
-        // 1. Thử trực tiếp qua Shizuku Binder (30ms, không chạm Quick Panel One UI!)
-        if (DirectSystemControlEngine.isShizukuReady()) {
+        if (WirelessAdbEngine.isConnected()) {
             runDirectBackgroundToggle(
-                action = { DirectSystemControlEngine.setWifiEnabledDirect(next) },
+                action = { WirelessAdbEngine.setWifiEnabledDirect(next) },
                 onSuccess = onRefreshed,
                 onNeedSetup = { openWifiDetail() }
             )
             return true
         }
-        // 2. Thử trực tiếp qua WifiManager (nếu ROM cho phép)
         val directApi = runCatching {
             val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             wm.setWifiEnabled(next)
@@ -337,11 +338,10 @@ class QuickActionsController(private val context: Context) {
             onRefreshed()
             return true
         }
-        // 3. Mở bảng nổi Wi-Fi inline ngay trong ứng dụng (Android 10+ Settings.Panel — không kéo Quick Panel One UI!)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             openWifiDetail()
         } else {
-            Toast.makeText(context, "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Wi-Fi ngầm 1 chạm", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Ghép nối Gỡ lỗi Wi-Fi 1 lần để bật/tắt Wi-Fi ngầm ngay trong app", Toast.LENGTH_SHORT).show()
             onNeedUnlockWizard()
         }
         return false
@@ -352,17 +352,15 @@ class QuickActionsController(private val context: Context) {
         val wasEnabled = isBluetoothActive()
         val next = !wasEnabled
 
-        // 1. Thử trực tiếp qua Shizuku Binder (30ms, ngầm 100%, không mở bảng One UI!)
-        if (DirectSystemControlEngine.isShizukuReady()) {
+        if (WirelessAdbEngine.isConnected()) {
             runDirectBackgroundToggle(
-                action = { DirectSystemControlEngine.setBluetoothEnabledDirect(next) },
+                action = { WirelessAdbEngine.setBluetoothEnabledDirect(next) },
                 onSuccess = onRefreshed,
                 onNeedSetup = { onNeedUnlockWizard() }
             )
             return true
         }
 
-        // 2. Thử API BluetoothAdapter trực tiếp
         val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         if (hasBtPerm) {
@@ -375,7 +373,6 @@ class QuickActionsController(private val context: Context) {
                 onRefreshed()
                 return true
             }
-            // Nếu đang TẮT -> hiện hộp thoại nhỏ gọn ngay trên app cho phép bật Bluetooth (không thoát app, không kéo One UI!)
             if (!wasEnabled) {
                 val popped = runCatching {
                     context.startActivity(
@@ -390,10 +387,9 @@ class QuickActionsController(private val context: Context) {
             }
         }
 
-        // 3. Android 13+ chặn app thường tự tắt Bluetooth ngầm -> mời bật Shizuku 1 chạm (không kéo bảng nhanh One UI!)
         Toast.makeText(
             context,
-            "Android 13+ cần bật Chế độ Trực tiếp (Shizuku) để tắt Bluetooth ngầm ngay trong app (hoặc nhấn giữ nút để mở nhanh)",
+            "Ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để bật/tắt Bluetooth ngầm trực tiếp (không cần Shizuku)",
             Toast.LENGTH_LONG
         ).show()
         onNeedUnlockWizard()
@@ -406,9 +402,9 @@ class QuickActionsController(private val context: Context) {
         }.getOrDefault(lastKnownState.mobileDataConnected)
         val next = !currentlyOn
 
-        if (DirectSystemControlEngine.isShizukuReady()) {
+        if (WirelessAdbEngine.isConnected()) {
             runDirectBackgroundToggle(
-                action = { DirectSystemControlEngine.setMobileDataEnabledDirect(next) },
+                action = { WirelessAdbEngine.setMobileDataEnabledDirect(next) },
                 onSuccess = onRefreshed,
                 onNeedSetup = { openMobileDataDetail() }
             )
@@ -421,7 +417,6 @@ class QuickActionsController(private val context: Context) {
             onRefreshed()
             return true
         }
-        // Bảng nổi Internet inline ngay trong app (không kéo Quick Panel One UI!)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             openMobileDataDetail()
         } else {
@@ -432,9 +427,9 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleHotspotDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         val next = !isPersonalHotspotActive()
-        if (DirectSystemControlEngine.isShizukuReady()) {
+        if (WirelessAdbEngine.isConnected()) {
             runDirectBackgroundToggle(
-                action = { DirectSystemControlEngine.setHotspotEnabledDirect(next) },
+                action = { WirelessAdbEngine.setHotspotEnabledDirect(next) },
                 onSuccess = {
                     Toast.makeText(
                         context,
@@ -451,7 +446,7 @@ class QuickActionsController(private val context: Context) {
         }
         Toast.makeText(
             context,
-            "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Điểm truy cập cá nhân ngầm 1 chạm (hoặc nhấn giữ nút)",
+            "Ghép nối Gỡ lỗi Wi-Fi 1 lần để bật/tắt Điểm truy cập cá nhân ngầm 1 chạm",
             Toast.LENGTH_LONG
         ).show()
         onNeedUnlockWizard()
@@ -474,15 +469,15 @@ class QuickActionsController(private val context: Context) {
             onRefreshed()
             return true
         }
-        if (DirectSystemControlEngine.isShizukuReady()) {
+        if (WirelessAdbEngine.isConnected()) {
             runDirectBackgroundToggle(
-                action = { DirectSystemControlEngine.setLocationEnabledDirect(next) },
+                action = { WirelessAdbEngine.setLocationEnabledDirect(next) },
                 onSuccess = onRefreshed,
                 onNeedSetup = { onNeedUnlockWizard() }
             )
             return true
         }
-        Toast.makeText(context, "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Vị trí ngầm 1 chạm (hoặc nhấn giữ)", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Ghép nối Gỡ lỗi Wi-Fi 1 lần để bật/tắt Vị trí ngầm 1 chạm", Toast.LENGTH_LONG).show()
         onNeedUnlockWizard()
         return false
     }
@@ -497,15 +492,15 @@ class QuickActionsController(private val context: Context) {
             onRefreshed()
             return true
         }
-        if (DirectSystemControlEngine.isShizukuReady()) {
+        if (WirelessAdbEngine.isConnected()) {
             runDirectBackgroundToggle(
-                action = { DirectSystemControlEngine.setPowerSavingDirect(next) },
+                action = { WirelessAdbEngine.setPowerSavingDirect(next) },
                 onSuccess = onRefreshed,
                 onNeedSetup = { onNeedUnlockWizard() }
             )
             return true
         }
-        Toast.makeText(context, "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Tiết kiệm pin ngầm 1 chạm", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Ghép nối Gỡ lỗi Wi-Fi 1 lần để bật/tắt Tiết kiệm pin ngầm", Toast.LENGTH_SHORT).show()
         onNeedUnlockWizard()
         return false
     }
@@ -515,9 +510,9 @@ class QuickActionsController(private val context: Context) {
             @Suppress("DEPRECATION")
             NfcAdapter.getDefaultAdapter(context)?.isEnabled == true
         }.getOrDefault(false)
-        if (DirectSystemControlEngine.isShizukuReady()) {
+        if (WirelessAdbEngine.isConnected()) {
             runDirectBackgroundToggle(
-                action = { DirectSystemControlEngine.setNfcEnabledDirect(!cur) },
+                action = { WirelessAdbEngine.setNfcEnabledDirect(!cur) },
                 onSuccess = onRefreshed,
                 onNeedSetup = { onNeedUnlockWizard() }
             )
@@ -529,21 +524,21 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleAirplaneDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         val cur = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 }.getOrDefault(false)
-        if (DirectSystemControlEngine.isShizukuReady()) {
+        if (WirelessAdbEngine.isConnected()) {
             runDirectBackgroundToggle(
-                action = { DirectSystemControlEngine.setAirplaneModeDirect(!cur) },
+                action = { WirelessAdbEngine.setAirplaneModeDirect(!cur) },
                 onSuccess = onRefreshed,
                 onNeedSetup = { onNeedUnlockWizard() }
             )
             return true
         }
-        Toast.makeText(context, "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Máy bay ngầm 1 chạm (hoặc nhấn giữ)", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Ghép nối Gỡ lỗi Wi-Fi 1 lần để bật/tắt Máy bay ngầm 1 chạm", Toast.LENGTH_LONG).show()
         onNeedUnlockWizard()
         return false
     }
 
-    fun requestDirectModeShizuku() {
-        DirectSystemControlEngine.requestShizukuPermissionOrOpen(context)
+    fun openWirelessDebuggingSettings() {
+        WirelessAdbEngine.openDeveloperWirelessDebugging(context)
     }
 
     fun setSystemBrightnessFraction(fraction: Float, onFallbackWindow: (Float) -> Unit) {

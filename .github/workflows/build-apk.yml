@@ -72,22 +72,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v18.${{ github.run_number }}"
+          TAG="v19.${{ github.run_number }}"
           REL_APK="release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
           DBG_APK="release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Bản tối ưu hoá toàn diện **Pixdesk v18 — Direct & 120Hz Smooth Pro** cho Samsung Galaxy Z Flip 5:
-          - **Bật/tắt hệ thống trực tiếp không qua bảng nhanh One UI**: Tích hợp động cơ `DirectSystemControlEngine` (API trực tiếp + Shizuku Binder `SHELL_COMMAND_TRANSACTION` + tự cấp `WRITE_SECURE_SETTINGS`) giúp Wi-Fi, Bluetooth, 4G/5G, Điểm truy cập cá nhân, Vị trí, Máy bay, Tiết kiệm pin tự bật/tắt ngầm trong 30ms mà không kéo Quick Panel One UI (kèm bảng inline Android 10+ khi chưa bật Shizuku).
-          - **Cải thiện toàn diện Quét & Điều khiển Màn hình trong ảo**: Tự ghi nhận phiên & nút bấm màn trong trước khi gập, chụp ảnh xem trước live qua `AccessibilityService.takeScreenshot()` (API 30+), bấm trực tiếp đúng nút trên Display #0 và kéo app màn trong ra ngoài hoạt động ổn định.
-          - **Chạy ứng dụng màn ngoài trên nền Task Pixdesk**: Mở app trực tiếp trong nền task của `CoverActivity` với chuyển cảnh mờ mượt của Pixdesk (không nhảy sang launcher One UI, bấm Back quay thẳng về Pixdesk tức thì 0ms) + hỗ trợ Shizuku đẩy app bị chặn lên Display #1.
-          - **Tối ưu chuyển cảnh từng bước 120Hz siêu mượt**: Xoá xung đột 2 vòng `LaunchedEffect` trên `HorizontalPager`, bỏ đọc IPC đồng bộ trên Main Thread, đệm sẵn `ImageBitmap` trên IO thread và nâng cấp chuyển cảnh fade/slide mượt mà.
+          Bản nâng cấp lớn **Pixdesk v19 — Wireless Debugging & True DeX Pro** cho Samsung Galaxy Z Flip 5:
+          - **Sửa triệt để lỗi đóng băng / ngừng hoạt động khi xoay màn hình ngoài Flex Window**: Bỏ hoàn toàn `requestedOrientation` động và `Modifier.layout` hoán đổi constraints dễ crash trên One UI SubScreenWindow; chuyển sang xoay GPU mượt 4 chiều bằng `BoxWithConstraints` + `requiredSize` + `animateFloatAsState` kèm debounce cảm biến 400ms.
+          - **Thay thế hoàn toàn Shizuku bằng Gỡ lỗi Wi-Fi tích hợp sẵn**: Tích hợp `libadb-android` + `NsdManager` tự dò cổng ngay trong Pixdesk. Ghép nối mã 6 số 1 lần duy nhất → tự lưu khoá RSA/X.509 vĩnh viễn, tự cấp `WRITE_SECURE_SETTINGS`, bật cờ Desktop/Freeform thực thụ và bật/tắt ngầm Wi-Fi, Bluetooth, 4G/5G, Điểm phát, Vị trí, Máy bay, Tiết kiệm pin mà không cần Shizuku hay PC.
+          - **Sửa lỗi đổi hình nền & nâng cấp giao diện Pixdesk**: Hiển thị đúng 100% 11 chủ đề gradient & ảnh nền thư viện trên mọi style giao diện (thẻ mờ translucent để lộ nền rõ đẹp, tự động đồng bộ độ tương phản sáng/tối của chữ).
+          - **Gỡ bỏ hoàn toàn mục Quét màn hình trong ảo**: Xoá sạch tab, nút bấm, cấu hình `canTakeScreenshot` và mã nền để app nhẹ, mát và ổn định hơn.
+          - **Tối ưu chế độ xuất Samsung DeX PC thực thụ**: Tăng tốc phần cứng GPU cho `DexPcPresentation`, ép `allowFallbackToPhone = false` để ứng dụng luôn mở **hoàn toàn trên màn hình rời DeX** (không bao giờ nhảy về màn điện thoại), trong khi điện thoại tự chuyển mượt sang bàn di chuột chuẩn S24 Ultra.
           EOF
           printf "\n- Tải file **\`Pixdesk-Build%s-release.apk\`** và bấm **Cập nhật** đè trực tiếp.\n- Commit: \`%s\`\n" "${{ github.run_number }}" "${{ github.sha }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk v18.${{ github.run_number }} (Direct Control No-OneUI, Inner Screen Scanner & 120Hz Smooth)" \
+              --title "Pixdesk v19.${{ github.run_number }} (Fix Cover Rotate, Built-in Wireless ADB & True External DeX)" \
               --notes-file release-notes.md \
               --latest
           fi

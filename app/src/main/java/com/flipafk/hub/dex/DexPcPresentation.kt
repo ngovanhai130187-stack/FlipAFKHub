@@ -120,7 +120,8 @@ class DexPcPresentation(
             WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         )
         window?.setDimAmount(0f)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -867,19 +868,31 @@ class DexPcPresentation(
     private fun launchAppFromDex(app: AppItem) {
         startMenuOverlay.visibility = View.GONE
         quickTrayOverlay.visibility = View.GONE
-        runningApps.removeAll { it.packageName == app.packageName }
-        runningApps.add(0, app)
-        renderTaskbarApps(pickCenterDockApps())
+        rightClickMenuOverlay.visibility = View.GONE
 
-        // Ẩn Presentation trước khi mở app để app hiển thị ngay trên màn hình rời không bị che!
-        onAppLaunchedHidePresentation()
-        CoverAppLauncher.launchAppDetailed(
+        // Mở thẳng lên Màn hình rời DeX (allowFallbackToPhone = false -> TUYỆT ĐỐI KHÔNG nhảy về màn hình điện thoại!)
+        val res = CoverAppLauncher.launchAppDetailed(
             context = hostContext,
             packageName = app.packageName,
             targetDisplayId = externalDisplay.displayId,
             placement = currentPlacement,
-            activityName = app.activityName
+            activityName = app.activityName,
+            allowFallbackToPhone = false
         )
+
+        if (res.launched && res.landedOnTargetDisplay) {
+            runningApps.removeAll { it.packageName == app.packageName }
+            runningApps.add(0, app)
+            renderTaskbarApps(pickCenterDockApps())
+            // Chỉ ẩn Presentation SAU KHI ứng dụng đã mở thật trên màn hình rời DeX!
+            onAppLaunchedHidePresentation()
+        } else {
+            Toast.makeText(
+                hostContext,
+                res.message ?: "One UI chặn mở app trực tiếp lên màn rời. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để chạy 100% app trên DeX!",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     // =========================================================================

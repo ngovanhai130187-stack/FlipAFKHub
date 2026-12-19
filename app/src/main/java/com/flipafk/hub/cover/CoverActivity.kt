@@ -3,14 +3,14 @@ package com.flipafk.hub.cover
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Display
 import android.view.OrientationEventListener
-import android.view.Surface
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,20 +28,22 @@ import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
 
 /**
  * Activity chuyên biệt chạy mặc định thay thế Good Lock trên Màn hình ngoài Flex Window (720×748):
- * - Hỗ trợ xoay 4 chiều thực thụ (FULL_SENSOR + OrientationEventListener + fallback Compose rotation khi One UI khoá hướng màn ngoài)
- * - Mở thẳng lưới ứng dụng ngay khi gập Z Flip 5!
+ * - KHÔNG BAO GIỜ gọi requestedOrientation động trên màn hình ngoài (tránh crash/đóng băng One UI SubScreenWindow!).
+ * - Mọi góc xoay 0° / 90° / 180° / 270° (thủ công hoặc cảm biến 4 chiều) được xử lý 100% mượt bằng GPU Compose!
  */
 class CoverActivity : ComponentActivity() {
 
     private lateinit var appRepository: AppRepository
     private lateinit var quickActions: QuickActionsController
     private lateinit var displayManager: DisplayManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val displayProfileState = mutableStateOf<DisplayProfile?>(null)
     private val fallbackRotationState = mutableIntStateOf(0)
 
     private var autoRotateSensorEnabled = true
     private var manualRotationDeg = 0
     private var lastSensorDeg = 0
+    private var lastSensorUpdateMs = 0L
     private var orientationListener: OrientationEventListener? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -104,16 +106,23 @@ class CoverActivity : ComponentActivity() {
         orientationListener = object : OrientationEventListener(this) {
             override fun onOrientationChanged(orientation: Int) {
                 if (!autoRotateSensorEnabled || orientation == ORIENTATION_UNKNOWN) return
+                val now = System.currentTimeMillis()
+                if (now - lastSensorUpdateMs < 400L) return
                 val snapped = when {
-                    orientation >= 330 || orientation <= 30 -> 0
-                    orientation in 60..120 -> 270
-                    orientation in 150..210 -> 180
-                    orientation in 240..300 -> 90
+                    orientation >= 335 || orientation <= 25 -> 0
+                    orientation in 65..115 -> 270
+                    orientation in 155..205 -> 180
+                    orientation in 245..295 -> 90
                     else -> lastSensorDeg
                 }
                 if (snapped != lastSensorDeg) {
                     lastSensorDeg = snapped
-                    updateEffectiveFallbackRotation(snapped)
+                    lastSensorUpdateMs = now
+                    mainHandler.post {
+                        if (autoRotateSensorEnabled) {
+                            fallbackRotationState.intValue = snapped
+                        }
+                    }
                 }
             }
         }
@@ -122,57 +131,35 @@ class CoverActivity : ComponentActivity() {
     private fun applyCoverOrientationPolicy(autoSensor: Boolean, manualDeg: Int) {
         autoRotateSensorEnabled = autoSensor
         manualRotationDeg = ((manualDeg % 360) + 360) % 360
-
-        requestedOrientation = if (autoSensor) {
-            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-        } else {
-            when (manualRotationDeg) {
-                90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-                270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-        }
-
         val desired = if (autoSensor) lastSensorDeg else manualRotationDeg
-        updateEffectiveFallbackRotation(desired)
-    }
-
-    @Suppress("DEPRECATION")
-    private fun updateEffectiveFallbackRotation(desiredDeg: Int) {
-        val sysRot = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.rotation else windowManager.defaultDisplay?.rotation
-        }.getOrNull() ?: Surface.ROTATION_0
-        val sysDeg = when (sysRot) {
-            Surface.ROTATION_90 -> 90
-            Surface.ROTATION_180 -> 180
-            Surface.ROTATION_270 -> 270
-            else -> 0
+        mainHandler.post {
+            fallbackRotationState.intValue = desired
         }
-        // Tính góc xoay bù chính xác: nếu One UI đã tự xoay đúng góc mong muốn -> 0°, nếu One UI khoá hướng hoặc lệch góc -> bù chính xác!
-        fallbackRotationState.intValue = ((desiredDeg - sysDeg) % 360 + 360) % 360
     }
 
     override fun onStart() {
         super.onStart()
-        displayManager.registerDisplayListener(displayListener, null)
-        orientationListener?.enable()
+        displayManager.registerDisplayListener(displayListener, mainHandler)
+        runCatching { orientationListener?.enable() }
         refreshProfile()
         val latest = appRepository.loadPixdeskSettings()
         applyCoverOrientationPolicy(latest.coverAutoRotateEnabled, latest.coverRotationDegrees)
     }
 
     override fun onStop() {
-        orientationListener?.disable()
-        displayManager.unregisterDisplayListener(displayListener)
+        runCatching { orientationListener?.disable() }
+        runCatching { displayManager.unregisterDisplayListener(displayListener) }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         displayProfileState.value = DisplayProfile.from(this, newConfig)
-        val desired = if (autoRotateSensorEnabled) lastSensorDeg else manualRotationDeg
-        updateEffectiveFallbackRotation(desired)
     }
 
     override fun finish() {

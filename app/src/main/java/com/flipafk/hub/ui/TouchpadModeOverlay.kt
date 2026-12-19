@@ -57,6 +57,8 @@ fun TouchpadModeOverlay(
     targetMouseDisplayId: Int,
     pinnedApps: List<AppItem> = emptyList(),
     pointerScale: Float = 1.0f,
+    isWirelessAdbConnected: Boolean = true,
+    onOpenWirelessAdb: () -> Unit = {},
     onOpenPermissionWizard: () -> Unit,
     onCursorMove: (Float, Float) -> Unit,
     onCursorClick: () -> Boolean,
@@ -371,6 +373,11 @@ fun TouchpadModeOverlay(
             ) {
                 IconButton(onClick = recenterPointer, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Outlined.MyLocation, "Căn giữa", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+                }
+                if (!isWirelessAdbConnected) {
+                    IconButton(onClick = onOpenWirelessAdb, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.WifiLock, "Ghép nối Gỡ lỗi Wi-Fi cho DeX", tint = Color(0xFFF0DCC8), modifier = Modifier.size(18.dp))
+                    }
                 }
                 IconButton(
                     onClick = {
