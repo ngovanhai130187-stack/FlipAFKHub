@@ -535,7 +535,7 @@ object WirelessAdbEngine {
             val info = X509CertInfo().apply {
                 set(X509CertInfo.VERSION, CertificateVersion(CertificateVersion.V3))
                 set(X509CertInfo.SERIAL_NUMBER, CertificateSerialNumber((System.currentTimeMillis() and 0x7FFFFFFFL).toInt()))
-                set(X509CertInfo.ALG_ID, CertificateAlgorithmId(AlgorithmId.get(alg)))
+                set(X509CertInfo.ALGORITHM_ID, CertificateAlgorithmId(AlgorithmId.get(alg)))
                 set(X509CertInfo.SUBJECT, x500)
                 set(X509CertInfo.KEY, CertificateX509Key(pub))
                 set(X509CertInfo.VALIDITY, CertificateValidity(now, expiry))
