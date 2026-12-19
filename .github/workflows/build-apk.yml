@@ -72,23 +72,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v17.${{ github.run_number }}"
+          TAG="v18.${{ github.run_number }}"
           REL_APK="release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
           DBG_APK="release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Bản nâng cấp giao diện điện thoại mới **Pixdesk v17 — Appllama Edition** (lấy cảm hứng trực tiếp từ https://appllama.io/) cho Samsung Galaxy Z Flip 5:
-          - **Hệ thống giao diện Appllama Đen (Obsidian `#141414` + Champagne `#F0DCC8`) & Appllama Sáng (`#FFFFFF`)**: chuyển đổi 1 chạm với Pastel Cổ điển ngay trên thanh tiêu đề hoặc phần Cài đặt / Hình nền.
-          - **Thanh điều hướng 2 tầng chuẩn Mobile appllama.io**: Avatar bo góc vuông (nhấp đúp tắt màn), thanh tìm kiếm viên thuốc, thông báo tròn góc phải và thanh tab chữ có gạch chân sắc nét 2dp.
-          - **Trang chủ Editorial & Thẻ `.AppLens` Bento**: Tiêu đề hiện đại nhấn màu Champagne, cặp nút CTA viên thuốc `.btn-accent` & kính mờ `.btn-glass`, thẻ thông số lớn dạng số thẳng hàng (Pin/Nhiệt/App ngoài/AFK), lối tắt icon squircle và chân trang Champagne ấm áp đặc trưng.
-          - **Kho ứng dụng chuẩn Mobile Gallery appllama.io**: Thanh tìm kiếm viên thuốc, hàng chip danh mục có số đếm (`Tất cả`, `Đã ghim`, `Màn ngoài`, `AFK`), và nút chuyển chế độ xem **Thẻ ngang (.AppLens Row) ↔ Lưới (Grid)** viền Champagne.
-          - Giữ trọn toàn bộ tính năng v16 (bật/tắt Bluetooth & Điểm truy cập trực tiếp One UI 6–9, tự chạy toàn diện khi gập máy, DeX PC & Bàn di chuột S24 Ultra).
+          Bản tối ưu hoá toàn diện **Pixdesk v18 — Direct & 120Hz Smooth Pro** cho Samsung Galaxy Z Flip 5:
+          - **Bật/tắt hệ thống trực tiếp không qua bảng nhanh One UI**: Tích hợp động cơ `DirectSystemControlEngine` (API trực tiếp + Shizuku Binder `SHELL_COMMAND_TRANSACTION` + tự cấp `WRITE_SECURE_SETTINGS`) giúp Wi-Fi, Bluetooth, 4G/5G, Điểm truy cập cá nhân, Vị trí, Máy bay, Tiết kiệm pin tự bật/tắt ngầm trong 30ms mà không kéo Quick Panel One UI (kèm bảng inline Android 10+ khi chưa bật Shizuku).
+          - **Cải thiện toàn diện Quét & Điều khiển Màn hình trong ảo**: Tự ghi nhận phiên & nút bấm màn trong trước khi gập, chụp ảnh xem trước live qua `AccessibilityService.takeScreenshot()` (API 30+), bấm trực tiếp đúng nút trên Display #0 và kéo app màn trong ra ngoài hoạt động ổn định.
+          - **Chạy ứng dụng màn ngoài trên nền Task Pixdesk**: Mở app trực tiếp trong nền task của `CoverActivity` với chuyển cảnh mờ mượt của Pixdesk (không nhảy sang launcher One UI, bấm Back quay thẳng về Pixdesk tức thì 0ms) + hỗ trợ Shizuku đẩy app bị chặn lên Display #1.
+          - **Tối ưu chuyển cảnh từng bước 120Hz siêu mượt**: Xoá xung đột 2 vòng `LaunchedEffect` trên `HorizontalPager`, bỏ đọc IPC đồng bộ trên Main Thread, đệm sẵn `ImageBitmap` trên IO thread và nâng cấp chuyển cảnh fade/slide mượt mà.
           EOF
           printf "\n- Tải file **\`Pixdesk-Build%s-release.apk\`** và bấm **Cập nhật** đè trực tiếp.\n- Commit: \`%s\`\n" "${{ github.run_number }}" "${{ github.sha }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk v17.${{ github.run_number }} (Appllama Phone UI Edition for Z Flip 5)" \
+              --title "Pixdesk v18.${{ github.run_number }} (Direct Control No-OneUI, Inner Screen Scanner & 120Hz Smooth)" \
               --notes-file release-notes.md \
               --latest
           fi

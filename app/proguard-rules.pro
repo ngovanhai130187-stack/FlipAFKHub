@@ -1,1 +1,3 @@
 -keep class com.flipafk.hub.** { *; }
+-keep class rikka.shizuku.** { *; }
+-dontwarn rikka.shizuku.**

@@ -57,6 +57,8 @@ data class SystemToggleState(
     val batteryTempC: Float = 32.0f,
     val isCharging: Boolean = false,
     val accessibilityReady: Boolean = false,
+    val shizukuReady: Boolean = false,
+    val hasWriteSecureSettings: Boolean = false,
     val canWriteSettings: Boolean = false,
     val canDrawOverlays: Boolean = false,
     val hasDndPolicy: Boolean = false,
@@ -183,7 +185,16 @@ class QuickActionsController(private val context: Context) {
             cachedIp = if (wifi) queryLocalWifiIp() else "Chưa có Wi-Fi"
         }
 
-        return SystemToggleState(
+        val shizukuOk = DirectSystemControlEngine.isShizukuReady()
+        if (shizukuOk) {
+            DirectSystemControlEngine.ensureWriteSecureSettingsGranted(context.packageName)
+        }
+        val hasSecureWrite = ContextCompat.checkSelfPermission(
+            context,
+            "android.permission.WRITE_SECURE_SETTINGS"
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val snapshot = SystemToggleState(
             wifiConnected = wifi,
             bluetoothEnabled = bt,
             mobileDataConnected = cellular,
@@ -205,12 +216,16 @@ class QuickActionsController(private val context: Context) {
             batteryTempC = tempTenths / 10f,
             isCharging = charging,
             accessibilityReady = FlipControlAccessibilityService.isServiceActive(context),
+            shizukuReady = shizukuOk,
+            hasWriteSecureSettings = hasSecureWrite,
             canWriteSettings = Settings.System.canWrite(context),
             canDrawOverlays = Settings.canDrawOverlays(context),
             hasDndPolicy = notificationManager.isNotificationPolicyAccessGranted,
             flexEdgePillOn = FlipControlAccessibilityService.isFlexEdgePillActive,
             localIpAddress = cachedIp
         )
+        lastKnownState = snapshot
+        return snapshot
     }
 
     /**
@@ -282,36 +297,74 @@ class QuickActionsController(private val context: Context) {
     }
 
     // =========================================================================
-    // BẬT / TẮT TRỰC TIẾP NGAY TRÊN THANH TIỆN ÍCH (KHÔNG NHẢY SANG TRANG CÀI ĐẶT!)
+    // BẬT / TẮT HỆ THỐNG TRỰC TIẾP & IM LẶNG (v18.0 — KHÔNG KÉO / KHÔNG LIÊN KẾT QUICK PANEL ONE UI!)
+    // Thứ tự ưu tiên: 1. API hệ thống trực tiếp / WRITE_SECURE_SETTINGS  ->  2. Shizuku Binder (30ms, ngầm 100%)
+    // -> 3. Bảng nổi inline ngay trong app (Settings.Panel / ACTION_REQUEST_ENABLE) hoặc mở hướng dẫn bật Shizuku 1 chạm!
     // =========================================================================
 
-    fun toggleWifiDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
-        if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(
-                keywords = listOf("wi-fi", "wifi", "wlan"),
-                friendlyName = "Wi-Fi",
-                stateReader = { isWifiActive() },
-                onRefreshed = onRefreshed
-            ) {
-                // Chỉ hiện bảng nổi Wi-Fi nếu Quick Panel thực sự không có ô Wi-Fi
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    openWifiDetail()
-                } else {
-                    Toast.makeText(context, "Chưa thấy nút Wi-Fi trên bảng nhanh (nhấn giữ để mở cài đặt)", Toast.LENGTH_SHORT).show()
-                }
+    private fun runDirectBackgroundToggle(
+        action: () -> Boolean,
+        onSuccess: () -> Unit,
+        onNeedSetup: () -> Unit
+    ) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        Thread {
+            val ok = runCatching(action).getOrDefault(false)
+            mainHandler.post {
+                if (ok) onSuccess() else onNeedSetup()
             }
+        }.start()
+    }
+
+    @Suppress("DEPRECATION")
+    fun toggleWifiDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
+        val next = !isWifiActive()
+        // 1. Thử trực tiếp qua Shizuku Binder (30ms, không chạm Quick Panel One UI!)
+        if (DirectSystemControlEngine.isShizukuReady()) {
+            runDirectBackgroundToggle(
+                action = { DirectSystemControlEngine.setWifiEnabledDirect(next) },
+                onSuccess = onRefreshed,
+                onNeedSetup = { openWifiDetail() }
+            )
+            return true
         }
-        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Wi-Fi trực tiếp", Toast.LENGTH_SHORT).show()
-        onNeedUnlockWizard()
+        // 2. Thử trực tiếp qua WifiManager (nếu ROM cho phép)
+        val directApi = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wm.setWifiEnabled(next)
+        }.getOrDefault(false)
+        if (directApi) {
+            onRefreshed()
+            return true
+        }
+        // 3. Mở bảng nổi Wi-Fi inline ngay trong ứng dụng (Android 10+ Settings.Panel — không kéo Quick Panel One UI!)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            openWifiDetail()
+        } else {
+            Toast.makeText(context, "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Wi-Fi ngầm 1 chạm", Toast.LENGTH_SHORT).show()
+            onNeedUnlockWizard()
+        }
         return false
     }
 
     @Suppress("DEPRECATION")
     fun toggleBluetoothDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         val wasEnabled = isBluetoothActive()
+        val next = !wasEnabled
+
+        // 1. Thử trực tiếp qua Shizuku Binder (30ms, ngầm 100%, không mở bảng One UI!)
+        if (DirectSystemControlEngine.isShizukuReady()) {
+            runDirectBackgroundToggle(
+                action = { DirectSystemControlEngine.setBluetoothEnabledDirect(next) },
+                onSuccess = onRefreshed,
+                onNeedSetup = { onNeedUnlockWizard() }
+            )
+            return true
+        }
+
+        // 2. Thử API BluetoothAdapter trực tiếp
         val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-
         if (hasBtPerm) {
             val directSilent = runCatching {
                 val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
@@ -322,189 +375,175 @@ class QuickActionsController(private val context: Context) {
                 onRefreshed()
                 return true
             }
-        }
-
-        if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(
-                keywords = listOf("bluetooth", "bt"),
-                friendlyName = "Bluetooth",
-                stateReader = { isBluetoothActive() },
-                onRefreshed = onRefreshed
-            ) {
-                // Nếu đang TẮT và có quyền BT -> bật hộp thoại nhỏ gọn ngay trên app (không chuyển sang Cài đặt!)
-                if (!wasEnabled && hasBtPerm) {
-                    runCatching {
-                        context.startActivity(
-                            Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                        return@toggleViaOneUiTileSmart
-                    }
+            // Nếu đang TẮT -> hiện hộp thoại nhỏ gọn ngay trên app cho phép bật Bluetooth (không thoát app, không kéo One UI!)
+            if (!wasEnabled) {
+                val popped = runCatching {
+                    context.startActivity(
+                        Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    true
+                }.getOrDefault(false)
+                if (popped) {
+                    onRefreshed()
+                    return true
                 }
-                Toast.makeText(context, "Chưa tìm thấy ô Bluetooth trên Quick Panel — hãy thêm Bluetooth vào Bảng nhanh hoặc nhấn giữ nút để mở", Toast.LENGTH_LONG).show()
             }
         }
 
-        if (!wasEnabled && hasBtPerm) {
-            runCatching {
-                context.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return true
-            }
-        }
-        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Bluetooth trực tiếp", Toast.LENGTH_SHORT).show()
+        // 3. Android 13+ chặn app thường tự tắt Bluetooth ngầm -> mời bật Shizuku 1 chạm (không kéo bảng nhanh One UI!)
+        Toast.makeText(
+            context,
+            "Android 13+ cần bật Chế độ Trực tiếp (Shizuku) để tắt Bluetooth ngầm ngay trong app (hoặc nhấn giữ nút để mở nhanh)",
+            Toast.LENGTH_LONG
+        ).show()
         onNeedUnlockWizard()
         return false
     }
 
     fun toggleMobileDataDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
-        if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(
-                keywords = listOf("dữ liệu di động", "du lieu di dong", "mobile data", "dữ liệu", "du lieu", "cellular"),
-                friendlyName = "Dữ liệu di động",
-                stateReader = null,
-                onRefreshed = onRefreshed
-            ) {
-                Toast.makeText(context, "Thêm ô 'Dữ liệu di động' lên Bảng nhanh One UI để bật/tắt 1 chạm (nhấn giữ để mở cài đặt)", Toast.LENGTH_LONG).show()
-            }
+        val currentlyOn = runCatching {
+            Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1
+        }.getOrDefault(lastKnownState.mobileDataConnected)
+        val next = !currentlyOn
+
+        if (DirectSystemControlEngine.isShizukuReady()) {
+            runDirectBackgroundToggle(
+                action = { DirectSystemControlEngine.setMobileDataEnabledDirect(next) },
+                onSuccess = onRefreshed,
+                onNeedSetup = { openMobileDataDetail() }
+            )
+            return true
         }
-        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt 4G/5G trực tiếp", Toast.LENGTH_SHORT).show()
-        onNeedUnlockWizard()
+        val secureWriteOk = runCatching {
+            Settings.Global.putInt(context.contentResolver, "mobile_data", if (next) 1 else 0)
+        }.getOrDefault(false)
+        if (secureWriteOk) {
+            onRefreshed()
+            return true
+        }
+        // Bảng nổi Internet inline ngay trong app (không kéo Quick Panel One UI!)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            openMobileDataDetail()
+        } else {
+            onNeedUnlockWizard()
+        }
         return false
     }
 
     fun toggleHotspotDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
-        if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(
-                keywords = listOf(
-                    "điểm truy cập di động",
-                    "diem truy cap di dong",
-                    "điểm truy cập cá nhân",
-                    "diem truy cap ca nhan",
-                    "điểm truy cập",
-                    "diem truy cap",
-                    "điểm phát sóng",
-                    "diem phat song",
-                    "mobile hotspot",
-                    "personal hotspot",
-                    "hotspot",
-                    "chia sẻ kết nối",
-                    "chia se ket noi",
-                    "điểm phát"
-                ),
-                friendlyName = "Điểm truy cập cá nhân",
-                stateReader = { isPersonalHotspotActive() },
-                onRefreshed = onRefreshed
-            ) {
-                Toast.makeText(
-                    context,
-                    "Chưa thấy 'Điểm truy cập di động' trên Bảng nhanh One UI — thêm ô này lên Quick Panel để bật/tắt 1 chạm (hoặc nhấn giữ nút để mở cài đặt)",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
+        val next = !isPersonalHotspotActive()
+        if (DirectSystemControlEngine.isShizukuReady()) {
+            runDirectBackgroundToggle(
+                action = { DirectSystemControlEngine.setHotspotEnabledDirect(next) },
+                onSuccess = {
+                    Toast.makeText(
+                        context,
+                        if (next) "Đã bật Điểm truy cập trực tiếp (Pixdesk_ZFlip5)" else "Đã tắt Điểm truy cập",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onRefreshed()
+                },
+                onNeedSetup = {
+                    Toast.makeText(context, "Nhấn giữ nút Điểm truy cập để mở cấu hình phát Wi-Fi", Toast.LENGTH_SHORT).show()
+                }
+            )
+            return true
         }
-        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Điểm truy cập trực tiếp", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            context,
+            "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Điểm truy cập cá nhân ngầm 1 chạm (hoặc nhấn giữ nút)",
+            Toast.LENGTH_LONG
+        ).show()
         onNeedUnlockWizard()
         return false
     }
 
     fun toggleLocationDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
+        val next = !runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm.isLocationEnabled else true
+        }.getOrDefault(false)
+
         val directSilent = runCatching {
             @Suppress("DEPRECATION")
-            val cur = Settings.Secure.getInt(context.contentResolver, Settings.Secure.LOCATION_MODE, 0)
+            val mode = if (next) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY else Settings.Secure.LOCATION_MODE_OFF
             @Suppress("DEPRECATION")
-            val next = if (cur == Settings.Secure.LOCATION_MODE_OFF) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY else Settings.Secure.LOCATION_MODE_OFF
-            @Suppress("DEPRECATION")
-            Settings.Secure.putInt(context.contentResolver, Settings.Secure.LOCATION_MODE, next)
+            Settings.Secure.putInt(context.contentResolver, Settings.Secure.LOCATION_MODE, mode)
         }.getOrDefault(false)
         if (directSilent) {
             onRefreshed()
             return true
         }
-        if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(
-                keywords = listOf("vị trí", "vi tri", "location", "gps"),
-                friendlyName = "Vị trí",
-                stateReader = null,
-                onRefreshed = onRefreshed
-            ) {
-                Toast.makeText(context, "Thêm ô 'Vị trí' vào Bảng nhanh One UI để bật/tắt 1 chạm (nhấn giữ để mở cài đặt)", Toast.LENGTH_LONG).show()
-            }
+        if (DirectSystemControlEngine.isShizukuReady()) {
+            runDirectBackgroundToggle(
+                action = { DirectSystemControlEngine.setLocationEnabledDirect(next) },
+                onSuccess = onRefreshed,
+                onNeedSetup = { onNeedUnlockWizard() }
+            )
+            return true
         }
-        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Vị trí trực tiếp", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Vị trí ngầm 1 chạm (hoặc nhấn giữ)", Toast.LENGTH_LONG).show()
         onNeedUnlockWizard()
         return false
     }
 
     fun togglePowerSavingDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
+        val cur = runCatching { Settings.Global.getInt(context.contentResolver, "low_power", 0) == 1 }.getOrDefault(false)
+        val next = !cur
         val directSilent = runCatching {
-            val cur = Settings.Global.getInt(context.contentResolver, "low_power", 0)
-            Settings.Global.putInt(context.contentResolver, "low_power", if (cur == 1) 0 else 1)
+            Settings.Global.putInt(context.contentResolver, "low_power", if (next) 1 else 0)
         }.getOrDefault(false)
         if (directSilent) {
             onRefreshed()
             return true
         }
-        if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(
-                keywords = listOf("tiết kiệm pin", "tiet kiem pin", "power saving", "battery saver"),
-                friendlyName = "Tiết kiệm pin",
-                stateReader = null,
-                onRefreshed = onRefreshed
-            ) {
-                Toast.makeText(context, "Nhấn giữ để mở cài đặt Tiết kiệm pin", Toast.LENGTH_SHORT).show()
-            }
+        if (DirectSystemControlEngine.isShizukuReady()) {
+            runDirectBackgroundToggle(
+                action = { DirectSystemControlEngine.setPowerSavingDirect(next) },
+                onSuccess = onRefreshed,
+                onNeedSetup = { onNeedUnlockWizard() }
+            )
+            return true
         }
+        Toast.makeText(context, "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Tiết kiệm pin ngầm 1 chạm", Toast.LENGTH_SHORT).show()
         onNeedUnlockWizard()
         return false
     }
 
     fun toggleNfcDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
-        if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(listOf("nfc"), "NFC", null, onRefreshed) {
-                Toast.makeText(context, "Nhấn giữ để mở cài đặt NFC", Toast.LENGTH_SHORT).show()
-            }
+        val cur = runCatching {
+            @Suppress("DEPRECATION")
+            NfcAdapter.getDefaultAdapter(context)?.isEnabled == true
+        }.getOrDefault(false)
+        if (DirectSystemControlEngine.isShizukuReady()) {
+            runDirectBackgroundToggle(
+                action = { DirectSystemControlEngine.setNfcEnabledDirect(!cur) },
+                onSuccess = onRefreshed,
+                onNeedSetup = { onNeedUnlockWizard() }
+            )
+            return true
         }
         onNeedUnlockWizard()
         return false
     }
 
     fun toggleAirplaneDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
-        if (FlipControlAccessibilityService.isEnabled) {
-            return toggleViaOneUiTileSmart(
-                keywords = listOf("chế độ máy bay", "che do may bay", "máy bay", "may bay", "airplane", "flight mode"),
-                friendlyName = "Chế độ máy bay",
-                stateReader = null,
-                onRefreshed = onRefreshed
-            ) {
-                Toast.makeText(context, "Nhấn giữ để mở cài đặt Chế độ máy bay", Toast.LENGTH_SHORT).show()
-            }
+        val cur = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 }.getOrDefault(false)
+        if (DirectSystemControlEngine.isShizukuReady()) {
+            runDirectBackgroundToggle(
+                action = { DirectSystemControlEngine.setAirplaneModeDirect(!cur) },
+                onSuccess = onRefreshed,
+                onNeedSetup = { onNeedUnlockWizard() }
+            )
+            return true
         }
-        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để bật/tắt Máy bay trực tiếp", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Bật Chế độ Trực tiếp (Shizuku) để bật/tắt Máy bay ngầm 1 chạm (hoặc nhấn giữ)", Toast.LENGTH_LONG).show()
         onNeedUnlockWizard()
         return false
     }
 
-    private fun toggleViaOneUiTileSmart(
-        keywords: List<String>,
-        friendlyName: String,
-        stateReader: (() -> Boolean)?,
-        onRefreshed: () -> Unit,
-        onNotOnQuickPanelFallback: () -> Unit
-    ): Boolean {
-        val beforeState = stateReader?.invoke()
-        return FlipControlAccessibilityService.toggleOneUiQuickTile(
-            keywords = keywords,
-            friendlyName = friendlyName,
-            stateChangedVerifier = if (beforeState != null && stateReader != null) {
-                { stateReader.invoke() != beforeState }
-            } else {
-                null
-            }
-        ) { ok ->
-            if (!ok) {
-                onNotOnQuickPanelFallback()
-            }
-            onRefreshed()
-        }
+    fun requestDirectModeShizuku() {
+        DirectSystemControlEngine.requestShizukuPermissionOrOpen(context)
     }
 
     fun setSystemBrightnessFraction(fraction: Float, onFallbackWindow: (Float) -> Unit) {
@@ -701,6 +740,10 @@ class QuickActionsController(private val context: Context) {
     }
 
     companion object {
+        @Volatile
+        var lastKnownState: SystemToggleState = SystemToggleState()
+            private set
+
         @Volatile
         private var sharedTorchEnabled = false
         @Volatile

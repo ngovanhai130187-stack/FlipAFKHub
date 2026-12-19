@@ -13,6 +13,8 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Process
 import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.flipafk.hub.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -192,11 +194,13 @@ class AppRepository(private val context: Context) {
                         val icon = getOrCreateCachedIcon(pkg) {
                             runCatching { drawableToSmallBitmap(info.getIcon(0), 64) }.getOrNull()
                         }
+                        val imgIcon = icon?.let { getOrCreateCachedImageBitmap(pkg, it) }
                         collected[pkg] = AppItem(
                             packageName = pkg,
                             activityName = info.componentName.className,
                             label = label,
                             iconBitmap = icon,
+                            iconImageBitmap = imgIcon,
                             isPinned = pkg in pinned,
                             isAfkTagged = pkg in afk
                         )
@@ -215,11 +219,13 @@ class AppRepository(private val context: Context) {
                     val icon = getOrCreateCachedIcon(pkg) {
                         runCatching { drawableToSmallBitmap(info.loadIcon(pm), 64) }.getOrNull()
                     }
+                    val imgIcon = icon?.let { getOrCreateCachedImageBitmap(pkg, it) }
                     collected[pkg] = AppItem(
                         packageName = pkg,
                         activityName = info.activityInfo.name,
                         label = label,
                         iconBitmap = icon,
+                        iconImageBitmap = imgIcon,
                         isPinned = pkg in pinned,
                         isAfkTagged = pkg in afk
                     )
@@ -336,6 +342,7 @@ class AppRepository(private val context: Context) {
 
         // Chia sẻ icon & wallpaper cache xuyên suốt cả MainActivity và DexDesktopActivity (chống load lại gây nóng máy!)
         private val iconCache = object : LruCache<String, Bitmap>(220) {}
+        private val imageBitmapCache = object : LruCache<String, ImageBitmap>(220) {}
         private val wallpaperCache = object : LruCache<String, Bitmap>(3) {}
 
         private fun getOrCreateCachedIcon(pkg: String, creator: () -> Bitmap?): Bitmap? {
@@ -343,6 +350,13 @@ class AppRepository(private val context: Context) {
             val created = creator() ?: return null
             iconCache.put(pkg, created)
             return created
+        }
+
+        private fun getOrCreateCachedImageBitmap(pkg: String, bmp: Bitmap): ImageBitmap {
+            imageBitmapCache.get(pkg)?.let { return it }
+            val converted = bmp.asImageBitmap()
+            imageBitmapCache.put(pkg, converted)
+            return converted
         }
 
         private const val KEY_PINNED = "pinned_packages"

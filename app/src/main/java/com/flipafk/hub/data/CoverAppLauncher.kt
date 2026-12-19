@@ -1,5 +1,6 @@
 package com.flipafk.hub.data
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.ComponentName
@@ -123,12 +124,32 @@ object CoverAppLauncher {
                 message = "Không tìm thấy điểm khởi chạy cho ứng dụng $packageName"
             )
 
-        // Trường hợp 1: Mở ứng dụng trên CHÍNH màn hình hiện tại (Flex Window -> Flex Window, hoặc DeX Activity -> DeX Activity, hoặc Màn trong -> Màn trong)
+        // Trường hợp 1: Mở ứng dụng trên CHÍNH màn hình hiện tại (đặc biệt trên Màn hình ngoài Flex Window!)
+        // TỐI ƯU v18.0: Khi gọi từ CoverActivity/MainActivity -> KHÔNG gắn FLAG_ACTIVITY_NEW_TASK/RESET_TASK
+        // để app chạy TRỰC TIẾP TRONG NỀN TASK PIXDESK (không nhảy chuyển cảnh sang One UI Launcher, bấm Back quay về Pixdesk tức thì 0ms!)
         if (targetDisplayId == currentDisplayId) {
-            launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             val bounds = computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
 
+            if (context is Activity && bounds == null) {
+                val inTaskIntent = Intent(launchIntent).apply {
+                    flags = 0
+                }
+                val smoothFadeOpts = ActivityOptions.makeCustomAnimation(
+                    context,
+                    android.R.anim.fade_in,
+                    android.R.anim.fade_out
+                )
+                val inTaskOk = runCatching {
+                    context.startActivity(inTaskIntent, smoothFadeOpts.toBundle())
+                    true
+                }.getOrDefault(false)
+                if (inTaskOk) {
+                    return LaunchResult(true, true, currentDisplayId)
+                }
+            }
+
+            launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
             if (bounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val opts = ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }
                 if (runCatching { context.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
@@ -137,7 +158,8 @@ object CoverAppLauncher {
             }
 
             val directOk = runCatching {
-                context.startActivity(launchIntent)
+                val fadeOpts = ActivityOptions.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out)
+                context.startActivity(launchIntent, fadeOpts.toBundle())
                 true
             }.getOrDefault(false)
 
@@ -158,8 +180,15 @@ object CoverAppLauncher {
         }
 
         // Trường hợp 2: Mở ứng dụng XUYÊN MÀN HÌNH sang targetDisplayId khác
+        // Nếu bật Shizuku -> đẩy thẳng Component lên đúng targetDisplayId (vượt hạn chế MultiStar của One UI!)
+        if (!activityName.isNullOrBlank() && DirectSystemControlEngine.isShizukuReady()) {
+            if (DirectSystemControlEngine.startComponentOnDisplayDirect(packageName, activityName, targetDisplayId)) {
+                return LaunchResult(true, true, targetDisplayId)
+            }
+        }
+
         launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+            Intent.FLAG_ACTIVITY_NO_ANIMATION or
             Intent.FLAG_ACTIVITY_MULTIPLE_TASK
 
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager

@@ -75,6 +75,17 @@ fun PixdeskPermissionWizardDialog(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // BƯỚC 0 (MỚI — KHUYÊN DÙNG): Chế độ bật/tắt hệ thống trực tiếp không qua bảng nhanh One UI (Shizuku)
+                    item(key = "step0_shizuku_direct") {
+                        PermissionStepCard(
+                            stepTitle = "BẬT/TẮT NGẦM TRỰC TIẾP (Shizuku — không qua One UI)",
+                            description = "Kích hoạt 1 lần bằng Gỡ lỗi không dây ngay trên Z Flip 5 (không cần PC, không root). Giúp Wi-Fi, Bluetooth, 4G/5G, Điểm truy cập cá nhân, Vị trí, Máy bay tự bật/tắt ngầm trong 30ms mà KHÔNG phải kéo bảng nhanh One UI!",
+                            granted = toggleState.shizukuReady,
+                            buttonText = if (toggleState.shizukuReady) "Đã kết nối Shizuku trực tiếp" else "Kết nối / Cấp quyền Shizuku",
+                            onClick = { quickActions.requestDirectModeShizuku() }
+                        )
+                    }
+
                     // Bước 1: Mở khoá Cài đặt bị hạn chế (Restricted Settings trên Android 13-16 Samsung One UI)
                     item(key = "step1_restricted") {
                         Surface(

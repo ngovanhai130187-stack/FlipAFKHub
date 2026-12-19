@@ -52,6 +52,7 @@ class CoverActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applySmoothFadeTransition(open = true)
         enableEdgeToEdge()
 
         appRepository = AppRepository(applicationContext)
@@ -172,6 +173,24 @@ class CoverActivity : ComponentActivity() {
         displayProfileState.value = DisplayProfile.from(this, newConfig)
         val desired = if (autoRotateSensorEnabled) lastSensorDeg else manualRotationDeg
         updateEffectiveFallbackRotation(desired)
+    }
+
+    override fun finish() {
+        super.finish()
+        applySmoothFadeTransition(open = false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applySmoothFadeTransition(open: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(
+                if (open) OVERRIDE_TRANSITION_OPEN else OVERRIDE_TRANSITION_CLOSE,
+                android.R.anim.fade_in,
+                android.R.anim.fade_out
+            )
+        } else {
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        }
     }
 
     private fun refreshProfile() {

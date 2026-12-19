@@ -242,9 +242,10 @@ fun PixdeskAppDrawerScreen(
                                         .padding(2.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    app.iconBitmap?.let {
+                                    val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                                    cachedImg?.let {
                                         Image(
-                                            bitmap = it.asImageBitmap(),
+                                            bitmap = it,
                                             contentDescription = app.label,
                                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(percent = 22))
                                         )
@@ -301,7 +302,7 @@ fun PixdeskAppDrawerScreen(
                         }
                     }
                 } else {
-                    val rows = visibleApps.chunked(columns)
+                    val rows = remember(visibleApps, columns) { visibleApps.chunked(columns) }
                     items(rows.size, key = { idx -> "al_grow_$idx" }) { rowIndex ->
                         val rowApps = rows[rowIndex]
                         Row(
@@ -310,6 +311,7 @@ fun PixdeskAppDrawerScreen(
                         ) {
                             rowApps.forEach { app ->
                                 var menuExpanded by remember { mutableStateOf(false) }
+                                val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
                                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                                     Column(
                                         modifier = Modifier
@@ -324,9 +326,9 @@ fun PixdeskAppDrawerScreen(
                                             .padding(vertical = 8.dp, horizontal = 4.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        app.iconBitmap?.let {
+                                        cachedImg?.let {
                                             Image(
-                                                bitmap = it.asImageBitmap(),
+                                                bitmap = it,
                                                 contentDescription = app.label,
                                                 modifier = Modifier
                                                     .size(iconDp)
@@ -459,8 +461,8 @@ fun PixdeskAppDrawerScreen(
                 )
             }
 
-            // 4. Lưới biểu tượng ứng dụng mượt mà (dùng chunked rows trong LazyColumn để tránh nested scroll)
-            val rows = visibleApps.chunked(columns)
+            // 4. Lưới biểu tượng ứng dụng mượt mà (dùng remember chunked rows + ImageBitmap đệm để giữ 120fps!)
+            val rows = remember(visibleApps, columns) { visibleApps.chunked(columns) }
             items(rows.size, key = { idx -> "row_$idx" }) { rowIndex ->
                 val rowApps = rows[rowIndex]
                 Row(
@@ -469,6 +471,7 @@ fun PixdeskAppDrawerScreen(
                 ) {
                     rowApps.forEach { app ->
                         var menuExpanded by remember { mutableStateOf(false) }
+                        val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
 
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                             Column(
@@ -483,9 +486,9 @@ fun PixdeskAppDrawerScreen(
                                     .padding(vertical = 6.dp, horizontal = 3.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                if (app.iconBitmap != null) {
+                                if (cachedImg != null) {
                                     Image(
-                                        bitmap = app.iconBitmap.asImageBitmap(),
+                                        bitmap = cachedImg,
                                         contentDescription = app.label,
                                         modifier = Modifier
                                             .size(iconDp)

@@ -184,6 +184,31 @@ fun PixdeskQuickSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 18.dp)
     ) {
+        // Banner Chế độ Bật/Tắt Trực tiếp (Shizuku — tự bật/tắt 30ms KHÔNG kéo Quick Panel One UI!)
+        if (!toggleState.shizukuReady) {
+            item(key = "direct_mode_shizuku_pill") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(if (isAppllama) palette.brandChampagne else Color(0xFFDBEAFE))
+                        .clickable { quickActions.requestDirectModeShizuku() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Bolt, null, tint = if (isAppllama) palette.brandInk else Color(0xFF1D4ED8), modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Bật Chế độ Trực tiếp (Shizuku) để tự bật/tắt ngầm Wi-Fi, BT, 4G, Điểm phát mà KHÔNG qua bảng nhanh One UI ›",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isAppllama) palette.brandInk else Color(0xFF1E3A8A),
+                        lineHeight = 14.sp
+                    )
+                }
+            }
+        }
+
         // Banner 1 chạm mở khoá quyền Trợ năng bị chặn trên điện thoại Samsung
         if (!toggleState.accessibilityReady) {
             item(key = "perm_unlock_pill") {

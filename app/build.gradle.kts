@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // Tự động tăng versionCode mỗi lượt build GitHub Actions để Android luôn cho phép "Cập nhật" đè không cần gỡ app cũ!
         versionCode = 10 + ciRunNumber
-        versionName = "17.$ciRunNumber-Pixdesk-AppllamaUI"
+        versionName = "18.$ciRunNumber-Pixdesk-DirectSmoothPro"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -106,4 +106,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Điều khiển hệ thống trực tiếp không cần qua Quick Panel One UI (khi bật Shizuku / Gỡ lỗi không dây)
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

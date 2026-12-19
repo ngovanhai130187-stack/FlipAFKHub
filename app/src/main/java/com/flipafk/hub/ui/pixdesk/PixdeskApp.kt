@@ -92,11 +92,10 @@ fun PixdeskApp(
     remember(appRepository) { appRepository.loadPixdeskSettings() }
     val settings by AppRepository.settingsFlow.collectAsState()
     var flexScaleMode by remember { mutableStateOf(appRepository.loadFlexScaleMode()) }
-    // Mở app lên ngay Trang chủ kích hoạt Màn hình ngoài & DeX gọn đẹp!
-    var activeTab by remember { mutableStateOf(PixdeskTab.HOME) }
 
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
-    var toggleState by remember { mutableStateOf(quickActions.readState()) }
+    // Khởi tạo 0ms từ bộ nhớ đệm (KHÔNG đọc IPC hệ thống đồng bộ trên Main Thread gây giật khung hình đầu!)
+    var toggleState by remember { mutableStateOf(QuickActionsController.lastKnownState) }
     val coverSharedState by CoverSessionStore.state.collectAsState()
     val sessions = coverSharedState.sessions
 
@@ -118,19 +117,22 @@ fun PixdeskApp(
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
 
+    // Nguồn chân lý duy nhất cho HorizontalPager -> loại bỏ 100% xung đột nhảy ngược / khựng khi bấm chuyển tab từng bước!
     val mainTabs = PixdeskTab.entries
     val mainPagerState = rememberPagerState(
-        initialPage = mainTabs.indexOf(activeTab).coerceAtLeast(0),
+        initialPage = 0,
         pageCount = { mainTabs.size }
     )
-    LaunchedEffect(mainPagerState.currentPage) {
-        val t = mainTabs[mainPagerState.currentPage]
-        if (activeTab != t) activeTab = t
-    }
-    LaunchedEffect(activeTab) {
-        val idx = mainTabs.indexOf(activeTab).coerceAtLeast(0)
-        if (mainPagerState.currentPage != idx) {
-            mainPagerState.animateScrollToPage(idx)
+    val activeTab = mainTabs[mainPagerState.targetPage.coerceIn(0, mainTabs.lastIndex)]
+    fun navigateToTab(tab: PixdeskTab) {
+        val idx = mainTabs.indexOf(tab).coerceAtLeast(0)
+        if (mainPagerState.targetPage != idx) {
+            scope.launch {
+                mainPagerState.animateScrollToPage(
+                    page = idx,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                )
+            }
         }
     }
 
@@ -300,7 +302,7 @@ fun PixdeskApp(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
             ) {
-                // Chuyển cảnh siêu mượt 180ms GPU-friendly cho Flex Window (loại bỏ scale overdraw gây giật!)
+                // Chuyển cảnh mượt 120Hz (slide + fade đồng bộ GPU giữa Trang chính / Cài đặt đầy đủ / Chuột DeX!)
                 AnimatedContent(
                     targetState = when {
                         isMouseModeActive -> "MOUSE"
@@ -308,8 +310,15 @@ fun PixdeskApp(
                         else -> "MAIN_TABS"
                     },
                     transitionSpec = {
-                        fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(140, easing = FastOutSlowInEasing))
+                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE") {
+                            (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } +
+                                fadeIn(tween(200, easing = FastOutSlowInEasing))) togetherWith
+                                (fadeOut(tween(150, easing = FastOutSlowInEasing)))
+                        } else {
+                            (fadeIn(tween(200, easing = FastOutSlowInEasing))) togetherWith
+                                (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 5 } +
+                                    fadeOut(tween(150, easing = FastOutSlowInEasing)))
+                        }
                     },
                     label = "pixdesk_root_mode"
                 ) { screenMode ->
@@ -378,8 +387,8 @@ fun PixdeskApp(
                                     notificationCount = badgeCount,
                                     settings = settings,
                                     palette = appllamaPalette,
-                                    onSelectTab = { activeTab = it },
-                                    onSearchBarClick = { activeTab = PixdeskTab.APPS },
+                                    onSelectTab = ::navigateToTab,
+                                    onSearchBarClick = { navigateToTab(PixdeskTab.APPS) },
                                     onQuickStyleCycle = ::cycleUiStyleQuick,
                                     onDoubleTapAvatar = {
                                         if (settings.doubleTapToSleepEnabled) {
@@ -393,7 +402,7 @@ fun PixdeskApp(
                                     toggleState = toggleState,
                                     notificationCount = badgeCount,
                                     settings = settings,
-                                    onSelectTab = { activeTab = it },
+                                    onSelectTab = ::navigateToTab,
                                     onDoubleTapClock = {
                                         if (settings.doubleTapToSleepEnabled) {
                                             FlipControlAccessibilityService.performLockScreen()
@@ -405,7 +414,7 @@ fun PixdeskApp(
                             // Chuyển cảnh vuốt lướt ngang 120Hz (HorizontalPager) giữa 5 trang chính!
                             HorizontalPager(
                                 state = mainPagerState,
-                                beyondViewportPageCount = 1,
+                                beyondViewportPageCount = 2,
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             ) { pageIndex ->
                                 when (mainTabs[pageIndex]) {
@@ -456,7 +465,7 @@ fun PixdeskApp(
                                             onCancelCountdown = { mouseCountdownSeconds = null },
                                             onLaunchApp = launchTargetApp,
                                             onOpenFolder = { openFolder = it },
-                                            onOpenAppDrawer = { activeTab = PixdeskTab.APPS }
+                                            onOpenAppDrawer = { navigateToTab(PixdeskTab.APPS) }
                                         )
                                     }
 
@@ -486,7 +495,7 @@ fun PixdeskApp(
                                         isDark = effectiveIsDark,
                                         onResumeSession = { card ->
                                             if (card.packageName == "com.flipafk.hub") {
-                                                activeTab = PixdeskTab.HOME
+                                                navigateToTab(PixdeskTab.HOME)
                                             } else {
                                                 appsByPackage[card.packageName]?.let(launchTargetApp)
                                             }
@@ -559,8 +568,8 @@ fun PixdeskApp(
                                     uiStyle = settings.uiStyle,
                                     palette = appllamaPalette,
                                     pinnedApps = pinnedApps,
-                                    onHomeClick = { activeTab = PixdeskTab.HOME },
-                                    onDrawerClick = { activeTab = PixdeskTab.APPS },
+                                    onHomeClick = { navigateToTab(PixdeskTab.HOME) },
+                                    onDrawerClick = { navigateToTab(PixdeskTab.APPS) },
                                     onAirMouseClick = {
                                         if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                                     },
@@ -727,9 +736,10 @@ private fun PixdeskFloatingDock(
             verticalAlignment = Alignment.CenterVertically
         ) {
             items(pinnedApps.take(6), key = { "pdock_${it.packageName}" }) { app ->
-                app.iconBitmap?.let {
+                val bmp = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                bmp?.let {
                     Image(
-                        bitmap = it.asImageBitmap(),
+                        bitmap = it,
                         contentDescription = app.label,
                         modifier = Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).clickable { onLaunchApp(app) }
                     )

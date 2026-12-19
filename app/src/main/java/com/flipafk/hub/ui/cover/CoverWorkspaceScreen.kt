@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Build
 import android.view.KeyEvent
 import android.widget.Toast
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -116,10 +118,11 @@ fun CoverWorkspaceScreen(
     remember(appRepository) { appRepository.loadPixdeskSettings() }
     val settings by AppRepository.settingsFlow.collectAsState()
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
-    var toggleState by remember { mutableStateOf(quickActions.readState()) }
+    var toggleState by remember { mutableStateOf(QuickActionsController.lastKnownState) }
     var searchQuery by remember { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var innerSnapshot by remember { mutableStateOf(InnerScreenSnapshot()) }
+    var isScanningInner by remember { mutableStateOf(false) }
     var virtualTouchMarker by remember { mutableStateOf<Offset?>(null) }
     var isCoverDexTouchpadOpen by remember { mutableStateOf(false) }
 
@@ -145,22 +148,52 @@ fun CoverWorkspaceScreen(
         pageCount = { coverTabs.size }
     )
 
-    // Đồng bộ 2 chiều giữa thao tác vuốt lướt ngang & tab đang chọn
-    LaunchedEffect(pagerState.currentPage) {
-        val tab = coverTabs[pagerState.currentPage]
+    fun scanInnerScreenNow(showToast: Boolean) {
+        if (!FlipControlAccessibilityService.isEnabled) {
+            if (showToast) {
+                Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để quét màn hình trong", Toast.LENGTH_LONG).show()
+            }
+            innerSnapshot = FlipControlAccessibilityService.readInnerScreenSnapshot()
+            return
+        }
+        isScanningInner = true
+        FlipControlAccessibilityService.captureInnerScreenWithPreview { snap ->
+            innerSnapshot = snap
+            isScanningInner = false
+            if (showToast && snap.statusHint.isNotBlank()) {
+                Toast.makeText(context, snap.statusHint, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun smoothGoToCoverPage(idx: Int) {
+        if (pagerState.targetPage != idx) {
+            scope.launch {
+                pagerState.animateScrollToPage(
+                    page = idx,
+                    animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
+    // Chỉ đồng bộ khi trang đã dừng hẳn (settledPage) -> chặn 100% tình trạng giật/huỷ giữa chừng khi chuyển tab!
+    LaunchedEffect(pagerState.settledPage) {
+        val tab = coverTabs[pagerState.settledPage]
         if (sharedState.activeCoverTab != tab) {
             CoverSessionStore.selectTab(tab)
         }
         if (tab == CoverTab.VIRTUAL_INNER) {
-            innerSnapshot = withContext(Dispatchers.IO) {
-                FlipControlAccessibilityService.readInnerScreenSnapshot()
-            }
+            scanInnerScreenNow(showToast = false)
         }
     }
     LaunchedEffect(sharedState.activeCoverTab) {
         val targetIdx = coverTabs.indexOf(sharedState.activeCoverTab).coerceAtLeast(0)
-        if (pagerState.currentPage != targetIdx) {
-            pagerState.animateScrollToPage(targetIdx)
+        if (pagerState.settledPage != targetIdx && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(
+                page = targetIdx,
+                animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing)
+            )
         }
     }
 
@@ -363,7 +396,7 @@ fun CoverWorkspaceScreen(
                             }
                         }
 
-                        // 5 nút tab gọn khớp 100% với HorizontalPager vuốt ngang
+                        // 5 nút tab gọn khớp 100% với HorizontalPager vuốt ngang (dùng targetPage phản hồi tức thì 120Hz!)
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(22.dp))
@@ -371,21 +404,11 @@ fun CoverWorkspaceScreen(
                                 .padding(horizontal = 4.dp, vertical = 3.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            CoverNavBtn(Icons.Outlined.GridView, pagerState.currentPage == 0, isDark) {
-                                scope.launch { pagerState.animateScrollToPage(0) }
-                            }
-                            CoverNavBtn(Icons.Outlined.Tune, pagerState.currentPage == 1, isDark) {
-                                scope.launch { pagerState.animateScrollToPage(1) }
-                            }
-                            CoverNavBtn(Icons.Outlined.PhoneAndroid, pagerState.currentPage == 2, isDark) {
-                                scope.launch { pagerState.animateScrollToPage(2) }
-                            }
-                            CoverNavBtn(Icons.Outlined.ViewCarousel, pagerState.currentPage == 3, isDark) {
-                                scope.launch { pagerState.animateScrollToPage(3) }
-                            }
-                            CoverNavBtn(Icons.Outlined.Home, pagerState.currentPage == 4, isDark) {
-                                scope.launch { pagerState.animateScrollToPage(4) }
-                            }
+                            CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0, isDark) { smoothGoToCoverPage(0) }
+                            CoverNavBtn(Icons.Outlined.Tune, pagerState.targetPage == 1, isDark) { smoothGoToCoverPage(1) }
+                            CoverNavBtn(Icons.Outlined.PhoneAndroid, pagerState.targetPage == 2, isDark) { smoothGoToCoverPage(2) }
+                            CoverNavBtn(Icons.Outlined.ViewCarousel, pagerState.targetPage == 3, isDark) { smoothGoToCoverPage(3) }
+                            CoverNavBtn(Icons.Outlined.Home, pagerState.targetPage == 4, isDark) { smoothGoToCoverPage(4) }
                         }
                     }
 
@@ -393,7 +416,7 @@ fun CoverWorkspaceScreen(
                     // (Không gắn double-tap toàn trang để tránh chạm nhanh vào nút bị tắt màn hình nhầm!)
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = 2,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -439,7 +462,7 @@ fun CoverWorkspaceScreen(
 
                                     Spacer(Modifier.height(6.dp))
 
-                                    val rows = filtered.chunked(4)
+                                    val rows = remember(filtered) { filtered.chunked(4) }
                                     LazyColumn(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -449,6 +472,7 @@ fun CoverWorkspaceScreen(
                                             val rowApps = rows[idx]
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 rowApps.forEach { app ->
+                                                    val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
                                                     Column(
                                                         modifier = Modifier
                                                             .weight(1f)
@@ -458,9 +482,9 @@ fun CoverWorkspaceScreen(
                                                             .padding(vertical = 5.dp, horizontal = 3.dp),
                                                         horizontalAlignment = Alignment.CenterHorizontally
                                                     ) {
-                                                        app.iconBitmap?.let {
+                                                        cachedImg?.let {
                                                             Image(
-                                                                bitmap = it.asImageBitmap(),
+                                                                bitmap = it,
                                                                 contentDescription = app.label,
                                                                 modifier = Modifier.size(iconSize).clip(RoundedCornerShape(13.dp))
                                                             )
@@ -657,14 +681,14 @@ fun CoverWorkspaceScreen(
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Khung giả lập màn hình trong (tỷ lệ thu gọn chuẩn Z Flip 5 vừa khít chiều cao Flex Window!)
+                                    // Khung giả lập màn hình trong (có ảnh chụp xem trước live + quét nút bấm thực & giữ phiên gần nhất khi gập!)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxHeight()
                                             .weight(1.15f)
                                             .clip(RoundedCornerShape(24.dp))
-                                            .background(Color(0xE80F172A))
-                                            .border(1.5.dp, Color(0x557ED4FA), RoundedCornerShape(24.dp))
+                                            .background(Color(0xF0141414))
+                                            .border(1.2.dp, Color(0x66F0DCC8), RoundedCornerShape(24.dp))
                                             .pointerInput(Unit) {
                                                 detectTapGestures { pos ->
                                                     val nx = (pos.x / size.width.coerceAtLeast(1)).coerceIn(0.03f, 0.97f)
@@ -674,19 +698,25 @@ fun CoverWorkspaceScreen(
                                                     scope.launch {
                                                         delay(380L)
                                                         virtualTouchMarker = null
-                                                        innerSnapshot = withContext(Dispatchers.IO) {
-                                                            FlipControlAccessibilityService.readInnerScreenSnapshot()
-                                                        }
+                                                        scanInnerScreenNow(showToast = false)
                                                     }
                                                 }
                                             }
-                                            .padding(10.dp)
                                     ) {
+                                        innerSnapshot.previewBitmap?.let { bmp ->
+                                            Image(
+                                                bitmap = remember(bmp) { bmp.asImageBitmap() },
+                                                contentDescription = "Xem trước màn trong",
+                                                contentScale = ContentScale.Crop,
+                                                alpha = 0.28f,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+
                                         Column(
-                                            modifier = Modifier.fillMaxSize(),
-                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            modifier = Modifier.fillMaxSize().padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            // Tai thỏ mini mô phỏng màn trong Z Flip 5
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.CenterHorizontally)
@@ -695,29 +725,43 @@ fun CoverWorkspaceScreen(
                                                     .clip(CircleShape)
                                                     .background(Color(0xFF475569))
                                             )
-                                            Text(
-                                                text = "Màn trong ảo · ${innerSnapshot.activePackage.substringAfterLast('.')}",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF7ED4FA),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (innerSnapshot.isLiveDisplayAwake) Color(0xFF4AB384) else Color(0xFFE1A656))
+                                                )
+                                                Text(
+                                                    text = innerSnapshot.appLabel,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFF0DCC8),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            if (innerSnapshot.statusHint.isNotBlank()) {
+                                                Text(
+                                                    text = innerSnapshot.statusHint,
+                                                    fontSize = 8.sp,
+                                                    color = Color(0xFF94A3B8),
+                                                    maxLines = 2,
+                                                    lineHeight = 10.sp
+                                                )
+                                            }
 
                                             if (innerSnapshot.headlineTexts.isNotEmpty()) {
                                                 innerSnapshot.headlineTexts.take(2).forEach { line ->
                                                     Text(line, fontSize = 9.sp, color = Color(0xFFE2E8F0), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
-                                            } else {
-                                                Text(
-                                                    text = "Chạm hoặc vuốt trực tiếp trong khung này để thao tác trên màn trong (Display #0).",
-                                                    fontSize = 9.sp,
-                                                    color = Color(0xFF94A3B8),
-                                                    lineHeight = 12.sp
-                                                )
                                             }
 
-                                            // Danh sách nút/hộp thoại đang hiện ở màn trong (VD: Cho phép, OK, Huỷ) -> bấm 1 chạm!
+                                            // Danh sách nút/hộp thoại quét được từ màn trong -> bấm trực tiếp node hoặc chạm toạ độ!
                                             if (innerSnapshot.clickableItems.isNotEmpty()) {
                                                 LazyColumn(
                                                     modifier = Modifier.weight(1f),
@@ -728,15 +772,14 @@ fun CoverWorkspaceScreen(
                                                             modifier = Modifier
                                                                 .fillMaxWidth()
                                                                 .clip(RoundedCornerShape(10.dp))
-                                                                .background(Color(0xFF1E293B))
+                                                                .background(Color(0xCC262626))
+                                                                .border(0.8.dp, Color(0x33F0DCC8), RoundedCornerShape(10.dp))
                                                                 .clickable {
-                                                                    FlipControlAccessibilityService.dispatchInnerDisplayTap(act.centerXNorm, act.centerYNorm)
+                                                                    FlipControlAccessibilityService.clickInnerActionItem(act)
                                                                     Toast.makeText(context, "Đã bấm '${act.label}' ở màn trong", Toast.LENGTH_SHORT).show()
                                                                     scope.launch {
                                                                         delay(450L)
-                                                                        innerSnapshot = withContext(Dispatchers.IO) {
-                                                                            FlipControlAccessibilityService.readInnerScreenSnapshot()
-                                                                        }
+                                                                        scanInnerScreenNow(showToast = false)
                                                                     }
                                                                 }
                                                                 .padding(horizontal = 8.dp, vertical = 5.dp)
@@ -756,7 +799,7 @@ fun CoverWorkspaceScreen(
                                                     .offset(x = (pt.x / scaledDensity.density - 10f).dp, y = (pt.y / scaledDensity.density - 10f).dp)
                                                     .size(20.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color(0x8860A5FA))
+                                                    .background(Color(0x88F0DCC8))
                                             )
                                         }
                                     }
@@ -773,12 +816,11 @@ fun CoverWorkspaceScreen(
                                     ) {
                                         Text("Điều khiển", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain)
 
-                                        CoverPillBtn("Quét màn trong", true, btnBg, textMain, Modifier.fillMaxWidth()) {
-                                            scope.launch {
-                                                innerSnapshot = withContext(Dispatchers.IO) {
-                                                    FlipControlAccessibilityService.readInnerScreenSnapshot()
-                                                }
-                                            }
+                                        CoverPillBtn(
+                                            if (isScanningInner) "Đang quét..." else "Quét màn trong",
+                                            true, btnBg, textMain, Modifier.fillMaxWidth()
+                                        ) {
+                                            scanInnerScreenNow(showToast = true)
                                         }
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             CoverPillBtn("Cuộn ↑", false, btnBg, textMain, Modifier.weight(1f)) {
