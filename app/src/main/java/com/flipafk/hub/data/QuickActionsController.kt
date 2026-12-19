@@ -64,6 +64,7 @@ data class SystemToggleState(
     val canDrawOverlays: Boolean = false,
     val hasDndPolicy: Boolean = false,
     val flexEdgePillOn: Boolean = false,
+    val virtualNavBarOn: Boolean = false,
     val localIpAddress: String = "192.168.1.x"
 )
 
@@ -222,6 +223,7 @@ class QuickActionsController(private val context: Context) {
             canDrawOverlays = Settings.canDrawOverlays(context),
             hasDndPolicy = notificationManager.isNotificationPolicyAccessGranted,
             flexEdgePillOn = FlipControlAccessibilityService.isFlexEdgePillActive,
+            virtualNavBarOn = FlipControlAccessibilityService.isVirtualNavBarActive,
             localIpAddress = cachedIp
         )
         lastKnownState = snapshot
@@ -427,30 +429,53 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleHotspotDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
         val next = !isPersonalHotspotActive()
+        val mainHandler = Handler(Looper.getMainLooper())
+
+        fun fallbackAccessibilityOrDetail() {
+            if (FlipControlAccessibilityService.isEnabled) {
+                val triggered = FlipControlAccessibilityService.toggleOneUiQuickTile(
+                    keywords = listOf("diem truy cap di dong", "diem truy cap", "mobile hotspot", "hotspot", "phat wifi", "chia se mang"),
+                    friendlyName = "Điểm truy cập di động",
+                    stateChangedVerifier = { isPersonalHotspotActive() == next },
+                    onFinished = { ok ->
+                        onRefreshed()
+                        if (!ok && isPersonalHotspotActive() != next) {
+                            openHotspotDetail()
+                        }
+                    }
+                )
+                if (triggered) return
+            }
+            // Không bắt người dùng phải nhấn giữ: tự mở thẳng cài đặt Điểm truy cập cá nhân 1 chạm!
+            openHotspotDetail()
+        }
+
         if (WirelessAdbEngine.isConnected()) {
-            runDirectBackgroundToggle(
-                action = { WirelessAdbEngine.setHotspotEnabledDirect(next) },
-                onSuccess = {
-                    Toast.makeText(
-                        context,
-                        if (next) "Đã bật Điểm truy cập trực tiếp (Pixdesk_ZFlip5)" else "Đã tắt Điểm truy cập",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    onRefreshed()
-                },
-                onNeedSetup = {
-                    Toast.makeText(context, "Nhấn giữ nút Điểm truy cập để mở cấu hình phát Wi-Fi", Toast.LENGTH_SHORT).show()
+            Thread {
+                val cmdOk = runCatching { WirelessAdbEngine.setHotspotEnabledDirect(next) }.getOrDefault(false)
+                if (cmdOk) {
+                    runCatching { Thread.sleep(700L) }
                 }
-            )
+                val actuallyChanged = isPersonalHotspotActive() == next
+                mainHandler.post {
+                    if (cmdOk || actuallyChanged) {
+                        Toast.makeText(
+                            context,
+                            if (next) "Đã bật Điểm truy cập cá nhân ✅" else "Đã tắt Điểm truy cập cá nhân",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        onRefreshed()
+                    } else {
+                        // Samsung SemWifiAp chặn cmd wifi -> tự chuyển mượt sang gạt Quick Tile 1 chạm hoặc mở bảng Hotspot!
+                        fallbackAccessibilityOrDetail()
+                    }
+                }
+            }.start()
             return true
         }
-        Toast.makeText(
-            context,
-            "Ghép nối Gỡ lỗi Wi-Fi 1 lần để bật/tắt Điểm truy cập cá nhân ngầm 1 chạm",
-            Toast.LENGTH_LONG
-        ).show()
-        onNeedUnlockWizard()
-        return false
+
+        fallbackAccessibilityOrDetail()
+        return true
     }
 
     fun toggleLocationDirect(onRefreshed: () -> Unit, onNeedUnlockWizard: () -> Unit = {}): Boolean {
@@ -626,16 +651,29 @@ class QuickActionsController(private val context: Context) {
         return !isCurrentlyDnd
     }
 
-    fun toggleAutoRotate(onNeedPermission: () -> Unit = {}): Boolean {
-        if (!Settings.System.canWrite(context)) {
-            Toast.makeText(context, "Cấp quyền Sửa cài đặt hệ thống trong Trình mở khoá quyền để bật/tắt Tự xoay trực tiếp", Toast.LENGTH_SHORT).show()
-            onNeedPermission()
-            return false
+    fun setAutoRotateDirect(enabled: Boolean, onNeedPermission: () -> Unit = {}): Boolean {
+        if (Settings.System.canWrite(context)) {
+            runCatching {
+                Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (enabled) 1 else 0)
+            }
+            return true
         }
+        if (WirelessAdbEngine.isConnected()) {
+            Thread {
+                runCatching { WirelessAdbEngine.setAutoRotateEnabledDirect(enabled) }
+            }.start()
+            return true
+        }
+        return false
+    }
+
+    fun toggleAutoRotate(onNeedPermission: () -> Unit = {}): Boolean {
         val current = Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         val next = !current
-        Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (next) 1 else 0)
-        return next
+        if (setAutoRotateDirect(next, onNeedPermission)) return next
+        Toast.makeText(context, "Cấp quyền Sửa cài đặt hệ thống để đồng bộ tự xoay hệ thống", Toast.LENGTH_SHORT).show()
+        onNeedPermission()
+        return false
     }
 
     fun toggleFlexEdgePill(): Boolean {

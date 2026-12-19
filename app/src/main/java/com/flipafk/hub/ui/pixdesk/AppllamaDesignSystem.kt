@@ -30,6 +30,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.R
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.PixdeskSettings
@@ -381,13 +384,17 @@ fun AppllamaMobileTopBar(
     onSelectTab: (PixdeskTab) -> Unit,
     onSearchBarClick: () -> Unit,
     onQuickStyleCycle: () -> Unit,
+    onOpenCoverWorkspace: () -> Unit = {},
     onDoubleTapAvatar: () -> Unit
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            nowMillis = System.currentTimeMillis()
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                nowMillis = System.currentTimeMillis()
+                delay(30_000L)
+            }
         }
     }
     val timeStr = remember(nowMillis) {
@@ -460,6 +467,28 @@ fun AppllamaMobileTopBar(
                         .clip(CircleShape)
                         .clickable(onClick = onQuickStyleCycle),
                     tint = palette.brandChampagne
+                )
+            }
+
+            // Nút chuyển thẳng sang Màn hình ngoài Flex luôn hiển thị rõ ràng ở mọi tab!
+            Row(
+                modifier = Modifier
+                    .height(38.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent)
+                    .border(1.dp, palette.hairlineStrong, CircleShape)
+                    .clickable(onClick = onOpenCoverWorkspace)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Outlined.Smartphone, null, Modifier.size(14.dp), tint = palette.accentInk)
+                Text(
+                    text = "Màn ngoài",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.accentInk,
+                    maxLines = 1
                 )
             }
 

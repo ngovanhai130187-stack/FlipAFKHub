@@ -284,8 +284,9 @@ fun PixdeskCoverAppsDialog(
                                 .padding(horizontal = 6.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            app.iconBitmap?.let {
-                                Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
+                            val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                            cachedImg?.let {
+                                Image(bitmap = it, contentDescription = null, modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
                             }
                             Spacer(Modifier.width(10.dp))
                             Text(app.label, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
@@ -334,7 +335,7 @@ fun PixdeskWirelessAdbDialog(
     }
 
     LaunchedEffect(adbState.discoveredHost, adbState.discoveredPairPort, adbState.discoveredConnectPort) {
-        if (adbState.discoveredHost.isNotBlank() && hostInput == "127.0.0.1") {
+        if (adbState.discoveredHost.isNotBlank() && (hostInput.isBlank() || hostInput == "127.0.0.1")) {
             hostInput = adbState.discoveredHost
         }
         if (adbState.discoveredPairPort.isNotBlank()) {
@@ -361,7 +362,9 @@ fun PixdeskWirelessAdbDialog(
     )
     val statusFailed = adbState.statusMessage.contains("thất bại", ignoreCase = true) ||
         adbState.statusMessage.contains("không đúng", ignoreCase = true) ||
-        adbState.statusMessage.contains("Không tìm thấy", ignoreCase = true)
+        adbState.statusMessage.contains("Chưa kết nối được", ignoreCase = true) ||
+        adbState.statusMessage.contains("Không tìm thấy", ignoreCase = true) ||
+        adbState.statusMessage.contains("Lỗi", ignoreCase = true)
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -560,7 +563,8 @@ fun PixdeskWirelessAdbDialog(
                     Text("Ghép nối & Kích hoạt vĩnh viễn", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
 
-                if (adbState.isPaired && !adbState.isConnected) {
+                // Kết nối trực tiếp không cần nhập mã (dùng sau khi đã ghép nối 1 lần hoặc nhập thẳng IP + Cổng kết nối!)
+                if (!adbState.isConnected) {
                     FilledTonalButton(
                         onClick = {
                             scope.launch {
@@ -569,9 +573,45 @@ fun PixdeskWirelessAdbDialog(
                             }
                         },
                         enabled = !adbState.isBusy,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0xFF2563EB),
+                            contentColor = Color.White,
+                            disabledContainerColor = Color(0xFF374151),
+                            disabledContentColor = Color(0xFF9CA3AF)
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Kết nối lại ngay (không cần nhập mã)", fontSize = 12.sp)
+                        Text(
+                            text = if (connectPortInput.isNotBlank()) {
+                                "Kết nối ngay tới cổng $connectPortInput (không cần mã)"
+                            } else {
+                                "Tự dò & Kết nối Gỡ lỗi Wi-Fi ngay"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { WirelessAdbEngine.startPortDiscovery(context) },
+                        enabled = !adbState.isBusy,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Dò lại cổng", fontSize = 11.sp, color = Color(0xFFE5E7EB))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch { WirelessAdbEngine.resetCredentials(context) }
+                        },
+                        enabled = !adbState.isBusy,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Đặt lại khoá ADB", fontSize = 11.sp, color = Color(0xFFFCA5A5))
                     }
                 }
             }
@@ -775,8 +815,9 @@ fun PixdeskHiddenAppsDialog(
                                 .padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            app.iconBitmap?.let {
-                                Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
+                            val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                            cachedImg?.let {
+                                Image(bitmap = it, contentDescription = null, modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
                             }
                             Spacer(Modifier.width(10.dp))
                             Text(app.label, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1)

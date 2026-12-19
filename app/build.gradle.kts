@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // Tự động tăng versionCode mỗi lượt build GitHub Actions để Android luôn cho phép "Cập nhật" đè không cần gỡ app cũ!
         versionCode = 10 + ciRunNumber
-        versionName = "19.$ciRunNumber-Pixdesk-WirelessAdbDexPro"
+        versionName = "20.$ciRunNumber-Pixdesk-S24UltraDeX"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -100,6 +100,7 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
     implementation("androidx.savedstate:savedstate-ktx:1.2.1")
     implementation("androidx.activity:activity-compose:1.9.3")

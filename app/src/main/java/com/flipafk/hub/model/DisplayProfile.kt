@@ -111,6 +111,13 @@ data class DisplayProfile(
                 nameLower.contains("displayport") ||
                 nameLower.contains("external") ||
                 nameLower.contains("tv") ||
+                nameLower.contains("samsung") ||
+                nameLower.contains("lg") ||
+                nameLower.contains("sony") ||
+                nameLower.contains("bravia") ||
+                nameLower.contains("tcl") ||
+                nameLower.contains("hisense") ||
+                nameLower.contains("xiaomi") ||
                 nameLower.contains("dell") ||
                 nameLower.contains("monitor") ||
                 nameLower.contains("wifi") ||
@@ -119,9 +126,15 @@ data class DisplayProfile(
                 nameLower.contains("smart") ||
                 nameLower.contains("cast") ||
                 nameLower.contains("wireless") ||
+                nameLower.contains("screen") ||
+                nameLower.contains("mirror") ||
                 nameLower.contains("virtual")
 
-            return isPresentation || looksExternalName
+            val dm = DisplayMetrics()
+            runCatching { disp.getRealMetrics(dm) }
+            val largeSecondaryDisplay = maxOf(dm.widthPixels, dm.heightPixels) >= 1000
+
+            return isPresentation || looksExternalName || largeSecondaryDisplay
         }
 
         @Suppress("DEPRECATION")

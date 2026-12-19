@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
@@ -13,6 +14,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Display
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.OrientationEventListener
 import android.view.Surface
 import android.view.WindowManager
@@ -30,9 +34,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -46,6 +54,7 @@ import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
+import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.service.CoverWorkspaceService
@@ -73,15 +82,36 @@ class MainActivity : ComponentActivity() {
     private var coverPresentation: CoverComposePresentation? = null
     private var launchedDexDisplayId: Int? = null
     private var coverServiceStartedOnce = false
+    private var lastDisplayTopologySig: String = ""
+    private val debouncedRefreshRunnable = Runnable { refreshDisplayAndRouting(force = false) }
 
     private val runtimePermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { }
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = refreshDisplayAndRouting()
-        override fun onDisplayRemoved(displayId: Int) = refreshDisplayAndRouting()
-        override fun onDisplayChanged(displayId: Int) = refreshDisplayAndRouting()
+        override fun onDisplayAdded(displayId: Int) = scheduleDisplayRefresh(force = true)
+        override fun onDisplayRemoved(displayId: Int) = scheduleDisplayRefresh(force = true)
+        override fun onDisplayChanged(displayId: Int) = scheduleDisplayRefresh(force = false)
+    }
+
+    private fun scheduleDisplayRefresh(force: Boolean) {
+        mainHandler.removeCallbacks(debouncedRefreshRunnable)
+        if (force) {
+            refreshDisplayAndRouting(force = true)
+        } else {
+            // Chặn bão sự kiện onDisplayChanged khi màn hình LTPO Z Flip 5 đổi tần số quét 24Hz↔120Hz (chống giật lag & nóng máy!)
+            mainHandler.postDelayed(debouncedRefreshRunnable, 260L)
+        }
+    }
+
+    private fun syncOrientationSensorState() {
+        val shouldListen = coverAutoRotateOn && (displayProfileState.value?.isCompactCover == true)
+        if (shouldListen) {
+            runCatching { orientationListener?.enable() }
+        } else {
+            runCatching { orientationListener?.disable() }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,29 +121,30 @@ class MainActivity : ComponentActivity() {
         forceInnerUiState.value = intent?.getBooleanExtra(EXTRA_FORCE_INNER, false) == true
 
         appRepository = AppRepository(applicationContext)
+        val initSettings = appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
+        DexPeripheralManager.start(applicationContext)
         WirelessAdbEngine.init(applicationContext)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
-        refreshDisplayAndRouting()
+        refreshDisplayAndRouting(force = true)
         requestNotificationPermissionIfNeeded()
 
-        val initSettings = appRepository.loadPixdeskSettings()
         coverAutoRotateOn = initSettings.coverAutoRotateEnabled
-        coverManualRotDeg = initSettings.coverRotationDegrees
+        coverManualRotDeg = 0
         orientationListener = object : OrientationEventListener(this) {
             override fun onOrientationChanged(orientation: Int) {
                 if (!coverAutoRotateOn || orientation == ORIENTATION_UNKNOWN) return
                 val profile = displayProfileState.value ?: return
                 if (!profile.isCompactCover) return
                 val now = System.currentTimeMillis()
-                if (now - lastCoverRotateAtMs < 400L) return
+                if (now - lastCoverRotateAtMs < 220L) return
                 val snapped = when {
-                    orientation >= 335 || orientation <= 25 -> 0
-                    orientation in 65..115 -> 270
-                    orientation in 155..205 -> 180
-                    orientation in 245..295 -> 90
+                    orientation >= 330 || orientation <= 30 -> 0
+                    orientation in 60..120 -> 270
+                    orientation in 150..210 -> 180
+                    orientation in 240..300 -> 90
                     else -> lastCoverSensorDeg
                 }
                 if (snapped != lastCoverSensorDeg) {
@@ -123,6 +154,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        applyMainCoverOrientation(initSettings.coverAutoRotateEnabled, 0)
 
         lifecycleScope.launch {
             AfkForegroundService.state.collect { state ->
@@ -160,11 +192,19 @@ class MainActivity : ComponentActivity() {
                         onCloseCoverMode = { forceInnerUiState.value = true }
                     )
                 } else {
-                    // Xoay 4 chiều bằng GPU Compose thuần (BoxWithConstraints + requiredSize) — KHÔNG gây crash/đóng băng One UI SubScreenWindow!
+                    // Xoay 4 chiều bằng GPU Compose thuần (đường ngắn nhất 90° không xoay ngược 270°!)
                     val deg = if (profile.isCompactCover) ((coverFallbackRotation.intValue % 360) + 360) % 360 else 0
+                    var continuousRot by remember { mutableFloatStateOf(deg.toFloat()) }
+                    LaunchedEffect(deg) {
+                        val curMod = (((continuousRot % 360f) + 360f) % 360f)
+                        var delta = deg - curMod
+                        if (delta > 180f) delta -= 360f
+                        if (delta < -180f) delta += 360f
+                        continuousRot += delta
+                    }
                     val smoothRot by animateFloatAsState(
-                        targetValue = deg.toFloat(),
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        targetValue = continuousRot,
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                         label = "main_cover_gpu_rot"
                     )
                     val isQuarterTurn = deg == 90 || deg == 270
@@ -193,6 +233,9 @@ class MainActivity : ComponentActivity() {
                             onStopAfk = { sendServiceAction(AfkForegroundService.ACTION_STOP) },
                             onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
                             onLaunchDexDesktop = { targetId -> launchDexUnified(targetId) },
+                            onLaunchMirrorDex = {
+                                CoverAppLauncher.launchDexDesktopOnDisplay(this@MainActivity, Display.DEFAULT_DISPLAY, allowFallbackToCurrent = true)
+                            },
                             onOpenCoverWorkspace = { launchCoverWorkspacePreferred(profile) },
                             onShowCoverPresentation = { showCoverPresentationFromActivity(profile) },
                             onCoverRotationChanged = { autoSensor, rDeg -> applyMainCoverOrientation(autoSensor, rDeg) },
@@ -242,6 +285,55 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val activeDex = dexPresentation ?: CoverWorkspaceService.activeDexPresentation
+        if (activeDex != null && activeDex.isHostShowing) {
+            if (activeDex.dispatchPhysicalKeyEvent(event)) return true
+        } else if (event.action == KeyEvent.ACTION_DOWN &&
+            displayProfileState.value?.hasExternalDexDisplay == true &&
+            (event.keyCode == KeyEvent.KEYCODE_META_LEFT || event.keyCode == KeyEvent.KEYCODE_META_RIGHT)
+        ) {
+            displayProfileState.value?.externalDisplayId?.let { launchDexUnified(it) }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        val activeDex = dexPresentation ?: CoverWorkspaceService.activeDexPresentation
+        if (activeDex != null && activeDex.isHostShowing &&
+            (ev.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+        ) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_HOVER_MOVE -> {
+                    val w = window.decorView.width
+                    val h = window.decorView.height
+                    if (w > 0 && h > 0) {
+                        val nx = (ev.x / w.toFloat()).coerceIn(0f, 1f)
+                        val ny = (ev.y / h.toFloat()).coerceIn(0f, 1f)
+                        FlipControlAccessibilityService.setSystemCursorNormalized(nx, ny)
+                        activeDex.updateCursorPosition(nx, ny)
+                    }
+                }
+                MotionEvent.ACTION_SCROLL -> {
+                    val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                    val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                    if (vs != 0f || hs != 0f) {
+                        activeDex.dispatchScroll(hs * 130f, vs * 150f)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_BUTTON_PRESS -> {
+                    if ((ev.actionButton and MotionEvent.BUTTON_SECONDARY) != 0) {
+                        activeDex.dispatchRightClickContextMenu()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -253,16 +345,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        displayManager.registerDisplayListener(displayListener, null)
-        orientationListener?.enable()
+        displayManager.registerDisplayListener(displayListener, mainHandler)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
-        refreshDisplayAndRouting()
+        refreshDisplayAndRouting(force = true)
+        syncOrientationSensorState()
         ensureCoverKeepAliveServiceIfEnabled()
     }
 
     override fun onStop() {
-        orientationListener?.disable()
-        displayManager.unregisterDisplayListener(displayListener)
+        mainHandler.removeCallbacks(debouncedRefreshRunnable)
+        runCatching { orientationListener?.disable() }
+        runCatching { displayManager.unregisterDisplayListener(displayListener) }
         // Nếu đã có quyền Overlay và đang cắm màn rời -> chuyển DeX sang Service nền để KHÔNG BỊ TẮT khi thu nhỏ MainActivity!
         val activeExtId = displayProfileState.value?.externalDisplayId
         if (dexPresentation?.isShowing == true && activeExtId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
@@ -296,13 +389,23 @@ class MainActivity : ComponentActivity() {
 
     private fun applyMainCoverOrientation(autoSensor: Boolean, manualDeg: Int) {
         coverAutoRotateOn = autoSensor
-        coverManualRotDeg = ((manualDeg % 360) + 360) % 360
-        if (displayProfileState.value?.isCompactCover != true) {
+        coverManualRotDeg = if (autoSensor) 0 else ((manualDeg % 360) + 360) % 360
+        syncOrientationSensorState()
+        val isCover = displayProfileState.value?.isCompactCover == true
+        if (!isCover) {
             coverFallbackRotation.intValue = 0
+            val targetOrientation = if (autoSensor) {
+                ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            if (requestedOrientation != targetOrientation) {
+                runCatching { requestedOrientation = targetOrientation }
+            }
             return
         }
         // KHÔNG gọi requestedOrientation động trên Z Flip 5 Flex Window để tránh crash/đóng băng One UI SubScreenWindow!
-        updateMainCoverRotation(if (autoSensor) lastCoverSensorDeg else coverManualRotDeg)
+        updateMainCoverRotation(if (autoSensor) lastCoverSensorDeg else 0)
     }
 
     @Suppress("DEPRECATION")
@@ -390,11 +493,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshDisplayAndRouting() {
-        val profile = DisplayProfile.from(this, resources.configuration)
-        displayProfileState.value = profile
+    private fun refreshDisplayAndRouting(force: Boolean = false) {
+        val topologySig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" }
+        if (!force && topologySig == lastDisplayTopologySig && displayProfileState.value != null) {
+            return
+        }
+        lastDisplayTopologySig = topologySig
 
-        val settings = appRepository.loadPixdeskSettings()
+        val profile = DisplayProfile.from(this, resources.configuration)
+        if (displayProfileState.value != profile) {
+            displayProfileState.value = profile
+        }
+        syncOrientationSensorState()
+
+        val settings = AppRepository.settingsFlow.value
         val extId = profile.externalDisplayId
 
         if (profile.hasExternalDexDisplay && extId != null && extId != Display.DEFAULT_DISPLAY && extId != profile.displayId) {

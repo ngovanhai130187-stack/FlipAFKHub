@@ -48,11 +48,23 @@ class CoverWorkspaceService : Service() {
     private var attachedDexDisplayId: Int? = null
     private var listenerRegistered = false
     private var wasCoverAwakeInService = false
+    private var lastDisplayTopologySig: String = ""
+    private val debouncedDisplaySyncRunnable = Runnable { syncDisplaysOnChange(force = false) }
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = syncDisplaysOnChange()
-        override fun onDisplayRemoved(displayId: Int) = syncDisplaysOnChange()
-        override fun onDisplayChanged(displayId: Int) = syncDisplaysOnChange()
+        override fun onDisplayAdded(displayId: Int) = scheduleDisplaySync(force = true)
+        override fun onDisplayRemoved(displayId: Int) = scheduleDisplaySync(force = true)
+        override fun onDisplayChanged(displayId: Int) = scheduleDisplaySync(force = false)
+    }
+
+    private fun scheduleDisplaySync(force: Boolean) {
+        mainHandler.removeCallbacks(debouncedDisplaySyncRunnable)
+        if (force) {
+            syncDisplaysOnChange(force = true)
+        } else {
+            // Bỏ qua bão onDisplayChanged từ màn hình LTPO 24Hz↔120Hz của Z Flip 5 (chống giật lag & nóng máy!)
+            mainHandler.postDelayed(debouncedDisplaySyncRunnable, 260L)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -61,6 +73,7 @@ class CoverWorkspaceService : Service() {
         super.onCreate()
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         appRepository = AppRepository(applicationContext)
+        appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
         createChannel()
         if (!listenerRegistered) {
@@ -92,13 +105,14 @@ class CoverWorkspaceService : Service() {
             }
             else -> {
                 startForeground(NOTIFICATION_ID, buildNotification("Giữ ổn định màn ngoài Flex & DeX khi gập/mở"))
-                syncDisplaysOnChange()
+                syncDisplaysOnChange(force = true)
             }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         if (listenerRegistered) {
             runCatching { displayManager.unregisterDisplayListener(displayListener) }
             listenerRegistered = false
@@ -138,8 +152,12 @@ class CoverWorkspaceService : Service() {
         }
     }
 
-    private fun syncDisplaysOnChange() {
-        val settings = appRepository.loadPixdeskSettings()
+    private fun syncDisplaysOnChange(force: Boolean = false) {
+        val topologySig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" }
+        if (!force && topologySig == lastDisplayTopologySig) return
+        lastDisplayTopologySig = topologySig
+
+        val settings = AppRepository.settingsFlow.value
         val cover = findActiveCoverDisplay()
         val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
         val isNowFoldedAwake = cover != null && (defaultDisp == null || defaultDisp.state != Display.STATE_ON)

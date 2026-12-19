@@ -1,7 +1,13 @@
 package com.flipafk.hub.ui
 
 import android.content.Context
+import android.os.Build
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.viewinterop.AndroidView
+import com.flipafk.hub.dex.DexPeripheralManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,6 +63,8 @@ fun TouchpadModeOverlay(
     targetMouseDisplayId: Int,
     pinnedApps: List<AppItem> = emptyList(),
     pointerScale: Float = 1.0f,
+    initialSensitivity: Float = 1.35f,
+    onSensitivityChanged: (Float) -> Unit = {},
     isWirelessAdbConnected: Boolean = true,
     onOpenWirelessAdb: () -> Unit = {},
     onOpenPermissionWizard: () -> Unit,
@@ -70,18 +78,24 @@ fun TouchpadModeOverlay(
     onToggleDexStartMenu: () -> Unit = {},
     onLaunchAppExternal: (AppItem) -> Unit = {},
     onOpenDexSettings: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
     onExitMouseMode: () -> Unit
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
 
-    var sensitivity by remember { mutableFloatStateOf(1.35f) }
+    remember(context) { DexPeripheralManager.start(context) }
+    val peripherals by DexPeripheralManager.state.collectAsState()
+
+    var sensitivity by remember(initialSensitivity) { mutableFloatStateOf(initialSensitivity.coerceIn(0.6f, 3.0f)) }
     var naturalScrolling by remember { mutableStateOf(true) }
     var rotatePad90 by remember { mutableStateOf(false) }
     var airGyroEnabled by remember { mutableStateOf(false) }
     var showGuideAndSettings by remember { mutableStateOf(false) }
     var hasTouchedOnce by remember { mutableStateOf(false) }
     var isHoldingDrag by remember { mutableStateOf(false) }
+    var pointerCaptureActive by remember { mutableStateOf(false) }
+    var captureHostView by remember { mutableStateOf<View?>(null) }
 
     var cursorXNorm by remember { mutableFloatStateOf(0.5f) }
     var cursorYNorm by remember { mutableFloatStateOf(0.5f) }
@@ -144,7 +158,29 @@ fun TouchpadModeOverlay(
         onCursorMove(cursorXNorm, cursorYNorm)
         onDispose {
             if (isHoldingDrag) onCursorDragHold(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching { captureHostView?.releasePointerCapture() }
+            }
             FlipControlAccessibilityService.setSystemMouseVisible(false)
+        }
+    }
+
+    val requestHardwarePointerCapture: () -> Unit = remember {
+        {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                captureHostView?.let { v ->
+                    if (v.hasPointerCapture()) {
+                        runCatching { v.releasePointerCapture() }
+                        pointerCaptureActive = false
+                        subtleStatusText = "Đã thả chuột USB/BT"
+                    } else {
+                        v.requestFocus()
+                        runCatching { v.requestPointerCapture() }
+                        pointerCaptureActive = true
+                        subtleStatusText = "Đã khoá chuột USB/BT sang màn DeX (bấm lại icon chuột để thả)"
+                    }
+                }
+            }
         }
     }
 
@@ -166,7 +202,7 @@ fun TouchpadModeOverlay(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // 1. TOÀN BỘ MÀN HÌNH ĐEN AMOLED LÀ BỀ MẶT BÀN DI CHUỘT S24 ULTRA
+        // 1. TOÀN BỘ MÀN HÌNH ĐEN AMOLED LÀ BỀ MẶT BÀN DI CHUỘT + BỘ NHẬN CHUỘT USB HUB / BLUETOOTH 1000HZ!
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -287,7 +323,127 @@ fun TouchpadModeOverlay(
                 },
             contentAlignment = Alignment.Center
         ) {
-            // Hình mờ tối giản chuẩn S24 Ultra — tự mờ đi ngay khi chạm để màn đen hoàn toàn
+            // View nhận PointerCapture (API 26+) cho chuột có dây USB qua Hub & chuột Bluetooth mượt như PC!
+            AndroidView(
+                factory = { ctx ->
+                    View(ctx).apply {
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        setOnHoverListener { v, ev ->
+                            if ((ev.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE && v.width > 0 && v.height > 0) {
+                                hasTouchedOnce = true
+                                val nx = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
+                                val ny = (ev.y / v.height.toFloat()).coerceIn(0f, 1f)
+                                cursorXNorm = nx
+                                cursorYNorm = ny
+                                FlipControlAccessibilityService.setSystemCursorNormalized(nx, ny)
+                                onCursorMove(nx, ny)
+                            }
+                            false
+                        }
+                        setOnGenericMotionListener { _, ev ->
+                            if ((ev.source and InputDevice.SOURCE_CLASS_POINTER) != 0 && ev.actionMasked == MotionEvent.ACTION_SCROLL) {
+                                val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                                val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                                if (vs != 0f || hs != 0f) {
+                                    performScroll(hs * 130f, vs * 150f)
+                                    return@setOnGenericMotionListener true
+                                }
+                            }
+                            false
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            var capturedPrimaryDown = false
+                            var capturedDragActive = false
+                            var capturedTravel = 0f
+                            setOnCapturedPointerListener { _, ev ->
+                                hasTouchedOnce = true
+                                pointerCaptureActive = true
+                                when (ev.actionMasked) {
+                                    MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE -> {
+                                        val dx = ev.x * sensitivity * 1.45f
+                                        val dy = ev.y * sensitivity * 1.45f
+                                        if (dx != 0f || dy != 0f) {
+                                            if (capturedPrimaryDown) {
+                                                capturedTravel += hypot(dx, dy)
+                                                if (!capturedDragActive && capturedTravel > 12f) {
+                                                    capturedDragActive = true
+                                                    isHoldingDrag = true
+                                                    onCursorDragHold(true)
+                                                }
+                                            }
+                                            applyRelativeDelta(dx, dy)
+                                        }
+                                        true
+                                    }
+                                    MotionEvent.ACTION_SCROLL -> {
+                                        val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                                        val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                                        if (vs != 0f || hs != 0f) performScroll(hs * 130f, vs * 150f)
+                                        true
+                                    }
+                                    MotionEvent.ACTION_BUTTON_PRESS -> {
+                                        when (ev.actionButton) {
+                                            MotionEvent.BUTTON_PRIMARY -> {
+                                                capturedPrimaryDown = true
+                                                capturedDragActive = false
+                                                capturedTravel = 0f
+                                            }
+                                            MotionEvent.BUTTON_SECONDARY -> performRightClick()
+                                            MotionEvent.BUTTON_TERTIARY -> FlipControlAccessibilityService.performBack()
+                                        }
+                                        true
+                                    }
+                                    MotionEvent.ACTION_BUTTON_RELEASE -> {
+                                        if (ev.actionButton == MotionEvent.BUTTON_PRIMARY) {
+                                            if (capturedDragActive) {
+                                                capturedDragActive = false
+                                                isHoldingDrag = false
+                                                onCursorDragHold(false)
+                                            } else if (capturedPrimaryDown) {
+                                                performLeftClick()
+                                            }
+                                            capturedPrimaryDown = false
+                                            capturedTravel = 0f
+                                        }
+                                        true
+                                    }
+                                    MotionEvent.ACTION_DOWN -> {
+                                        if (ev.actionButton == 0 && !capturedPrimaryDown) {
+                                            if ((ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0) performRightClick()
+                                            else {
+                                                capturedPrimaryDown = true
+                                                capturedDragActive = false
+                                                capturedTravel = 0f
+                                            }
+                                        }
+                                        true
+                                    }
+                                    MotionEvent.ACTION_UP -> {
+                                        if (ev.actionButton == 0 && capturedPrimaryDown) {
+                                            if (capturedDragActive) {
+                                                capturedDragActive = false
+                                                isHoldingDrag = false
+                                                onCursorDragHold(false)
+                                            } else {
+                                                performLeftClick()
+                                            }
+                                            capturedPrimaryDown = false
+                                            capturedTravel = 0f
+                                        }
+                                        true
+                                    }
+                                    else -> true
+                                }
+                            }
+                        }
+                        captureHostView = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Hình mờ tối giản chuẩn One UI 8 DeX — tự mờ đi ngay khi chạm để màn đen hoàn toàn
             AnimatedVisibility(visible = !hasTouchedOnce, enter = fadeIn(), exit = fadeOut()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -295,24 +451,45 @@ fun TouchpadModeOverlay(
                     modifier = Modifier.padding(horizontal = 24.dp)
                 ) {
                     Icon(
-                        Icons.Outlined.TouchApp,
+                        if (peripherals.hasAnyExternalInput) Icons.Outlined.Mouse else Icons.Outlined.TouchApp,
                         contentDescription = null,
-                        tint = Color(0xFF334155),
+                        tint = if (peripherals.hasAnyExternalInput) Color(0xFF60A5FA) else Color(0xFF334155),
                         modifier = Modifier.size(40.dp)
                     )
                     Text(
-                        text = "Bàn di chuột Samsung DeX",
+                        text = if (peripherals.hasAnyExternalInput) {
+                            "Đã kết nối: ${peripherals.shortSummaryVi()}"
+                        } else {
+                            "Bàn di chuột One UI 8 DeX"
+                        },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0xFF64748B)
+                        color = if (peripherals.hasAnyExternalInput) Color(0xFF93C5FD) else Color(0xFF64748B),
+                        textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "1 ngón: Di chuyển / Chọn · 2 ngón: Cuộn / Chuột phải\n3 ngón: Quay lại / Desktop · 4 ngón: Tất cả ứng dụng",
+                        text = if (peripherals.hasAnyExternalInput) {
+                            "Rê chuột USB/BT hoặc dùng ngón tay ngay tại đây · Phím Win: Ứng dụng · Esc: Quay lại"
+                        } else {
+                            "1 ngón: Di chuyển / Chọn · 2 ngón: Cuộn / Chuột phải\n3 ngón: Quay lại / Desktop · 4 ngón: Tất cả ứng dụng\nHỗ trợ cắm Chuột/Phím có dây qua USB-C Hub hoặc Bluetooth!"
+                        },
                         fontSize = 11.sp,
                         color = Color(0xFF475569),
                         textAlign = TextAlign.Center,
                         lineHeight = 16.sp
                     )
+                    if (peripherals.hasMouse && !pointerCaptureActive) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF1D4ED8))
+                                .clickable(onClick = requestHardwarePointerCapture)
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text("Khoá chuột USB/BT mượt như PC", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        }
+                    }
                 }
             }
 
@@ -349,9 +526,9 @@ fun TouchpadModeOverlay(
                         .background(Color(0xFF22C55E))
                 )
                 Text(
-                    text = "DeX · $connectedTargetName",
-                    fontSize = 12.sp,
-                    color = Color(0xFF94A3B8),
+                    text = if (peripherals.hasAnyExternalInput) "DeX · ${peripherals.shortSummaryVi()}" else "DeX · $connectedTargetName",
+                    fontSize = 11.5.sp,
+                    color = if (peripherals.hasAnyExternalInput) Color(0xFF93C5FD) else Color(0xFF94A3B8),
                     maxLines = 1
                 )
                 IconButton(
@@ -371,6 +548,19 @@ fun TouchpadModeOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (peripherals.hasMouse) {
+                    IconButton(onClick = requestHardwarePointerCapture, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Outlined.Mouse,
+                            "Khoá chuột USB/BT sang màn DeX",
+                            tint = if (pointerCaptureActive) Color(0xFF22C55E) else Color(0xFF60A5FA),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onOpenBluetoothSettings, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.Bluetooth, "Kết nối chuột/phím Bluetooth", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+                }
                 IconButton(onClick = recenterPointer, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Outlined.MyLocation, "Căn giữa", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
                 }
@@ -395,10 +585,13 @@ fun TouchpadModeOverlay(
                 }
                 IconButton(
                     onClick = {
-                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                        @Suppress("DEPRECATION")
-                        imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
-                        hostView.requestFocus()
+                        val toggled = FlipControlAccessibilityService.toggleFloatingKeyboard(targetMouseDisplayId)
+                        if (!toggled) {
+                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            @Suppress("DEPRECATION")
+                            imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+                            hostView.requestFocus()
+                        }
                     },
                     modifier = Modifier.size(34.dp)
                 ) {
@@ -491,18 +684,21 @@ fun TouchpadModeOverlay(
                         }
 
                         Text(
-                            text = "• 1 ngón: Di chuyển / Chạm chọn / Nhấn giữ rồi rê để Kéo thả\n• 2 ngón: Chạm = Chuột phải · Vuốt = Cuộn trang\n• 3 ngón: Chạm = Quay lại · Vuốt xuống = Desktop · Lên = Gần đây\n• 4 ngón: Chạm = Mở tất cả ứng dụng DeX",
-                            fontSize = 12.sp,
+                            text = "• Bàn di chuột: 1 ngón chọn/kéo · 2 ngón cuộn/chuột phải · 3 ngón quay lại/Desktop · 4 ngón Ứng dụng\n• Chuột & Phím USB (Hub) / Bluetooth: Cắm hoặc ghép nối là dùng ngay! Bấm icon 🖱 để khoá chuột mượt như PC.\n• Phím tắt: Win = Ứng dụng · Win+S = Tìm kiếm · Win+D = Desktop · Alt+Tab = Chuyển app · Esc = Quay lại",
+                            fontSize = 11.5.sp,
                             color = Color(0xFFCBD5E1),
-                            lineHeight = 18.sp
+                            lineHeight = 17.sp
                         )
 
                         Column {
-                            Text("Tốc độ con trỏ: ${"%.1f".format(sensitivity)}x", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                            Text("Độ nhạy chạm / con trỏ: ${"%.2f".format(sensitivity)}x", fontSize = 12.sp, color = Color(0xFF94A3B8))
                             Slider(
                                 value = sensitivity,
-                                onValueChange = { sensitivity = it },
-                                valueRange = 0.6f..2.8f
+                                onValueChange = {
+                                    sensitivity = it
+                                    onSensitivityChanged(it)
+                                },
+                                valueRange = 0.6f..3.0f
                             )
                         }
 

@@ -1,6 +1,7 @@
 package com.flipafk.hub.ui.pixdesk
 
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -31,12 +32,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
+import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskUiStyle
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.service.AfkSessionState
+import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 
 private data class PixTile(
@@ -58,6 +62,7 @@ private data class PixTile(
 @Composable
 fun PixdeskQuickSettingsScreen(
     settings: PixdeskSettings,
+    displayProfile: DisplayProfile,
     toggleState: SystemToggleState,
     afkState: AfkSessionState,
     mediaSnapshot: MediaPlaybackSnapshot,
@@ -121,18 +126,19 @@ fun PixdeskQuickSettingsScreen(
             onClick = { quickActions.toggleFlashlight(); onRefreshToggles() }
         ),
         PixTile(
-            icon = Icons.Outlined.ScreenRotation,
-            label = "Tự xoay",
-            active = toggleState.autoRotateEnabled || settings.coverAutoRotateEnabled,
+            icon = if (settings.coverAutoRotateEnabled) Icons.Outlined.ScreenRotation else Icons.Outlined.ScreenLockRotation,
+            label = if (settings.coverAutoRotateEnabled) "Tự xoay: BẬT" else "Tự xoay: TẮT",
+            active = settings.coverAutoRotateEnabled,
             onClick = {
-                val nextAuto = !(toggleState.autoRotateEnabled && settings.coverAutoRotateEnabled)
-                quickActions.toggleAutoRotate(onOpenPermissionWizard)
+                val nextAuto = !settings.coverAutoRotateEnabled
+                quickActions.setAutoRotateDirect(nextAuto, onOpenPermissionWizard)
                 onUpdateSettings(settings.copy(coverAutoRotateEnabled = nextAuto, coverRotationDegrees = 0))
                 onRefreshToggles()
-            },
-            onLongClick = {
-                val nextDeg = (settings.coverRotationDegrees + 90) % 360
-                onUpdateSettings(settings.copy(coverAutoRotateEnabled = false, coverRotationDegrees = nextDeg))
+                Toast.makeText(
+                    context,
+                    if (nextAuto) "Đã BẬT tự xoay — xoay hướng nào màn hình chủ động xoay hướng đó" else "Đã TẮT tự xoay màn hình",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         ),
         PixTile(
@@ -172,8 +178,11 @@ fun PixdeskQuickSettingsScreen(
         PixTile(
             icon = Icons.Outlined.Home,
             label = "Thanh điều hướng",
-            active = toggleState.flexEdgePillOn || settings.advancedCoverLauncher,
-            onClick = onToggleNavBarOverlay
+            active = toggleState.virtualNavBarOn || settings.virtualNavBarEnabled,
+            onClick = onToggleNavBarOverlay,
+            onLongClick = {
+                FlipControlAccessibilityService.toggleFloatingKeyboard(displayProfile.displayId)
+            }
         )
     )
 
@@ -418,7 +427,7 @@ fun PixdeskQuickSettingsScreen(
             }
         }
 
-        // 3. Thẻ Tuỳ chỉnh 8 mục
+        // 3. Thẻ Tuỳ chỉnh ĐẦY ĐỦ: Thanh kéo Giao diện màn ngoài, DPI màn rời DeX, Bàn phím, Tác vụ & Độ nhạy chạm!
         item(key = "pixdesk_customize_card") {
             Column(
                 modifier = Modifier
@@ -429,30 +438,229 @@ fun PixdeskQuickSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Tuỳ chỉnh", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textSub)
+                Text("Tuỳ chỉnh giao diện, bàn phím & tác vụ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textSub)
 
-                StepperRow(
-                    title = "Cỡ giao diện",
-                    valueText = "${settings.uiScalePercent}%",
+                // 1. Thanh kéo Thay đổi giao diện màn hình ngoài (Flex Window) — HOẠT ĐỘNG TRỰC TIẾP!
+                SliderStepperBlock(
+                    title = "Giao diện màn hình ngoài (Flex)",
+                    valueText = "${settings.coverUiScalePercent}%",
+                    value = settings.coverUiScalePercent.toFloat(),
+                    valueRange = 65f..125f,
                     isDark = isDark,
+                    onValueChange = { next ->
+                        val v = next.toInt().coerceIn(65, 125)
+                        onUpdateSettings(settings.copy(coverUiScalePercent = v))
+                    },
+                    onValueChangeFinished = {
+                        displayProfile.coverDisplayId?.let { cId ->
+                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * settings.coverUiScalePercent / 100))
+                        }
+                    },
+                    onMinus = {
+                        val v = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
+                        onUpdateSettings(settings.copy(coverUiScalePercent = v))
+                        displayProfile.coverDisplayId?.let { cId ->
+                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100))
+                        }
+                    },
+                    onPlus = {
+                        val v = (settings.coverUiScalePercent + 5).coerceIn(65, 125)
+                        onUpdateSettings(settings.copy(coverUiScalePercent = v))
+                        displayProfile.coverDisplayId?.let { cId ->
+                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100))
+                        }
+                    }
+                )
+
+                // 3 chế độ khung hình màn hình ngoài (Tràn Flex / Gọn tránh Camera / Chuẩn One UI)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val modes = listOf("fit_full" to "Tràn Flex", "safe_4_3" to "Tránh Camera", "natural" to "Chuẩn One UI")
+                    modes.forEach { (id, label) ->
+                        val sel = settings.coverLayoutMode == id
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (sel) PixdeskColors.ToggleOnAmber else btnBg)
+                                .clickable { onUpdateSettings(settings.copy(coverLayoutMode = id)) }
+                                .padding(vertical = 7.dp, horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sel) Color(0xFF111827) else textMain,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Chọn số cột ứng dụng màn ngoài (3 / 4 / 5 cột) + Đặt lại cỡ gốc
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(3, 4, 5).forEach { cols ->
+                        val sel = settings.coverGridColumns == cols
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (sel) PixdeskColors.ToggleOnAmber else btnBg)
+                                .clickable { onUpdateSettings(settings.copy(coverGridColumns = cols)) }
+                                .padding(vertical = 7.dp, horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Lưới $cols cột",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sel) Color(0xFF111827) else textMain,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(btnBg)
+                            .clickable {
+                                onUpdateSettings(settings.copy(coverUiScalePercent = 85, iconScalePercent = 100, coverGridColumns = 4))
+                                displayProfile.coverDisplayId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, null) }
+                            }
+                            .padding(vertical = 7.dp, horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Gốc", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2563EB))
+                    }
+                }
+
+                // 2. Thanh kéo Thay đổi giao diện / DPI màn hình rời DeX S24 Ultra (160 - 360 dpi)
+                SliderStepperBlock(
+                    title = "Giao diện / DPI màn rời DeX",
+                    valueText = "${settings.desktopDpi} dpi",
+                    value = settings.desktopDpi.toFloat(),
+                    valueRange = 160f..360f,
+                    isDark = isDark,
+                    onValueChange = { next ->
+                        val dpi = next.toInt().coerceIn(160, 360)
+                        onUpdateSettings(settings.copy(desktopDpi = dpi))
+                    },
+                    onValueChangeFinished = {
+                        displayProfile.externalDisplayId?.let { extId ->
+                            WirelessAdbEngine.applyDisplayDensityAsync(extId, settings.desktopDpi)
+                        }
+                    },
+                    onMinus = {
+                        val dpi = (settings.desktopDpi - 12).coerceIn(160, 360)
+                        onUpdateSettings(settings.copy(desktopDpi = dpi))
+                        displayProfile.externalDisplayId?.let { extId ->
+                            WirelessAdbEngine.applyDisplayDensityAsync(extId, dpi)
+                        }
+                    },
+                    onPlus = {
+                        val dpi = (settings.desktopDpi + 12).coerceIn(160, 360)
+                        onUpdateSettings(settings.copy(desktopDpi = dpi))
+                        displayProfile.externalDisplayId?.let { extId ->
+                            WirelessAdbEngine.applyDisplayDensityAsync(extId, dpi)
+                        }
+                    }
+                )
+
+                // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (20% - 55%) + nút Mở thử Bàn phím nổi ⌨
+                SliderStepperBlock(
+                    title = "Kích cỡ bàn phím",
+                    valueText = "${settings.keyboardHeightPercent}%",
+                    value = settings.keyboardHeightPercent.toFloat(),
+                    valueRange = 20f..55f,
+                    isDark = isDark,
+                    onValueChange = { next ->
+                        onUpdateSettings(settings.copy(keyboardHeightPercent = next.toInt().coerceIn(20, 55)))
+                    },
+                    onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 3).coerceIn(20, 55))) },
+                    onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 3).coerceIn(20, 55))) }
+                )
+
+                ActionPillRow(
+                    title = "Bàn phím nổi đổi cỡ (Flex & DeX)",
+                    pillText = if (FlipControlAccessibilityService.isFloatingKeyboardActive) "Đang mở ⌨" else "Mở phím ⌨",
+                    highlightAmber = FlipControlAccessibilityService.isFloatingKeyboardActive,
+                    isDark = isDark,
+                    onClick = {
+                        if (!FlipControlAccessibilityService.toggleFloatingKeyboard(displayProfile.displayId)) {
+                            Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để mở Bàn phím nổi đổi cỡ", Toast.LENGTH_LONG).show()
+                            onOpenPermissionWizard()
+                        }
+                    }
+                )
+
+                // 4. Thanh kéo Tăng/Giảm Kích cỡ các tác vụ, thanh điều hướng & Taskbar (70% - 140%)
+                SliderStepperBlock(
+                    title = "Kích cỡ tác vụ & điều hướng",
+                    valueText = "${settings.taskScalePercent}%",
+                    value = settings.taskScalePercent.toFloat(),
+                    valueRange = 70f..140f,
+                    isDark = isDark,
+                    onValueChange = { next ->
+                        onUpdateSettings(settings.copy(taskScalePercent = next.toInt().coerceIn(70, 140)))
+                    },
+                    onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
+                    onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
+                )
+
+                // 5. Thanh kéo Tăng/Giảm Độ nhạy chạm & Bàn di chuột (0.6x - 3.0x)
+                SliderStepperBlock(
+                    title = "Độ nhạy chạm / Bàn di chuột",
+                    valueText = "${"%.2f".format(settings.touchSensitivity)}x",
+                    value = settings.touchSensitivity,
+                    valueRange = 0.6f..3.0f,
+                    isDark = isDark,
+                    onValueChange = { next ->
+                        onUpdateSettings(settings.copy(touchSensitivity = next.coerceIn(0.6f, 3.0f)))
+                    },
+                    onMinus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f))) },
+                    onPlus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f))) }
+                )
+
+                // 6. Cỡ giao diện màn trong & Cỡ biểu tượng
+                SliderStepperBlock(
+                    title = "Cỡ giao diện màn trong",
+                    valueText = "${settings.uiScalePercent}%",
+                    value = settings.uiScalePercent.toFloat(),
+                    valueRange = 70f..120f,
+                    isDark = isDark,
+                    onValueChange = { next ->
+                        onUpdateSettings(settings.copy(uiScalePercent = next.toInt().coerceIn(70, 120)))
+                    },
                     onMinus = { onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent - 5).coerceIn(70, 120))) },
                     onPlus = { onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent + 5).coerceIn(70, 120))) }
                 )
 
-                StepperRow(
-                    title = "Cỡ biểu tượng",
+                SliderStepperBlock(
+                    title = "Cỡ biểu tượng ứng dụng",
                     valueText = "${settings.iconScalePercent}%",
+                    value = settings.iconScalePercent.toFloat(),
+                    valueRange = 70f..130f,
                     isDark = isDark,
+                    onValueChange = { next ->
+                        onUpdateSettings(settings.copy(iconScalePercent = next.toInt().coerceIn(70, 130)))
+                    },
                     onMinus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 5).coerceIn(70, 130))) },
                     onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 5).coerceIn(70, 130))) }
                 )
 
-                StepperRow(
-                    title = "Bàn phím cao",
-                    valueText = "${settings.keyboardHeightPercent}%",
+                ActionPillRow(
+                    title = "Phạm vi thanh điều hướng ảo",
+                    pillText = if (settings.virtualNavBarCoverOnly) "Chỉ màn ngoài" else "Mọi màn hình",
+                    highlightAmber = !settings.virtualNavBarCoverOnly && settings.virtualNavBarEnabled,
                     isDark = isDark,
-                    onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 2).coerceIn(20, 50))) },
-                    onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 2).coerceIn(20, 50))) }
+                    onClick = { onUpdateSettings(settings.copy(virtualNavBarCoverOnly = !settings.virtualNavBarCoverOnly)) }
                 )
 
                 ActionPillRow(
@@ -503,6 +711,58 @@ fun PixdeskQuickSettingsScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SliderStepperBlock(
+    title: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    isDark: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    val textMain = PixdeskColors.primaryText(isDark)
+    val btnBg = PixdeskColors.softButtonSurface(isDark)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = textMain, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier.size(30.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
+                    contentAlignment = Alignment.Center
+                ) { Text("−", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = textMain) }
+
+                Text(
+                    text = valueText,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = textMain,
+                    modifier = Modifier.widthIn(min = 48.dp),
+                    textAlign = TextAlign.Center
+                )
+
+                Box(
+                    modifier = Modifier.size(30.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
+                    contentAlignment = Alignment.Center
+                ) { Text("+", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = textMain) }
+            }
+        }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+            modifier = Modifier.fillMaxWidth().height(28.dp)
+        )
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -43,6 +44,7 @@ import com.flipafk.hub.R
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 import kotlinx.coroutines.launch
@@ -468,12 +470,56 @@ fun PixdeskFullControlScreen(
                     onClick = onOpenCoverAppsPicker
                 )
                 SettingsDivider(isDark)
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Giao diện màn hình ngoài (Flex): ${settings.coverUiScalePercent}%", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Text(
+                            text = "Mặc định",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentBlue,
+                            modifier = Modifier.clickable {
+                                onUpdateSettings(settings.copy(coverUiScalePercent = 85))
+                                displayProfile.coverDisplayId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, null) }
+                            }
+                        )
+                    }
+                    Slider(
+                        value = settings.coverUiScalePercent.toFloat(),
+                        onValueChange = { onUpdateSettings(settings.copy(coverUiScalePercent = it.toInt().coerceIn(65, 125))) },
+                        onValueChangeFinished = {
+                            displayProfile.coverDisplayId?.let { cId ->
+                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * settings.coverUiScalePercent / 100))
+                            }
+                        },
+                        valueRange = 65f..125f,
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                    )
+                    Text("Kích cỡ bàn phím: ${settings.keyboardHeightPercent}% · Tác vụ: ${settings.taskScalePercent}%", fontSize = 11.sp, color = textSub)
+                    Slider(
+                        value = settings.keyboardHeightPercent.toFloat(),
+                        onValueChange = { onUpdateSettings(settings.copy(keyboardHeightPercent = it.toInt().coerceIn(20, 55))) },
+                        valueRange = 20f..55f,
+                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    )
+                    Slider(
+                        value = settings.taskScalePercent.toFloat(),
+                        onValueChange = { onUpdateSettings(settings.copy(taskScalePercent = it.toInt().coerceIn(70, 140))) },
+                        valueRange = 70f..140f,
+                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    )
+                }
+                SettingsDivider(isDark)
                 SettingsSwitchItem(
                     icon = Icons.Outlined.Home,
                     iconBg = accentAmber,
                     iconTint = Color(0xFF111827),
-                    title = "Thanh điều hướng ảo",
-                    subtitle = "Hiển thị thanh điều hướng ảo trên màn hình ngoài",
+                    title = "Thanh điều hướng ảo (◁ ○ ▢ ⌨)",
+                    subtitle = "Hiển thị thanh điều hướng mượt & nút mở bàn phím nổi (kéo lên/xuống được)",
                     checked = settings.virtualNavBarEnabled,
                     textMain = textMain,
                     textSub = textSub,
@@ -586,22 +632,39 @@ fun PixdeskFullControlScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(boost120Hz = it)) }
                 )
                 SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.FormatSize,
-                    iconBg = accentBlue,
-                    title = "Chỉnh DPI trên Desktop",
-                    subtitle = "Tự động (${settings.desktopDpi} dpi) · Chạm để đổi",
-                    textMain = textMain,
-                    textSub = textSub,
-                    onClick = {
-                        val nextDpi = when (settings.desktopDpi) {
-                            200 -> 248
-                            248 -> 306
-                            else -> 200
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Chỉnh DPI & Giao diện DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                            Text("Áp dụng tức thì cho giao diện DeX S24 Ultra & màn hình rời", fontSize = 11.sp, color = textSub)
                         }
-                        onUpdateSettings(settings.copy(desktopDpi = nextDpi))
+                        Text(
+                            text = "240 dpi",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentBlue,
+                            modifier = Modifier.clickable {
+                                onUpdateSettings(settings.copy(desktopDpi = 240))
+                                displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, null) }
+                            }
+                        )
                     }
-                )
+                    Slider(
+                        value = settings.desktopDpi.toFloat(),
+                        onValueChange = { onUpdateSettings(settings.copy(desktopDpi = it.toInt().coerceIn(160, 360))) },
+                        onValueChangeFinished = {
+                            displayProfile.externalDisplayId?.let { extId ->
+                                WirelessAdbEngine.applyDisplayDensityAsync(extId, settings.desktopDpi)
+                            }
+                        },
+                        valueRange = 160f..360f,
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                    )
+                }
                 SettingsDivider(isDark)
                 SettingsActionItem(
                     icon = Icons.Outlined.NearMe,

@@ -56,8 +56,13 @@ class AppRepository(private val context: Context) {
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
+            coverUiScalePercent = prefs.getInt(KEY_COVER_UI_SCALE, prefs.getInt(KEY_UI_SCALE, 85)).coerceIn(65, 125),
+            coverLayoutMode = prefs.getString(KEY_COVER_LAYOUT_MODE, "fit_full") ?: "fit_full",
+            coverGridColumns = prefs.getInt(KEY_COVER_GRID_COLS, 4).coerceIn(3, 5),
             iconScalePercent = prefs.getInt(KEY_ICON_SCALE, 90).coerceIn(70, 130),
-            keyboardHeightPercent = prefs.getInt(KEY_KB_HEIGHT, 32).coerceIn(20, 50),
+            keyboardHeightPercent = prefs.getInt(KEY_KB_HEIGHT, 34).coerceIn(20, 55),
+            taskScalePercent = prefs.getInt(KEY_TASK_SCALE, 100).coerceIn(70, 140),
+            touchSensitivity = prefs.getFloat(KEY_TOUCH_SENSITIVITY, 1.35f).coerceIn(0.6f, 3.0f),
             showNotificationBadge = prefs.getBoolean(KEY_NOTIF_BADGE, true),
             dockPinMode = DockPinMode.fromId(prefs.getString(KEY_DOCK_PIN, null)),
             uiStyle = PixdeskUiStyle.fromId(prefs.getString(KEY_UI_STYLE, null)),
@@ -72,6 +77,7 @@ class AppRepository(private val context: Context) {
             advancedCoverLauncher = prefs.getBoolean(KEY_ADV_COVER, true),
             replaceSamsungCoverHome = prefs.getBoolean(KEY_REPLACE_HOME, true),
             virtualNavBarEnabled = prefs.getBoolean(KEY_VIRTUAL_NAV, false),
+            virtualNavBarCoverOnly = prefs.getBoolean(KEY_VIRTUAL_NAV_COVER_ONLY, false),
             doubleTapToSleepEnabled = prefs.getBoolean(KEY_DOUBLE_TAP_SLEEP, true),
             coverAutoRotateEnabled = prefs.getBoolean(KEY_COVER_AUTO_ROT, true),
             coverRotationDegrees = prefs.getInt(KEY_COVER_ROT_DEG, 0),
@@ -81,7 +87,7 @@ class AppRepository(private val context: Context) {
             coverAsTouchpadOnDex = prefs.getBoolean(KEY_COVER_TOUCHPAD, true),
             wifiCastEnabled = prefs.getBoolean(KEY_WIFI_CAST, false),
             wirelessPinCode = prefs.getString(KEY_PIN_CODE, "597 822") ?: "597 822",
-            desktopDpi = prefs.getInt(KEY_DESKTOP_DPI, 248),
+            desktopDpi = prefs.getInt(KEY_DESKTOP_DPI, 240).coerceIn(160, 360),
             pointerSize = PointerSizePreset.fromId(prefs.getString(KEY_POINTER_SIZE, null)),
             splitLayout = SplitLayoutPreset.fromId(prefs.getString(KEY_SPLIT_LAYOUT, null)),
             boost120Hz = prefs.getBoolean(KEY_BOOST_120, true),
@@ -99,8 +105,13 @@ class AppRepository(private val context: Context) {
         prefs.edit()
             .putBoolean(KEY_ENABLED, s.pixdeskEnabled)
             .putInt(KEY_UI_SCALE, s.uiScalePercent)
+            .putInt(KEY_COVER_UI_SCALE, s.coverUiScalePercent)
+            .putString(KEY_COVER_LAYOUT_MODE, s.coverLayoutMode)
+            .putInt(KEY_COVER_GRID_COLS, s.coverGridColumns)
             .putInt(KEY_ICON_SCALE, s.iconScalePercent)
             .putInt(KEY_KB_HEIGHT, s.keyboardHeightPercent)
+            .putInt(KEY_TASK_SCALE, s.taskScalePercent)
+            .putFloat(KEY_TOUCH_SENSITIVITY, s.touchSensitivity)
             .putBoolean(KEY_NOTIF_BADGE, s.showNotificationBadge)
             .putString(KEY_DOCK_PIN, s.dockPinMode.id)
             .putString(KEY_UI_STYLE, s.uiStyle.id)
@@ -115,6 +126,7 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_ADV_COVER, s.advancedCoverLauncher)
             .putBoolean(KEY_REPLACE_HOME, s.replaceSamsungCoverHome)
             .putBoolean(KEY_VIRTUAL_NAV, s.virtualNavBarEnabled)
+            .putBoolean(KEY_VIRTUAL_NAV_COVER_ONLY, s.virtualNavBarCoverOnly)
             .putBoolean(KEY_DOUBLE_TAP_SLEEP, s.doubleTapToSleepEnabled)
             .putBoolean(KEY_COVER_AUTO_ROT, s.coverAutoRotateEnabled)
             .putInt(KEY_COVER_ROT_DEG, s.coverRotationDegrees)
@@ -164,18 +176,27 @@ class AppRepository(private val context: Context) {
     }
 
     private fun updateCacheFlags(pinned: Set<String>, afk: Set<String>) {
-        cachedApps = cachedApps?.map {
-            it.copy(isPinned = it.packageName in pinned, isAfkTagged = it.packageName in afk)
+        val updater: (List<AppItem>?) -> List<AppItem>? = { list ->
+            list?.map {
+                it.copy(isPinned = it.packageName in pinned, isAfkTagged = it.packageName in afk)
+            }
         }
+        cachedApps = updater(cachedApps)
+        sharedAppsCache = updater(sharedAppsCache)
     }
 
     /**
      * Tải ĐẦY ĐỦ 100% ứng dụng cài trên Z Flip 5 bằng LauncherApps API (fallback PackageManager),
-     * nén icon 64x64 vào Shared Icon Cache để khởi động tức thì trên cả Flex Window và DeX PC.
+     * chia sẻ Shared Cache toàn app (MainActivity, CoverActivity, DeX, Service dùng chung -> không quét lại gây nóng máy!).
      */
     suspend fun loadInstalledApps(forceRefresh: Boolean = false): List<AppItem> =
         withContext(Dispatchers.IO) {
-            if (!forceRefresh && cachedApps != null) return@withContext cachedApps!!
+            if (!forceRefresh) {
+                (cachedApps ?: sharedAppsCache)?.let {
+                    cachedApps = it
+                    return@withContext it
+                }
+            }
 
             val pinned = getPinnedPackages()
             val afk = getAfkPackages()
@@ -236,6 +257,7 @@ class AppRepository(private val context: Context) {
                 .sortedWith(compareByDescending<AppItem> { it.isPinned }.thenBy { it.label.lowercase() })
 
             cachedApps = sorted
+            sharedAppsCache = sorted
             sorted
         }
 
@@ -340,7 +362,9 @@ class AppRepository(private val context: Context) {
         private val _settingsFlow = MutableStateFlow(PixdeskSettings())
         val settingsFlow: StateFlow<PixdeskSettings> = _settingsFlow.asStateFlow()
 
-        // Chia sẻ icon & wallpaper cache xuyên suốt cả MainActivity và DexDesktopActivity (chống load lại gây nóng máy!)
+        // Chia sẻ danh sách app, icon & wallpaper cache xuyên suốt MainActivity, CoverActivity, DeX & Service (chống load lại gây nóng máy!)
+        @Volatile
+        private var sharedAppsCache: List<AppItem>? = null
         private val iconCache = object : LruCache<String, Bitmap>(220) {}
         private val imageBitmapCache = object : LruCache<String, ImageBitmap>(220) {}
         private val wallpaperCache = object : LruCache<String, Bitmap>(3) {}
@@ -364,8 +388,13 @@ class AppRepository(private val context: Context) {
         private const val KEY_FLEX_SCALE = "flex_scale_mode"
         private const val KEY_ENABLED = "pix_enabled"
         private const val KEY_UI_SCALE = "pix_ui_scale"
+        private const val KEY_COVER_UI_SCALE = "pix_cover_ui_scale"
+        private const val KEY_COVER_LAYOUT_MODE = "pix_cover_layout_mode"
+        private const val KEY_COVER_GRID_COLS = "pix_cover_grid_cols"
         private const val KEY_ICON_SCALE = "pix_icon_scale"
         private const val KEY_KB_HEIGHT = "pix_kb_height"
+        private const val KEY_TASK_SCALE = "pix_task_scale"
+        private const val KEY_TOUCH_SENSITIVITY = "pix_touch_sensitivity"
         private const val KEY_NOTIF_BADGE = "pix_notif_badge"
         private const val KEY_DOCK_PIN = "pix_dock_pin"
         private const val KEY_UI_STYLE = "pix_ui_style"
@@ -380,6 +409,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_ADV_COVER = "pix_adv_cover"
         private const val KEY_REPLACE_HOME = "pix_replace_home"
         private const val KEY_VIRTUAL_NAV = "pix_virtual_nav"
+        private const val KEY_VIRTUAL_NAV_COVER_ONLY = "pix_virtual_nav_cover_only"
         private const val KEY_DOUBLE_TAP_SLEEP = "pix_double_tap_sleep"
         private const val KEY_COVER_AUTO_ROT = "pix_cover_auto_rot"
         private const val KEY_COVER_ROT_DEG = "pix_cover_rot_deg"

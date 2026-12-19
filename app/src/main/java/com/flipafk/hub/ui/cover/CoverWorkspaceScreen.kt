@@ -56,11 +56,16 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.R
 import com.flipafk.hub.data.*
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.PixdeskUiStyle
+import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.model.WindowSessionCard
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -110,6 +115,7 @@ fun CoverWorkspaceScreen(
     onCloseCoverMode: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     // Đồng bộ cài đặt thời gian thực xuyên suốt Màn trong ↔ Màn ngoài (nạp đồng bộ ngay khung hình đầu chống nháy)!
@@ -201,14 +207,16 @@ fun CoverWorkspaceScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(lifecycleOwner) {
         onCoverRotationChanged(settings.coverAutoRotateEnabled, settings.coverRotationDegrees)
         allApps = appRepository.loadInstalledApps()
         launch { PixdeskAutoUpdater.checkForUpdates(force = false) }
-        while (true) {
-            toggleState = quickActions.readStateAsync()
-            nowMillis = System.currentTimeMillis()
-            delay(12_000L)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                toggleState = quickActions.readStateAsync()
+                nowMillis = System.currentTimeMillis()
+                delay(15_000L)
+            }
         }
     }
 
@@ -267,19 +275,37 @@ fun CoverWorkspaceScreen(
     }
 
     val baseDensity = LocalDensity.current
-    val scaledDensity = remember(baseDensity, settings.uiScalePercent) {
-        val factor = (settings.uiScalePercent / 100f).coerceIn(0.72f, 1.15f)
+    val scaledDensity = remember(baseDensity, settings.coverUiScalePercent) {
+        val factor = (settings.coverUiScalePercent / 100f).coerceIn(0.65f, 1.25f)
         Density(density = baseDensity.density * factor, fontScale = baseDensity.fontScale)
+    }
+    val coverExtraBottomPad = when (settings.coverLayoutMode) {
+        "safe_4_3" -> 42.dp
+        "natural" -> 12.dp
+        else -> 4.dp
+    }
+    val coverExtraHorizPad = when (settings.coverLayoutMode) {
+        "safe_4_3" -> 10.dp
+        "natural" -> 4.dp
+        else -> 0.dp
     }
 
     val timeStr = remember(nowMillis) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis)) }
     val dateStr = remember(nowMillis) { formatCoverViDate(nowMillis) }
 
-    // Bộ xoay GPU an toàn 100% trên Galaxy Z Flip 5 Flex Window (KHÔNG dùng Constraints swap, KHÔNG restart Activity!)
+    // Bộ xoay GPU đường ngắn nhất an toàn 100% trên Galaxy Z Flip 5 Flex Window (0°↔270° xoay 90° không xoay ngược 270°!)
     val normalizedRot = ((fallbackRotationDegrees % 360) + 360) % 360
+    var continuousRot by remember { mutableFloatStateOf(normalizedRot.toFloat()) }
+    LaunchedEffect(normalizedRot) {
+        val curMod = (((continuousRot % 360f) + 360f) % 360f)
+        var delta = normalizedRot - curMod
+        if (delta > 180f) delta -= 360f
+        if (delta < -180f) delta += 360f
+        continuousRot += delta
+    }
     val animatedRot by animateFloatAsState(
-        targetValue = normalizedRot.toFloat(),
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        targetValue = continuousRot,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "cover_gpu_rot"
     )
     val isQuarterTurn = normalizedRot == 90 || normalizedRot == 270
@@ -308,6 +334,8 @@ fun CoverWorkspaceScreen(
                     connectedTargetName = displayProfile.externalDisplayName ?: "Màn hình rời DeX",
                     targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
                     pointerScale = settings.pointerSize.scale,
+                    initialSensitivity = settings.touchSensitivity,
+                    onSensitivityChanged = { updateSettings(settings.copy(touchSensitivity = it)) },
                     onOpenPermissionWizard = { quickActions.openAccessibilitySettings() },
                     onCursorMove = { x, y -> CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y) },
                     onCursorClick = { CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true },
@@ -320,6 +348,7 @@ fun CoverWorkspaceScreen(
                         onLaunchExternalDex()
                     },
                     onToggleDexStartMenu = { CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() },
+                    onOpenBluetoothSettings = { quickActions.openBluetoothDetail() },
                     onExitMouseMode = { isCoverDexTouchpadOpen = false }
                 )
             } else {
@@ -333,49 +362,69 @@ fun CoverWorkspaceScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (normalizedRot == 0) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier.padding(6.dp))
-                        .padding(bottom = if (displayProfile.isCompactCover) 6.dp else 4.dp)
+                        .padding(start = coverExtraHorizPad, end = coverExtraHorizPad, bottom = coverExtraBottomPad)
                 ) {
-                    // 1. THANH TRẠNG THÁI & ĐIỀU HƯỚNG GỌN ĐẸP (NHẤP 2 LẦN VÀO GIỜ ĐỂ TẮT MÀN HÌNH!)
+                    // 1. THANH TRẠNG THÁI + NÚT CHUYỂN MÀN TRONG RÕ RÀNG + 4 TAB ĐIỀU HƯỚNG (NHẤP 2 LẦN VÀO GIỜ ĐỂ TẮT MÀN!)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(cardBg)
                                 .pointerInput(settings.doubleTapToSleepEnabled) {
                                     detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
                                 }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(timeStr, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
-                                Text(dateStr, fontSize = 9.sp, color = textSub, maxLines = 1)
+                                Text(timeStr, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                Text(dateStr, fontSize = 8.5.sp, color = textSub, maxLines = 1)
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     text = "${toggleState.batteryPercent}%",
-                                    fontSize = 9.sp,
+                                    fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (toggleState.batteryPercent <= 15) Color(0xFFDC2626) else textMain
                                 )
-                                Text("${toggleState.batteryTempC.toInt()}°C", fontSize = 9.sp, color = textSub)
-                                if (settings.doubleTapToSleepEnabled) {
-                                    Text("2× tắt", fontSize = 8.sp, color = Color(0xFF059669))
-                                }
+                                Text("${toggleState.batteryTempC.toInt()}°C", fontSize = 8.5.sp, color = textSub)
                             }
                         }
 
-                        // 4 nút tab gọn khớp 100% với HorizontalPager vuốt ngang (đã bỏ mục Quét màn trong)
+                        // Nút chuyển thẳng từ Màn ngoài -> Màn trong cố định rõ ràng ở mọi trang!
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(22.dp))
+                                .weight(1f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(PixdeskColors.ActiveGlowBrush)
+                                .clickable { onExpandToInnerScreen() }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Outlined.OpenInFull, null, Modifier.size(13.dp), tint = Color(0xFF111827))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Màn trong",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF111827),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        // 4 nút tab gọn khớp 100% với HorizontalPager vuốt ngang
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(cardBg)
-                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                                .padding(horizontal = 3.dp, vertical = 3.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0, isDark) { smoothGoToCoverPage(0) }
@@ -385,10 +434,10 @@ fun CoverWorkspaceScreen(
                         }
                     }
 
-                    // 2. NỘI DUNG 4 TRANG VUỐT LƯỚT NGANG MƯỢT MÀ 120HZ (HorizontalPager)
+                    // 2. NỘI DUNG 4 TRANG VUỐT LƯỚT NGANG MƯỢT MÀ 120HZ (beyondViewportPageCount = 0 giảm tải CPU/nhiệt!)
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 2,
+                        beyondViewportPageCount = 0,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -401,46 +450,91 @@ fun CoverWorkspaceScreen(
                                     else allowedCoverApps.filter { it.label.contains(searchQuery, ignoreCase = true) }
                                 }
                                 val iconSize = (42f * (settings.iconScalePercent / 100f)).dp
+                                val coverCols = settings.coverGridColumns.coerceIn(3, 5)
+                                val activeCoverDispId = displayProfile.coverDisplayId ?: if (displayProfile.isCompactCover) displayProfile.displayId else null
 
                                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(34.dp)
-                                            .clip(RoundedCornerShape(17.dp))
-                                            .background(cardBg)
-                                            .padding(horizontal = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Icon(Icons.Outlined.Search, null, Modifier.size(15.dp), tint = textSub)
-                                        Spacer(Modifier.width(6.dp))
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            if (searchQuery.isEmpty()) Text("Tìm nhanh trong ${filtered.size} ứng dụng...", fontSize = 11.sp, color = textSub)
-                                            BasicTextField(
-                                                value = searchQuery,
-                                                onValueChange = { searchQuery = it },
-                                                singleLine = true,
-                                                textStyle = TextStyle(color = textMain, fontSize = 11.sp),
-                                                cursorBrush = SolidColor(textMain),
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(34.dp)
+                                                .clip(RoundedCornerShape(17.dp))
+                                                .background(cardBg)
+                                                .padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.Search, null, Modifier.size(14.dp), tint = textSub)
+                                            Spacer(Modifier.width(5.dp))
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                if (searchQuery.isEmpty()) Text("Tìm ${filtered.size} app...", fontSize = 10.5.sp, color = textSub)
+                                                BasicTextField(
+                                                    value = searchQuery,
+                                                    onValueChange = { searchQuery = it },
+                                                    singleLine = true,
+                                                    textStyle = TextStyle(color = textMain, fontSize = 11.sp),
+                                                    cursorBrush = SolidColor(textMain),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                            if (searchQuery.isNotEmpty()) {
+                                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(20.dp)) {
+                                                    Icon(Icons.Outlined.Close, null, Modifier.size(13.dp), tint = textSub)
+                                                }
+                                            }
                                         }
-                                        if (searchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(22.dp)) {
-                                                Icon(Icons.Outlined.Close, null, Modifier.size(13.dp), tint = textSub)
+
+                                        // Nút thu nhỏ / phóng to cỡ app & đổi số cột trực tiếp ngay tại danh sách app màn ngoài!
+                                        Row(
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .clip(RoundedCornerShape(17.dp))
+                                                .background(cardBg)
+                                                .padding(horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            MiniStepCircle("−", btnBg, textMain) {
+                                                val nextUi = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
+                                                val nextIcon = (settings.iconScalePercent - 8).coerceIn(70, 130)
+                                                updateSettings(settings.copy(coverUiScalePercent = nextUi, iconScalePercent = nextIcon))
+                                                activeCoverDispId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * nextUi / 100)) }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(btnBg)
+                                                    .clickable {
+                                                        val nextCols = if (coverCols >= 5) 3 else coverCols + 1
+                                                        updateSettings(settings.copy(coverGridColumns = nextCols))
+                                                    }
+                                                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text("${coverCols}c", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                            }
+                                            MiniStepCircle("+", btnBg, textMain) {
+                                                val nextUi = (settings.coverUiScalePercent + 5).coerceIn(65, 125)
+                                                val nextIcon = (settings.iconScalePercent + 8).coerceIn(70, 130)
+                                                updateSettings(settings.copy(coverUiScalePercent = nextUi, iconScalePercent = nextIcon))
+                                                activeCoverDispId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * nextUi / 100)) }
                                             }
                                         }
                                     }
 
                                     Spacer(Modifier.height(6.dp))
 
-                                    val rows = remember(filtered) { filtered.chunked(4) }
+                                    val rows = remember(filtered, coverCols) { filtered.chunked(coverCols) }
                                     LazyColumn(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         contentPadding = PaddingValues(bottom = 14.dp)
                                     ) {
-                                        items(rows.size, key = { "covrow_$it" }) { idx ->
+                                        items(rows.size, key = { "covrow_${coverCols}_$it" }) { idx ->
                                             val rowApps = rows[idx]
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 rowApps.forEach { app ->
@@ -472,16 +566,16 @@ fun CoverWorkspaceScreen(
                                                         )
                                                     }
                                                 }
-                                                repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
+                                                repeat(coverCols - rowApps.size) { Spacer(Modifier.weight(1f)) }
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            // TRANG 1: BẢNG ĐIỀU KHIỂN NHANH (BẬT/TẮT TRỰC TIẾP + XOAY MÀN NGOÀI + TẮT MÀN)
+                            // TRANG 1: BẢNG ĐIỀU KHIỂN NHANH (BẬT/TẮT TRỰC TIẾP + TỰ XOAY CHỦ ĐỘNG 4 CHIỀU + CHỈNH CỠ APP)
                             CoverTab.CONTROLS -> {
-                                val nextManualDeg = (settings.coverRotationDegrees + 90) % 360
+                                val activeCoverDispId = displayProfile.coverDisplayId ?: if (displayProfile.isCompactCover) displayProfile.displayId else null
                                 val quickTiles = listOf(
                                     CoverQuickTile(
                                         Icons.Outlined.Wifi, "Wi-Fi", toggleState.wifiConnected,
@@ -507,19 +601,21 @@ fun CoverWorkspaceScreen(
                                         if (toggleState.flashlightOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
                                         "Đèn pin", toggleState.flashlightOn, { quickActions.toggleFlashlight(); refreshTogglesAsync() }
                                     ),
-                                    // SỬA XOAY MÀN NGOÀI: Chạm xoay thủ công 0°/90°/180°/270°, nhấn giữ bật/tắt xoay cảm biến!
+                                    // BẬT/TẮT TỰ XOAY CHỦ ĐỘNG: không cần chọn góc độ, bật lên xoay máy hướng nào màn tự xoay hướng đó!
                                     CoverQuickTile(
-                                        Icons.Outlined.ScreenRotation,
-                                        if (settings.coverRotationDegrees == 0) (if (settings.coverAutoRotateEnabled) "Xoay tự động" else "Xoay 0°") else "Xoay ${settings.coverRotationDegrees}°",
-                                        settings.coverAutoRotateEnabled || settings.coverRotationDegrees != 0,
+                                        if (settings.coverAutoRotateEnabled) Icons.Outlined.ScreenRotation else Icons.Outlined.ScreenLockRotation,
+                                        if (settings.coverAutoRotateEnabled) "Tự xoay: BẬT" else "Tự xoay: TẮT",
+                                        settings.coverAutoRotateEnabled,
                                         {
-                                            updateSettings(settings.copy(coverAutoRotateEnabled = false, coverRotationDegrees = nextManualDeg))
-                                            Toast.makeText(context, "Xoay màn ngoài: ${nextManualDeg}°", Toast.LENGTH_SHORT).show()
-                                        },
-                                        {
-                                            val auto = !settings.coverAutoRotateEnabled
-                                            updateSettings(settings.copy(coverAutoRotateEnabled = auto, coverRotationDegrees = 0))
-                                            Toast.makeText(context, if (auto) "Bật tự xoay màn ngoài theo cảm biến" else "Tắt tự xoay cảm biến", Toast.LENGTH_SHORT).show()
+                                            val nextAuto = !settings.coverAutoRotateEnabled
+                                            updateSettings(settings.copy(coverAutoRotateEnabled = nextAuto, coverRotationDegrees = 0))
+                                            quickActions.setAutoRotateDirect(nextAuto)
+                                            refreshTogglesAsync()
+                                            Toast.makeText(
+                                                context,
+                                                if (nextAuto) "Đã BẬT tự xoay — xoay hướng nào màn hình chủ động xoay theo" else "Đã TẮT tự xoay màn hình",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
                                     ),
                                     CoverQuickTile(
@@ -607,7 +703,7 @@ fun CoverWorkspaceScreen(
                                         }
                                     }
 
-                                    // Thanh chỉnh Cỡ giao diện & Âm lượng
+                                    // Thanh thay đổi giao diện màn ngoài + kích cỡ bàn phím + tác vụ + độ nhạy chạm (hoạt động TỨC THÌ!)
                                     item(key = "cover_quick_tune") {
                                         Column(
                                             modifier = Modifier
@@ -615,19 +711,132 @@ fun CoverWorkspaceScreen(
                                                 .clip(RoundedCornerShape(22.dp))
                                                 .background(cardBg)
                                                 .padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            verticalArrangement = Arrangement.spacedBy(7.dp)
                                         ) {
+                                            // 1. Thanh kéo Thay đổi kích thước App & Giao diện màn ngoài (65% - 125%)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Cỡ giao diện: ${settings.uiScalePercent}%", fontSize = 11.sp, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("Cỡ app & màn ngoài: ${settings.coverUiScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     MiniStepCircle("−", btnBg, textMain) {
-                                                        updateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent - 5).coerceIn(72, 115)))
+                                                        val v = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
+                                                        updateSettings(settings.copy(coverUiScalePercent = v))
+                                                        activeCoverDispId?.let { cId ->
+                                                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100))
+                                                        }
                                                     }
                                                     MiniStepCircle("+", btnBg, textMain) {
-                                                        updateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent + 5).coerceIn(72, 115)))
+                                                        val v = (settings.coverUiScalePercent + 5).coerceIn(65, 125)
+                                                        updateSettings(settings.copy(coverUiScalePercent = v))
+                                                        activeCoverDispId?.let { cId ->
+                                                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100))
+                                                        }
+                                                    }
+                                                    CoverPillBtn("Gốc", false, btnBg, textMain) {
+                                                        updateSettings(settings.copy(coverUiScalePercent = 85, iconScalePercent = 100, coverGridColumns = 4))
+                                                        activeCoverDispId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, null) }
                                                     }
                                                 }
                                             }
+                                            Slider(
+                                                value = settings.coverUiScalePercent.toFloat(),
+                                                onValueChange = {
+                                                    val v = it.toInt().coerceIn(65, 125)
+                                                    updateSettings(settings.copy(coverUiScalePercent = v))
+                                                },
+                                                onValueChangeFinished = {
+                                                    activeCoverDispId?.let { cId ->
+                                                        WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * settings.coverUiScalePercent / 100))
+                                                    }
+                                                },
+                                                valueRange = 65f..125f,
+                                                modifier = Modifier.fillMaxWidth().height(24.dp)
+                                            )
+
+                                            // 1.5. Cỡ biểu tượng app màn ngoài (70% - 130%) + Số cột lưới app (3 / 4 / 5 cột)
+                                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Cỡ biểu tượng app: ${settings.iconScalePercent}%", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    listOf(3, 4, 5).forEach { cols ->
+                                                        CoverPillBtn("${cols} cột", settings.coverGridColumns == cols, btnBg, textMain) {
+                                                            updateSettings(settings.copy(coverGridColumns = cols))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Slider(
+                                                value = settings.iconScalePercent.toFloat(),
+                                                onValueChange = {
+                                                    updateSettings(settings.copy(iconScalePercent = it.toInt().coerceIn(70, 130)))
+                                                },
+                                                valueRange = 70f..130f,
+                                                modifier = Modifier.fillMaxWidth().height(24.dp)
+                                            )
+
+                                            // 2. Chọn Khung hình & Style giao diện màn ngoài (Tràn Flex / Tránh Camera / Chuẩn One UI / Đổi Style)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                CoverPillBtn("Tràn Flex", settings.coverLayoutMode == "fit_full", btnBg, textMain, Modifier.weight(1f)) {
+                                                    updateSettings(settings.copy(coverLayoutMode = "fit_full"))
+                                                }
+                                                CoverPillBtn("Tránh Cam", settings.coverLayoutMode == "safe_4_3", btnBg, textMain, Modifier.weight(1f)) {
+                                                    updateSettings(settings.copy(coverLayoutMode = "safe_4_3"))
+                                                }
+                                                CoverPillBtn("Đổi Style", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                    val nextStyle = settings.uiStyle.next()
+                                                    val nextWp = when (nextStyle) {
+                                                        PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.S24_ULTRA_TITANIUM
+                                                        PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
+                                                        PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
+                                                    }
+                                                    updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
+                                                }
+                                            }
+
+                                            // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (20% - 55%) + nút Mở Bàn phím ⌨
+                                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Cỡ bàn phím: ${settings.keyboardHeightPercent}%", fontSize = 11.sp, color = textMain)
+                                                CoverPillBtn("Mở phím ⌨", FlipControlAccessibilityService.isFloatingKeyboardActive, btnBg, textMain) {
+                                                    if (!FlipControlAccessibilityService.toggleFloatingKeyboard(targetCoverDisplayId)) {
+                                                        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để dùng Bàn phím nổi đổi cỡ", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+                                            Slider(
+                                                value = settings.keyboardHeightPercent.toFloat(),
+                                                onValueChange = {
+                                                    updateSettings(settings.copy(keyboardHeightPercent = it.toInt().coerceIn(20, 55)))
+                                                },
+                                                valueRange = 20f..55f,
+                                                modifier = Modifier.fillMaxWidth().height(24.dp)
+                                            )
+
+                                            // 4. Thanh kéo Kích cỡ tác vụ & Thanh điều hướng (70% - 140%) + nút bật Thanh điều hướng
+                                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Cỡ tác vụ & điều hướng: ${settings.taskScalePercent}%", fontSize = 11.sp, color = textMain)
+                                                CoverPillBtn(if (settings.virtualNavBarEnabled) "Đ.hướng: BẬT" else "Đ.hướng: TẮT", settings.virtualNavBarEnabled, btnBg, textMain) {
+                                                    updateSettings(settings.copy(virtualNavBarEnabled = !settings.virtualNavBarEnabled))
+                                                }
+                                            }
+                                            Slider(
+                                                value = settings.taskScalePercent.toFloat(),
+                                                onValueChange = {
+                                                    updateSettings(settings.copy(taskScalePercent = it.toInt().coerceIn(70, 140)))
+                                                },
+                                                valueRange = 70f..140f,
+                                                modifier = Modifier.fillMaxWidth().height(24.dp)
+                                            )
+
+                                            // 5. Thanh kéo Độ nhạy chạm / Chuột (0.6x - 3.0x)
+                                            Text("Độ nhạy chạm / chuột: ${"%.2f".format(settings.touchSensitivity)}x", fontSize = 11.sp, color = textMain)
+                                            Slider(
+                                                value = settings.touchSensitivity,
+                                                onValueChange = {
+                                                    updateSettings(settings.copy(touchSensitivity = it.coerceIn(0.6f, 3.0f)))
+                                                },
+                                                valueRange = 0.6f..3.0f,
+                                                modifier = Modifier.fillMaxWidth().height(24.dp)
+                                            )
+
+                                            // 6. Thanh chỉnh Âm lượng Media
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Icon(Icons.Outlined.VolumeUp, null, Modifier.size(16.dp), tint = textMain)
                                                 Slider(
@@ -661,10 +870,12 @@ fun CoverWorkspaceScreen(
                                     ) {
                                         items(sharedState.sessions, key = { it.packageName }) { card ->
                                             val app = appsByPkg[card.packageName]
+                                            val cachedImg = app?.iconImageBitmap ?: app?.iconBitmap?.asImageBitmap()
+                                            val taskScale = (settings.taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
                                             Box(
                                                 modifier = Modifier
-                                                    .width(102.dp)
-                                                    .height(142.dp)
+                                                    .width((102f * taskScale).dp)
+                                                    .height((142f * taskScale).dp)
                                                     .clip(RoundedCornerShape(24.dp))
                                                     .background(cardBg)
                                                     .clickable {
@@ -687,9 +898,9 @@ fun CoverWorkspaceScreen(
                                                     horizontalAlignment = Alignment.CenterHorizontally
                                                 ) {
                                                     if (card.packageName == "com.flipafk.hub") {
-                                                        Image(painter = painterResource(id = R.drawable.app_avatar), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(CircleShape))
-                                                    } else if (app?.iconBitmap != null) {
-                                                        Image(bitmap = app.iconBitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                                                        Image(painter = painterResource(id = R.drawable.app_avatar), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size((44f * taskScale).dp).clip(CircleShape))
+                                                    } else if (cachedImg != null) {
+                                                        Image(bitmap = cachedImg, contentDescription = null, modifier = Modifier.size((44f * taskScale).dp).clip(RoundedCornerShape(12.dp)))
                                                     }
                                                     Spacer(Modifier.height(8.dp))
                                                     Text(card.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -712,12 +923,40 @@ fun CoverWorkspaceScreen(
                                 }
                             }
 
-                            // TRANG 4: TRẠNG THÁI, THAY GOOD LOCK, XOAY, NHẤP 2 LẦN & CẬP NHẬT TỰ ĐỘNG
+                            // TRANG 3: CHUYỂN MÀN NGOÀI ↔ MÀN TRONG, CÀI ĐẶT NHANH & CẬP NHẬT TỰ ĐỘNG
                             CoverTab.OVERVIEW -> LazyColumn(
                                 modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(bottom = 14.dp)
                             ) {
+                                // Thẻ Chuyển đổi Màn ngoài ↔ Màn trong nổi bật ở ngay trên cùng
+                                item(key = "cover_screen_switcher_card") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(cardBg)
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Text(
+                                            text = "Chuyển đổi Màn ngoài ↔ Màn trong",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textMain
+                                        )
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            CoverPillBtn("↗ Chuyển sang Màn trong", true, btnBg, textMain, Modifier.weight(1.3f)) {
+                                                onExpandToInnerScreen()
+                                            }
+                                            CoverPillBtn("⊞ Ở lại Màn ngoài", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                onKeepOnCoverScreen()
+                                                smoothGoToCoverPage(0)
+                                            }
+                                        }
+                                    }
+                                }
+
                                 // Thẻ Tự cập nhật & kiểm tra bản mới ngay trên màn hình ngoài (cài trực tiếp trên Display hiện tại!)
                                 item(key = "cover_auto_update") {
                                     val upd = updateState.availableUpdate
@@ -816,8 +1055,9 @@ fun CoverWorkspaceScreen(
                                         CoverSwitchLine("Thay mặc định Good Lock", settings.replaceSamsungCoverHome, textMain) {
                                             updateSettings(settings.copy(replaceSamsungCoverHome = it))
                                         }
-                                        CoverSwitchLine("Tự xoay màn hình ngoài", settings.coverAutoRotateEnabled, textMain) {
+                                        CoverSwitchLine("Tự xoay chủ động theo hướng máy", settings.coverAutoRotateEnabled, textMain) {
                                             updateSettings(settings.copy(coverAutoRotateEnabled = it, coverRotationDegrees = 0))
+                                            quickActions.setAutoRotateDirect(it)
                                         }
                                         CoverSwitchLine("Nhấp 2 lần tắt màn hình", settings.doubleTapToSleepEnabled, textMain) {
                                             updateSettings(settings.copy(doubleTapToSleepEnabled = it))
