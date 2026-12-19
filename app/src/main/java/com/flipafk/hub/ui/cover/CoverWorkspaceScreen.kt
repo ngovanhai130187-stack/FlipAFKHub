@@ -725,7 +725,10 @@ fun CoverWorkspaceScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(20.dp))
-                                            .background(if (upd != null) PixdeskColors.ActiveGlowBrush else cardBg)
+                                            .then(
+                                                if (upd != null) Modifier.background(PixdeskColors.ActiveGlowBrush)
+                                                else Modifier.background(cardBg)
+                                            )
                                             .padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
