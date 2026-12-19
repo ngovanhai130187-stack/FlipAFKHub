@@ -3,6 +3,8 @@
 -dontwarn io.github.muntashirakon.adb.**
 -keep class org.conscrypt.** { *; }
 -dontwarn org.conscrypt.**
+-keep class android.sun.security.** { *; }
+-dontwarn android.sun.security.**
 -keep class sun.security.** { *; }
 -dontwarn sun.security.**
 -dontwarn java.lang.management.**
