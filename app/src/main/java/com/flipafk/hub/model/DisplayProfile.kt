@@ -90,10 +90,9 @@ data class DisplayProfile(
                 nameLower.contains("overlay")
             if (looksExternalName) return false
 
-            // Flex Window Z Flip 5: ~720x748 (gần vuông), hoặc tên màn hình tích hợp/cover/sub có kích thước nhỏ
-            // KHÔNG chặn bởi FLAG_PRESENTATION vì One UI 6/7/8/9 có thể gắn cờ này cho Display #1 Flex Window!
+            // Flex Window Z Flip 5: ~720x748 (gần vuông), hoặc tên màn hình tích hợp/cover/sub (kể cả Display #1 bị override kích thước tạm!)
             val looksSquareCover = maxPx in 360..960 && ratio <= 1.32f
-            val looksCoverName = isBuiltInPhoneDisplayName(disp.name) && maxPx <= 1050
+            val looksCoverName = isBuiltInPhoneDisplayName(disp.name) && (maxPx <= 1350 || disp.displayId == 1)
             return looksSquareCover || looksCoverName
         }
 
@@ -206,7 +205,7 @@ data class DisplayProfile(
             val mode = when {
                 currentDisplayId != Display.DEFAULT_DISPLAY && currentDisplayId == detectedExternalId -> DisplayMode.EXTERNAL_DEX
                 (currentDisplayId != Display.DEFAULT_DISPLAY && currentDisplayId == detectedCoverId) ||
-                    (maxSide <= 460 && aspectRatio <= 1.38f) -> DisplayMode.FLEX_COVER
+                    (maxSide <= 500 && aspectRatio <= 1.42f) -> DisplayMode.FLEX_COVER
                 else -> DisplayMode.MAIN_FOLDABLE
             }
 

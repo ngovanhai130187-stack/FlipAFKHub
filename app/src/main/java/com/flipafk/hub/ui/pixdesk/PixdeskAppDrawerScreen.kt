@@ -205,27 +205,27 @@ fun PixdeskAppDrawerScreen(
                             .clip(CircleShape)
                             .background(palette.field)
                             .border(1.dp, palette.hairlineStrong, CircleShape)
-                            .padding(horizontal = 3.dp),
+                            .padding(horizontal = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(palette.surfaceRaised)
                                 .clickable { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) },
                             contentAlignment = Alignment.Center
-                        ) { Text("−", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
-                        Text("${settings.iconScalePercent}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary, maxLines = 1)
+                        ) { Text("−", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
+                        Text("${settings.iconScalePercent}%", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary, maxLines = 1)
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(palette.surfaceRaised)
                                 .clickable { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) },
                             contentAlignment = Alignment.Center
-                        ) { Text("+", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
+                        ) { Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
                     }
 
                     Box(
@@ -427,27 +427,27 @@ fun PixdeskAppDrawerScreen(
                     .height(42.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(cardBg)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(btnBg)
                         .clickable { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) },
                     contentAlignment = Alignment.Center
-                ) { Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain) }
-                Text("${settings.iconScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                ) { Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textMain) }
+                Text("${settings.iconScalePercent}%", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(btnBg)
                         .clickable { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) },
                     contentAlignment = Alignment.Center
-                ) { Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain) }
+                ) { Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textMain) }
             }
         }
 

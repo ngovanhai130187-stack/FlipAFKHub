@@ -25,6 +25,7 @@ import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
@@ -49,6 +50,7 @@ class CoverActivity : ComponentActivity() {
     private var lastSensorUpdateMs = 0L
     private var orientationListener: OrientationEventListener? = null
     private var lastDisplayTopologySig: String = ""
+    private var repairedCoverGeometryOnce = false
     private val debouncedProfileRunnable = Runnable { refreshProfile(force = false) }
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -179,6 +181,14 @@ class CoverActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         CoverAppLauncher.registerForegroundActivity(this)
+        if (!repairedCoverGeometryOnce) {
+            repairedCoverGeometryOnce = true
+            val coverId = displayProfileState.value?.coverDisplayId
+                ?: runCatching { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.displayId else null }.getOrNull()
+            if (coverId != null && coverId != Display.DEFAULT_DISPLAY) {
+                WirelessAdbEngine.resetCoverDisplayGeometrySafeAsync(coverId)
+            }
+        }
     }
 
     override fun onStart() {

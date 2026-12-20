@@ -893,8 +893,11 @@ object WirelessAdbEngine {
             execShellOk("settings put global zen_mode ${if (enabled) "1" else "0"}")
 
     /**
-     * Cân chỉnh tỉ lệ khung hình (`wm size`) và mật độ hiển thị (`wm density`) riêng cho Màn hình ngoài Flex Window
-     * giúp TẤT CẢ ứng dụng (Ngân hàng, Mạng xã hội) và TRÒ CHƠI vừa khít tỉ lệ màn ngoài, dễ thao tác 100%!
+     * Cân chỉnh mật độ hiển thị (`wm density`) AN TOÀN riêng cho Màn hình ngoài Flex Window (`720×748`):
+     * - TUYỆT ĐỐI LUÔN chạy `wm size reset -d <coverId>` (KHÔNG BAO GIỜ ghi đè `wm size` lệch tỉ lệ vuông trên Z Flip 5
+     *   vì Samsung SubDisplay sẽ bị chia màn hình / lệch khung hình!).
+     * - Giới hạn DPI tối thiểu `252 dpi` (luôn nhỏ hơn ngưỡng `sw500dp` của chế độ chia 2 cột máy tính bảng)
+     *   -> Mọi ứng dụng Ngân hàng & Trò chơi hiển thị toàn khung 100% vừa khít, KHÔNG BAO GIỜ bị chia đôi màn hình!
      */
     fun applyCoverAspectPresetAsync(
         coverDisplayId: Int,
@@ -910,20 +913,75 @@ object WirelessAdbEngine {
                 onDone?.let { mainHandler.post { it(false) } }
                 return@launch
             }
-            val sizeCmd = if (preset.wmSizeSpec != null) {
-                "wm size ${preset.wmSizeSpec} -d $coverDisplayId"
-            } else {
-                "wm size reset -d $coverDisplayId"
-            }
+            // Luôn reset wm size về gốc 720×748 để sửa dứt điểm lỗi chia/cắt màn hình ngoài!
+            val ok1 = execShellOk("wm size reset -d $coverDisplayId")
             val dpiCmd = if (preset.dpi != null) {
-                "wm density ${preset.dpi.coerceIn(140, 420)} -d $coverDisplayId"
+                "wm density ${preset.dpi.coerceIn(252, 340)} -d $coverDisplayId"
             } else {
                 "wm density reset -d $coverDisplayId"
             }
-            val ok1 = execShellOk(sizeCmd)
             val ok2 = execShellOk(dpiCmd)
             onDone?.let { cb -> mainHandler.post { cb(ok1 || ok2) } }
         }
+    }
+
+    /**
+     * Tự động khôi phục hình học gốc của Màn hình ngoài Flex Window (`wm size reset`)
+     * và sửa DPI nếu từng bị hạ quá thấp (< 252 dpi) gây lỗi chia đôi màn hình ngoài ở bản cũ!
+     */
+    fun resetCoverDisplayGeometrySafeAsync(coverDisplayId: Int, desiredDpi: Int? = null) {
+        if (coverDisplayId == android.view.Display.DEFAULT_DISPLAY) return
+        ioScope.launch {
+            if (!ensureConnectedFast()) return@launch
+            execShellOk("wm size reset -d $coverDisplayId")
+            val sizeOut = execShell("wm density -d $coverDisplayId").orEmpty()
+            val overrideDpi = Regex("Override density:\\s*(\\d+)").find(sizeOut)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (desiredDpi != null) {
+                execShellOk("wm density ${desiredDpi.coerceIn(252, 340)} -d $coverDisplayId")
+            } else if (overrideDpi != null && overrideDpi < 252) {
+                execShellOk("wm density reset -d $coverDisplayId")
+            }
+        }
+    }
+
+    /**
+     * Cài đặt cập nhật APK trực tiếp 100% NGẦM qua Wireless ADB (KHÔNG cần mở màn hình trong,
+     * KHÔNG bị One UI chặn hộp thoại PackageInstaller trên màn ngoài Flex Window!):
+     * 1. Cấp ngầm quyền `REQUEST_INSTALL_PACKAGES` cho Pixdesk.
+     * 2. Xác minh tệp APK đọc được và chép an toàn vào `/data/local/tmp/pixdesk_update.apk`.
+     * 3. Chạy lệnh `pm install -r -d` tách tiến trình (`nohup sh -c ... &`) rồi tự mở lại đúng màn hình đang dùng!
+     */
+    fun installApkSilentlyOverAdb(
+        candidatePaths: List<String>,
+        relaunchDisplayId: Int,
+        relaunchComponent: String
+    ): Boolean {
+        if (!ensureConnectedFast()) return false
+        execShellOk("appops set com.flipafk.hub REQUEST_INSTALL_PACKAGES allow")
+
+        var copiedOk = false
+        for (rawPath in candidatePaths) {
+            val safePath = rawPath.replace("\"", "").trim()
+            if (safePath.isBlank()) continue
+            val out = execShell(
+                "if [ -r \"$safePath\" ]; then cp \"$safePath\" /data/local/tmp/pixdesk_update.apk && [ -s /data/local/tmp/pixdesk_update.apk ] && echo COPY_OK; fi"
+            ).orEmpty()
+            if (out.contains("COPY_OK")) {
+                copiedOk = true
+                break
+            }
+        }
+        if (!copiedOk) return false
+
+        val safeComp = relaunchComponent.replace("\"", "").trim()
+        val displayArg = if (relaunchDisplayId > 0) "--display $relaunchDisplayId " else ""
+        val installScript =
+            "nohup sh -c 'pm install -r -d /data/local/tmp/pixdesk_update.apk >/data/local/tmp/pixdesk_install.log 2>&1; " +
+                "rm -f /data/local/tmp/pixdesk_update.apk; " +
+                "sleep 1; " +
+                "am start --user 0 ${displayArg}--windowingMode 1 -f 0x10200000 -n \"$safeComp\" >/dev/null 2>&1' " +
+                ">/dev/null 2>&1 </dev/null &"
+        return execShellOk(installScript)
     }
 
     /**
@@ -980,7 +1038,7 @@ object WirelessAdbEngine {
         }
         ioScope.launch {
             val out = execShellWithFastRetry(
-                "am start --display $coverDisplayId -f 0x10200000 -n com.flipafk.hub/.cover.CoverActivity --ez extra_reset_default true"
+                "am start --user 0 --display $coverDisplayId --windowingMode 1 -f 0x10200000 -n com.flipafk.hub/.cover.CoverActivity --ez extra_reset_default true"
             )
             val ok = out != null && !out.contains("Error", ignoreCase = true) && !out.contains("Exception", ignoreCase = true)
             onDone?.let { cb -> mainHandler.post { cb(ok) } }
@@ -991,16 +1049,26 @@ object WirelessAdbEngine {
      * Thay đổi DPI / tỷ lệ hiển thị thực tế cho màn hình ngoài Flex Window hoặc màn hình rời DeX qua `wm density -d <displayId>`!
      * Chạy hoàn toàn trên IO thread -> 0% giật lag UI!
      */
-    fun applyDisplayDensityAsync(displayId: Int, dpi: Int?, onDone: ((Boolean) -> Unit)? = null) {
+    fun applyDisplayDensityAsync(
+        displayId: Int,
+        dpi: Int?,
+        isCoverDisplay: Boolean = false,
+        onDone: ((Boolean) -> Unit)? = null
+    ) {
         if (!isConnected()) {
             onDone?.let { mainHandler.post { it(false) } }
             return
         }
         ioScope.launch {
+            if (isCoverDisplay) {
+                execShellOk("wm size reset -d $displayId")
+            }
+            val minDpi = if (isCoverDisplay) 252 else 160
+            val maxDpi = if (isCoverDisplay) 340 else 480
             val cmd = if (dpi == null || dpi <= 0) {
                 "wm density reset -d $displayId"
             } else {
-                "wm density ${dpi.coerceIn(140, 480)} -d $displayId"
+                "wm density ${dpi.coerceIn(minDpi, maxDpi)} -d $displayId"
             }
             val ok = execShellOk(cmd)
             onDone?.let { cb -> mainHandler.post { cb(ok) } }

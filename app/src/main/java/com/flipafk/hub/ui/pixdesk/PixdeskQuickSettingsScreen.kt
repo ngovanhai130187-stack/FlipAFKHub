@@ -773,29 +773,29 @@ fun PixdeskQuickSettingsScreen(
                     title = "Giao diện màn hình ngoài (Flex)",
                     valueText = "${settings.coverUiScalePercent}%",
                     value = settings.coverUiScalePercent.toFloat(),
-                    valueRange = 65f..125f,
+                    valueRange = 75f..125f,
                     isDark = isDark,
                     onValueChange = { next ->
-                        val v = next.toInt().coerceIn(65, 125)
+                        val v = next.toInt().coerceIn(75, 125)
                         onUpdateSettings(settings.copy(coverUiScalePercent = v))
                     },
                     onValueChangeFinished = {
                         displayProfile.coverDisplayId?.let { cId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * settings.coverUiScalePercent / 100))
+                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * settings.coverUiScalePercent / 100), isCoverDisplay = true)
                         }
                     },
                     onMinus = {
-                        val v = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
+                        val v = (settings.coverUiScalePercent - 5).coerceIn(75, 125)
                         onUpdateSettings(settings.copy(coverUiScalePercent = v))
                         displayProfile.coverDisplayId?.let { cId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100))
+                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100), isCoverDisplay = true)
                         }
                     },
                     onPlus = {
-                        val v = (settings.coverUiScalePercent + 5).coerceIn(65, 125)
+                        val v = (settings.coverUiScalePercent + 5).coerceIn(75, 125)
                         onUpdateSettings(settings.copy(coverUiScalePercent = v))
                         displayProfile.coverDisplayId?.let { cId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100))
+                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100), isCoverDisplay = true)
                         }
                     }
                 )
@@ -894,8 +894,8 @@ fun PixdeskQuickSettingsScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .background(btnBg)
                             .clickable {
-                                onUpdateSettings(settings.copy(coverUiScalePercent = 85, iconScalePercent = 100, coverGridColumns = 4))
-                                displayProfile.coverDisplayId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, null) }
+                                onUpdateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
+                                displayProfile.coverDisplayId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, null, isCoverDisplay = true) }
                             }
                             .padding(vertical = 7.dp, horizontal = 10.dp),
                         contentAlignment = Alignment.Center
@@ -1139,25 +1139,25 @@ private fun CompactStepperButtons(
 ) {
     val textMain = PixdeskColors.primaryText(isDark)
     val btnBg = PixdeskColors.softButtonSurface(isDark)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(
-            modifier = Modifier.size(30.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
+            modifier = Modifier.size(36.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
             contentAlignment = Alignment.Center
-        ) { Text("−", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textMain) }
+        ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
 
         Text(
             text = valueText,
-            fontSize = 12.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = textMain,
-            modifier = Modifier.widthIn(min = 46.dp),
+            modifier = Modifier.widthIn(min = 56.dp),
             textAlign = TextAlign.Center
         )
 
         Box(
-            modifier = Modifier.size(30.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
+            modifier = Modifier.size(36.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
             contentAlignment = Alignment.Center
-        ) { Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textMain) }
+        ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
     }
 }
 
@@ -1216,25 +1216,25 @@ private fun StepperRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(text = title, fontSize = 15.sp, color = textMain)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(
-                modifier = Modifier.size(34.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
+                modifier = Modifier.size(38.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
                 contentAlignment = Alignment.Center
-            ) { Text("−", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = textMain) }
+            ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
 
             Text(
                 text = valueText,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = textMain,
-                modifier = Modifier.widthIn(min = 42.dp),
+                modifier = Modifier.widthIn(min = 56.dp),
                 textAlign = TextAlign.Center
             )
 
             Box(
-                modifier = Modifier.size(34.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
+                modifier = Modifier.size(38.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
                 contentAlignment = Alignment.Center
-            ) { Text("+", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = textMain) }
+            ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
         }
     }
 }

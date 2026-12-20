@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 
 /**
- * Tỉ lệ khung hình & mật độ hiển thị Màn hình ngoài Flex Window (Z Flip 5 — 720×748):
- * Giúp TẤT CẢ ứng dụng (kể cả app Ngân hàng & Game) hiển thị vừa khít tỉ lệ màn hình ngoài, dễ thao tác 100%!
+ * Mật độ hiển thị AN TOÀN cho Màn hình ngoài Flex Window (Z Flip 5 — 720×748):
+ * - KHÔNG ghi đè `wm size` lệch tỉ lệ vuông (tránh lỗi chia đôi / cắt khung màn hình ngoài One UI).
+ * - Giữ DPI >= 256 (nhỏ hơn ngưỡng 2-cột tablet `sw500dp`) giúp TẤT CẢ ứng dụng Ngân hàng & Game
+ *   hiển thị toàn khung vừa khít, không bao giờ bị chia màn hình!
  */
 enum class CoverAspectPreset(
     val id: String,
@@ -15,11 +17,11 @@ enum class CoverAspectPreset(
     val dpi: Int?,
     val uiScalePct: Int
 ) {
-    AUTO_FIT("auto_fit", "Vừa khít App", "Vừa App", null, 240, 86),
-    BANKING_FIT("banking_fit", "Chuẩn Ngân hàng", "Ngân hàng", null, 215, 80),
-    GAME_16_9("game_16_9", "Game 16:9 Vừa màn", "Game 16:9", "720x1280", 200, 78),
-    GAME_4_3("game_4_3", "Game Gọn 4:3", "Game 4:3", "720x960", 195, 80),
-    NATIVE("native", "Gốc One UI", "Gốc", null, null, 85);
+    AUTO_FIT("auto_fit", "Vừa khít App", "Vừa App", null, 276, 88),
+    BANKING_FIT("banking_fit", "Chuẩn Ngân hàng", "Ngân hàng", null, 260, 82),
+    GAME_16_9("game_16_9", "Game Gọn Toàn Màn", "Game Gọn", null, 256, 78),
+    GAME_4_3("game_4_3", "Game Cỡ Lớn", "Game Lớn", null, 290, 92),
+    NATIVE("native", "Gốc One UI", "Gốc", null, null, 88);
 
     fun next(): CoverAspectPreset {
         val list = entries
