@@ -596,36 +596,36 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (!isFolded) return
 
         val now = System.currentTimeMillis()
-        val cooldown = if (fromUnlock) 450L else 900L
+        // ƯU TIÊN TUYỆT ĐỐI CHO APP ĐANG CHẠY TRÊN MÀN HÌNH NGOÀI (CHỐNG CHUYỂN CẢNH LIÊN TỤC VỀ PIXDESK!):
+        val lastAppMs = CoverSessionStore.state.value.lastCoverUserAppLaunchMs
+        if (now - lastAppMs < 15_000L) return
+
+        val cooldown = if (fromUnlock) 700L else 1200L
         if (now - lastFoldAutoLaunchMs < cooldown) return
         lastFoldAutoLaunchMs = now
 
         val coverId = activeCover.displayId
         cachedFoldedCoverId = coverId
-        // Luôn đặt về tab mặc định (Ứng dụng) khi bật màn hình ngoài!
-        CoverSessionStore.selectTab(CoverTab.APPS)
 
         mainHandler.postDelayed({
             val stillCover = findActiveCoverDisplay()
             if (stillCover != null && stillCover.displayId == coverId && !isRunningQuickTile) {
                 val topBefore = detectTopPackageOnDisplay(coverId)
-                if (topBefore != packageName) {
+                // CHỈ mở Pixdesk khi màn ngoài đang ở màn hình khoá / launcher gốc của Samsung (TUYỆT ĐỐI KHÔNG đè lên ứng dụng người dùng đang chạy!)
+                val isEmptySamsungCoverHome = topBefore.isNullOrBlank() ||
+                    topBefore == "com.samsung.android.app.aodservice" ||
+                    topBefore == "com.android.systemui" ||
+                    topBefore == "com.sec.android.app.launcher" ||
+                    topBefore == "com.samsung.android.app.cocktailbarservice"
+                if (isEmptySamsungCoverHome && topBefore != packageName) {
+                    CoverSessionStore.selectTab(CoverTab.APPS)
                     launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
                     if (WirelessAdbEngine.isConnected()) {
                         WirelessAdbEngine.launchCoverActivityOnDisplayAsync(coverId)
                     }
-                    mainHandler.postDelayed({
-                        val stillAwake = findActiveCoverDisplay()
-                        if (stillAwake != null && stillAwake.displayId == coverId && !keyguardManager.isKeyguardLocked) {
-                            val topAfter = detectTopPackageOnDisplay(coverId)
-                            if (topAfter != packageName && coverDrawerView == null) {
-                                toggleFloatingCoverDrawer(stillAwake)
-                            }
-                        }
-                    }, 340L)
                 }
             }
-        }, if (fromUnlock) 100L else 180L)
+        }, if (fromUnlock) 160L else 240L)
     }
 
     private fun getActiveInteractiveDisplayId(): Int {
