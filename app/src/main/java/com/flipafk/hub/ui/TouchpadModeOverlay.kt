@@ -37,8 +37,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.mouse.AirMouseGyroController
+import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -111,6 +113,7 @@ fun TouchpadModeOverlay(
             val dxPx = if (rotatePad90) rawDy else rawDx
             val dyPx = if (rotatePad90) -rawDx else rawDy
             val sysNorm = FlipControlAccessibilityService.moveSystemCursorBy(dxPx, dyPx)
+                ?: CoverWorkspaceService.moveOverlayCursorBy(dxPx, dyPx)
             if (sysNorm != null) {
                 cursorXNorm = sysNorm.first
                 cursorYNorm = sysNorm.second
@@ -131,36 +134,72 @@ fun TouchpadModeOverlay(
         }
     }
 
-    val performLeftClick: () -> Unit = remember {
+    val performLeftClick: () -> Unit = remember(targetMouseDisplayId) {
         {
             val now = System.currentTimeMillis()
-            val isDoubleTap = (now - lastSingleTapTimeMs) in 40L..260L
+            val isDoubleTap = (now - lastSingleTapTimeMs) in 35L..220L
             lastSingleTapTimeMs = if (isDoubleTap) 0L else now
             if (isDoubleTap) {
                 val dexDbl = onCursorDoubleClick()
-                if (!dexDbl) FlipControlAccessibilityService.doubleClickAtSystemCursor()
+                if (!dexDbl) {
+                    val accOk = FlipControlAccessibilityService.doubleClickAtSystemCursor()
+                    if (!accOk && WirelessAdbEngine.isConnected()) {
+                        val px = CoverWorkspaceService.getOverlayCursorPx()
+                            ?: (cursorXNorm * 1920f to cursorYNorm * 1080f)
+                        CoverWorkspaceService.pulseOverlayCursorClick()
+                        WirelessAdbEngine.dispatchTapOnDisplayAsync(targetMouseDisplayId, px.first, px.second)
+                    }
+                }
             } else {
                 val dexClicked = onCursorClick()
-                if (!dexClicked) FlipControlAccessibilityService.clickAtSystemCursor()
+                if (!dexClicked) {
+                    val accOk = FlipControlAccessibilityService.clickAtSystemCursor()
+                    if (!accOk && WirelessAdbEngine.isConnected()) {
+                        val px = CoverWorkspaceService.getOverlayCursorPx()
+                            ?: (cursorXNorm * 1920f to cursorYNorm * 1080f)
+                        CoverWorkspaceService.pulseOverlayCursorClick()
+                        WirelessAdbEngine.dispatchTapOnDisplayAsync(targetMouseDisplayId, px.first, px.second)
+                    }
+                }
             }
         }
     }
 
-    val performRightClick: () -> Unit = remember {
+    val performRightClick: () -> Unit = remember(targetMouseDisplayId) {
         {
             val dexMenu = onCursorRightClick()
-            if (!dexMenu) FlipControlAccessibilityService.longPressAtSystemCursor()
+            if (!dexMenu) {
+                val accOk = FlipControlAccessibilityService.longPressAtSystemCursor()
+                if (!accOk && WirelessAdbEngine.isConnected()) {
+                    val px = CoverWorkspaceService.getOverlayCursorPx()
+                        ?: (cursorXNorm * 1920f to cursorYNorm * 1080f)
+                    WirelessAdbEngine.dispatchSwipeOnDisplayAsync(
+                        targetMouseDisplayId, px.first, px.second, px.first, px.second, 520L
+                    )
+                }
+            }
         }
     }
 
-    val performScroll: (Float, Float) -> Unit = remember(naturalScrolling, rotatePad90) {
+    val performScroll: (Float, Float) -> Unit = remember(naturalScrolling, rotatePad90, targetMouseDisplayId) {
         { rawDx, rawDy ->
             val sx = if (rotatePad90) rawDy else rawDx
             val sy = if (rotatePad90) -rawDx else rawDy
             val dir = if (naturalScrolling) 1f else -1f
             val dexScrolled = onCursorScroll(sx * dir, sy * dir)
             if (!dexScrolled) {
-                FlipControlAccessibilityService.scrollAtSystemCursor(sx * dir, sy * dir)
+                val accOk = FlipControlAccessibilityService.scrollAtSystemCursor(sx * dir, sy * dir)
+                if (!accOk && WirelessAdbEngine.isConnected()) {
+                    val px = CoverWorkspaceService.getOverlayCursorPx()
+                        ?: (cursorXNorm * 1920f to cursorYNorm * 1080f)
+                    WirelessAdbEngine.dispatchSwipeOnDisplayAsync(
+                        targetMouseDisplayId,
+                        px.first, px.second,
+                        (px.first + sx * dir).coerceAtLeast(10f),
+                        (px.second + sy * dir).coerceAtLeast(10f),
+                        100L
+                    )
+                }
             }
         }
     }
@@ -168,6 +207,7 @@ fun TouchpadModeOverlay(
     val recenterPointer: () -> Unit = remember {
         {
             val norm = FlipControlAccessibilityService.recenterSystemCursor()
+                ?: CoverWorkspaceService.recenterOverlayCursor()
             cursorXNorm = norm?.first ?: 0.5f
             cursorYNorm = norm?.second ?: 0.5f
             onCursorMove(cursorXNorm, cursorYNorm)
@@ -176,7 +216,10 @@ fun TouchpadModeOverlay(
     }
 
     DisposableEffect(pointerScale, targetMouseDisplayId) {
-        FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
+        val accShown = FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
+        if (!accShown) {
+            CoverWorkspaceService.setOverlayMouseVisible(true, pointerScale, targetMouseDisplayId)
+        }
         onCursorMove(cursorXNorm, cursorYNorm)
         onDispose {
             if (isHoldingDrag) performDragHold(false)
@@ -184,6 +227,7 @@ fun TouchpadModeOverlay(
                 runCatching { captureHostView?.releasePointerCapture() }
             }
             FlipControlAccessibilityService.setSystemMouseVisible(false)
+            CoverWorkspaceService.setOverlayMouseVisible(false)
         }
     }
 
@@ -240,8 +284,6 @@ fun TouchpadModeOverlay(
                         var scrollAccumY = 0f
                         var scrollAccumX = 0f
                         var dragEngaged = false
-                        var smoothDx = 0f
-                        var smoothDy = 0f
                         var lastPositions = mutableMapOf(firstDown.id to firstDown.position)
 
                         while (true) {
@@ -269,24 +311,10 @@ fun TouchpadModeOverlay(
                                     subtleStatusText = "Đang kéo thả"
                                 }
 
-                                if (dist > 0.25f) {
-                                    // Lọc nhiễu vi mô khi rê chậm để căn pixel chính xác như chuột PC, phản hồi 1:1 tức thì khi vẩy nhanh!
-                                    val filteredDx = if (dist < 4.5f) {
-                                        smoothDx = smoothDx * 0.28f + delta.x * 0.72f
-                                        smoothDx
-                                    } else {
-                                        smoothDx = delta.x
-                                        delta.x
-                                    }
-                                    val filteredDy = if (dist < 4.5f) {
-                                        smoothDy = smoothDy * 0.28f + delta.y * 0.72f
-                                        smoothDy
-                                    } else {
-                                        smoothDy = delta.y
-                                        delta.y
-                                    }
-                                    val accel = (1f + (dist / 16f).pow(1.16f)).coerceAtMost(3.5f)
-                                    applyRelativeDelta(filteredDx * sensitivity * accel, filteredDy * sensitivity * accel)
+                                if (dist > 0.15f) {
+                                    // Phản hồi 1:1 không độ trễ với đường cong gia tốc chuẩn PC (nhạy mịn cả khi rê chậm lẫn vẩy nhanh!)
+                                    val accel = (1.28f + (dist / 13f).pow(1.18f)).coerceAtMost(3.8f)
+                                    applyRelativeDelta(delta.x * sensitivity * accel, delta.y * sensitivity * accel)
                                 }
                                 c.consume()
                             } else if (activeChanges.size == 2) {
@@ -304,12 +332,12 @@ fun TouchpadModeOverlay(
                                 scrollAccumX += avgDx
                                 scrollAccumY += avgDy
 
-                                // Giảm ngưỡng cuộn 2 ngón xuống 24px -> cuộn dọc/ngang mượt liên tục như trackpad laptop!
-                                if (abs(scrollAccumY) > 24f) {
-                                    performScroll(0f, scrollAccumY * 2.8f)
+                                // Ngưỡng cuộn siêu nhạy 16px -> cuộn 2 ngón mượt liên tục như trackpad laptop!
+                                if (abs(scrollAccumY) > 16f) {
+                                    performScroll(0f, scrollAccumY * 3.1f)
                                     scrollAccumY = 0f
-                                } else if (abs(scrollAccumX) > 32f) {
-                                    performScroll(scrollAccumX * 2.8f, 0f)
+                                } else if (abs(scrollAccumX) > 22f) {
+                                    performScroll(scrollAccumX * 3.1f, 0f)
                                     scrollAccumX = 0f
                                 }
                             } else if (activeChanges.size >= 3) {
@@ -382,6 +410,7 @@ fun TouchpadModeOverlay(
                                 cursorXNorm = nx
                                 cursorYNorm = ny
                                 FlipControlAccessibilityService.setSystemCursorNormalized(nx, ny)
+                                CoverWorkspaceService.setOverlayCursorNormalized(nx, ny)
                                 onCursorMove(nx, ny)
                             }
                             false
@@ -760,16 +789,38 @@ fun TouchpadModeOverlay(
                             lineHeight = 17.sp
                         )
 
-                        Column {
-                            Text("Độ nhạy chạm / con trỏ: ${"%.2f".format(sensitivity)}x", fontSize = 12.sp, color = Color(0xFF94A3B8))
-                            Slider(
-                                value = sensitivity,
-                                onValueChange = {
-                                    sensitivity = it
-                                    onSensitivityChanged(it)
-                                },
-                                valueRange = 0.6f..3.0f
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Độ nhạy con trỏ: ${"%.2f".format(sensitivity)}x", fontSize = 12.5.sp, color = Color(0xFFCBD5E1))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1E293B))
+                                        .clickable {
+                                            val next = (sensitivity - 0.15f).coerceIn(0.6f, 3.0f)
+                                            sensitivity = next
+                                            onSensitivityChanged(next)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF2563EB))
+                                        .clickable {
+                                            val next = (sensitivity + 0.15f).coerceIn(0.6f, 3.0f)
+                                            sensitivity = next
+                                            onSensitivityChanged(next)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                            }
                         }
 
                         Row(
