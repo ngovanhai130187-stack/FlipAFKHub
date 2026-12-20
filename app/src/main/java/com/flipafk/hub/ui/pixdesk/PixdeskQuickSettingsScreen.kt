@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.data.GeminiAssistantController
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.data.WirelessAdbEngine
@@ -80,7 +81,8 @@ fun PixdeskQuickSettingsScreen(
     onOpenHiddenAppsDialog: () -> Unit,
     onOpenFullPixdeskSettings: () -> Unit,
     onOpenPermissionWizard: () -> Unit,
-    onOpenWirelessAdbDialog: () -> Unit = onOpenPermissionWizard
+    onOpenWirelessAdbDialog: () -> Unit = onOpenPermissionWizard,
+    onOpenDrivingMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
@@ -155,6 +157,20 @@ fun PixdeskQuickSettingsScreen(
             active = toggleState.dndEnabled,
             onClick = { quickActions.toggleDnd(onOpenPermissionWizard); onRefreshToggles() },
             onLongClick = { quickActions.openDndPolicySettings() }
+        ),
+        QuickToolId.GEMINI.id to PixTile(
+            icon = Icons.Outlined.AutoAwesome,
+            label = "Gemini AI",
+            active = true,
+            onClick = { GeminiAssistantController.launchGeminiVoice(context, displayProfile.displayId) },
+            onLongClick = { GeminiAssistantController.launchGeminiApp(context, displayProfile.displayId) }
+        ),
+        QuickToolId.DRIVING_MODE.id to PixTile(
+            icon = Icons.Outlined.DirectionsCar,
+            label = "Lái xe UI 9",
+            active = false,
+            onClick = onOpenDrivingMode,
+            onLongClick = { GeminiAssistantController.launchGoogleMapsApp(context, displayProfile.displayId) }
         ),
         QuickToolId.LOCATION.id to PixTile(
             icon = Icons.Outlined.LocationOn,

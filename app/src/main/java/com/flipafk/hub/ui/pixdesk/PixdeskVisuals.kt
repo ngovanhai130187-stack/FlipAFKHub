@@ -177,13 +177,14 @@ fun PixdeskTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(22.dp))
+                .weight(1f)
+                .clip(RoundedCornerShape(20.dp))
                 .background(cardBg)
                 .pointerInput(onSelectTab, onDoubleTapClock) {
                     detectTapGestures(
@@ -191,36 +192,37 @@ fun PixdeskTopBar(
                         onDoubleTap = { onDoubleTapClock() }
                     )
                 }
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 10.dp, vertical = 5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = timeStr,
-                    fontSize = 18.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = textMain,
-                    lineHeight = 20.sp
+                    lineHeight = 18.sp,
+                    maxLines = 1
                 )
-                Text(text = dateStr, fontSize = 10.sp, color = textSub, maxLines = 1)
+                Text(text = dateStr, fontSize = 9.5.sp, color = textSub, maxLines = 1)
             }
             Spacer(Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    Icons.Outlined.Wifi, null, Modifier.size(11.dp),
+                    Icons.Outlined.Wifi, null, Modifier.size(10.dp),
                     tint = if (toggleState.wifiConnected) textMain else textSub.copy(alpha = 0.45f)
                 )
                 Icon(
-                    Icons.Outlined.Bluetooth, null, Modifier.size(11.dp),
+                    Icons.Outlined.Bluetooth, null, Modifier.size(10.dp),
                     tint = if (toggleState.bluetoothEnabled) textMain else textSub.copy(alpha = 0.45f)
                 )
                 Icon(
-                    Icons.Outlined.SwapVert, null, Modifier.size(11.dp),
+                    Icons.Outlined.SwapVert, null, Modifier.size(10.dp),
                     tint = if (toggleState.mobileDataConnected) textMain else textSub.copy(alpha = 0.45f)
                 )
                 Icon(
@@ -229,34 +231,34 @@ fun PixdeskTopBar(
                         AudioManager.RINGER_MODE_SILENT -> Icons.Outlined.NotificationsOff
                         else -> Icons.Outlined.VolumeUp
                     },
-                    null, Modifier.size(11.dp),
+                    null, Modifier.size(10.dp),
                     tint = if (toggleState.ringerMode == AudioManager.RINGER_MODE_VIBRATE) Color(0xFFEAB308) else textSub
                 )
                 Text(
                     text = "${toggleState.batteryPercent}%",
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (toggleState.batteryPercent <= 15) PixdeskColors.BadgeRed else textMain
+                    color = if (toggleState.batteryPercent <= 15) PixdeskColors.BadgeRed else textMain,
+                    maxLines = 1
                 )
-                Text(text = "${toggleState.batteryTempC.toInt()}°C", fontSize = 10.sp, color = textSub)
+                Text(text = "${toggleState.batteryTempC.toInt()}°", fontSize = 9.5.sp, color = textSub, maxLines = 1)
             }
         }
 
-        Spacer(Modifier.width(4.dp))
-
-        // Nút chuyển nhanh từ Màn trong -> Màn hình ngoài Flex luôn hiển thị rõ ràng ở thanh trên!
+        // Nút chuyển nhanh từ Màn trong -> Màn hình ngoài Flex gọn gàng, không chèn ép thanh điều hướng
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
+                .height(34.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(PixdeskColors.ActiveGlowBrush)
                 .clickable(onClick = onOpenCoverWorkspace)
-                .padding(horizontal = 9.dp, vertical = 7.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(Icons.Outlined.Smartphone, null, Modifier.size(14.dp), tint = Color(0xFF111827))
+            Icon(Icons.Outlined.Smartphone, null, Modifier.size(13.dp), tint = Color(0xFF111827))
             Text(
-                text = "Màn ngoài",
+                text = "Ngoài",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF111827),
@@ -264,14 +266,12 @@ fun PixdeskTopBar(
             )
         }
 
-        Spacer(Modifier.width(4.dp))
-
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .background(cardBg)
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TopNavIconBtn(Icons.Outlined.Home, activeTab == PixdeskTab.HOME, isDark) { onSelectTab(PixdeskTab.HOME) }
@@ -299,7 +299,7 @@ private fun TopNavIconBtn(
 ) {
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .then(if (selected) Modifier.background(PixdeskColors.ActiveGlowBrush) else Modifier)
             .clickable(onClick = onClick),
@@ -308,7 +308,7 @@ private fun TopNavIconBtn(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(17.dp),
             tint = if (selected) Color(0xFF111827) else PixdeskColors.primaryText(isDark)
         )
 

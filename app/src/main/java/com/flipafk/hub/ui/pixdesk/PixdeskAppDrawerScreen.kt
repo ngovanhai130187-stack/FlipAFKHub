@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.data.BankingAppCompat
 import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
@@ -81,6 +82,7 @@ fun PixdeskAppDrawerScreen(
         allApps.filter { it.packageName !in settings.hiddenPackages }
     }
     val pinnedCount = remember(baseVisible) { baseVisible.count { it.isPinned } }
+    val bankingCount = remember(baseVisible) { baseVisible.count { BankingAppCompat.isBankingOrSensitiveApp(it.packageName) } }
     val coverCount = remember(baseVisible, settings.coverAllowedPackages) {
         if (settings.coverAllowedPackages.isEmpty()) baseVisible.size
         else baseVisible.count { it.packageName in settings.coverAllowedPackages }
@@ -90,6 +92,7 @@ fun PixdeskAppDrawerScreen(
         baseVisible.filter { app ->
             val catOk = when (selectedCategory) {
                 "PINNED" -> app.isPinned
+                "BANKING" -> BankingAppCompat.isBankingOrSensitiveApp(app.packageName)
                 "COVER" -> settings.coverAllowedPackages.isEmpty() || app.packageName in settings.coverAllowedPackages
                 else -> true
             }
@@ -161,6 +164,11 @@ fun PixdeskAppDrawerScreen(
                 item(key = "cat_pin") {
                     AppllamaCategoryChip("Đã ghim", pinnedCount, selectedCategory == "PINNED", palette) { selectedCategory = "PINNED" }
                 }
+                if (bankingCount > 0) {
+                    item(key = "cat_bank") {
+                        AppllamaCategoryChip("Ngân hàng", bankingCount, selectedCategory == "BANKING", palette) { selectedCategory = "BANKING" }
+                    }
+                }
                 item(key = "cat_cov") {
                     AppllamaCategoryChip("Màn ngoài", coverCount, selectedCategory == "COVER", palette) { selectedCategory = "COVER" }
                 }
@@ -173,62 +181,63 @@ fun PixdeskAppDrawerScreen(
             HorizontalDivider(color = palette.hairline, thickness = 1.dp)
             Spacer(Modifier.height(8.dp))
 
-            // 3. Thanh công cụ: số lượng + bộ tăng/giảm size icon trong suốt + nút tạo thư mục + Row/Grid
+            // 3. Thanh công cụ: số lượng + bộ tăng/giảm size icon trong suốt + nút tạo thư mục + Row/Grid (căn đều không bị lệch)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${visibleApps.size} app",
-                    fontSize = 12.sp,
+                    text = "${visibleApps.size} ứng dụng",
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = palette.labelTertiary
+                    color = palette.labelTertiary,
+                    maxLines = 1
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Tăng/giảm kích thước icon trực tiếp (50%–160%)
                     Row(
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(32.dp)
                             .clip(CircleShape)
                             .background(palette.field)
                             .border(1.dp, palette.hairlineStrong, CircleShape)
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(24.dp)
                                 .clip(CircleShape)
                                 .background(palette.surfaceRaised)
                                 .clickable { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) },
                             contentAlignment = Alignment.Center
-                        ) { Text("−", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
-                        Text("${settings.iconScalePercent}%", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary)
+                        ) { Text("−", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
+                        Text("${settings.iconScalePercent}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary, maxLines = 1)
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(24.dp)
                                 .clip(CircleShape)
                                 .background(palette.surfaceRaised)
                                 .clickable { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) },
                             contentAlignment = Alignment.Center
-                        ) { Text("+", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
+                        ) { Text("+", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(palette.field)
                             .border(1.dp, palette.hairlineStrong, CircleShape)
                             .clickable(onClick = onCreateFolderClick),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Add, "Tạo thư mục", Modifier.size(17.dp), tint = palette.labelPrimary)
+                        Icon(Icons.Outlined.Add, "Tạo thư mục", Modifier.size(16.dp), tint = palette.labelPrimary)
                     }
                     AppllamaSegmentedViewToggle(
                         isGridView = isGridView,
