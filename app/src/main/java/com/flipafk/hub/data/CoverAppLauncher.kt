@@ -3,6 +3,7 @@ package com.flipafk.hub.data
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -503,13 +504,41 @@ object CoverAppLauncher {
         activityName: String?,
         primaryIntent: Intent
     ): Boolean {
-        if (runCatching { context.startActivity(primaryIntent); true }.getOrDefault(false)) {
-            return true
+        val launcherCtx = resolveLaunchContext(context)
+        val balBundle = buildDisplayOptions(Display.DEFAULT_DISPLAY, null).toBundle()
+
+        // 1. Nếu có Foreground Activity đang mở -> gọi startActivity trực tiếp (không bao giờ bị BAL chặn!)
+        if (launcherCtx is Activity) {
+            if (runCatching { launcherCtx.startActivity(primaryIntent, balBundle); true }.getOrDefault(false)) {
+                return true
+            }
         }
-        val cn = resolveLauncherComponent(context, packageName, activityName)
+
+        // 2. Đường chuẩn Android 14/15 (targetSdk 35) cho Service giữ SYSTEM_ALERT_WINDOW:
+        // PendingIntent.send() kèm MODE_BACKGROUND_ACTIVITY_START_ALLOWED vượt BAL hợp lệ 100%!
+        val piLaunched = runCatching {
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val pi = PendingIntent.getActivity(
+                launcherCtx,
+                (packageName.hashCode() and 0x7FFF) + 4000,
+                primaryIntent,
+                piFlags
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                pi.send(launcherCtx, 0, null, null, null, null, balBundle)
+            } else {
+                pi.send()
+            }
+            true
+        }.getOrDefault(false)
+        if (piLaunched) return true
+
+        // 3. Dự phòng LauncherApps.startMainActivity kèm balBundle
+        val cn = resolveLauncherComponent(launcherCtx, packageName, activityName)
         if (cn != null) {
-            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-            if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, null); true }.getOrDefault(false)) {
+            val launcherApps = launcherCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+            if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, balBundle); true }.getOrDefault(false)) {
                 return true
             }
             val explicit = Intent(Intent.ACTION_MAIN).apply {
@@ -517,9 +546,12 @@ object CoverAppLauncher {
                 component = cn
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             }
-            if (runCatching { context.startActivity(explicit); true }.getOrDefault(false)) {
+            if (runCatching { launcherCtx.startActivity(explicit, balBundle); true }.getOrDefault(false)) {
                 return true
             }
+        }
+        if (runCatching { launcherCtx.startActivity(primaryIntent, balBundle); true }.getOrDefault(false)) {
+            return true
         }
         return false
     }

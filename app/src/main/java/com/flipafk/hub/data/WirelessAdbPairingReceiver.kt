@@ -15,11 +15,12 @@ import androidx.core.content.ContextCompat
 import com.flipafk.hub.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * BroadcastReceiver nhận mã ghép nối 6 số người dùng nhập TRỰC TIẾP trên thanh thông báo
- * (RemoteInput — giống hệt trải nghiệm của Shizuku ngay trên màn hình Ghép nối của Cài đặt!).
+ * (RemoteInput — luôn có ô nhập ngay từ giây đầu tiên, hỗ trợ nhập `123456` hoặc `cổng 123456`!).
  */
 class WirelessAdbPairingReceiver : BroadcastReceiver() {
 
@@ -28,38 +29,87 @@ class WirelessAdbPairingReceiver : BroadcastReceiver() {
         when (intent?.action) {
             ACTION_SUBMIT_PAIRING_CODE -> {
                 val inputBundle = RemoteInput.getResultsFromIntent(intent)
-                val rawCode = inputBundle?.getCharSequence(KEY_PAIRING_CODE)?.toString().orEmpty()
-                val digitsOnly = rawCode.filter { it.isDigit() }
+                val rawCode = inputBundle?.getCharSequence(KEY_PAIRING_CODE)?.toString().orEmpty().trim()
+
+                // Phân tích thông minh: hỗ trợ cả "123456" (cổng tự dò) lẫn "41235 123456" / "41235:123456" (nhập tay cả cổng + mã!)
+                val groups = Regex("\\d+").findAll(rawCode).map { it.value }.toList()
+                var parsedCode = ""
+                var parsedPortFromInput = ""
+
+                when {
+                    groups.size >= 2 -> {
+                        val sixDigit = groups.firstOrNull { it.length == 6 }
+                        val portCandidate = groups.firstOrNull { it != sixDigit && it.length in 4..5 && (it.toIntOrNull() ?: 0) in 1024..65535 }
+                        if (sixDigit != null) parsedCode = sixDigit
+                        if (portCandidate != null) parsedPortFromInput = portCandidate
+                    }
+                    groups.size == 1 -> {
+                        val g = groups[0]
+                        if (g.length == 6) {
+                            parsedCode = g
+                        } else if (g.length in 10..11) {
+                            // Trường hợp gõ liền 5 số cổng + 6 số mã (VD: 41235123456)
+                            parsedPortFromInput = g.dropLast(6)
+                            parsedCode = g.takeLast(6)
+                        }
+                    }
+                }
+
                 val stateNow = WirelessAdbEngine.state.value
                 val host = intent.getStringExtra(EXTRA_HOST)?.takeIf { it.isNotBlank() }
                     ?: stateNow.discoveredHost.ifBlank { "127.0.0.1" }
-                val pairPort = intent.getStringExtra(EXTRA_PAIR_PORT)?.takeIf { it.isNotBlank() }
-                    ?: stateNow.discoveredPairPort
+                val initialPort = parsedPortFromInput.ifBlank {
+                    intent.getStringExtra(EXTRA_PAIR_PORT)?.takeIf { it.isNotBlank() }
+                        ?: stateNow.discoveredPairPort
+                }
 
-                if (digitsOnly.length != 6 || pairPort.isBlank()) {
+                if (parsedCode.length != 6) {
                     WirelessAdbNotificationHelper.showPairingResultNotification(
                         context = ctx,
                         success = false,
-                        message = if (pairPort.isBlank()) {
-                            "Chưa phát hiện cổng ghép nối — hãy mở lại 'Ghép nối thiết bị bằng mã ghép nối'."
-                        } else {
-                            "Mã phải gồm đúng 6 chữ số (bạn vừa nhập '${rawCode.trim()}'). Kéo thông báo nhập lại nhé!"
-                        },
+                        message = "Mã ghép nối phải gồm 6 chữ số (VD: 123456 hoặc 41235 123456). Bạn vừa nhập '${rawCode}'. Bấm 'Nhập lại mã' bên dưới!",
                         host = host,
-                        pairPort = pairPort
+                        pairPort = initialPort
                     )
                     return
                 }
 
-                WirelessAdbNotificationHelper.showPairingInProgressNotification(ctx, pairPort)
+                WirelessAdbNotificationHelper.showPairingInProgressNotification(
+                    ctx,
+                    initialPort.ifBlank { "tự dò" }
+                )
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
+                        // Nếu mDNS chưa kịp trả về cổng ghép nối, chờ tối đa 2.5 giây để tự dò cổng trước khi báo lỗi!
+                        var resolvedPort = initialPort
+                        if (resolvedPort.isBlank()) {
+                            repeat(10) {
+                                delay(250L)
+                                val discovered = WirelessAdbEngine.state.value.discoveredPairPort
+                                if (discovered.isNotBlank()) {
+                                    resolvedPort = discovered
+                                    return@repeat
+                                }
+                            }
+                        }
+
+                        if (resolvedPort.isBlank()) {
+                            WirelessAdbNotificationHelper.showPairingResultNotification(
+                                context = ctx,
+                                success = false,
+                                message = "Chưa tự dò được cổng. Hãy gõ 'CỔNG MÃ' (VD: 41235 $parsedCode) ngay vào ô nhập bên dưới!",
+                                host = host,
+                                pairPort = ""
+                            )
+                            return@launch
+                        }
+
                         val connected = WirelessAdbEngine.pairAndConnect(
                             context = ctx,
                             hostRaw = host,
-                            pairingPortRaw = pairPort,
-                            pairingCodeRaw = digitsOnly,
+                            pairingPortRaw = resolvedPort,
+                            pairingCodeRaw = parsedCode,
                             fromNotification = true
                         )
                         val latest = WirelessAdbEngine.state.value
@@ -68,17 +118,17 @@ class WirelessAdbPairingReceiver : BroadcastReceiver() {
                             WirelessAdbNotificationHelper.showPairingResultNotification(
                                 context = ctx,
                                 success = true,
-                                message = "Đã ghép nối & kết nối thành công! Toàn bộ nút nhanh & DeX đã sẵn sàng.",
+                                message = "Đã ghép nối & kết nối Gỡ lỗi Wi-Fi thành công ✅ Màn ngoài & DeX đã sẵn sàng!",
                                 host = host,
-                                pairPort = pairPort
+                                pairPort = resolvedPort
                             )
                         } else if (latest.isPaired) {
                             WirelessAdbNotificationHelper.showPairingResultNotification(
                                 context = ctx,
                                 success = true,
-                                message = "Đã ghép nối thành công ✅ Mở Pixdesk hoặc bật lại 'Gỡ lỗi không dây' để hoàn tất kết nối.",
+                                message = "Đã ghép nối thành công ✅ Quay lại Pixdesk để tự động hoàn tất kết nối.",
                                 host = host,
-                                pairPort = pairPort
+                                pairPort = resolvedPort
                             )
                         } else {
                             WirelessAdbNotificationHelper.showPairingResultNotification(
@@ -86,7 +136,7 @@ class WirelessAdbPairingReceiver : BroadcastReceiver() {
                                 success = false,
                                 message = latest.statusMessage,
                                 host = host,
-                                pairPort = pairPort
+                                pairPort = resolvedPort
                             )
                         }
                     } finally {
@@ -116,11 +166,14 @@ class WirelessAdbPairingReceiver : BroadcastReceiver() {
 }
 
 /**
- * Quản lý thông báo nổi (Heads-up) có ô nhập mã 6 số trực tiếp cho Gỡ lỗi Wi-Fi trên Z Flip 5.
+ * Quản lý thông báo nổi (Heads-up) có ô RemoteInput nhập mã 6 số trực tiếp trên Samsung One UI:
+ * - LUÔN gắn sẵn nút RemoteInput `Nhập mã 6 số` NGAY TỪ LÚC BẮT ĐẦU (không chờ mDNS!) để kéo thông báo xuống là thấy ô nhập liền!
+ * - Dùng icon hợp lệ (`ic_menu_send`), `setAllowFreeFormInput(true)`, `SEMANTIC_ACTION_REPLY`, `CATEGORY_MESSAGE`
+ *   để One UI 6/7/8/9 hiển thị rõ khung gõ mã trên cả thanh thông báo thu gọn lẫn mở rộng.
  */
 object WirelessAdbNotificationHelper {
 
-    const val CHANNEL_ID = "pixdesk_wireless_adb_pairing_v2"
+    const val CHANNEL_ID = "pixdesk_wireless_adb_pairing_v3"
     const val NOTIFICATION_ID = 7919
     const val CODE_INPUT_NOTIFICATION_ID = 7920
 
@@ -131,10 +184,10 @@ object WirelessAdbNotificationHelper {
         if (existing != null && existing.importance >= NotificationManager.IMPORTANCE_HIGH) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Ghép nối Gỡ lỗi Wi-Fi",
+            "Nhập mã Gỡ lỗi Wi-Fi",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Hiện ô nhập mã 6 số trực tiếp ngay trên giao diện Ghép nối thiết bị của Cài đặt"
+            description = "Hiện ô nhập mã ghép nối 6 số trực tiếp trên thanh thông báo"
             enableVibration(true)
             setShowBadge(true)
         }
@@ -150,11 +203,22 @@ object WirelessAdbNotificationHelper {
         }
     }
 
+    /**
+     * Hiện NGAY thông báo CÓ SẴN Ô NHẬP MÃ (`RemoteInput`) ngay khi bấm "Bật thông báo nhập mã"!
+     * Không bắt người dùng chờ mDNS mới hiện ô nhập mã.
+     */
     fun showSearchingNotification(context: Context) {
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+        val replyAction = buildPairingReplyAction(
+            context = context,
+            host = WirelessAdbEngine.state.value.discoveredHost.ifBlank { "127.0.0.1" },
+            pairPort = WirelessAdbEngine.state.value.discoveredPairPort,
+            label = "Nhập mã 6 số",
+            hint = "Nhập 'mã 6 số' hoặc 'cổng mã' (VD: 41235 123456)"
+        )
         val openDevPi = buildReceiverPi(
             context = context,
             requestCode = 101,
@@ -167,22 +231,23 @@ object WirelessAdbNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(android.R.drawable.ic_menu_send)
             .setColor(0xFF2563EB.toInt())
-            .setContentTitle("Đang tìm cổng ghép nối Gỡ lỗi Wi-Fi...")
-            .setContentText("Vào Gỡ lỗi không dây → bấm 'Ghép nối thiết bị bằng mã ghép nối', ô nhập mã sẽ tự hiện tại đây.")
+            .setContentTitle("Pixdesk · Nhập mã Gỡ lỗi Wi-Fi")
+            .setContentText("Chạm 'Nhập mã 6 số' bên dưới (nhập 6 số, hoặc 'cổng 6-số')")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "Trong Cài đặt → Gỡ lỗi không dây → chọn 'Ghép nối thiết bị bằng mã ghép nối'. Ngay khi hiện mã 6 số, Pixdesk sẽ bật ô nhập mã ngay trên thông báo này (không cần chia đôi màn hình)."
+                    "Vào Gỡ lỗi không dây → 'Ghép nối thiết bị bằng mã ghép nối'. Sau đó kéo thông báo xuống, chạm nút 'Nhập mã 6 số' → nhập 6 số (hoặc gõ 'CỔNG MÃ' VD: 41235 123456) rồi bấm Gửi!"
                 )
             )
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(buildOpenAppPi(context))
-            .addAction(0, "Mở Gỡ lỗi không dây", openDevPi)
-            .addAction(0, "Hủy", stopPi)
+            .addAction(replyAction)
+            .addAction(android.R.drawable.ic_menu_manage, "Mở Cài đặt", openDevPi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Hủy", stopPi)
             .build()
 
         nm.cancel(CODE_INPUT_NOTIFICATION_ID)
@@ -190,14 +255,20 @@ object WirelessAdbNotificationHelper {
     }
 
     /**
-     * Thông báo Heads-up ưu tiên cao có ô RemoteInput để nhập thẳng mã 6 số ngay trên màn hình Ghép nối!
+     * Thông báo Heads-up ưu tiên tối đa khi đã tự động dò thấy cổng ghép nối -> chỉ cần nhập 6 số!
      */
     fun showCodeInputNotification(context: Context, host: String, pairPort: String) {
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        val replyAction = buildPairingReplyAction(context, host, pairPort, label = "Nhập mã 6 số")
+        val replyAction = buildPairingReplyAction(
+            context = context,
+            host = host,
+            pairPort = pairPort,
+            label = "Nhập mã 6 số",
+            hint = "Nhập 6 số ghép nối cho cổng $pairPort"
+        )
         val stopPi = buildReceiverPi(
             context = context,
             requestCode = 102,
@@ -205,13 +276,13 @@ object WirelessAdbNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setColor(0xFF2563EB.toInt())
-            .setContentTitle("Nhập mã ghép nối (cổng $pairPort)")
-            .setContentText("Kéo nhẹ thông báo này xuống → chạm 'Nhập mã 6 số' → Gửi")
+            .setSmallIcon(android.R.drawable.ic_menu_send)
+            .setColor(0xFF10B981.toInt())
+            .setContentTitle("Đã thấy cổng $pairPort · Chạm 'Nhập mã 6 số'")
+            .setContentText("Bấm nút 'Nhập mã 6 số' bên dưới → nhập 6 chữ số → Gửi")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "Đã phát hiện cổng ghép nối $host:$pairPort. Nhập trực tiếp mã 6 số đang hiển thị trên màn hình vào ô 'Nhập mã 6 số' rồi bấm Gửi!"
+                    "Đã tự dò thấy cổng ghép nối $host:$pairPort. Chạm nút 'Nhập mã 6 số' ngay bên dưới, gõ 6 chữ số đang hiện trên màn hình và bấm Gửi!"
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -222,10 +293,9 @@ object WirelessAdbNotificationHelper {
             .setAutoCancel(false)
             .setContentIntent(buildOpenAppPi(context))
             .addAction(replyAction)
-            .addAction(0, "Hủy", stopPi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Hủy", stopPi)
             .build()
 
-        // Huỷ thông báo chờ cũ & bật ID mới để One UI luôn thả Heads-up nhập mã nổi ngay trên màn hình Cài đặt!
         nm.cancel(NOTIFICATION_ID)
         nm.notify(CODE_INPUT_NOTIFICATION_ID, notification)
     }
@@ -261,24 +331,31 @@ object WirelessAdbNotificationHelper {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setColor(0xFF2563EB.toInt())
+            .setSmallIcon(if (success) android.R.drawable.stat_sys_download_done else android.R.drawable.ic_menu_send)
+            .setColor(if (success) 0xFF10B981.toInt() else 0xFFEF4444.toInt())
             .setContentTitle(
-                if (success) "Ghép nối Gỡ lỗi Wi-Fi thành công ✅" else "Ghép nối chưa thành công — thử lại"
+                if (success) "Ghép nối Gỡ lỗi Wi-Fi thành công ✅" else "Ghép nối chưa xong — Nhập lại mã"
             )
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(success)
             .setOngoing(!success)
             .setContentIntent(buildOpenAppPi(context))
 
         if (!success) {
-            if (pairPort.isNotBlank()) {
-                builder.addAction(buildPairingReplyAction(context, host, pairPort, label = "Nhập lại mã 6 số"))
-            }
             builder.addAction(
-                0,
+                buildPairingReplyAction(
+                    context = context,
+                    host = host,
+                    pairPort = pairPort,
+                    label = "Nhập lại mã",
+                    hint = if (pairPort.isNotBlank()) "Nhập mã 6 số (cổng $pairPort)" else "Nhập 'cổng mã' (VD: 41235 123456)"
+                )
+            )
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
                 "Hủy",
                 buildReceiverPi(context, 102, WirelessAdbPairingReceiver.ACTION_STOP_PAIRING)
             )
@@ -298,10 +375,12 @@ object WirelessAdbNotificationHelper {
         context: Context,
         host: String,
         pairPort: String,
-        label: String
+        label: String,
+        hint: String
     ): NotificationCompat.Action {
         val remoteInput = RemoteInput.Builder(WirelessAdbPairingReceiver.KEY_PAIRING_CODE)
-            .setLabel("Mã ghép nối 6 số")
+            .setLabel(hint)
+            .setAllowFreeFormInput(true)
             .build()
 
         val submitIntent = Intent(context, WirelessAdbPairingReceiver::class.java).apply {
@@ -315,9 +394,10 @@ object WirelessAdbNotificationHelper {
 
         val submitPi = PendingIntent.getBroadcast(context, 103, submitIntent, mutableFlags)
 
-        return NotificationCompat.Action.Builder(0, label, submitPi)
+        return NotificationCompat.Action.Builder(android.R.drawable.ic_menu_send, label, submitPi)
             .addRemoteInput(remoteInput)
             .setAllowGeneratedReplies(false)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
             .setShowsUserInterface(false)
             .build()
     }
