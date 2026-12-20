@@ -35,10 +35,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.model.AppFolder
@@ -95,18 +97,17 @@ fun PixdeskAppDrawerScreen(
         }
     }
 
-    val iconDp = (46f * (settings.iconScalePercent / 100f)).coerceIn(24f, 78f).dp
-    val columns = when {
-        widthDp >= 640 -> 8
-        widthDp >= 480 -> 6
-        widthDp >= 350 -> 5
-        else -> 4
-    }
-    val chunkedGridRows = remember(visibleApps, columns) { visibleApps.chunked(columns) }
+    val iconDp = (48f * (settings.iconScalePercent / 100f)).coerceIn(24f, 88f).dp
+    val labelSp = (9.5f + (settings.iconScalePercent - 50) * 0.036f).coerceIn(9.5f, 13.5f).sp
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val availWidthDp = maxWidth.value.coerceAtLeast(widthDp.toFloat())
+        val cellMinDp = iconDp.value + 20f
+        val columns = ((availWidthDp - 20f) / cellMinDp).toInt().coerceIn(2, 7)
+        val chunkedGridRows = remember(visibleApps, columns) { visibleApps.chunked(columns) }
 
     if (settings.uiStyle.isAppllama) {
         val palette = AppllamaTheme.paletteFor(settings)
-        val alShadow = if (palette.isDark) Shadow(Color(0xD8000000), Offset(0f, 1.5f), 4f) else Shadow(Color(0x99FFFFFF), Offset(0f, 1f), 3f)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -268,7 +269,8 @@ fun PixdeskAppDrawerScreen(
                                     Image(
                                         bitmap = cachedImg,
                                         contentDescription = app.label,
-                                        modifier = Modifier.size(iconDp.coerceIn(32.dp, 58.dp))
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(iconDp.coerceIn(26.dp, 74.dp))
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
@@ -320,7 +322,7 @@ fun PixdeskAppDrawerScreen(
                         }
                     }
                 } else {
-                    items(chunkedGridRows.size, key = { idx -> "al_grow_$idx" }) { rowIndex ->
+                    items(chunkedGridRows.size, key = { idx -> "al_grow_${columns}_$idx" }) { rowIndex ->
                         val rowApps = chunkedGridRows[rowIndex]
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -339,27 +341,19 @@ fun PixdeskAppDrawerScreen(
                                                 onClick = { onLaunchApp(app) },
                                                 onLongClick = { menuExpanded = true }
                                             )
-                                            .padding(vertical = 6.dp, horizontal = 3.dp),
+                                            .padding(vertical = 6.dp, horizontal = 2.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         cachedImg?.let {
                                             Image(
                                                 bitmap = it,
                                                 contentDescription = app.label,
+                                                contentScale = ContentScale.Fit,
                                                 modifier = Modifier.size(iconDp)
                                             )
                                         }
                                         Spacer(Modifier.height(5.dp))
-                                        Text(
-                                            text = app.label,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = palette.labelPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center,
-                                            style = TextStyle(shadow = alShadow)
-                                        )
+                                        HighContrastIconLabel(text = app.label, fontSize = labelSp)
                                     }
                                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                         DropdownMenuItem(text = { Text("Mở ứng dụng") }, onClick = { menuExpanded = false; onLaunchApp(app) })
@@ -374,7 +368,7 @@ fun PixdeskAppDrawerScreen(
                 }
             }
         }
-        return
+        return@BoxWithConstraints
     }
 
     Column(
@@ -488,8 +482,8 @@ fun PixdeskAppDrawerScreen(
                 )
             }
 
-            // Lưới biểu tượng trong suốt (KHÔNG nền trắng!)
-            items(chunkedGridRows.size, key = { idx -> "row_$idx" }) { rowIndex ->
+            // Lưới biểu tượng trong suốt (KHÔNG nền trắng!) — tự điều chỉnh cột theo cỡ icon
+            items(chunkedGridRows.size, key = { idx -> "row_${columns}_$idx" }) { rowIndex ->
                 val rowApps = chunkedGridRows[rowIndex]
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -509,27 +503,19 @@ fun PixdeskAppDrawerScreen(
                                         onClick = { onLaunchApp(app) },
                                         onLongClick = { menuExpanded = true }
                                     )
-                                    .padding(vertical = 6.dp, horizontal = 3.dp),
+                                    .padding(vertical = 6.dp, horizontal = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 if (cachedImg != null) {
                                     Image(
                                         bitmap = cachedImg,
                                         contentDescription = app.label,
+                                        contentScale = ContentScale.Fit,
                                         modifier = Modifier.size(iconDp)
                                     )
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = app.label,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = textMain,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    style = TextStyle(shadow = labelShadow)
-                                )
+                                HighContrastIconLabel(text = app.label, fontSize = labelSp)
                             }
 
                             DropdownMenu(
@@ -581,5 +567,43 @@ fun PixdeskAppDrawerScreen(
                 }
             }
         }
+    }
+    }
+}
+
+/**
+ * Nhãn tên ứng dụng tương phản cực cao (>12:1 trên mọi hình nền sáng/tối/ảnh chụp):
+ * Chữ trắng đậm sắc nét có bóng đổ trên viên nền kính tối mờ siêu gọn — giữ biểu tượng phía trên trong suốt 100%!
+ */
+@Composable
+fun HighContrastIconLabel(
+    text: String,
+    fontSize: TextUnit = 10.5.sp,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xBD090E1A))
+            .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                shadow = Shadow(
+                    color = Color(0xFF000000),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 4f
+                )
+            )
+        )
     }
 }

@@ -791,37 +791,83 @@ object WirelessAdbEngine {
     }
 
     // =========================================================================
-    // ĐIỀU KHIỂN TRỰC TIẾP QUA GỠ LỖI WI-FI (TỐI ƯU ONE UI 7/8/9, KHÔNG ĐỘ TRỄ!)
+    // ĐIỀU KHIỂN TRỰC TIẾP QUA GỠ LỖI WI-FI (TỐI ƯU ONE UI 7/8/9, KHÔNG CHUYỂN HƯỚNG CÀI ĐẶT!)
     // =========================================================================
+
+    @Volatile
+    private var cachedQsTileSpecs: List<String>? = null
+
+    private fun getCachedSamsungQsTileSpecs(): List<String> {
+        cachedQsTileSpecs?.let { if (it.isNotEmpty()) return it }
+        val raw = execShellWithFastRetry("settings get secure sysui_qs_tiles") ?: return emptyList()
+        val parsed = raw.split(",").map { it.trim() }.filter { it.isNotBlank() && it != "null" }
+        if (parsed.isNotEmpty()) cachedQsTileSpecs = parsed
+        return parsed
+    }
+
+    /**
+     * Bấm thẳng Quick Tile hệ thống của Samsung One UI qua `cmd statusbar click-tile <spec>` NGẦM 100%
+     * (không mở bảng Cài đặt, thậm chí không kéo thanh trạng thái xuống!).
+     */
+    fun clickSystemQuickTileDirect(candidateSpecs: List<String>): Boolean {
+        if (!isConnected()) return false
+        val deviceSpecs = getCachedSamsungQsTileSpecs()
+        val orderedToTry = LinkedHashSet<String>()
+        for (cand in candidateSpecs) {
+            val lowerCand = cand.lowercase()
+            deviceSpecs.firstOrNull { it.equals(cand, ignoreCase = true) }?.let { orderedToTry.add(it) }
+            deviceSpecs.firstOrNull { it.lowercase().contains(lowerCand) }?.let { orderedToTry.add(it) }
+        }
+        candidateSpecs.forEach { orderedToTry.add(it) }
+        for (spec in orderedToTry.take(5)) {
+            val out = execShellWithFastRetry("cmd statusbar click-tile \"$spec\"")
+            if (out != null && !out.contains("Unknown", ignoreCase = true) && !out.contains("Exception", ignoreCase = true) && !out.contains("Error", ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
+    }
 
     fun setWifiEnabledDirect(enabled: Boolean): Boolean {
         val stateWord = if (enabled) "enabled" else "disabled"
         val svcWord = if (enabled) "enable" else "disable"
         return execShellOk("cmd wifi set-wifi-enabled $stateWord") ||
-            execShellOk("svc wifi $svcWord")
+            execShellOk("svc wifi $svcWord") ||
+            clickSystemQuickTileDirect(listOf("Wifi", "wifi"))
     }
 
     fun setBluetoothEnabledDirect(enabled: Boolean): Boolean {
         val word = if (enabled) "enable" else "disable"
         return execShellOk("cmd bluetooth_manager $word") ||
-            execShellOk("svc bluetooth $word")
+            execShellOk("svc bluetooth $word") ||
+            clickSystemQuickTileDirect(listOf("Bluetooth", "bt"))
     }
 
     fun setMobileDataEnabledDirect(enabled: Boolean): Boolean {
         val word = if (enabled) "enable" else "disable"
         return execShellOk("cmd phone data $word") ||
-            execShellOk("svc data $word")
+            execShellOk("svc data $word") ||
+            clickSystemQuickTileDirect(listOf("MobileData", "cell", "mobiledata"))
     }
 
     fun setHotspotEnabledDirect(enabled: Boolean): Boolean {
+        // Trên Samsung One UI: ưu tiên bấm Quick Tile Điểm truy cập di động ngầm (giữ đúng tên Wi-Fi & mật khẩu gốc của máy!)
         if (!enabled) {
             return execShellOk("cmd connectivity stop-tethering wifi") ||
                 execShellOk("cmd tethering stop wifi") ||
-                execShellOk("cmd wifi stop-softap")
+                execShellOk("cmd wifi stop-softap") ||
+                clickSystemQuickTileDirect(listOf("Hotspot", "MobileAp", "WifiHotspot", "hotspot"))
         }
-        return execShellOk("cmd connectivity start-tethering wifi") ||
+        return clickSystemQuickTileDirect(listOf("Hotspot", "MobileAp", "WifiHotspot", "hotspot")) ||
+            execShellOk("cmd connectivity start-tethering wifi") ||
             execShellOk("cmd tethering start wifi") ||
             execShellOk("cmd wifi start-softap Pixdesk_ZFlip5 wpa2 12345678")
+    }
+
+    fun setDarkModeEnabledDirect(enabled: Boolean): Boolean {
+        val word = if (enabled) "yes" else "no"
+        return execShellOk("cmd uimode night $word") ||
+            clickSystemQuickTileDirect(listOf("NightMode", "DarkMode", "dark"))
     }
 
     fun setAutoRotateEnabledDirect(enabled: Boolean): Boolean =

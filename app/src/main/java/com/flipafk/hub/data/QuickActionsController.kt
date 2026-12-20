@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.LocationManager
@@ -59,6 +60,7 @@ data class SystemToggleState(
     val dndEnabled: Boolean = false,
     val nfcEnabled: Boolean = false,
     val airplaneModeOn: Boolean = false,
+    val darkModeEnabled: Boolean = false,
     val mediaVolumeFraction: Float = 0.5f,
     val batteryPercent: Int = 100,
     val batteryTempC: Float = 32.0f,
@@ -230,6 +232,7 @@ class QuickActionsController(private val context: Context) {
             dndEnabled = dnd,
             nfcEnabled = nfc,
             airplaneModeOn = airplane,
+            darkModeEnabled = isDarkModeActive(),
             mediaVolumeFraction = curVol.toFloat() / maxVol.toFloat(),
             batteryPercent = percent,
             batteryTempC = tempTenths / 10f,
@@ -319,6 +322,9 @@ class QuickActionsController(private val context: Context) {
         Settings.Global.getInt(appCtx.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
     }.getOrDefault(false)
 
+    fun isDarkModeActive(): Boolean =
+        (appCtx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
     private fun queryLocalWifiIp(): String {
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces()
@@ -338,32 +344,36 @@ class QuickActionsController(private val context: Context) {
     }
 
     // =========================================================================
-    // ĐỘNG CƠ BẬT/TẮT 4 TẦNG SIÊU NHANH (0ms UI + ADB + TRỢ NĂNG + FALLBACK)
+    // ĐỘNG CƠ BẬT/TẮT NGẦM 100% KHÔNG CHUYỂN HƯỚNG CÀI ĐẶT (0ms UI + ADB + TRỢ NĂNG QUICK TILE!)
     // =========================================================================
 
-    private fun triggerAccessibilityTileOrFallback(
+    private fun triggerAccessibilityTileSilent(
         keywords: List<String>,
         friendlyName: String,
         verifier: () -> Boolean,
         onRefreshed: () -> Unit,
-        onFallback: () -> Unit
+        onNeedUnlockWizard: () -> Unit = {}
     ) {
         if (FlipControlAccessibilityService.isEnabled) {
             val triggered = FlipControlAccessibilityService.toggleOneUiQuickTile(
                 keywords = keywords,
                 friendlyName = friendlyName,
                 stateChangedVerifier = verifier,
-                onFinished = { ok ->
-                    refreshNowAsync(onRefreshed)
-                    if (!ok && !verifier()) {
-                        onFallback()
-                    }
+                onFinished = {
+                    // Đồng bộ lại 2 nhịp để phần cứng radio (BT/Hotspot/4G) kịp cập nhật trạng thái thực — KHÔNG nhảy sang Cài đặt!
+                    mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 220L)
+                    mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 900L)
                 }
             )
             if (triggered) return
         }
         refreshNowAsync(onRefreshed)
-        onFallback()
+        Toast.makeText(
+            appCtx,
+            "Hãy bật Trợ năng 'Pixdesk Quick Control' hoặc Gỡ lỗi Wi-Fi để tự bật/tắt $friendlyName ngầm (giữ lâu để mở chi tiết)",
+            Toast.LENGTH_SHORT
+        ).show()
+        onNeedUnlockWizard()
     }
 
     @Suppress("DEPRECATION")
@@ -372,12 +382,10 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(wifiConnected = next) }
 
         toggleExecutor.execute {
-            // Tầng 1: Wireless ADB (hoạt động tức thì trên Android 10–16)
             if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setWifiEnabledDirect(next)) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
-            // Tầng 2: API WifiManager trực tiếp (Android <10 hoặc hệ thống cho phép)
             val directApi = runCatching {
                 val wm = appCtx.getSystemService(Context.WIFI_SERVICE) as WifiManager
                 wm.setWifiEnabled(next)
@@ -386,14 +394,13 @@ class QuickActionsController(private val context: Context) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
-            // Tầng 3: Trợ năng Quick Tile One UI -> Tầng 4: Bảng nổi Wi-Fi
             mainHandler.post {
-                triggerAccessibilityTileOrFallback(
+                triggerAccessibilityTileSilent(
                     keywords = listOf("wi-fi", "wifi"),
                     friendlyName = "Wi-Fi",
                     verifier = { isWifiActive() == next },
                     onRefreshed = onRefreshed,
-                    onFallback = { openWifiDetail() }
+                    onNeedUnlockWizard = onNeedUnlockWizard
                 )
             }
         }
@@ -407,10 +414,28 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(bluetoothEnabled = next) }
 
         toggleExecutor.execute {
-            // Tầng 1: Wireless ADB (cmd bluetooth_manager / svc bluetooth — tức thì 100% trên Android 13–16!)
-            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setBluetoothEnabledDirect(next)) {
-                scheduleFastStateVerify(onRefreshed)
-                return@execute
+            // Tầng 1: Wireless ADB (cmd bluetooth_manager / svc bluetooth / cmd statusbar click-tile Bluetooth — NGẦM 100%!)
+            if (WirelessAdbEngine.isConnected()) {
+                val cmdOk = runCatching { WirelessAdbEngine.setBluetoothEnabledDirect(next) }.getOrDefault(false)
+                if (cmdOk) {
+                    for (attempt in 0 until 5) {
+                        runCatching { Thread.sleep(170L) }
+                        if (isBluetoothActive() == next) {
+                            mainHandler.post { refreshNowAsync(onRefreshed) }
+                            return@execute
+                        }
+                    }
+                }
+                // Thử thêm bấm trực tiếp Quick Tile Bluetooth qua StatusBarManagerService ngầm
+                if (WirelessAdbEngine.clickSystemQuickTileDirect(listOf("Bluetooth", "bt"))) {
+                    for (attempt in 0 until 5) {
+                        runCatching { Thread.sleep(170L) }
+                        if (isBluetoothActive() == next) {
+                            mainHandler.post { refreshNowAsync(onRefreshed) }
+                            return@execute
+                        }
+                    }
+                }
             }
             // Tầng 2: API BluetoothAdapter trực tiếp (Android <=12)
             val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -426,26 +451,14 @@ class QuickActionsController(private val context: Context) {
                     return@execute
                 }
             }
-            // Tầng 3: Trợ năng Quick Tile One UI -> Tầng 4: Hộp thoại bật BT / Cài đặt Bluetooth
+            // Tầng 3: Trợ năng Quick Tile One UI ngầm — TUYỆT ĐỐI KHÔNG chuyển hướng về màn hình Cài đặt Bluetooth!
             mainHandler.post {
-                triggerAccessibilityTileOrFallback(
+                triggerAccessibilityTileSilent(
                     keywords = listOf("bluetooth"),
                     friendlyName = "Bluetooth",
                     verifier = { isBluetoothActive() == next },
                     onRefreshed = onRefreshed,
-                    onFallback = {
-                        if (!wasEnabled && hasBtPerm) {
-                            val popped = runCatching {
-                                appCtx.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                true
-                            }.getOrDefault(false)
-                            if (popped) {
-                                scheduleFastStateVerify(onRefreshed)
-                                return@triggerAccessibilityTileOrFallback
-                            }
-                        }
-                        openBluetoothDetail()
-                    }
+                    onNeedUnlockWizard = onNeedUnlockWizard
                 )
             }
         }
@@ -462,12 +475,12 @@ class QuickActionsController(private val context: Context) {
                 return@execute
             }
             mainHandler.post {
-                triggerAccessibilityTileOrFallback(
+                triggerAccessibilityTileSilent(
                     keywords = listOf("du lieu di dong", "du lieu", "mobile data", "cellular data"),
                     friendlyName = "Dữ liệu di động",
                     verifier = { isMobileDataActive() == next },
                     onRefreshed = onRefreshed,
-                    onFallback = { openMobileDataDetail() }
+                    onNeedUnlockWizard = onNeedUnlockWizard
                 )
             }
         }
@@ -482,9 +495,9 @@ class QuickActionsController(private val context: Context) {
             if (WirelessAdbEngine.isConnected()) {
                 val cmdOk = runCatching { WirelessAdbEngine.setHotspotEnabledDirect(next) }.getOrDefault(false)
                 if (cmdOk) {
-                    // Kiểm tra xác nhận thực tế 2 nhịp (tránh false-positive trên Samsung SemWifiAp!)
-                    for (attempt in 0 until 4) {
-                        runCatching { Thread.sleep(160L) }
+                    // Điểm truy cập cá nhân Samsung mất ~400-1200ms để khởi tạo SoftAP/swlan0
+                    for (attempt in 0 until 6) {
+                        runCatching { Thread.sleep(210L) }
                         if (isPersonalHotspotActive() == next) {
                             mainHandler.post {
                                 refreshNowAsync(onRefreshed)
@@ -499,13 +512,15 @@ class QuickActionsController(private val context: Context) {
                     }
                 }
             }
+            // Tầng 2: Trợ năng Quick Tile One UI (tự bung Quick Panel + tìm Điểm truy cập di động + tự xác nhận tắt Wi-Fi nếu cần)
+            // TUYỆT ĐỐI KHÔNG chuyển hướng sang màn hình Cài đặt Điểm phát!
             mainHandler.post {
-                triggerAccessibilityTileOrFallback(
-                    keywords = listOf("diem truy cap di dong", "diem truy cap", "mobile hotspot", "hotspot", "phat wifi", "chia se mang"),
+                triggerAccessibilityTileSilent(
+                    keywords = listOf("diem truy cap di dong", "diem truy cap", "mobile hotspot", "hotspot", "phat wifi", "chia se mang", "diem phat"),
                     friendlyName = "Điểm truy cập di động",
                     verifier = { isPersonalHotspotActive() == next },
                     onRefreshed = onRefreshed,
-                    onFallback = { openHotspotDetail() }
+                    onNeedUnlockWizard = onNeedUnlockWizard
                 )
             }
         }
@@ -532,12 +547,12 @@ class QuickActionsController(private val context: Context) {
                 return@execute
             }
             mainHandler.post {
-                triggerAccessibilityTileOrFallback(
+                triggerAccessibilityTileSilent(
                     keywords = listOf("vi tri", "location", "gps"),
                     friendlyName = "Vị trí",
                     verifier = { isLocationActive() == next },
                     onRefreshed = onRefreshed,
-                    onFallback = { openLocationDetail() }
+                    onNeedUnlockWizard = onNeedUnlockWizard
                 )
             }
         }
@@ -561,12 +576,12 @@ class QuickActionsController(private val context: Context) {
                 return@execute
             }
             mainHandler.post {
-                triggerAccessibilityTileOrFallback(
+                triggerAccessibilityTileSilent(
                     keywords = listOf("tiet kiem pin", "power saving", "battery saver"),
                     friendlyName = "Tiết kiệm pin",
                     verifier = { isPowerSaveActive() == next },
                     onRefreshed = onRefreshed,
-                    onFallback = { openBatterySaverDetail() }
+                    onNeedUnlockWizard = onNeedUnlockWizard
                 )
             }
         }
@@ -583,12 +598,12 @@ class QuickActionsController(private val context: Context) {
                 return@execute
             }
             mainHandler.post {
-                triggerAccessibilityTileOrFallback(
+                triggerAccessibilityTileSilent(
                     keywords = listOf("nfc"),
                     friendlyName = "NFC",
                     verifier = { isNfcActive() == next },
                     onRefreshed = onRefreshed,
-                    onFallback = { openNfcDetail() }
+                    onNeedUnlockWizard = onNeedUnlockWizard
                 )
             }
         }
@@ -605,12 +620,34 @@ class QuickActionsController(private val context: Context) {
                 return@execute
             }
             mainHandler.post {
-                triggerAccessibilityTileOrFallback(
+                triggerAccessibilityTileSilent(
                     keywords = listOf("che do may bay", "may bay", "flight mode", "airplane mode"),
                     friendlyName = "Chế độ máy bay",
                     verifier = { isAirplaneModeActive() == next },
                     onRefreshed = onRefreshed,
-                    onFallback = { openAirplaneDetail() }
+                    onNeedUnlockWizard = onNeedUnlockWizard
+                )
+            }
+        }
+        return true
+    }
+
+    fun toggleDarkModeDirect(onRefreshed: () -> Unit = {}, onNeedUnlockWizard: () -> Unit = {}): Boolean {
+        val next = !isDarkModeActive()
+        patchOptimistic { it.copy(darkModeEnabled = next) }
+
+        toggleExecutor.execute {
+            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setDarkModeEnabledDirect(next)) {
+                scheduleFastStateVerify(onRefreshed)
+                return@execute
+            }
+            mainHandler.post {
+                triggerAccessibilityTileSilent(
+                    keywords = listOf("che do toi", "dark mode", "night mode"),
+                    friendlyName = "Chế độ tối",
+                    verifier = { isDarkModeActive() == next },
+                    onRefreshed = onRefreshed,
+                    onNeedUnlockWizard = onNeedUnlockWizard
                 )
             }
         }
@@ -708,8 +745,20 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleDnd(onNeedPermission: () -> Unit = {}): Boolean {
         if (!notificationManager.isNotificationPolicyAccessGranted) {
-            Toast.makeText(appCtx, "Cấp quyền Không làm phiền để bật/tắt 1 chạm", Toast.LENGTH_SHORT).show()
-            openDndPolicySettings()
+            if (FlipControlAccessibilityService.isEnabled) {
+                val targetDnd = !lastKnownState.dndEnabled
+                patchOptimistic { it.copy(dndEnabled = targetDnd) }
+                triggerAccessibilityTileSilent(
+                    keywords = listOf("khong lam phien", "do not disturb"),
+                    friendlyName = "Không làm phiền",
+                    verifier = {
+                        (notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) == targetDnd
+                    },
+                    onRefreshed = {}
+                )
+                return targetDnd
+            }
+            Toast.makeText(appCtx, "Bật Trợ năng hoặc cấp quyền Không làm phiền (giữ lâu để mở cài đặt)", Toast.LENGTH_SHORT).show()
             onNeedPermission()
             return false
         }

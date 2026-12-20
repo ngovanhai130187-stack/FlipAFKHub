@@ -65,10 +65,13 @@ class AppRepository(private val context: Context) {
             coverGridColumns = prefs.getInt(KEY_COVER_GRID_COLS, 4).coerceIn(3, 5),
             iconScalePercent = prefs.getInt(KEY_ICON_SCALE, 100).coerceIn(50, 160),
             transparentIconsEnabled = prefs.getBoolean(KEY_TRANSPARENT_ICONS, true),
-            keyboardHeightPercent = prefs.getInt(KEY_KB_HEIGHT, 34).coerceIn(20, 55),
+            keyboardHeightPercent = prefs.getInt(KEY_KB_HEIGHT, 34).coerceIn(18, 62),
             keyboardVietnameseTelex = prefs.getBoolean(KEY_KB_VI_TELEX, true),
             taskScalePercent = prefs.getInt(KEY_TASK_SCALE, 100).coerceIn(70, 140),
             touchSensitivity = prefs.getFloat(KEY_TOUCH_SENSITIVITY, 1.35f).coerceIn(0.6f, 3.0f),
+            quickPanelToolIds = parseToolIds(prefs.getString(KEY_QUICK_TOOLS, null), QuickToolId.defaultQuickSettingsIds),
+            coverPanelToolIds = parseToolIds(prefs.getString(KEY_COVER_TOOLS, null), QuickToolId.defaultCoverIds),
+            dexPanelToolIds = parseToolIds(prefs.getString(KEY_DEX_TOOLS, null), QuickToolId.defaultDexIds),
             showNotificationBadge = prefs.getBoolean(KEY_NOTIF_BADGE, true),
             dockPinMode = DockPinMode.fromId(prefs.getString(KEY_DOCK_PIN, null)),
             uiStyle = PixdeskUiStyle.fromId(prefs.getString(KEY_UI_STYLE, null)),
@@ -109,11 +112,14 @@ class AppRepository(private val context: Context) {
     fun savePixdeskSettings(s: PixdeskSettings) {
         val clamped = s.copy(
             iconScalePercent = s.iconScalePercent.coerceIn(50, 160),
-            keyboardHeightPercent = s.keyboardHeightPercent.coerceIn(20, 55),
+            keyboardHeightPercent = s.keyboardHeightPercent.coerceIn(18, 62),
             taskScalePercent = s.taskScalePercent.coerceIn(70, 140),
             uiScalePercent = s.uiScalePercent.coerceIn(70, 120),
             coverUiScalePercent = s.coverUiScalePercent.coerceIn(65, 125),
-            desktopDpi = s.desktopDpi.coerceIn(160, 360)
+            desktopDpi = s.desktopDpi.coerceIn(160, 360),
+            quickPanelToolIds = QuickToolId.sanitizeList(s.quickPanelToolIds, QuickToolId.defaultQuickSettingsIds),
+            coverPanelToolIds = QuickToolId.sanitizeList(s.coverPanelToolIds, QuickToolId.defaultCoverIds),
+            dexPanelToolIds = QuickToolId.sanitizeList(s.dexPanelToolIds, QuickToolId.defaultDexIds)
         )
         _settingsFlow.value = clamped
         prefs.edit()
@@ -128,6 +134,9 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_KB_VI_TELEX, clamped.keyboardVietnameseTelex)
             .putInt(KEY_TASK_SCALE, clamped.taskScalePercent)
             .putFloat(KEY_TOUCH_SENSITIVITY, clamped.touchSensitivity)
+            .putString(KEY_QUICK_TOOLS, clamped.quickPanelToolIds.joinToString(","))
+            .putString(KEY_COVER_TOOLS, clamped.coverPanelToolIds.joinToString(","))
+            .putString(KEY_DEX_TOOLS, clamped.dexPanelToolIds.joinToString(","))
             .putBoolean(KEY_NOTIF_BADGE, clamped.showNotificationBadge)
             .putString(KEY_DOCK_PIN, clamped.dockPinMode.id)
             .putString(KEY_UI_STYLE, clamped.uiStyle.id)
@@ -159,6 +168,11 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_LANDSCAPE, clamped.desktopLandscape)
             .putBoolean(KEY_AUTO_FIT, clamped.autoFitDesktopScreen)
             .apply()
+    }
+
+    private fun parseToolIds(raw: String?, fallback: List<String>): List<String> {
+        if (raw.isNullOrBlank()) return fallback
+        return QuickToolId.sanitizeList(raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }, fallback)
     }
 
     private fun encodeFolders(folders: List<AppFolder>): String =
@@ -460,7 +474,7 @@ class AppRepository(private val context: Context) {
     }
 
     companion object {
-        private const val ICON_DECODE_PX = 128
+        private const val ICON_DECODE_PX = 192
 
         // Đồng bộ cài đặt thời gian thực xuyên suốt MainActivity, CoverActivity, DexPcPresentation, IME và Service!
         private val _settingsFlow = MutableStateFlow(PixdeskSettings())
@@ -499,6 +513,9 @@ class AppRepository(private val context: Context) {
         private const val KEY_KB_VI_TELEX = "pix_kb_vi_telex"
         private const val KEY_TASK_SCALE = "pix_task_scale"
         private const val KEY_TOUCH_SENSITIVITY = "pix_touch_sensitivity"
+        private const val KEY_QUICK_TOOLS = "pix_quick_tools"
+        private const val KEY_COVER_TOOLS = "pix_cover_tools"
+        private const val KEY_DEX_TOOLS = "pix_dex_tools"
         private const val KEY_NOTIF_BADGE = "pix_notif_badge"
         private const val KEY_DOCK_PIN = "pix_dock_pin"
         private const val KEY_UI_STYLE = "pix_ui_style"

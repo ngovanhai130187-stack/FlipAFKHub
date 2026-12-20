@@ -154,15 +154,23 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private val virtualNavBarButtons = mutableListOf<Pair<TextView, Float>>()
     private var virtualNavBarDisplayId: Int = Display.DEFAULT_DISPLAY
     private var virtualNavBarAppliedScale: Int = -1
+    private var virtualNavBarMinSafeY: Int = 0
+    private var virtualNavBarSavedY: Int = -1
+    private var virtualNavBarSavedX: Int = 0
     private val pendingHideNavBarRunnable = Runnable { hideVirtualNavBarSync() }
     private val debouncedConfigSyncRunnable = Runnable { syncAllDisplayOverlays(force = true) }
 
     // --- Resizable Floating EN/VI Telex Virtual Keyboard Overlay (Flex & One UI 9 DeX!) ---
     private var floatingKeyboardView: View? = null
     private var floatingKeyboardWm: WindowManager? = null
+    private var floatingKeyboardParams: WindowManager.LayoutParams? = null
     private var floatingKeyboardDisplayId: Int = Display.DEFAULT_DISPLAY
     private var floatingKeyboardTargetInputDisplayId: Int = Display.DEFAULT_DISPLAY
     private var floatingKeyboardAppliedPct: Int = -1
+    private var floatingKeyboardScreenH: Int = 748
+    private var floatingKeyboardDensity: Float = 1f
+    private var floatingKeyboardIsWideDex: Boolean = false
+    private val floatingKeyboardKeyViews = mutableListOf<Pair<TextView, Boolean>>()
     private var floatingKeyboardShiftState: Int = 0 // 0=off, 1=shift, 2=caps
     private var floatingKeyboardLastShiftMs: Long = 0L
     private var floatingKeyboardSymbolMode: Boolean = false
@@ -484,12 +492,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // 1.6. Cập nhật trực tiếp kích cỡ & ngôn ngữ EN/VI Telex của Bàn phím ảo nếu đang mở!
-            if (floatingKeyboardView != null && (floatingKeyboardAppliedPct != settings.keyboardHeightPercent || floatingKeyboardViTelex != settings.keyboardVietnameseTelex)) {
-                floatingKeyboardViTelex = settings.keyboardVietnameseTelex
-                val targetDisp = displayManager.getDisplay(floatingKeyboardDisplayId) ?: defaultDisp
-                if (targetDisp != null) {
-                    showFloatingKeyboardSync(targetDisp, settings.keyboardHeightPercent)
+            // 1.6. Cập nhật trực tiếp kích cỡ (TẠI CHỖ không chớp nháy!) & ngôn ngữ EN/VI Telex của Bàn phím ảo nếu đang mở!
+            if (floatingKeyboardView != null) {
+                if (floatingKeyboardViTelex != settings.keyboardVietnameseTelex) {
+                    floatingKeyboardViTelex = settings.keyboardVietnameseTelex
+                    val targetDisp = displayManager.getDisplay(floatingKeyboardDisplayId) ?: defaultDisp
+                    if (targetDisp != null) {
+                        showFloatingKeyboardSync(targetDisp, settings.keyboardHeightPercent)
+                    }
+                } else if (floatingKeyboardAppliedPct != settings.keyboardHeightPercent) {
+                    updateFloatingKeyboardSizeInPlace(settings.keyboardHeightPercent)
                 }
             }
 
@@ -625,13 +637,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 onFinished(success)
             }
 
-            // Mở Quick Panel: gọi GLOBAL_ACTION_QUICK_SETTINGS; tối ưu thời gian chờ xuống 260ms cho phản hồi tức thì!
+            // Mở Quick Panel: gọi GLOBAL_ACTION_QUICK_SETTINGS; chờ chuẩn 350ms để animation One UI 7/8/9 hiện đầy đủ các ô!
             val openedGlobal = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
             if (isOnFlexCover && !openedGlobal) {
                 swipeFromTopToOpenQuickPanel(activeDisplayId)
             }
 
-            val initialWaitMs = if (isOnFlexCover) 260L else 280L
+            val initialWaitMs = if (isOnFlexCover) 320L else 360L
             mainHandler.postDelayed({
                 if (isOnFlexCover && !hasQuickPanelWindowOnDisplay(activeDisplayId)) {
                     swipeFromTopToOpenQuickPanel(activeDisplayId)
@@ -643,7 +655,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                             stateChangedVerifier = stateChangedVerifier,
                             onDone = ::complete
                         )
-                    }, 260L)
+                    }, 300L)
                 } else {
                     runQuickTileSearchPipeline(
                         normalizedKeys = normalizedKeys,
@@ -742,7 +754,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         stateChangedVerifier: (() -> Boolean)?,
         onDone: (Boolean) -> Unit
     ) {
-        // Kiểm tra sớm ở 180ms: nếu phần cứng đã đổi trạng thái ngay -> đóng bảng lập tức không chờ thêm!
+        // Nhịp 1 (260ms): nếu phần cứng đã đổi trạng thái ngay -> đóng bảng lập tức;
+        // nếu Samsung hiện hộp thoại xác nhận ("Tắt Wi-Fi để bật Điểm truy cập di động?") hoặc Detail Panel -> xử lý ngay!
         mainHandler.postDelayed({
             if (stateChangedVerifier?.invoke() == true) {
                 collapseQuickPanel(activeDisplayId)
@@ -755,7 +768,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 mainHandler.postDelayed({
                     collapseQuickPanel(activeDisplayId)
                     onDone(true)
-                }, 220L)
+                }, 420L)
                 return@postDelayed
             }
 
@@ -766,27 +779,45 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     mainHandler.postDelayed({
                         collapseQuickPanel(activeDisplayId)
                         onDone(true)
-                    }, 180L)
-                }, 180L)
+                    }, 320L)
+                }, 260L)
                 return@postDelayed
             }
 
-            if (stateChangedVerifier != null && !stateChangedVerifier.invoke() && !clicked.tileBounds.isEmpty) {
-                tapTileIconCoordinate(clicked.tileBounds, clicked.tileDisplayId)
-                mainHandler.postDelayed({
-                    clickRealAlertConfirmIfVisible(activeDisplayId)
+            // Nhịp 2 (thêm 420ms -> tổng 680ms): Bluetooth & Điểm truy cập di động cần ~500–900ms để chip kích hoạt!
+            // KHÔNG vội bấm lần 2 ở 200ms kẻo tự bật rồi tự tắt ngược lại!
+            mainHandler.postDelayed({
+                if (stateChangedVerifier?.invoke() == true) {
+                    collapseQuickPanel(activeDisplayId)
+                    onDone(true)
+                    return@postDelayed
+                }
+                if (clickRealAlertConfirmIfVisible(activeDisplayId) ||
                     clickDetailHeaderSwitchIfMatching(normalizedKeys, activeDisplayId)
+                ) {
                     mainHandler.postDelayed({
                         collapseQuickPanel(activeDisplayId)
                         onDone(true)
-                    }, 180L)
-                }, 240L)
-                return@postDelayed
-            }
-
-            collapseQuickPanel(activeDisplayId)
-            onDone(true)
-        }, 200L)
+                    }, 360L)
+                    return@postDelayed
+                }
+                // Chỉ chạm toạ độ icon trái 1 lần duy nhất nếu sau 680ms phần cứng vẫn hoàn toàn chưa đổi trạng thái
+                if (stateChangedVerifier != null && !stateChangedVerifier.invoke() && !clicked.tileBounds.isEmpty) {
+                    tapTileIconCoordinate(clicked.tileBounds, clicked.tileDisplayId)
+                    mainHandler.postDelayed({
+                        clickRealAlertConfirmIfVisible(activeDisplayId)
+                        clickDetailHeaderSwitchIfMatching(normalizedKeys, activeDisplayId)
+                        mainHandler.postDelayed({
+                            collapseQuickPanel(activeDisplayId)
+                            onDone(stateChangedVerifier.invoke())
+                        }, 380L)
+                    }, 340L)
+                    return@postDelayed
+                }
+                collapseQuickPanel(activeDisplayId)
+                onDone(true)
+            }, 420L)
+        }, 260L)
     }
 
     private fun hasQuickPanelWindowOnDisplay(displayId: Int): Boolean {
@@ -1726,8 +1757,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
             orientation = LinearLayout.VERTICAL
         }
 
-        val coverCols = cachedSettings.coverGridColumns.coerceIn(3, 5)
-        val iconPx = (82f * (cachedSettings.iconScalePercent / 100f)).toInt().coerceIn(44, 142)
+        val latestSettings = AppRepository.settingsFlow.value
+        val coverDm = DisplayMetrics().also { runCatching { targetDisplay.getRealMetrics(it) } }
+        val drawerDensity = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+        val iconPx = (44f * (latestSettings.iconScalePercent / 100f) * drawerDensity).toInt().coerceIn((24 * drawerDensity).toInt(), (82 * drawerDensity).toInt())
+        val availPx = (coverDm.widthPixels.takeIf { it > 0 } ?: 720) - 96
+        val maxColsByIcon = (availPx / (iconPx + (18 * drawerDensity).toInt()).coerceAtLeast(1)).coerceIn(2, 5)
+        val coverCols = minOf(latestSettings.coverGridColumns.coerceIn(3, 5), maxColsByIcon)
 
         apps.chunked(coverCols).forEach { rowApps ->
             val row = LinearLayout(targetCtx).apply {
@@ -1761,20 +1797,28 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 val iconView = ImageView(targetCtx).apply {
                     app.iconBitmap?.let { setImageBitmap(it) }
                     setBackgroundColor(Color.TRANSPARENT)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                     layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
                 }
                 val nameView = TextView(targetCtx).apply {
                     text = app.label
-                    textSize = 10f
+                    textSize = 10.5f
+                    setTypeface(null, Typeface.BOLD)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
                     setTextColor(Color.WHITE)
-                    setShadowLayer(4f, 0f, 1.5f, Color.parseColor("#CC000000"))
+                    setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
+                    setPadding((6 * drawerDensity).toInt(), (2 * drawerDensity).toInt(), (6 * drawerDensity).toInt(), (2 * drawerDensity).toInt())
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#C2090E1A"))
+                        cornerRadius = 8f * drawerDensity
+                        setStroke(1, Color.parseColor("#33FFFFFF"))
+                    }
                     layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = 4 }
+                    ).apply { topMargin = 5 }
                 }
                 cell.addView(iconView)
                 cell.addView(nameView)
@@ -1842,40 +1886,77 @@ class FlipControlAccessibilityService : AccessibilityService() {
         runCatching { startActivity(intent) }
     }
 
+    /**
+     * Tính đúng chiều cao thanh điều hướng mặc định của hệ thống ở cạnh đáy màn hình
+     * để Thanh điều hướng ảo & Bàn phím nổi LUÔN nổi phía trên, TUYỆT ĐỐI KHÔNG nằm đè lên thanh điều hướng mặc định!
+     */
+    private fun getSystemNavBarBottomInsetPx(targetDisp: Display, targetCtx: Context): Int {
+        val density = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+        if (targetDisp.displayId != Display.DEFAULT_DISPLAY) {
+            return (8 * density).toInt()
+        }
+        val wm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val fromInsets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                wm.currentWindowMetrics.windowInsets
+                    .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom
+            }.getOrDefault(0)
+        } else 0
+        val fromRes = runCatching {
+            val resId = targetCtx.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (resId > 0) targetCtx.resources.getDimensionPixelSize(resId) else 0
+        }.getOrDefault(0)
+        return maxOf(fromInsets, fromRes, (52 * density).toInt())
+    }
+
     // =========================================================================
-    // 4.5. THANH ĐIỀU HƯỚNG ẢO 0% CHỚP NHÁY (<  ○  ▢  ⌨) — ĐỔI CỠ TẠI CHỖ KHÔNG TẠO LẠI CỬA SỔ!
+    // 4.5. THANH ĐIỀU HƯỚNG ẢO 0% CHỚP NHÁY (<  ○  ▢  ⌨) — LUÔN NỔI PHÍA TRÊN THANH ĐIỀU HƯỚNG MẶC ĐỊNH!
     // =========================================================================
 
+    @Suppress("DEPRECATION")
     private fun showVirtualNavBarSync(targetDisp: Display, taskScalePct: Int) {
         hideVirtualNavBarSync()
         val targetCtx = if (targetDisp.displayId != Display.DEFAULT_DISPLAY) createDisplayContext(targetDisp) else this
         val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val density = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+        val dm = DisplayMetrics().also { runCatching { targetDisp.getRealMetrics(it) } }
+        val screenH = dm.heightPixels.takeIf { it > 0 } ?: 1200
+        val screenW = dm.widthPixels.takeIf { it > 0 } ?: 720
         val scale = (taskScalePct / 100f).coerceIn(0.70f, 1.40f)
         fun sdp(v: Int): Int = (v * density * scale).toInt().coerceAtLeast(1)
+
+        val sysNavInset = getSystemNavBarBottomInsetPx(targetDisp, targetCtx)
+        val minSafeY = if (targetDisp.displayId == Display.DEFAULT_DISPLAY) {
+            sysNavInset + (14 * density).toInt()
+        } else {
+            (10 * density).toInt()
+        }
+        val maxSafeY = (screenH * 0.72f).toInt().coerceAtLeast(minSafeY + (120 * density).toInt())
+        virtualNavBarMinSafeY = minSafeY
 
         val bar = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(sdp(12), sdp(5), sdp(12), sdp(5))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E6101520"))
+                setColor(Color.parseColor("#EB101520"))
                 cornerRadius = sdp(26).toFloat()
-                setStroke(sdp(1), Color.parseColor("#40FFFFFF"))
+                setStroke(sdp(1), Color.parseColor("#4DFFFFFF"))
             }
         }
 
+        // BỎ FLAG_LAYOUT_IN_SCREEN + nâng y vượt trên thanh điều hướng hệ thống -> KHÔNG BAO GIỜ nằm đè lên thanh điều hướng mặc định!
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = sdp(14)
+            x = virtualNavBarSavedX.coerceIn(-(screenW / 3), screenW / 3)
+            y = if (virtualNavBarSavedY >= minSafeY) virtualNavBarSavedY.coerceIn(minSafeY, maxSafeY) else minSafeY
             windowAnimations = 0
         }
 
@@ -1889,26 +1970,34 @@ class FlipControlAccessibilityService : AccessibilityService() {
             setOnClickListener { action() }
         }.also { virtualNavBarButtons.add(it to textSp) }
 
-        // Tay nắm kéo di chuyển lên/xuống mượt không vướng nội dung
+        // Tay nắm kéo di chuyển mượt cả lên/xuống lẫn trái/phải (luôn giữ trên thanh điều hướng mặc định!)
         val dragHandle = TextView(targetCtx).apply {
             text = "⋮⋮"
             textSize = 11f * scale
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(sdp(6), sdp(4), sdp(8), sdp(4))
+            var startX = 0f
             var startY = 0f
+            var initX = 0
             var initY = 0
             setOnTouchListener { _, ev ->
                 val curParams = virtualNavBarParams ?: params
                 val curWm = virtualNavBarWm ?: targetWm
                 when (ev.action) {
                     MotionEvent.ACTION_DOWN -> {
+                        startX = ev.rawX
                         startY = ev.rawY
+                        initX = curParams.x
                         initY = curParams.y
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        val dx = (ev.rawX - startX).toInt()
                         val dy = (startY - ev.rawY).toInt()
-                        curParams.y = (initY + dy).coerceIn((4 * density).toInt(), (260 * density).toInt())
+                        curParams.x = (initX + dx).coerceIn(-(screenW / 3), screenW / 3)
+                        curParams.y = (initY + dy).coerceIn(virtualNavBarMinSafeY, maxSafeY)
+                        virtualNavBarSavedX = curParams.x
+                        virtualNavBarSavedY = curParams.y
                         runCatching { curWm.updateViewLayout(bar, curParams) }
                         true
                     }
@@ -1991,8 +2080,39 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 4.6. BÀN PHÍM ẢO ONE UI 9 (TIẾNG ANH ↔ TIẾNG VIỆT TELEX) CHO ĐIỆN THOẠI & DeX!
+    // 4.6. BÀN PHÍM ẢO ONE UI 9 (TIẾNG ANH ↔ TIẾNG VIỆT TELEX) — CẬP NHẬT SIZE TẠI CHỖ 18%–62% + KÉO MẤP MỘT CHẠM!
     // =========================================================================
+
+    private fun computeFloatingKeyboardHeightPx(screenH: Int, density: Float, pct: Int, isWideDex: Boolean): Int {
+        val clamped = pct.coerceIn(18, 62)
+        val minPx = (screenH * 0.18f).toInt().coerceAtLeast((108 * density).toInt())
+        val maxPx = (screenH * (if (isWideDex) 0.56f else 0.64f)).toInt().coerceAtLeast(minPx + 48)
+        return (screenH * (clamped / 100f)).toInt().coerceIn(minPx, maxPx)
+    }
+
+    private fun computeFloatingKeyboardFontSp(pct: Int): Float =
+        (10.5f + (pct.coerceIn(18, 62) - 18) * 0.18f).coerceIn(10.5f, 18.5f)
+
+    private fun updateFloatingKeyboardSizeInPlace(heightPercent: Int) {
+        val root = floatingKeyboardView ?: return
+        val wm = floatingKeyboardWm ?: return
+        val params = floatingKeyboardParams ?: return
+        val clamped = heightPercent.coerceIn(18, 62)
+        val newHeightPx = computeFloatingKeyboardHeightPx(
+            floatingKeyboardScreenH,
+            floatingKeyboardDensity,
+            clamped,
+            floatingKeyboardIsWideDex
+        )
+        val keySp = computeFloatingKeyboardFontSp(clamped)
+        params.height = newHeightPx
+        floatingKeyboardAppliedPct = clamped
+        floatingKeyboardKeyViews.forEach { (tv, isSpecial) ->
+            tv.textSize = if (isSpecial) (keySp - 2f).coerceAtLeast(9.5f) else keySp
+        }
+        updateFloatingKbPreviewUi()
+        runCatching { wm.updateViewLayout(root, params) }
+    }
 
     private fun toggleFloatingKeyboardInternal(explicitDisplayId: Int? = null) {
         mainHandler.post {
@@ -2000,16 +2120,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 hideFloatingKeyboardSync()
                 return@post
             }
+            val latestSettings = appRepository.loadPixdeskSettings()
+            cachedSettings = latestSettings
             val activeExt = findActiveExternalDexDisplay()
             val dispId = explicitDisplayId ?: activeExt?.displayId ?: getActiveInteractiveDisplayId()
             val disp = displayManager.getDisplay(dispId)
                 ?: displayManager.getDisplay(Display.DEFAULT_DISPLAY)
                 ?: return@post
-            floatingKeyboardViTelex = AppRepository.settingsFlow.value.keyboardVietnameseTelex
+            floatingKeyboardViTelex = latestSettings.keyboardVietnameseTelex
             floatingKeyboardTargetInputDisplayId = disp.displayId
             floatingKeyboardComposingWord = ""
             floatingKeyboardInjectedLen = 0
-            showFloatingKeyboardSync(disp, cachedSettings.keyboardHeightPercent)
+            showFloatingKeyboardSync(disp, latestSettings.keyboardHeightPercent)
         }
     }
 
@@ -2023,27 +2145,75 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val screenH = dm.heightPixels.takeIf { it > 0 } ?: 748
         val screenW = dm.widthPixels.takeIf { it > 0 } ?: 720
         val density = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
-        val clampedPct = heightPercent.coerceIn(20, 55)
+        val clampedPct = heightPercent.coerceIn(18, 62)
         val isWideDex = maxOf(screenW, screenH) >= 1200 && targetDisp.displayId != Display.DEFAULT_DISPLAY
-        val kbHeightPx = (screenH * (clampedPct / 100f)).toInt()
-            .coerceIn((185 * density).toInt(), (screenH * (if (isWideDex) 0.44f else 0.58f)).toInt())
-        val keyFontSp = (11.5f + (clampedPct - 20) * 0.14f).coerceIn(11f, 17f)
+        val kbHeightPx = computeFloatingKeyboardHeightPx(screenH, density, clampedPct, isWideDex)
+        val keyFontSp = computeFloatingKeyboardFontSp(clampedPct)
+
+        floatingKeyboardScreenH = screenH
+        floatingKeyboardDensity = density
+        floatingKeyboardIsWideDex = isWideDex
+        floatingKeyboardKeyViews.clear()
 
         val root = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((8 * density).toInt(), (7 * density).toInt(), (8 * density).toInt(), (9 * density).toInt())
+            setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#F5111623"))
-                cornerRadii = floatArrayOf(26f * density, 26f * density, 26f * density, 26f * density, 0f, 0f, 0f, 0f)
-                setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#3DFFFFFF"))
+                cornerRadii = floatArrayOf(24f * density, 24f * density, 24f * density, 24f * density, 0f, 0f, 0f, 0f)
+                setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#42FFFFFF"))
             }
         }
+
+        // Thanh kéo ở đỉnh bàn phím: kéo lên/xuống bằng ngón tay để phóng to / thu nhỏ bàn phím trực tiếp!
+        val dragResizeStrip = FrameLayout(targetCtx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (14 * density).toInt()
+            )
+            val pill = View(targetCtx).apply {
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#64748B"))
+                    cornerRadius = 4f * density
+                }
+                layoutParams = FrameLayout.LayoutParams((42 * density).toInt(), (4 * density).toInt(), Gravity.CENTER)
+            }
+            addView(pill)
+            var dragStartY = 0f
+            var startPct = clampedPct
+            setOnTouchListener { _, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dragStartY = ev.rawY
+                        startPct = floatingKeyboardAppliedPct.coerceIn(18, 62)
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val deltaPct = (((dragStartY - ev.rawY) / screenH.toFloat()) * 100f).toInt()
+                        val nextPct = (startPct + deltaPct).coerceIn(18, 62)
+                        if (nextPct != floatingKeyboardAppliedPct) {
+                            updateFloatingKeyboardSizeInPlace(nextPct)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val finalPct = floatingKeyboardAppliedPct.coerceIn(18, 62)
+                        val latest = AppRepository.settingsFlow.value.copy(keyboardHeightPercent = finalPct)
+                        cachedSettings = latest
+                        appRepository.savePixdeskSettings(latest)
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        root.addView(dragResizeStrip)
 
         // Thanh đầu bàn phím: Xem trước từ đang gõ Telex + Chuyển VI (Telex) ↔ EN + Đổi màn DeX/Máy + Cỡ −/+ + Đóng
         val header = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding((4 * density).toInt(), 0, (4 * density).toInt(), (5 * density).toInt())
+            setPadding((4 * density).toInt(), 0, (4 * density).toInt(), (4 * density).toInt())
         }
         val previewTv = TextView(targetCtx).apply {
             text = formatFloatingKbPreviewText(clampedPct)
@@ -2081,7 +2251,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 label = if (floatingKeyboardViTelex) "VI · Telex" else "EN",
                 bgHex = if (floatingKeyboardViTelex) "#2563EB" else "#334155"
             ) {
-                toggleFloatingKeyboardLanguage(targetDisp, clampedPct)
+                toggleFloatingKeyboardLanguage(targetDisp, floatingKeyboardAppliedPct.coerceIn(18, 62))
             }
         )
 
@@ -2101,22 +2271,24 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         activeExt
                     }
                     floatingKeyboardTargetInputDisplayId = activeExt.displayId
-                    showFloatingKeyboardSync(nextDisp, clampedPct)
+                    showFloatingKeyboardSync(nextDisp, floatingKeyboardAppliedPct.coerceIn(18, 62))
                 }
             )
         }
 
         header.addView(headerChip("−") {
-            val next = cachedSettings.copy(keyboardHeightPercent = (cachedSettings.keyboardHeightPercent - 3).coerceIn(20, 55))
+            val nextPct = (floatingKeyboardAppliedPct.coerceIn(18, 62) - 4).coerceIn(18, 62)
+            val next = AppRepository.settingsFlow.value.copy(keyboardHeightPercent = nextPct)
             cachedSettings = next
             appRepository.savePixdeskSettings(next)
-            showFloatingKeyboardSync(targetDisp, next.keyboardHeightPercent)
+            updateFloatingKeyboardSizeInPlace(nextPct)
         })
         header.addView(headerChip("+") {
-            val next = cachedSettings.copy(keyboardHeightPercent = (cachedSettings.keyboardHeightPercent + 3).coerceIn(20, 55))
+            val nextPct = (floatingKeyboardAppliedPct.coerceIn(18, 62) + 4).coerceIn(18, 62)
+            val next = AppRepository.settingsFlow.value.copy(keyboardHeightPercent = nextPct)
             cachedSettings = next
             appRepository.savePixdeskSettings(next)
-            showFloatingKeyboardSync(targetDisp, next.keyboardHeightPercent)
+            updateFloatingKeyboardSizeInPlace(nextPct)
         })
         header.addView(headerChip("✕", "#7F1D1D") { hideFloatingKeyboardSync() })
         root.addView(header)
@@ -2153,6 +2325,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     "SHIFT", "⌫", "↵", "?123", "ABC", "LANG" -> 1.45f
                     else -> 1f
                 }
+                val isSpecial = key in setOf("SPACE", "LANG", "?123", "ABC")
                 val displayLabel = when (key) {
                     "SPACE" -> if (floatingKeyboardViTelex) "Tiếng Việt (Telex)" else "English"
                     "LANG" -> if (floatingKeyboardViTelex) "🌐 VI" else "🌐 EN"
@@ -2163,7 +2336,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 }
                 val btn = TextView(targetCtx).apply {
                     text = displayLabel
-                    textSize = if (key in setOf("SPACE", "LANG", "?123", "ABC")) (keyFontSp - 2f).coerceAtLeast(10f) else keyFontSp
+                    textSize = if (isSpecial) (keyFontSp - 2f).coerceAtLeast(9.5f) else keyFontSp
                     if (key == "LANG" || key == "↵") setTypeface(null, Typeface.BOLD)
                     gravity = Gravity.CENTER
                     setTextColor(Color.WHITE)
@@ -2183,8 +2356,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         weight
                     ).apply { setMargins((2 * density).toInt(), 0, (2 * density).toInt(), 0) }
-                    setOnClickListener { handleFloatingKeyboardKeyTap(key, targetDisp, clampedPct) }
+                    setOnClickListener { handleFloatingKeyboardKeyTap(key, targetDisp, floatingKeyboardAppliedPct.coerceIn(18, 62)) }
                 }
+                floatingKeyboardKeyViews.add(btn to isSpecial)
                 rowLayout.addView(btn)
             }
             if (!floatingKeyboardSymbolMode && rowIdx == 2) {
@@ -2194,17 +2368,23 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         val kbWidthPx = if (isWideDex) (screenW * 0.68f).toInt().coerceIn((540 * density).toInt(), screenW) else WindowManager.LayoutParams.MATCH_PARENT
+        val bottomOffset = if (isWideDex) {
+            (52 * density).toInt()
+        } else if (targetDisp.displayId == Display.DEFAULT_DISPLAY) {
+            getSystemNavBarBottomInsetPx(targetDisp, targetCtx)
+        } else {
+            0
+        }
         val params = WindowManager.LayoutParams(
             kbWidthPx,
             kbHeightPx,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = if (isWideDex) (52 * density).toInt() else 0
+            y = bottomOffset
             windowAnimations = 0
         }
 
@@ -2212,6 +2392,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             targetWm.addView(root, params)
             floatingKeyboardView = root
             floatingKeyboardWm = targetWm
+            floatingKeyboardParams = params
             floatingKeyboardDisplayId = targetDisp.displayId
             floatingKeyboardAppliedPct = clampedPct
             _floatingKeyboardActiveFlow.value = true
@@ -2239,7 +2420,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
     private fun updateFloatingKbPreviewUi() {
         floatingKeyboardPreviewView?.apply {
-            text = formatFloatingKbPreviewText(floatingKeyboardAppliedPct.coerceIn(20, 55))
+            text = formatFloatingKbPreviewText(floatingKeyboardAppliedPct.coerceIn(18, 62))
             setTextColor(if (floatingKeyboardComposingWord.isNotEmpty()) Color.parseColor("#93C5FD") else Color.parseColor("#CBD5E1"))
         }
     }
@@ -2381,6 +2562,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
             floatingKeyboardInjectedLen = 0
         }
         floatingKeyboardPreviewView = null
+        floatingKeyboardParams = null
+        floatingKeyboardKeyViews.clear()
         val v = floatingKeyboardView
         val wm = floatingKeyboardWm
         if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
@@ -2717,8 +2900,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 prev.virtualNavBarCoverOnly != next.virtualNavBarCoverOnly ||
                 prev.advancedCoverLauncher != next.advancedCoverLauncher ||
                 prev.keyboardVietnameseTelex != next.keyboardVietnameseTelex ||
+                prev.keyboardHeightPercent != next.keyboardHeightPercent ||
                 prev.iconScalePercent != next.iconScalePercent
             svc.mainHandler.removeCallbacks(svc.debouncedConfigSyncRunnable)
+            if (prev.keyboardHeightPercent != next.keyboardHeightPercent && svc.floatingKeyboardView != null) {
+                svc.mainHandler.post { svc.updateFloatingKeyboardSizeInPlace(next.keyboardHeightPercent) }
+            }
             if (toggleChanged) {
                 svc.syncAllDisplayOverlays(force = true)
             } else {

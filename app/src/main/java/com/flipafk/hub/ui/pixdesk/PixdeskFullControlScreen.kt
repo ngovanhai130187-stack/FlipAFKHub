@@ -510,8 +510,8 @@ fun PixdeskFullControlScreen(
                     Text("Kích cỡ bàn phím: ${settings.keyboardHeightPercent}% · Tác vụ: ${settings.taskScalePercent}%", fontSize = 11.sp, color = textSub)
                     Slider(
                         value = settings.keyboardHeightPercent.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(keyboardHeightPercent = it.toInt().coerceIn(20, 55))) },
-                        valueRange = 20f..55f,
+                        onValueChange = { onUpdateSettings(settings.copy(keyboardHeightPercent = it.toInt().coerceIn(18, 62))) },
+                        valueRange = 18f..62f,
                         modifier = Modifier.fillMaxWidth().height(26.dp)
                     )
                     Slider(

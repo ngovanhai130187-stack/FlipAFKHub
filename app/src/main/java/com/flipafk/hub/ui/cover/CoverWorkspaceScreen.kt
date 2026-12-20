@@ -2,11 +2,22 @@ package com.flipafk.hub.ui.cover
 
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -64,15 +75,18 @@ import com.flipafk.hub.R
 import com.flipafk.hub.data.*
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskUiStyle
 import com.flipafk.hub.model.PixdeskWallpaperPreset
+import com.flipafk.hub.model.QuickToolId
 import com.flipafk.hub.model.WindowSessionCard
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.TouchpadModeOverlay
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
+import com.flipafk.hub.ui.pixdesk.HighContrastIconLabel
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
 import com.flipafk.hub.ui.pixdesk.PixdeskColors
 import kotlinx.coroutines.Dispatchers
@@ -128,9 +142,12 @@ fun CoverWorkspaceScreen(
     var searchQuery by remember { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isCoverDexTouchpadOpen by remember { mutableStateOf(false) }
+    var isCoverMusicPlayerOpen by remember { mutableStateOf(false) }
+    var editingCoverTools by remember { mutableStateOf(false) }
 
     val sharedState by CoverSessionStore.state.collectAsState()
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
+    val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
 
     // Tự động chuyển màn ngoài sang Bàn di chuột S24 Ultra sau 5 giây CHỈ KHI đang kết nối màn rời/TV DeX!
@@ -417,6 +434,29 @@ fun CoverWorkspaceScreen(
                             )
                         }
 
+                        // Nút mở nhanh Trình phát nhạc nền toàn màn hình ngoài
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (mediaSnapshot.isPlaying) Color(mediaSnapshot.accentColorHex)
+                                    else cardBg
+                                )
+                                .clickable {
+                                    PixdeskNotificationListenerService.refreshNow()
+                                    isCoverMusicPlayerOpen = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MusicNote,
+                                contentDescription = "Phát nhạc nền",
+                                modifier = Modifier.size(16.dp),
+                                tint = if (mediaSnapshot.isPlaying) Color.White else textMain
+                            )
+                        }
+
                         // 4 nút tab gọn khớp 100% với HorizontalPager vuốt ngang
                         Row(
                             modifier = Modifier
@@ -441,15 +481,15 @@ fun CoverWorkspaceScreen(
                             .fillMaxWidth()
                     ) { page ->
                         when (coverTabs[page]) {
-                            // TRANG 0 (MẶC ĐỊNH KHI BẬT MÀN NGOÀI): LƯỚI ỨNG DỤNG ICON TRONG SUỐT + TÙY CHỈNH SIZE!
+                            // TRANG 0 (MẶC ĐỊNH KHI BẬT MÀN NGOÀI): LƯỚI ỨNG DỤNG ICON TRONG SUỐT + TÙY CHỈNH SIZE THỰC + NHÃN TƯƠNG PHẢN CAO + THANH NHẠC NỀN!
                             CoverTab.APPS -> {
                                 val filtered = remember(allowedCoverApps, searchQuery) {
                                     if (searchQuery.isBlank()) allowedCoverApps
                                     else allowedCoverApps.filter { it.label.contains(searchQuery, ignoreCase = true) }
                                 }
-                                val iconSize = (42f * (settings.iconScalePercent / 100f)).coerceIn(22f, 70f).dp
+                                val iconSize = (44f * (settings.iconScalePercent / 100f)).coerceIn(22f, 80f).dp
+                                val labelSp = (9.5f + (settings.iconScalePercent - 50) * 0.032f).coerceIn(9.5f, 13f).sp
                                 val coverCols = settings.coverGridColumns.coerceIn(3, 5)
-                                val labelShadow = if (isDark) Shadow(Color(0xD8000000), Offset(0f, 1.5f), 4f) else Shadow(Color(0x99FFFFFF), Offset(0f, 1f), 3f)
 
                                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
                                     Row(
@@ -463,13 +503,13 @@ fun CoverWorkspaceScreen(
                                                 .height(34.dp)
                                                 .clip(RoundedCornerShape(17.dp))
                                                 .background(cardBg)
-                                                .padding(horizontal = 10.dp),
+                                                .padding(horizontal = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(Icons.Outlined.Search, null, Modifier.size(14.dp), tint = textSub)
-                                            Spacer(Modifier.width(5.dp))
+                                            Spacer(Modifier.width(4.dp))
                                             Box(modifier = Modifier.weight(1f)) {
-                                                if (searchQuery.isEmpty()) Text("Tìm ${filtered.size} app...", fontSize = 10.5.sp, color = textSub)
+                                                if (searchQuery.isEmpty()) Text("Tìm ${filtered.size} app...", fontSize = 10.sp, color = textSub, maxLines = 1)
                                                 BasicTextField(
                                                     value = searchQuery,
                                                     onValueChange = { searchQuery = it },
@@ -480,13 +520,13 @@ fun CoverWorkspaceScreen(
                                                 )
                                             }
                                             if (searchQuery.isNotEmpty()) {
-                                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(20.dp)) {
-                                                    Icon(Icons.Outlined.Close, null, Modifier.size(13.dp), tint = textSub)
+                                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(18.dp)) {
+                                                    Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = textSub)
                                                 }
                                             }
                                         }
 
-                                        // Nút tăng/giảm size icon trong suốt & đổi số cột trực tiếp ngay tại màn hình ứng dụng!
+                                        // Nút tăng/giảm size icon trong suốt có hiển thị % trực tiếp + nút đổi số cột!
                                         Row(
                                             modifier = Modifier
                                                 .height(34.dp)
@@ -498,6 +538,16 @@ fun CoverWorkspaceScreen(
                                         ) {
                                             MiniStepCircle("−", btnBg, textMain) {
                                                 val nextIcon = (settings.iconScalePercent - 10).coerceIn(50, 160)
+                                                updateSettings(settings.copy(iconScalePercent = nextIcon))
+                                            }
+                                            Text(
+                                                text = "${settings.iconScalePercent}%",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textMain
+                                            )
+                                            MiniStepCircle("+", btnBg, textMain) {
+                                                val nextIcon = (settings.iconScalePercent + 10).coerceIn(50, 160)
                                                 updateSettings(settings.copy(iconScalePercent = nextIcon))
                                             }
                                             Box(
@@ -513,94 +563,99 @@ fun CoverWorkspaceScreen(
                                             ) {
                                                 Text("${coverCols}c", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
                                             }
-                                            MiniStepCircle("+", btnBg, textMain) {
-                                                val nextIcon = (settings.iconScalePercent + 10).coerceIn(50, 160)
-                                                updateSettings(settings.copy(iconScalePercent = nextIcon))
-                                            }
                                         }
                                     }
 
                                     Spacer(Modifier.height(6.dp))
 
-                                    val rows = remember(filtered, coverCols) { filtered.chunked(coverCols) }
-                                    LazyColumn(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        contentPadding = PaddingValues(bottom = 14.dp)
-                                    ) {
-                                        items(rows.size, key = { "covrow_${coverCols}_$it" }) { idx ->
-                                            val rowApps = rows[idx]
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                rowApps.forEach { app ->
-                                                    val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .clip(RoundedCornerShape(15.dp))
-                                                            .background(Color.Transparent)
-                                                            .clickable { launchOnFlex(app) }
-                                                            .padding(vertical = 4.dp, horizontal = 2.dp),
-                                                        horizontalAlignment = Alignment.CenterHorizontally
-                                                    ) {
-                                                        cachedImg?.let {
-                                                            Image(
-                                                                bitmap = it,
-                                                                contentDescription = app.label,
-                                                                modifier = Modifier.size(iconSize)
-                                                            )
+                                    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                        val maxColsByWidth = ((maxWidth.value - 6f) / (iconSize.value + 16f)).toInt().coerceIn(2, 5)
+                                        val effectiveCols = minOf(coverCols, maxColsByWidth)
+                                        val rows = remember(filtered, effectiveCols) { filtered.chunked(effectiveCols) }
+                                        LazyColumn(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            contentPadding = PaddingValues(bottom = 12.dp)
+                                        ) {
+                                            items(rows.size, key = { "covrow_${effectiveCols}_$it" }) { idx ->
+                                                val rowApps = rows[idx]
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    rowApps.forEach { app ->
+                                                        val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(15.dp))
+                                                                .background(Color.Transparent)
+                                                                .clickable { launchOnFlex(app) }
+                                                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                                                            horizontalAlignment = Alignment.CenterHorizontally
+                                                        ) {
+                                                            cachedImg?.let {
+                                                                Image(
+                                                                    bitmap = it,
+                                                                    contentDescription = app.label,
+                                                                    contentScale = ContentScale.Fit,
+                                                                    modifier = Modifier.size(iconSize)
+                                                                )
+                                                            }
+                                                            Spacer(Modifier.height(4.dp))
+                                                            HighContrastIconLabel(text = app.label, fontSize = labelSp)
                                                         }
-                                                        Spacer(Modifier.height(3.dp))
-                                                        Text(
-                                                            text = app.label,
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = textMain,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            textAlign = TextAlign.Center,
-                                                            style = TextStyle(shadow = labelShadow)
-                                                        )
                                                     }
+                                                    repeat(effectiveCols - rowApps.size) { Spacer(Modifier.weight(1f)) }
                                                 }
-                                                repeat(coverCols - rowApps.size) { Spacer(Modifier.weight(1f)) }
                                             }
                                         }
+                                    }
+
+                                    // Thanh phát nhạc nền live gọn đẹp ở đáy trang Ứng dụng (chạm mở toàn màn hình trình phát nhạc!)
+                                    if (mediaSnapshot.hasActiveSession || mediaSnapshot.isPlaying) {
+                                        Spacer(Modifier.height(4.dp))
+                                        CoverNowPlayingMiniBar(
+                                            media = mediaSnapshot,
+                                            onExpand = {
+                                                PixdeskNotificationListenerService.refreshNow()
+                                                isCoverMusicPlayerOpen = true
+                                            },
+                                            onPlayPause = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
+                                            onNext = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_NEXT) }
+                                        )
                                     }
                                 }
                             }
 
-                            // TRANG 1: BẢNG ĐIỀU KHIỂN NHANH (BẬT/TẮT TRỰC TIẾP + TỰ XOAY CHỦ ĐỘNG 4 CHIỀU + CHỈNH CỠ APP)
+                            // TRANG 1: BẢNG ĐIỀU KHIỂN NHANH (THÊM/BỚT CÔNG CỤ NGẦM KHÔNG CHUYỂN CÀI ĐẶT + THẺ PHÁT NHẠC CAO CẤP!)
                             CoverTab.CONTROLS -> {
                                 val activeCoverDispId = displayProfile.coverDisplayId ?: if (displayProfile.isCompactCover) displayProfile.displayId else null
-                                val quickTiles = listOf(
-                                    CoverQuickTile(
+                                val allCoverTilesById: Map<String, CoverQuickTile> = mapOf(
+                                    QuickToolId.WIFI.id to CoverQuickTile(
                                         Icons.Outlined.Wifi, "Wi-Fi", toggleState.wifiConnected,
                                         { quickActions.toggleWifiDirect(onRefreshed = ::refreshTogglesAsync) },
                                         { quickActions.openWifiDetail() }
                                     ),
-                                    CoverQuickTile(
+                                    QuickToolId.BLUETOOTH.id to CoverQuickTile(
                                         Icons.Outlined.Bluetooth, "Bluetooth", toggleState.bluetoothEnabled,
                                         { quickActions.toggleBluetoothDirect(onRefreshed = ::refreshTogglesAsync) },
                                         { quickActions.openBluetoothDetail() }
                                     ),
-                                    CoverQuickTile(
+                                    QuickToolId.MOBILE_DATA.id to CoverQuickTile(
                                         Icons.Outlined.SwapVert, "Dữ liệu", toggleState.mobileDataConnected,
                                         { quickActions.toggleMobileDataDirect(onRefreshed = ::refreshTogglesAsync) },
                                         { quickActions.openMobileDataDetail() }
                                     ),
-                                    CoverQuickTile(
+                                    QuickToolId.HOTSPOT.id to CoverQuickTile(
                                         Icons.Outlined.WifiTethering, "Điểm phát", toggleState.hotspotEnabled,
                                         { quickActions.toggleHotspotDirect(onRefreshed = ::refreshTogglesAsync) },
                                         { quickActions.openHotspotDetail() }
                                     ),
-                                    CoverQuickTile(
+                                    QuickToolId.FLASHLIGHT.id to CoverQuickTile(
                                         if (toggleState.flashlightOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
                                         "Đèn pin", toggleState.flashlightOn, { quickActions.toggleFlashlight(); refreshTogglesAsync() }
                                     ),
-                                    // BẬT/TẮT TỰ XOAY CHỦ ĐỘNG: không cần chọn góc độ, bật lên xoay máy hướng nào màn tự xoay hướng đó!
-                                    CoverQuickTile(
+                                    QuickToolId.AUTO_ROTATE.id to CoverQuickTile(
                                         if (settings.coverAutoRotateEnabled) Icons.Outlined.ScreenRotation else Icons.Outlined.ScreenLockRotation,
-                                        if (settings.coverAutoRotateEnabled) "Tự xoay: BẬT" else "Tự xoay: TẮT",
+                                        if (settings.coverAutoRotateEnabled) "Tự xoay" else "Khoá xoay",
                                         settings.coverAutoRotateEnabled,
                                         {
                                             val nextAuto = !settings.coverAutoRotateEnabled
@@ -609,64 +664,164 @@ fun CoverWorkspaceScreen(
                                             refreshTogglesAsync()
                                             Toast.makeText(
                                                 context,
-                                                if (nextAuto) "Đã BẬT tự xoay — xoay hướng nào màn hình chủ động xoay theo" else "Đã TẮT tự xoay màn hình",
+                                                if (nextAuto) "Đã BẬT tự xoay màn ngoài" else "Đã TẮT tự xoay màn ngoài",
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                         }
                                     ),
-                                    CoverQuickTile(
+                                    QuickToolId.SOUND.id to CoverQuickTile(
+                                        when (toggleState.ringerMode) {
+                                            android.media.AudioManager.RINGER_MODE_SILENT -> Icons.Outlined.VolumeOff
+                                            android.media.AudioManager.RINGER_MODE_VIBRATE -> Icons.Outlined.Vibration
+                                            else -> Icons.Outlined.VolumeUp
+                                        },
+                                        when (toggleState.ringerMode) {
+                                            android.media.AudioManager.RINGER_MODE_SILENT -> "Im lặng"
+                                            android.media.AudioManager.RINGER_MODE_VIBRATE -> "Rung"
+                                            else -> "Âm thanh"
+                                        },
+                                        toggleState.ringerMode != android.media.AudioManager.RINGER_MODE_SILENT,
+                                        { quickActions.cycleSoundMode(); refreshTogglesAsync() },
+                                        { quickActions.openSoundOutputSettings() }
+                                    ),
+                                    QuickToolId.DND.id to CoverQuickTile(
                                         Icons.Outlined.DoNotDisturbOn, "K.làm phiền", toggleState.dndEnabled,
                                         { quickActions.toggleDnd(); refreshTogglesAsync() },
                                         { quickActions.openDndPolicySettings() }
                                     ),
-                                    CoverQuickTile(
+                                    QuickToolId.LOCATION.id to CoverQuickTile(
+                                        Icons.Outlined.LocationOn, "Vị trí", toggleState.locationEnabled,
+                                        { quickActions.toggleLocationDirect(onRefreshed = ::refreshTogglesAsync) },
+                                        { quickActions.openLocationDetail() }
+                                    ),
+                                    QuickToolId.AIRPLANE.id to CoverQuickTile(
+                                        Icons.Outlined.AirplanemodeActive, "Máy bay", toggleState.airplaneModeOn,
+                                        { quickActions.toggleAirplaneDirect(onRefreshed = ::refreshTogglesAsync) },
+                                        { quickActions.openAirplaneDetail() }
+                                    ),
+                                    QuickToolId.POWER_SAVE.id to CoverQuickTile(
+                                        Icons.Outlined.BatterySaver, "T.kiệm pin", toggleState.powerSaveEnabled,
+                                        { quickActions.togglePowerSavingDirect(onRefreshed = ::refreshTogglesAsync) },
+                                        { quickActions.openBatterySaverDetail() }
+                                    ),
+                                    QuickToolId.NFC.id to CoverQuickTile(
+                                        Icons.Outlined.Nfc, "NFC", toggleState.nfcEnabled,
+                                        { quickActions.toggleNfcDirect(onRefreshed = ::refreshTogglesAsync) },
+                                        { quickActions.openNfcDetail() }
+                                    ),
+                                    QuickToolId.DARK_MODE.id to CoverQuickTile(
+                                        Icons.Outlined.DarkMode, "Chế độ tối", toggleState.darkModeEnabled,
+                                        { quickActions.toggleDarkModeDirect(onRefreshed = ::refreshTogglesAsync) },
+                                        { quickActions.openDisplaySettings() }
+                                    ),
+                                    QuickToolId.SCREENSHOT.id to CoverQuickTile(
+                                        Icons.Outlined.Screenshot, "Chụp màn", false,
+                                        { FlipControlAccessibilityService.performTakeScreenshot() }
+                                    ),
+                                    QuickToolId.LOCK_SCREEN.id to CoverQuickTile(
                                         Icons.Outlined.PowerSettingsNew, "Tắt màn", false,
                                         { triggerDoubleTapSleep() }
+                                    ),
+                                    QuickToolId.INNER_LOCK.id to CoverQuickTile(
+                                        Icons.Outlined.DoNotTouch, "Khoá trong", settings.innerTouchLocked,
+                                        { updateSettings(settings.copy(innerTouchLocked = !settings.innerTouchLocked)) }
+                                    ),
+                                    QuickToolId.VIRTUAL_NAV.id to CoverQuickTile(
+                                        Icons.Outlined.Home, "Đ.hướng", settings.virtualNavBarEnabled,
+                                        { updateSettings(settings.copy(virtualNavBarEnabled = !settings.virtualNavBarEnabled)) }
+                                    ),
+                                    QuickToolId.FLOATING_KB.id to CoverQuickTile(
+                                        Icons.Outlined.Keyboard, "Phím ảo", isFloatingKbOn,
+                                        { FlipControlAccessibilityService.toggleFloatingKeyboard(targetCoverDisplayId) }
+                                    ),
+                                    QuickToolId.KB_LANG.id to CoverQuickTile(
+                                        Icons.Outlined.Translate, if (settings.keyboardVietnameseTelex) "VI Telex" else "EN",
+                                        settings.keyboardVietnameseTelex,
+                                        { updateSettings(settings.copy(keyboardVietnameseTelex = !settings.keyboardVietnameseTelex)) }
+                                    ),
+                                    QuickToolId.WIRELESS_ADB.id to CoverQuickTile(
+                                        Icons.Outlined.WifiLock, "ADB Wi-Fi", toggleState.wirelessAdbConnected,
+                                        { quickActions.openWirelessDebuggingSettings() }
                                     )
                                 )
+                                val quickTiles = settings.coverPanelToolIds.mapNotNull { allCoverTilesById[it] }
+                                    .ifEmpty { QuickToolId.defaultCoverIds.mapNotNull { allCoverTilesById[it] } }
 
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     contentPadding = PaddingValues(bottom = 14.dp)
                                 ) {
-                                    // Thẻ Media thu gọn
+                                    // Thẻ Phát nhạc nền cao cấp (ảnh bìa + tiến trình live + chạm mở Trình phát toàn màn hình ngoài!)
                                     item(key = "cover_media") {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(22.dp))
-                                                .background(cardBg)
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(mediaSnapshot.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(mediaSnapshot.outputLabel, fontSize = 9.sp, color = textSub)
+                                        CoverUpgradedMediaCard(
+                                            media = mediaSnapshot,
+                                            onExpand = {
+                                                PixdeskNotificationListenerService.refreshNow()
+                                                isCoverMusicPlayerOpen = true
+                                            },
+                                            onPrev = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
+                                            onPlayPause = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
+                                            onNext = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_NEXT) }
+                                        )
+                                    }
+
+                                    // Thanh tuỳ chỉnh thêm / bớt công cụ ngay trên Màn ngoài
+                                    item(key = "cover_tools_header") {
+                                        Column(modifier = Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("Công cụ nhanh (${quickTiles.size})", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = textSub)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    if (editingCoverTools) {
+                                                        CoverPillBtn("Mặc định", false, btnBg, textMain) {
+                                                            updateSettings(settings.copy(coverPanelToolIds = QuickToolId.defaultCoverIds))
+                                                        }
+                                                    }
+                                                    CoverPillBtn(if (editingCoverTools) "Xong ✓" else "+ / − Công cụ", editingCoverTools, btnBg, textMain) {
+                                                        editingCoverTools = !editingCoverTools
+                                                    }
+                                                }
                                             }
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                IconButton(onClick = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS) }, modifier = Modifier.size(30.dp)) {
-                                                    Icon(Icons.Outlined.SkipPrevious, null, Modifier.size(18.dp), tint = textMain)
-                                                }
-                                                Box(
+                                            if (editingCoverTools) {
+                                                Column(
                                                     modifier = Modifier
-                                                        .size(36.dp)
-                                                        .clip(CircleShape)
-                                                        .background(PixdeskColors.ActiveGlowBrush)
-                                                        .clickable { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
-                                                    contentAlignment = Alignment.Center
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(18.dp))
+                                                        .background(cardBg)
+                                                        .padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
-                                                    Icon(if (mediaSnapshot.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, Modifier.size(20.dp), tint = Color(0xFF111827))
-                                                }
-                                                IconButton(onClick = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_NEXT) }, modifier = Modifier.size(30.dp)) {
-                                                    Icon(Icons.Outlined.SkipNext, null, Modifier.size(18.dp), tint = textMain)
+                                                    QuickToolId.entries.chunked(3).forEach { r ->
+                                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                            r.forEach { t ->
+                                                                val en = t.id in settings.coverPanelToolIds
+                                                                CoverPillBtn(
+                                                                    label = "${if (en) "✓ " else "+ "}${t.shortLabel}",
+                                                                    highlight = en,
+                                                                    btnBg = btnBg,
+                                                                    textMain = textMain,
+                                                                    modifier = Modifier.weight(1f)
+                                                                ) {
+                                                                    val cur = settings.coverPanelToolIds.toMutableList()
+                                                                    if (en) {
+                                                                        if (cur.size > 2) cur.remove(t.id)
+                                                                    } else cur.add(t.id)
+                                                                    updateSettings(settings.copy(coverPanelToolIds = cur))
+                                                                }
+                                                            }
+                                                            repeat(3 - r.size) { Spacer(Modifier.weight(1f)) }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
 
-                                    // Lưới 8 phím nhanh 4 cột
+                                    // Lưới phím nhanh tuỳ chỉnh 4 cột
                                     item(key = "cover_tiles_grid") {
                                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             quickTiles.chunked(4).forEach { rowTiles ->
@@ -691,9 +846,10 @@ fun CoverWorkspaceScreen(
                                                                 Icon(t.icon, null, Modifier.size(18.dp), tint = if (t.active) Color(0xFF111827) else textMain)
                                                             }
                                                             Spacer(Modifier.height(4.dp))
-                                                            Text(t.label, fontSize = 9.sp, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text(t.label, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         }
                                                     }
+                                                    repeat(4 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
                                                 }
                                             }
                                         }
@@ -787,7 +943,7 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
 
-                                            // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (20% - 55%) + chuyển ngôn ngữ EN/VI Telex + nút Mở Bàn phím ⌨
+                                            // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (18% - 62%) + chuyển ngôn ngữ EN/VI Telex + nút Mở Bàn phím ⌨
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                                 Text("Bàn phím: ${settings.keyboardHeightPercent}%", fontSize = 11.sp, color = textMain)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -809,9 +965,9 @@ fun CoverWorkspaceScreen(
                                             Slider(
                                                 value = settings.keyboardHeightPercent.toFloat(),
                                                 onValueChange = {
-                                                    updateSettings(settings.copy(keyboardHeightPercent = it.toInt().coerceIn(20, 55)))
+                                                    updateSettings(settings.copy(keyboardHeightPercent = it.toInt().coerceIn(18, 62)))
                                                 },
-                                                valueRange = 20f..55f,
+                                                valueRange = 18f..62f,
                                                 modifier = Modifier.fillMaxWidth().height(24.dp)
                                             )
 
@@ -1141,9 +1297,588 @@ fun CoverWorkspaceScreen(
                         }
                     }
                 }
+
+                // TRÌNH PHÁT NHẠC NỀN TOÀN MÀN HÌNH NGOÀI ONE UI 9 (AMBIENT ALBUM ART + TUA NHẠC LIVE + ÂM LƯỢNG!)
+                AnimatedVisibility(
+                    visible = isCoverMusicPlayerOpen,
+                    enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
+                    exit = slideOutVertically(tween(170), targetOffsetY = { it / 2 }) + fadeOut(tween(150))
+                ) {
+                    CoverFullScreenMusicPlayer(
+                        media = mediaSnapshot,
+                        volumeFraction = toggleState.mediaVolumeFraction,
+                        isNotifListenerConnected = isNotifListenerConnected,
+                        onClose = { isCoverMusicPlayerOpen = false },
+                        onPrev = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
+                        onPlayPause = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
+                        onNext = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_NEXT) },
+                        onSeekTo = { posMs -> PixdeskNotificationListenerService.seekMediaTo(posMs) },
+                        onVolumeChange = { frac -> quickActions.setMediaVolumeFraction(frac) },
+                        onOpenOutput = { quickActions.openSoundOutputSettings() },
+                        onGrantNotifAccess = { quickActions.openNotificationListenerSettings() },
+                        onOpenSourceApp = {
+                            val pkg = mediaSnapshot.packageName
+                            val matchedApp = appsByPkg[pkg]
+                            if (matchedApp != null) {
+                                isCoverMusicPlayerOpen = false
+                                launchOnFlex(matchedApp)
+                            } else if (pkg.isNotBlank()) {
+                                isCoverMusicPlayerOpen = false
+                                CoverAppLauncher.launchAppDetailed(context, pkg, targetCoverDisplayId)
+                            }
+                        }
+                    )
+                }
             }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun rememberLiveMediaPositionMs(media: MediaPlaybackSnapshot): Long {
+    var livePos by remember(media.positionMs, media.lastStateUpdateElapsedMs, media.isPlaying, media.durationMs) {
+        mutableLongStateOf(computeCurrentMediaPos(media))
+    }
+    LaunchedEffect(media.positionMs, media.lastStateUpdateElapsedMs, media.isPlaying, media.durationMs) {
+        livePos = computeCurrentMediaPos(media)
+        while (media.isPlaying) {
+            delay(1000L)
+            livePos = computeCurrentMediaPos(media)
+        }
+    }
+    return livePos
+}
+
+private fun computeCurrentMediaPos(media: MediaPlaybackSnapshot): Long {
+    if (!media.isPlaying || media.lastStateUpdateElapsedMs <= 0L) {
+        return media.positionMs.coerceAtLeast(0L)
+    }
+    val delta = (SystemClock.elapsedRealtime() - media.lastStateUpdateElapsedMs).coerceAtLeast(0L)
+    val est = media.positionMs + (delta * media.playbackSpeed).toLong()
+    return if (media.durationMs > 0L) est.coerceIn(0L, media.durationMs) else est.coerceAtLeast(0L)
+}
+
+private fun formatCoverMediaTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return "%02d:%02d".format(m, s)
+}
+
+@Composable
+private fun CoverNowPlayingMiniBar(
+    media: MediaPlaybackSnapshot,
+    onExpand: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit
+) {
+    val accent = Color(media.accentColorHex)
+    val livePos = rememberLiveMediaPositionMs(media)
+    val progress = if (media.durationMs > 0L) (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val artBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        accent.copy(alpha = 0.42f),
+                        Color(0xEB0B1120)
+                    )
+                )
+            )
+            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onExpand)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.32f)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (artBitmap != null) {
+                    Image(bitmap = artBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp), tint = Color.White)
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = media.title,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${media.artist} · ${media.outputLabel}",
+                    fontSize = 9.sp,
+                    color = Color(0xFFD1D5DB),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .clickable(onClick = onPlayPause),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    "Phát / Tạm dừng",
+                    Modifier.size(18.dp),
+                    tint = Color(0xFF0B1120)
+                )
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Outlined.SkipNext, "Bài tiếp", Modifier.size(18.dp), tint = Color.White)
+            }
+        }
+        if (media.durationMs > 0L) {
+            Spacer(Modifier.height(5.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x38FFFFFF))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(Color.White)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverUpgradedMediaCard(
+    media: MediaPlaybackSnapshot,
+    onExpand: () -> Unit,
+    onPrev: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit
+) {
+    val accent = Color(media.accentColorHex)
+    val livePos = rememberLiveMediaPositionMs(media)
+    val progress = if (media.durationMs > 0L) (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val artBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        accent.copy(alpha = 0.45f),
+                        Color(0xF00F172A)
+                    )
+                )
+            )
+            .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(24.dp))
+            .clickable(onClick = onExpand)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x33FFFFFF)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (artBitmap != null) {
+                    Image(bitmap = artBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(Icons.Outlined.MusicNote, null, Modifier.size(22.dp), tint = Color.White)
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (media.appName.isNotBlank()) {
+                        Text(
+                            text = media.appName,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF93C5FD),
+                            maxLines = 1
+                        )
+                        Text("·", fontSize = 9.sp, color = Color(0xFF94A3B8))
+                    }
+                    Text(media.outputLabel, fontSize = 9.sp, color = Color(0xFFCBD5E1), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(media.title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(media.artist, fontSize = 10.sp, color = Color(0xFFE2E8F0), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Outlined.OpenInFull, "Mở trình phát nhạc", Modifier.size(16.dp), tint = Color(0xFFCBD5E1))
+        }
+
+        if (media.durationMs > 0L) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatCoverMediaTime(livePos), fontSize = 8.5.sp, color = Color(0xFFCBD5E1))
+                    Text(formatCoverMediaTime(media.durationMs), fontSize = 8.5.sp, color = Color(0xFFCBD5E1))
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Outlined.SkipPrevious, "Trước", Modifier.size(22.dp), tint = Color.White)
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .clickable(onClick = onPlayPause),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, Modifier.size(22.dp), tint = Color(0xFF0F172A))
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(22.dp), tint = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverFullScreenMusicPlayer(
+    media: MediaPlaybackSnapshot,
+    volumeFraction: Float,
+    isNotifListenerConnected: Boolean,
+    onClose: () -> Unit,
+    onPrev: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onOpenOutput: () -> Unit,
+    onGrantNotifAccess: () -> Unit,
+    onOpenSourceApp: () -> Unit
+) {
+    val accent = Color(media.accentColorHex)
+    val artBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
+    val livePos = rememberLiveMediaPositionMs(media)
+    var draggingFraction by remember { mutableStateOf<Float?>(null) }
+
+    val pulseTransition = rememberInfiniteTransition(label = "cover_music_pulse")
+    val artPulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (media.isPlaying) 1.035f else 1f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "art_pulse"
+    )
+
+    val displayPosMs = if (draggingFraction != null && media.durationMs > 0L) {
+        (draggingFraction!! * media.durationMs).toLong()
+    } else {
+        livePos
+    }
+    val sliderVal = when {
+        draggingFraction != null -> draggingFraction!!
+        media.durationMs > 0L -> (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        accent.copy(alpha = 0.58f),
+                        Color(0xF80B1120),
+                        Color(0xFF050811)
+                    )
+                )
+            )
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Thanh trên: Đóng + Nguồn nhạc + Đầu ra âm thanh
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF))
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.KeyboardArrowDown, "Thu gọn", Modifier.size(20.dp), tint = Color.White)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0x30FFFFFF))
+                        .clickable(onClick = onOpenOutput)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Outlined.Headphones, null, Modifier.size(13.dp), tint = Color.White)
+                    Text(
+                        text = media.outputLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (media.packageName.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x33FFFFFF))
+                            .clickable(onClick = onOpenSourceApp)
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = media.appName.ifBlank { "Mở app" },
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.size(30.dp))
+                }
+            }
+
+            // Trung tâm: Ảnh bìa Album + Tên bài hát & Ca sĩ
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .graphicsLayer {
+                            scaleX = artPulseScale
+                            scaleY = artPulseScale
+                        }
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0x33FFFFFF))
+                        .border(2.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(22.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (artBitmap != null) {
+                        Image(bitmap = artBitmap, contentDescription = media.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    } else {
+                        Icon(Icons.Outlined.Album, null, Modifier.size(44.dp), tint = Color.White)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (media.isPlaying) "● ĐANG PHÁT NỀN" else "TẠM DỪNG",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (media.isPlaying) Color(0xFF4ADE80) else Color(0xFF94A3B8)
+                    )
+                    Text(
+                        text = media.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 18.sp
+                    )
+                    Text(
+                        text = media.artist,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFE2E8F0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (media.album.isNotBlank()) {
+                        Text(
+                            text = media.album,
+                            fontSize = 9.5.sp,
+                            color = Color(0xFF94A3B8),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (!isNotifListenerConnected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x40F59E0B))
+                        .clickable(onClick = onGrantNotifAccess)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Bật quyền Thông báo để hiện bìa Album, tên bài & tua nhạc ›",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFDE68A),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            // Thanh tua nhạc tương tác + Thời gian thực
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Slider(
+                    value = sliderVal,
+                    onValueChange = { draggingFraction = it },
+                    onValueChangeFinished = {
+                        val frac = draggingFraction
+                        draggingFraction = null
+                        if (frac != null && media.durationMs > 0L) {
+                            onSeekTo((frac * media.durationMs).toLong())
+                        }
+                    },
+                    enabled = media.durationMs > 0L,
+                    modifier = Modifier.fillMaxWidth().height(26.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(formatCoverMediaTime(displayPosMs), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE2E8F0))
+                    Text(
+                        if (media.durationMs > 0L) formatCoverMediaTime(media.durationMs) else "--:--",
+                        fontSize = 10.sp,
+                        color = Color(0xFF94A3B8)
+                    )
+                }
+            }
+
+            // Nút điều khiển phát nhạc lớn chuẩn One UI 9
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x28FFFFFF))
+                        .clickable(onClick = onPrev),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.SkipPrevious, "Bài trước", Modifier.size(26.dp), tint = Color.White)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .clickable(onClick = onPlayPause),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        "Phát / Tạm dừng",
+                        Modifier.size(32.dp),
+                        tint = Color(0xFF0A0F1A)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x28FFFFFF))
+                        .clickable(onClick = onNext),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.SkipNext, "Bài tiếp", Modifier.size(26.dp), tint = Color.White)
+                }
+            }
+
+            // Thanh âm lượng nhanh ngay trong trình phát nhạc
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0x24FFFFFF))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Outlined.VolumeDown, null, Modifier.size(16.dp), tint = Color(0xFFE2E8F0))
+                Slider(
+                    value = volumeFraction.coerceIn(0f, 1f),
+                    onValueChange = onVolumeChange,
+                    modifier = Modifier.weight(1f).height(24.dp)
+                )
+                Text("${(volumeFraction * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
         }
     }
 }

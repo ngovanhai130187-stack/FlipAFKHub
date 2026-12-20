@@ -21,6 +21,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +43,7 @@ import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskUiStyle
 import com.flipafk.hub.model.PixdeskWallpaperPreset
+import com.flipafk.hub.model.QuickToolId
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 
@@ -92,43 +96,44 @@ fun PixdeskQuickSettingsScreen(
 
     val columns = if (widthDp < 270) 2 else 4
     val preferredKbDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId
+    var editingTools by remember { mutableStateOf(false) }
 
-    val quickTiles = listOf(
-        PixTile(
+    val allTilesById: Map<String, PixTile> = mapOf(
+        QuickToolId.WIFI.id to PixTile(
             icon = Icons.Outlined.Wifi,
             label = "Wi-Fi",
             active = toggleState.wifiConnected,
             onClick = { quickActions.toggleWifiDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openWifiDetail() }
         ),
-        PixTile(
+        QuickToolId.BLUETOOTH.id to PixTile(
             icon = Icons.Outlined.Bluetooth,
             label = "Bluetooth",
             active = toggleState.bluetoothEnabled,
             onClick = { quickActions.toggleBluetoothDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openBluetoothDetail() }
         ),
-        PixTile(
+        QuickToolId.MOBILE_DATA.id to PixTile(
             icon = Icons.Outlined.SwapVert,
             label = "Dữ liệu",
             active = toggleState.mobileDataConnected,
             onClick = { quickActions.toggleMobileDataDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openMobileDataDetail() }
         ),
-        PixTile(
+        QuickToolId.HOTSPOT.id to PixTile(
             icon = Icons.Outlined.WifiTethering,
             label = "Điểm truy cập",
             active = toggleState.hotspotEnabled,
             onClick = { quickActions.toggleHotspotDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openHotspotDetail() }
         ),
-        PixTile(
+        QuickToolId.FLASHLIGHT.id to PixTile(
             icon = if (toggleState.flashlightOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
             label = if (toggleState.flashlightOn && toggleState.maxTorchStrength > 1) "Đèn pin (${toggleState.torchStrength})" else "Đèn pin",
             active = toggleState.flashlightOn,
             onClick = { quickActions.toggleFlashlight(); onRefreshToggles() }
         ),
-        PixTile(
+        QuickToolId.AUTO_ROTATE.id to PixTile(
             icon = if (settings.coverAutoRotateEnabled) Icons.Outlined.ScreenRotation else Icons.Outlined.ScreenLockRotation,
             label = if (settings.coverAutoRotateEnabled) "Tự xoay: BẬT" else "Tự xoay: TẮT",
             active = settings.coverAutoRotateEnabled,
@@ -144,41 +149,76 @@ fun PixdeskQuickSettingsScreen(
                 ).show()
             }
         ),
-        PixTile(
+        QuickToolId.DND.id to PixTile(
             icon = Icons.Outlined.DoNotDisturbOn,
             label = "Không làm phiền",
             active = toggleState.dndEnabled,
             onClick = { quickActions.toggleDnd(onOpenPermissionWizard); onRefreshToggles() },
             onLongClick = { quickActions.openDndPolicySettings() }
         ),
-        PixTile(
+        QuickToolId.LOCATION.id to PixTile(
             icon = Icons.Outlined.LocationOn,
             label = "Vị trí",
             active = toggleState.locationEnabled,
             onClick = { quickActions.toggleLocationDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openLocationDetail() }
         ),
-        PixTile(
+        QuickToolId.AIRPLANE.id to PixTile(
             icon = Icons.Outlined.AirplanemodeActive,
             label = "Máy bay",
             active = toggleState.airplaneModeOn,
             onClick = { quickActions.toggleAirplaneDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openAirplaneDetail() }
         ),
-        // SỬA DỨT KHOÁT: Khoá màn trong gắn trực tiếp với settings.innerTouchLocked (bật/tắt 1 chạm độc lập!)
-        PixTile(
+        QuickToolId.NFC.id to PixTile(
+            icon = Icons.Outlined.Nfc,
+            label = "NFC",
+            active = toggleState.nfcEnabled,
+            onClick = { quickActions.toggleNfcDirect(onRefreshToggles, onOpenPermissionWizard) },
+            onLongClick = { quickActions.openNfcDetail() }
+        ),
+        QuickToolId.DARK_MODE.id to PixTile(
+            icon = Icons.Outlined.DarkMode,
+            label = "Chế độ tối",
+            active = toggleState.darkModeEnabled,
+            onClick = { quickActions.toggleDarkModeDirect(onRefreshToggles, onOpenPermissionWizard) },
+            onLongClick = { quickActions.openDisplaySettings() }
+        ),
+        QuickToolId.SCREENSHOT.id to PixTile(
+            icon = Icons.Outlined.Screenshot,
+            label = "Chụp màn",
+            active = false,
+            onClick = {
+                if (!FlipControlAccessibilityService.performTakeScreenshot()) {
+                    Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để chụp màn hình 1 chạm", Toast.LENGTH_SHORT).show()
+                    onOpenPermissionWizard()
+                }
+            }
+        ),
+        QuickToolId.LOCK_SCREEN.id to PixTile(
+            icon = Icons.Outlined.PowerSettingsNew,
+            label = "Khoá màn",
+            active = false,
+            onClick = {
+                if (!FlipControlAccessibilityService.performLockScreen()) {
+                    Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để khoá màn hình 1 chạm", Toast.LENGTH_SHORT).show()
+                    onOpenPermissionWizard()
+                }
+            }
+        ),
+        QuickToolId.INNER_LOCK.id to PixTile(
             icon = Icons.Outlined.DoNotTouch,
             label = "Khoá màn trong",
             active = settings.innerTouchLocked,
             onClick = { onToggleInnerLock(!settings.innerTouchLocked) }
         ),
-        PixTile(
+        QuickToolId.WIRELESS_ADB.id to PixTile(
             icon = Icons.Outlined.WifiLock,
             label = "Gỡ lỗi Wi-Fi",
             active = toggleState.wirelessAdbConnected,
             onClick = onOpenWirelessAdbDialog
         ),
-        PixTile(
+        QuickToolId.VIRTUAL_NAV.id to PixTile(
             icon = Icons.Outlined.Home,
             label = "Thanh điều hướng",
             active = virtualNavActive || toggleState.virtualNavBarOn || settings.virtualNavBarEnabled,
@@ -187,7 +227,7 @@ fun PixdeskQuickSettingsScreen(
                 FlipControlAccessibilityService.toggleFloatingKeyboard(preferredKbDisplayId)
             }
         ),
-        PixTile(
+        QuickToolId.SOUND.id to PixTile(
             icon = when (toggleState.ringerMode) {
                 android.media.AudioManager.RINGER_MODE_SILENT -> Icons.Outlined.VolumeOff
                 android.media.AudioManager.RINGER_MODE_VIBRATE -> Icons.Outlined.Vibration
@@ -202,14 +242,14 @@ fun PixdeskQuickSettingsScreen(
             onClick = { quickActions.cycleSoundMode(); onRefreshToggles() },
             onLongClick = { quickActions.openSoundOutputSettings() }
         ),
-        PixTile(
+        QuickToolId.POWER_SAVE.id to PixTile(
             icon = Icons.Outlined.BatterySaver,
             label = "Tiết kiệm pin",
             active = toggleState.powerSaveEnabled,
             onClick = { quickActions.togglePowerSavingDirect(onRefreshToggles, onOpenPermissionWizard) },
             onLongClick = { quickActions.openBatterySaverDetail() }
         ),
-        PixTile(
+        QuickToolId.FLOATING_KB.id to PixTile(
             icon = Icons.Outlined.Keyboard,
             label = if (floatingKbActive) "Phím ảo: BẬT" else "Phím ảo DeX",
             active = floatingKbActive,
@@ -221,7 +261,7 @@ fun PixdeskQuickSettingsScreen(
             },
             onLongClick = { quickActions.showInputMethodPicker() }
         ),
-        PixTile(
+        QuickToolId.KB_LANG.id to PixTile(
             icon = Icons.Outlined.Translate,
             label = if (settings.keyboardVietnameseTelex) "VI · Telex" else "EN · English",
             active = settings.keyboardVietnameseTelex,
@@ -237,6 +277,9 @@ fun PixdeskQuickSettingsScreen(
             onLongClick = { quickActions.openInputMethodSettings() }
         )
     )
+
+    val quickTiles = settings.quickPanelToolIds.mapNotNull { allTilesById[it] }
+        .ifEmpty { QuickToolId.defaultQuickSettingsIds.mapNotNull { allTilesById[it] } }
 
     LazyColumn(
         modifier = Modifier
@@ -472,7 +515,115 @@ fun PixdeskQuickSettingsScreen(
             }
         }
 
-        // 2. Lưới Quick Settings 12 ô
+        // 2. Thanh tiêu đề + Tuỳ chỉnh THÊM / BỚT công cụ thanh tác vụ (hoạt động ngầm 100%, không chuyển hướng Cài đặt!)
+        item(key = "pixdesk_quick_grid_header") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Công cụ thanh tác vụ (${quickTiles.size})",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textSub
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (editingTools) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(btnBg)
+                                    .clickable {
+                                        onUpdateSettings(settings.copy(quickPanelToolIds = QuickToolId.defaultQuickSettingsIds))
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text("Mặc định", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (editingTools) PixdeskColors.ToggleOnAmber else cardBg)
+                                .clickable { editingTools = !editingTools }
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (editingTools) "Xong ✓" else "+ / − Thêm bớt công cụ",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (editingTools) Color(0xFF111827) else textMain
+                            )
+                        }
+                    }
+                }
+
+                if (editingTools) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(cardBg)
+                            .then(cardBorderMod)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Chạm vào từng công cụ để THÊM (+) hoặc BỚT (−) khỏi thanh tác vụ:",
+                            fontSize = 11.sp,
+                            color = textSub
+                        )
+                        QuickToolId.entries.chunked(3).forEach { rowIds ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowIds.forEach { tool ->
+                                    val enabled = tool.id in settings.quickPanelToolIds
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (enabled) PixdeskColors.ToggleOnAmber else btnBg)
+                                            .clickable {
+                                                val cur = settings.quickPanelToolIds.toMutableList()
+                                                if (enabled) {
+                                                    if (cur.size > 2) cur.remove(tool.id)
+                                                    else Toast.makeText(context, "Cần giữ tối thiểu 2 công cụ", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    cur.add(tool.id)
+                                                }
+                                                onUpdateSettings(settings.copy(quickPanelToolIds = cur))
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${if (enabled) "✓ " else "+ "}${tool.shortLabel}",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (enabled) Color(0xFF111827) else textMain,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                repeat(3 - rowIds.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2b. Lưới Quick Settings tuỳ chỉnh
         item(key = "pixdesk_quick_grid") {
             val rows = quickTiles.chunked(columns)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -687,18 +838,18 @@ fun PixdeskQuickSettingsScreen(
                     }
                 )
 
-                // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (20% - 55%) + nút Mở thử Bàn phím nổi ⌨
+                // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (18% - 62%) + cập nhật TẠI CHỖ tức thì!
                 SliderStepperBlock(
                     title = "Kích cỡ bàn phím",
                     valueText = "${settings.keyboardHeightPercent}%",
                     value = settings.keyboardHeightPercent.toFloat(),
-                    valueRange = 20f..55f,
+                    valueRange = 18f..62f,
                     isDark = isDark,
                     onValueChange = { next ->
-                        onUpdateSettings(settings.copy(keyboardHeightPercent = next.toInt().coerceIn(20, 55)))
+                        onUpdateSettings(settings.copy(keyboardHeightPercent = next.toInt().coerceIn(18, 62)))
                     },
-                    onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 3).coerceIn(20, 55))) },
-                    onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 3).coerceIn(20, 55))) }
+                    onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 4).coerceIn(18, 62))) },
+                    onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 4).coerceIn(18, 62))) }
                 )
 
                 ActionPillRow(

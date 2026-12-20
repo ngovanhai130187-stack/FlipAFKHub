@@ -73,11 +73,20 @@ import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
+import com.flipafk.hub.model.QuickToolId
+import com.flipafk.hub.ui.pixdesk.HighContrastIconLabel
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
+
+private data class DexComposeTile(
+    val icon: ImageVector,
+    val label: String,
+    val active: Boolean,
+    val onClick: () -> Unit
+)
 
 /**
  * Giao diện ONE UI 8 SAMSUNG DeX (Bản Jetpack Compose dùng cho TV phản chiếu Mirror / DexDesktopActivity):
@@ -223,7 +232,9 @@ fun DexDesktopScreen(
         Density(density = baseDensity.density * factor, fontScale = baseDensity.fontScale)
     }
     val taskScale = (settings.taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
-    val iconDp = (44f * (settings.iconScalePercent / 100f)).coerceIn(24f, 72f).dp
+    val iconDp = (46f * (settings.iconScalePercent / 100f)).coerceIn(24f, 84f).dp
+    val iconLabelSp = (9.5f + (settings.iconScalePercent - 50) * 0.032f).coerceIn(9.5f, 13f).sp
+    var editingDexTools by remember { mutableStateOf(false) }
 
     val bgBrush = remember(settings.wallpaperPreset) {
         val wp = settings.wallpaperPreset
@@ -523,25 +534,26 @@ fun DexDesktopScreen(
                     }
 
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 72.dp),
+                        columns = GridCells.Adaptive(minSize = (iconDp + 24.dp).coerceAtLeast(66.dp)),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        items(filtered, key = { "oneui8_grid_${it.packageName}" }) { app ->
+                        items(filtered, key = { "oneui9_grid_${it.packageName}" }) { app ->
                             val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
                             Column(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.Transparent)
                                     .clickable { launchOnMonitor(app) }
                                     .padding(4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 cachedImg?.let {
-                                    Image(bitmap = it, contentDescription = app.label, modifier = Modifier.size(iconDp).clip(RoundedCornerShape(12.dp)))
+                                    Image(bitmap = it, contentDescription = app.label, contentScale = ContentScale.Fit, modifier = Modifier.size(iconDp))
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                Text(app.label, fontSize = 10.sp, color = sheetPrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                Spacer(Modifier.height(5.dp))
+                                HighContrastIconLabel(text = app.label, fontSize = iconLabelSp)
                             }
                         }
                     }
@@ -615,48 +627,104 @@ fun DexDesktopScreen(
                         ) { quickActions.toggleBluetoothDirect() }
                     }
 
-                    // Khối lưới 4×2 nút tròn One UI 9
+                    // Khối lưới nút tròn TUỲ CHỈNH THÊM / BỚT công cụ One UI 9
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(24.dp))
                             .background(Color(0xFF26292E))
-                            .padding(vertical = 10.dp, horizontal = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(vertical = 8.dp, horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            OneUi8CircleQsTile(Icons.AutoMirrored.Outlined.VolumeUp, "Âm thanh", toggleState.ringerMode == AudioManager.RINGER_MODE_NORMAL, Modifier.weight(1f)) {
-                                quickActions.cycleSoundMode()
-                            }
-                            OneUi8CircleQsTile(Icons.Outlined.SwapVert, "Dữ liệu", toggleState.mobileDataConnected, Modifier.weight(1f)) {
-                                quickActions.toggleMobileDataDirect()
-                            }
-                            OneUi8CircleQsTile(Icons.Outlined.DesktopWindows, "DeX", true, Modifier.weight(1f)) {
-                                hideAllPanels()
-                                onExitDesktop()
-                            }
-                            OneUi8CircleQsTile(Icons.Outlined.AutoAwesome, "Chế độ tối", darkPopupTheme, Modifier.weight(1f)) {
-                                darkPopupTheme = !darkPopupTheme
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Công cụ DeX", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9CA3AF))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (editingDexTools) Color(0xFF2563EB) else Color(0xFF333842))
+                                    .clickable { editingDexTools = !editingDexTools }
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    if (editingDexTools) "Xong ✓" else "+ / − Công cụ",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
                             }
                         }
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            OneUi8CircleQsTile(Icons.Outlined.AspectRatio, "Chụp màn", false, Modifier.weight(1f)) {
-                                hideAllPanels()
-                                FlipControlAccessibilityService.performTakeScreenshot()
+
+                        if (editingDexTools) {
+                            val editable = QuickToolId.entries.filter {
+                                it != QuickToolId.WIFI && it != QuickToolId.BLUETOOTH && it != QuickToolId.INNER_LOCK && it != QuickToolId.VIRTUAL_NAV && it != QuickToolId.WIRELESS_ADB
                             }
-                            OneUi8CircleQsTile(Icons.Outlined.WifiTethering, "Điểm phát", toggleState.hotspotEnabled, Modifier.weight(1f)) {
-                                quickActions.toggleHotspotDirect()
+                            editable.chunked(3).forEach { r ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    r.forEach { t ->
+                                        val en = t.id in settings.dexPanelToolIds
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (en) Color(0xFFF59E0B) else Color(0xFF363A42))
+                                                .clickable {
+                                                    val cur = settings.dexPanelToolIds.toMutableList()
+                                                    if (en) {
+                                                        if (cur.size > 3) cur.remove(t.id)
+                                                    } else cur.add(t.id)
+                                                    updateSettings(settings.copy(dexPanelToolIds = cur))
+                                                }
+                                                .padding(vertical = 5.dp, horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "${if (en) "✓ " else "+ "}${t.shortLabel}",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (en) Color(0xFF111827) else Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    repeat(3 - r.size) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
-                            OneUi8CircleQsTile(Icons.Outlined.Keyboard, "Bàn phím ảo", isFloatingKbOn, Modifier.weight(1f)) {
-                                FlipControlAccessibilityService.toggleFloatingKeyboard(targetDisplayId)
+                        }
+
+                        val dexTiles = buildList {
+                            settings.dexPanelToolIds.filter { it != QuickToolId.WIFI.id && it != QuickToolId.BLUETOOTH.id }.forEach { id ->
+                                when (id) {
+                                    QuickToolId.SOUND.id -> add(DexComposeTile(Icons.AutoMirrored.Outlined.VolumeUp, "Âm thanh", toggleState.ringerMode == AudioManager.RINGER_MODE_NORMAL) { quickActions.cycleSoundMode() })
+                                    QuickToolId.MOBILE_DATA.id -> add(DexComposeTile(Icons.Outlined.SwapVert, "Dữ liệu", toggleState.mobileDataConnected) { quickActions.toggleMobileDataDirect() })
+                                    QuickToolId.HOTSPOT.id -> add(DexComposeTile(Icons.Outlined.WifiTethering, "Điểm phát", toggleState.hotspotEnabled) { quickActions.toggleHotspotDirect() })
+                                    QuickToolId.FLASHLIGHT.id -> add(DexComposeTile(Icons.Outlined.FlashlightOn, "Đèn pin", toggleState.flashlightOn) { quickActions.toggleFlashlight() })
+                                    QuickToolId.DND.id -> add(DexComposeTile(Icons.Outlined.DoNotDisturbOn, "K.làm phiền", toggleState.dndEnabled) { quickActions.toggleDnd() })
+                                    QuickToolId.LOCATION.id -> add(DexComposeTile(Icons.Outlined.LocationOn, "Vị trí", toggleState.locationEnabled) { quickActions.toggleLocationDirect() })
+                                    QuickToolId.AIRPLANE.id -> add(DexComposeTile(Icons.Outlined.AirplanemodeActive, "Máy bay", toggleState.airplaneModeOn) { quickActions.toggleAirplaneDirect() })
+                                    QuickToolId.POWER_SAVE.id -> add(DexComposeTile(Icons.Outlined.BatterySaver, "T.kiệm pin", toggleState.powerSaveEnabled) { quickActions.togglePowerSavingDirect() })
+                                    QuickToolId.NFC.id -> add(DexComposeTile(Icons.Outlined.Nfc, "NFC", toggleState.nfcEnabled) { quickActions.toggleNfcDirect() })
+                                    QuickToolId.DARK_MODE.id -> add(DexComposeTile(Icons.Outlined.DarkMode, "Chế độ tối", darkPopupTheme) { darkPopupTheme = !darkPopupTheme })
+                                    QuickToolId.SCREENSHOT.id -> add(DexComposeTile(Icons.Outlined.Screenshot, "Chụp màn", false) { hideAllPanels(); FlipControlAccessibilityService.performTakeScreenshot() })
+                                    QuickToolId.LOCK_SCREEN.id -> add(DexComposeTile(Icons.Outlined.PowerSettingsNew, "Khoá màn", false) { hideAllPanels(); FlipControlAccessibilityService.performLockScreen() })
+                                    QuickToolId.AUTO_ROTATE.id -> add(DexComposeTile(Icons.Outlined.ScreenRotation, "Tự xoay", toggleState.autoRotateEnabled) { quickActions.toggleAutoRotate() })
+                                    QuickToolId.FLOATING_KB.id -> add(DexComposeTile(Icons.Outlined.Keyboard, "Phím ảo", isFloatingKbOn) { FlipControlAccessibilityService.toggleFloatingKeyboard(targetDisplayId) })
+                                    QuickToolId.KB_LANG.id -> add(DexComposeTile(Icons.Outlined.Translate, if (settings.keyboardVietnameseTelex) "VI Telex" else "EN", settings.keyboardVietnameseTelex) { updateSettings(settings.copy(keyboardVietnameseTelex = !settings.keyboardVietnameseTelex)) })
+                                }
                             }
-                            OneUi8CircleQsTile(
-                                Icons.Outlined.Translate,
-                                if (settings.keyboardVietnameseTelex) "VI Telex" else "EN",
-                                settings.keyboardVietnameseTelex,
-                                Modifier.weight(1f)
-                            ) {
-                                updateSettings(settings.copy(keyboardVietnameseTelex = !settings.keyboardVietnameseTelex))
+                            add(DexComposeTile(Icons.Outlined.DesktopWindows, "Thoát DeX", true) { hideAllPanels(); onExitDesktop() })
+                        }
+
+                        dexTiles.chunked(4).forEach { rowTiles ->
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                rowTiles.forEach { t ->
+                                    OneUi8CircleQsTile(t.icon, t.label, t.active, Modifier.weight(1f), t.onClick)
+                                }
+                                repeat(4 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }

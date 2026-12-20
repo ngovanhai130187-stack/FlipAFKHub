@@ -44,8 +44,10 @@ class PixdeskTelexImeService : InputMethodService() {
         vietnameseTelex = s.keyboardVietnameseTelex
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
         val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(640)
-        val kbPct = s.keyboardHeightPercent.coerceIn(20, 55)
-        val totalHeight = (screenH * (kbPct / 100f)).toInt().coerceIn((210 * density).toInt(), (screenH * 0.52f).toInt())
+        val kbPct = s.keyboardHeightPercent.coerceIn(18, 62)
+        val minImePx = (screenH * 0.18f).toInt().coerceAtLeast((110 * density).toInt())
+        val maxImePx = (screenH * 0.62f).toInt().coerceAtLeast(minImePx + 40)
+        val totalHeight = (screenH * (kbPct / 100f)).toInt().coerceIn(minImePx, maxImePx)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

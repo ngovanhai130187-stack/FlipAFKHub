@@ -1,6 +1,54 @@
 package com.flipafk.hub.model
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
+
+/**
+ * Danh mục 20 công cụ điều khiển nhanh có thể TÙY CHỈNH THÊM / BỚT trong thanh tác vụ & bảng điều khiển
+ * (đồng bộ xuyên suốt Màn trong, Màn ngoài Flex Window và One UI 9 DeX — hoạt động ngầm không chuyển hướng Cài đặt!).
+ */
+enum class QuickToolId(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val defaultInQuickSettings: Boolean,
+    val defaultInCover: Boolean,
+    val defaultInDex: Boolean
+) {
+    WIFI("wifi", "Wi-Fi", "Wi-Fi", true, true, true),
+    BLUETOOTH("bluetooth", "Bluetooth", "Bluetooth", true, true, true),
+    MOBILE_DATA("mobile_data", "Dữ liệu 4G/5G", "Dữ liệu", true, true, true),
+    HOTSPOT("hotspot", "Điểm truy cập", "Điểm phát", true, true, true),
+    FLASHLIGHT("flashlight", "Đèn pin", "Đèn pin", true, true, true),
+    AUTO_ROTATE("auto_rotate", "Tự xoay", "Tự xoay", true, true, false),
+    SOUND("sound", "Âm thanh", "Âm thanh", true, true, true),
+    DND("dnd", "Không làm phiền", "K.làm phiền", true, true, false),
+    LOCATION("location", "Vị trí", "Vị trí", true, false, false),
+    AIRPLANE("airplane", "Chế độ máy bay", "Máy bay", true, false, false),
+    POWER_SAVE("power_save", "Tiết kiệm pin", "T.kiệm pin", true, false, false),
+    NFC("nfc", "NFC", "NFC", false, false, false),
+    DARK_MODE("dark_mode", "Chế độ tối", "Tối/Sáng", false, false, true),
+    SCREENSHOT("screenshot", "Chụp màn hình", "Chụp màn", false, false, true),
+    LOCK_SCREEN("lock_screen", "Khoá màn hình", "Tắt màn", false, true, false),
+    INNER_LOCK("inner_lock", "Khoá màn trong", "Khoá trong", true, false, false),
+    VIRTUAL_NAV("virtual_nav", "Thanh điều hướng", "Đ.hướng", true, false, false),
+    FLOATING_KB("floating_kb", "Bàn phím ảo", "Phím ảo", true, true, true),
+    KB_LANG("kb_lang", "VI Telex / EN", "VI / EN", true, true, true),
+    WIRELESS_ADB("wireless_adb", "Gỡ lỗi Wi-Fi", "ADB Wi-Fi", true, false, false);
+
+    companion object {
+        val defaultQuickSettingsIds: List<String> = entries.filter { it.defaultInQuickSettings }.map { it.id }
+        val defaultCoverIds: List<String> = entries.filter { it.defaultInCover }.map { it.id }
+        val defaultDexIds: List<String> = entries.filter { it.defaultInDex }.map { it.id }
+
+        fun fromId(id: String): QuickToolId? = entries.firstOrNull { it.id == id }
+
+        fun sanitizeList(raw: List<String>, fallback: List<String>): List<String> {
+            val valid = raw.mapNotNull { fromId(it)?.id }.distinct()
+            return valid.ifEmpty { fallback }
+        }
+    }
+}
 
 enum class DockPinMode(val id: String, val label: String) {
     AUTO("auto", "Tự động"),
@@ -120,10 +168,13 @@ data class PixdeskSettings(
     val coverGridColumns: Int = 4,                   // Số cột ứng dụng trên màn hình ngoài (3 / 4 / 5 cột)
     val iconScalePercent: Int = 100,                 // Tùy chỉnh tăng/giảm kích thước icon trong suốt (50%–160%)
     val transparentIconsEnabled: Boolean = true,     // Chế độ icon trong suốt (bỏ nền trắng, chỉ hiện icon app)
-    val keyboardHeightPercent: Int = 34,             // Kích cỡ bàn phím nổi & DeX (20%–55%)
+    val keyboardHeightPercent: Int = 34,             // Kích cỡ bàn phím nổi & DeX (18%–62%)
     val keyboardVietnameseTelex: Boolean = true,     // Ngôn ngữ bàn phím: true = Tiếng Việt (Telex), false = English
     val taskScalePercent: Int = 100,                 // Kích cỡ thanh tác vụ, điều hướng & thẻ đa nhiệm (70%–140%)
     val touchSensitivity: Float = 1.35f,             // Độ nhạy chạm & con trỏ bàn di chuột (0.6x–3.0x)
+    val quickPanelToolIds: List<String> = QuickToolId.defaultQuickSettingsIds,
+    val coverPanelToolIds: List<String> = QuickToolId.defaultCoverIds,
+    val dexPanelToolIds: List<String> = QuickToolId.defaultDexIds,
     val showNotificationBadge: Boolean = true,
     val dockPinMode: DockPinMode = DockPinMode.AUTO,
     val uiStyle: PixdeskUiStyle = PixdeskUiStyle.APPLLAMA_DARK,
@@ -174,12 +225,20 @@ data class PixdeskNotificationItem(
 
 @Immutable
 data class MediaPlaybackSnapshot(
-    val title: String = "Không có nhạc đang phát",
-    val artist: String = "Điện thoại",
-    val outputLabel: String = "Điện thoại",
+    val title: String = "Chưa có nhạc đang phát",
+    val artist: String = "Mở ứng dụng nhạc trên điện thoại",
+    val album: String = "",
+    val packageName: String = "",
+    val appName: String = "",
+    val outputLabel: String = "Loa điện thoại",
     val isPlaying: Boolean = false,
+    val hasActiveSession: Boolean = false,
     val positionMs: Long = 0L,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1f,
+    val lastStateUpdateElapsedMs: Long = 0L,
+    val artwork: Bitmap? = null,
+    val accentColorHex: Long = 0xFF3B82F6L
 )
 
 @Immutable

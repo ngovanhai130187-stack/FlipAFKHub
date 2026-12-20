@@ -47,6 +47,7 @@ import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskNotificationItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
+import com.flipafk.hub.model.QuickToolId
 import com.flipafk.hub.service.DexVirtualKeyboardConsumer
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
@@ -353,14 +354,10 @@ private class DexDesktopSurface(
     private lateinit var qsWifiSub: TextView
     private lateinit var qsBtPill: LinearLayout
     private lateinit var qsBtSub: TextView
-    private lateinit var qsSoundTile: TextView
-    private lateinit var qsDataTile: TextView
-    private lateinit var qsDexTile: TextView
-    private lateinit var qsDarkTile: TextView
-    private lateinit var qsShotTile: TextView
-    private lateinit var qsHotspotTile: TextView
-    private lateinit var qsKbTile: TextView
-    private lateinit var qsKbLangTile: TextView
+    private lateinit var qsDynamicGridContainer: LinearLayout
+    private lateinit var qsEditToolsContainer: LinearLayout
+    private lateinit var qsEditToolsBtn: TextView
+    private var qsEditingTools: Boolean = false
     private lateinit var qsVolLabel: TextView
     private lateinit var qsVolSeek: SeekBar
     private lateinit var qsDpiLabel: TextView
@@ -996,88 +993,60 @@ private class DexDesktopSurface(
         topPillsRow.addView(qsBtPill)
         quickPanelOverlay.addView(topPillsRow)
 
-        // HÀNG 2: Khối bo tròn chứa 8 nút tròn chuẩn One UI 8 (Âm thanh, Dữ liệu, DeX, Chế độ tối / Chụp màn, Điểm phát, Bàn phím, Hình nền)
-        val gridBox = LinearLayout(uiContext).apply {
+        // HÀNG 2: Khối bo tròn chứa lưới nút tròn TUỲ CHỈNH THÊM/BỚT công cụ One UI 9 (hoạt động ngầm, không chuyển Cài đặt!)
+        val gridCard = LinearLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setPadding(dp(8), dp(8), dp(8), dp(10))
             background = pillBg("#26292E", 24)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
         }
-
-        fun makeCircleTile(glyph: String, label: String, onTileRef: (TextView) -> Unit, onClick: () -> Unit): LinearLayout {
-            val col = LinearLayout(uiContext).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener { onClick() }
-            }
-            val circle = TextView(uiContext).apply {
-                text = glyph
-                textSize = 13f
-                setTypeface(null, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                background = pillBg("#363A42", 20)
-                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
-            }
-            onTileRef(circle)
-            val txt = TextView(uiContext).apply {
-                text = label
-                textSize = 9.5f
-                gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#E5E7EB"))
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(4) }
-            }
-            col.addView(circle)
-            col.addView(txt)
-            return col
-        }
-
-        val r1 = LinearLayout(uiContext).apply { orientation = LinearLayout.HORIZONTAL }
-        r1.addView(makeCircleTile("🔊", "Âm thanh", { qsSoundTile = it }) { quickActions.cycleSoundMode(); refreshStatusAsync() })
-        r1.addView(makeCircleTile("⇅", "Dữ liệu", { qsDataTile = it }) { quickActions.toggleMobileDataDirect(onRefreshed = { refreshStatusAsync() }) })
-        r1.addView(makeCircleTile("DeX", "DeX", { qsDexTile = it }) { hideAllPopups(); onExitDesktop() })
-        r1.addView(makeCircleTile("☾", "Chế độ tối", { qsDarkTile = it }) { toggleDexDarkMode() })
-        gridBox.addView(r1)
-
-        val r2 = LinearLayout(uiContext).apply {
+        val gridHeader = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), dp(6))
         }
-        r2.addView(makeCircleTile("⊞", "Chụp màn", { qsShotTile = it }) {
-            hideAllPopups()
-            mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 160L)
+        gridHeader.addView(TextView(uiContext).apply {
+            text = "Công cụ thanh tác vụ DeX"
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#9CA3AF"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        r2.addView(makeCircleTile("◎", "Điểm phát", { qsHotspotTile = it }) { quickActions.toggleHotspotDirect(onRefreshed = { refreshStatusAsync() }) })
-        r2.addView(makeCircleTile("⌨", "Bàn phím ảo", { qsKbTile = it }) {
-            FlipControlAccessibilityService.toggleFloatingKeyboard(externalDisplay.displayId)
-        })
-        r2.addView(makeCircleTile("VI", "Telex / EN", { qsKbLangTile = it }) {
-            val nextVi = !currentSettings.keyboardVietnameseTelex
-            val updated = currentSettings.copy(keyboardVietnameseTelex = nextVi)
-            currentSettings = updated
-            appRepository.savePixdeskSettings(updated)
-            FlipControlAccessibilityService.syncCoverConfig()
-            applyStatusState(currentToggleState)
-            Toast.makeText(
-                hostContext,
-                if (nextVi) "Ngôn ngữ phím DeX: Tiếng Việt (Telex)" else "Ngôn ngữ phím DeX: English",
-                Toast.LENGTH_SHORT
-            ).show()
-        })
-        gridBox.addView(r2)
-        quickPanelOverlay.addView(gridBox)
+        qsEditToolsBtn = TextView(uiContext).apply {
+            text = "+ / − Công cụ"
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#93C5FD"))
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = pillBg("#313744", 12)
+            setOnClickListener {
+                qsEditingTools = !qsEditingTools
+                qsEditToolsBtn.text = if (qsEditingTools) "Xong ✓" else "+ / − Công cụ"
+                qsEditToolsBtn.background = pillBg(if (qsEditingTools) "#2563EB" else "#313744", 12)
+                qsEditToolsBtn.setTextColor(Color.WHITE)
+                qsEditToolsContainer.visibility = if (qsEditingTools) View.VISIBLE else View.GONE
+                if (qsEditingTools) renderDexToolsEditor()
+            }
+        }
+        gridHeader.addView(qsEditToolsBtn)
+        gridCard.addView(gridHeader)
+
+        qsEditToolsContainer = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(2), dp(2), dp(2), dp(8))
+        }
+        gridCard.addView(qsEditToolsContainer)
+
+        qsDynamicGridContainer = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        gridCard.addView(qsDynamicGridContainer)
+        quickPanelOverlay.addView(gridCard)
+        renderDexQuickTilesGrid()
 
         // HÀNG 3: Thanh Âm lượng viên thuốc kiểu One UI 8 (Image 4!)
         val volCard = LinearLayout(uiContext).apply {
@@ -2016,7 +1985,8 @@ private class DexDesktopSurface(
                     if (prev.desktopDpi != latest.desktopDpi ||
                         prev.taskScalePercent != latest.taskScalePercent ||
                         prev.iconScalePercent != latest.iconScalePercent ||
-                        prev.keyboardVietnameseTelex != latest.keyboardVietnameseTelex
+                        prev.keyboardVietnameseTelex != latest.keyboardVietnameseTelex ||
+                        prev.dexPanelToolIds != latest.dexPanelToolIds
                     ) {
                         if (::qsDpiLabel.isInitialized) {
                             qsDpiLabel.text = "DPI ${latest.desktopDpi}"
@@ -2125,25 +2095,12 @@ private class DexDesktopSurface(
             }
             qsBtPill.background = pillBg(if (st.bluetoothEnabled) "#323742" else "#26292E", 26)
         }
-        if (::qsSoundTile.isInitialized) {
-            fun styleCircle(tv: TextView, active: Boolean) {
-                tv.background = pillBg(if (active) "#F8FAFC" else "#363A42", 20)
-                tv.setTextColor(if (active) Color.parseColor("#111827") else Color.WHITE)
-            }
-            styleCircle(qsSoundTile, st.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL)
-            styleCircle(qsDataTile, st.mobileDataConnected)
-            styleCircle(qsDexTile, true)
-            styleCircle(qsDarkTile, darkPanelMode)
-            styleCircle(qsHotspotTile, st.hotspotEnabled)
-            val kbOn = FlipControlAccessibilityService.isFloatingKeyboardActive
-            styleCircle(qsKbTile, kbOn)
-            if (::taskbarKbBtn.isInitialized) {
-                taskbarKbBtn.setTextColor(if (kbOn) Color.parseColor("#60A5FA") else Color.WHITE)
-            }
-            if (::qsKbLangTile.isInitialized) {
-                qsKbLangTile.text = if (currentSettings.keyboardVietnameseTelex) "VI" else "EN"
-                styleCircle(qsKbLangTile, currentSettings.keyboardVietnameseTelex)
-            }
+        val kbOn = FlipControlAccessibilityService.isFloatingKeyboardActive
+        if (::taskbarKbBtn.isInitialized) {
+            taskbarKbBtn.setTextColor(if (kbOn) Color.parseColor("#60A5FA") else Color.WHITE)
+        }
+        if (::qsDynamicGridContainer.isInitialized) {
+            renderDexQuickTilesGrid()
         }
         if (::qsVolLabel.isInitialized) {
             val pct = (st.mediaVolumeFraction * 100).toInt().coerceIn(0, 100)
@@ -2170,6 +2127,188 @@ private class DexDesktopSurface(
         taskbarClockDate.text = "$time24\n$dowShort, $day/$month"
     }
 
+    private fun renderDexToolsEditor() {
+        if (!::qsEditToolsContainer.isInitialized) return
+        qsEditToolsContainer.removeAllViews()
+        val editableTools = QuickToolId.entries.filter {
+            it != QuickToolId.WIFI && it != QuickToolId.BLUETOOTH && it != QuickToolId.INNER_LOCK && it != QuickToolId.VIRTUAL_NAV && it != QuickToolId.WIRELESS_ADB
+        }
+        editableTools.chunked(3).forEach { rowTools ->
+            val row = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(4) }
+            }
+            rowTools.forEach { tool ->
+                val active = tool.id in currentSettings.dexPanelToolIds
+                val chip = TextView(uiContext).apply {
+                    text = "${if (active) "✓ " else "+ "}${tool.shortLabel}"
+                    textSize = 9f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setTextColor(if (active) Color.parseColor("#111827") else Color.parseColor("#E5E7EB"))
+                    background = pillBg(if (active) "#F59E0B" else "#363A42", 12)
+                    setPadding(dp(4), dp(5), dp(4), dp(5))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(dp(2), 0, dp(2), 0)
+                    }
+                    setOnClickListener {
+                        val cur = currentSettings.dexPanelToolIds.toMutableList()
+                        if (active) {
+                            if (cur.size > 3) cur.remove(tool.id)
+                        } else {
+                            cur.add(tool.id)
+                        }
+                        val updated = currentSettings.copy(dexPanelToolIds = cur)
+                        currentSettings = updated
+                        appRepository.savePixdeskSettings(updated)
+                        renderDexToolsEditor()
+                        renderDexQuickTilesGrid()
+                    }
+                }
+                row.addView(chip)
+            }
+            repeat(3 - rowTools.size) {
+                row.addView(View(uiContext).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+            }
+            qsEditToolsContainer.addView(row)
+        }
+    }
+
+    private data class DexTileSpec(val glyph: String, val label: String, val active: Boolean, val onClick: () -> Unit)
+
+    private fun renderDexQuickTilesGrid() {
+        if (!::qsDynamicGridContainer.isInitialized) return
+        qsDynamicGridContainer.removeAllViews()
+        val st = currentToggleState
+        val kbOn = FlipControlAccessibilityService.isFloatingKeyboardActive
+        val selectedIds = currentSettings.dexPanelToolIds.filter {
+            it != QuickToolId.WIFI.id && it != QuickToolId.BLUETOOTH.id
+        }
+
+        val tileList = mutableListOf<DexTileSpec>()
+        selectedIds.forEach { id ->
+            val spec = when (id) {
+                QuickToolId.SOUND.id -> DexTileSpec("🔊", "Âm thanh", st.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL) {
+                    quickActions.cycleSoundMode(); refreshStatusAsync()
+                }
+                QuickToolId.MOBILE_DATA.id -> DexTileSpec("⇅", "Dữ liệu", st.mobileDataConnected) {
+                    quickActions.toggleMobileDataDirect(onRefreshed = { refreshStatusAsync() })
+                }
+                QuickToolId.HOTSPOT.id -> DexTileSpec("◎", "Điểm phát", st.hotspotEnabled) {
+                    quickActions.toggleHotspotDirect(onRefreshed = { refreshStatusAsync() })
+                }
+                QuickToolId.FLASHLIGHT.id -> DexTileSpec("🔦", "Đèn pin", st.flashlightOn) {
+                    quickActions.toggleFlashlight(); refreshStatusAsync()
+                }
+                QuickToolId.DND.id -> DexTileSpec("⊘", "K.làm phiền", st.dndEnabled) {
+                    quickActions.toggleDnd(); refreshStatusAsync()
+                }
+                QuickToolId.LOCATION.id -> DexTileSpec("⌖", "Vị trí", st.locationEnabled) {
+                    quickActions.toggleLocationDirect(onRefreshed = { refreshStatusAsync() })
+                }
+                QuickToolId.AIRPLANE.id -> DexTileSpec("✈", "Máy bay", st.airplaneModeOn) {
+                    quickActions.toggleAirplaneDirect(onRefreshed = { refreshStatusAsync() })
+                }
+                QuickToolId.POWER_SAVE.id -> DexTileSpec("⚡", "T.kiệm pin", st.powerSaveEnabled) {
+                    quickActions.togglePowerSavingDirect(onRefreshed = { refreshStatusAsync() })
+                }
+                QuickToolId.NFC.id -> DexTileSpec("N", "NFC", st.nfcEnabled) {
+                    quickActions.toggleNfcDirect(onRefreshed = { refreshStatusAsync() })
+                }
+                QuickToolId.DARK_MODE.id -> DexTileSpec("☾", "Chế độ tối", darkPanelMode) {
+                    toggleDexDarkMode()
+                }
+                QuickToolId.SCREENSHOT.id -> DexTileSpec("⊞", "Chụp màn", false) {
+                    hideAllPopups()
+                    mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 160L)
+                }
+                QuickToolId.LOCK_SCREEN.id -> DexTileSpec("⏻", "Khoá màn", false) {
+                    hideAllPopups()
+                    FlipControlAccessibilityService.performLockScreen()
+                }
+                QuickToolId.AUTO_ROTATE.id -> DexTileSpec("⟳", "Tự xoay", st.autoRotateEnabled) {
+                    quickActions.toggleAutoRotate(); refreshStatusAsync()
+                }
+                QuickToolId.FLOATING_KB.id -> DexTileSpec("⌨", "Phím ảo", kbOn) {
+                    FlipControlAccessibilityService.toggleFloatingKeyboard(externalDisplay.displayId)
+                }
+                QuickToolId.KB_LANG.id -> DexTileSpec(
+                    if (currentSettings.keyboardVietnameseTelex) "VI" else "EN",
+                    if (currentSettings.keyboardVietnameseTelex) "VI Telex" else "English",
+                    currentSettings.keyboardVietnameseTelex
+                ) {
+                    val nextVi = !currentSettings.keyboardVietnameseTelex
+                    val updated = currentSettings.copy(keyboardVietnameseTelex = nextVi)
+                    currentSettings = updated
+                    appRepository.savePixdeskSettings(updated)
+                    FlipControlAccessibilityService.syncCoverConfig()
+                    applyStatusState(currentToggleState)
+                    Toast.makeText(
+                        hostContext,
+                        if (nextVi) "Ngôn ngữ phím DeX: Tiếng Việt (Telex)" else "Ngôn ngữ phím DeX: English",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                else -> null
+            }
+            if (spec != null) tileList.add(spec)
+        }
+        // Luôn giữ nút Thoát DeX ở cuối
+        tileList.add(DexTileSpec("DeX", "Thoát DeX", true) { hideAllPopups(); onExitDesktop() })
+
+        tileList.chunked(4).forEachIndexed { rIdx, rowSpecs ->
+            val row = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { if (rIdx > 0) topMargin = dp(8) }
+            }
+            rowSpecs.forEach { spec ->
+                val col = LinearLayout(uiContext).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener { spec.onClick() }
+                }
+                val circle = TextView(uiContext).apply {
+                    text = spec.glyph
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setTextColor(if (spec.active) Color.parseColor("#111827") else Color.WHITE)
+                    background = pillBg(if (spec.active) "#F8FAFC" else "#363A42", 20)
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                }
+                val txt = TextView(uiContext).apply {
+                    text = spec.label
+                    textSize = 9.2f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(3) }
+                }
+                col.addView(circle)
+                col.addView(txt)
+                row.addView(col)
+            }
+            repeat(4 - rowSpecs.size) {
+                row.addView(View(uiContext).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+            }
+            qsDynamicGridContainer.addView(row)
+        }
+    }
+
     private fun renderAppViews() {
         // 1. Hàng App căn giữa trên Taskbar One UI 9 (icon trong suốt, không lối tắt thừa trên màn nền!)
         renderTaskbarApps(pickTaskbarPinnedApps())
@@ -2183,15 +2322,16 @@ private class DexDesktopSurface(
         if (!::searchSuggestedRow.isInitialized) return
         searchSuggestedRow.removeAllViews()
         val source = if (liveSearchQuery.isBlank()) pickTaskbarPinnedApps().take(8) else getFilteredAppsForQuery().take(8)
-        val textColor = if (darkPanelMode) Color.WHITE else Color.parseColor("#111827")
-        val iconPx = dp((40 * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(26, 68))
+        val iconDpVal = (42f * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(24, 78)
+        val iconPx = dp(iconDpVal)
+        val tileW = dp((iconDpVal + 24).coerceAtLeast(64))
         source.forEach { app ->
             val tile = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setBackgroundColor(Color.TRANSPARENT)
-                setPadding(dp(7), dp(4), dp(7), dp(4))
-                layoutParams = LinearLayout.LayoutParams(dp(68), LinearLayout.LayoutParams.WRAP_CONTENT)
+                setPadding(dp(5), dp(4), dp(5), dp(4))
+                layoutParams = LinearLayout.LayoutParams(tileW, LinearLayout.LayoutParams.WRAP_CONTENT)
                 setOnClickListener {
                     liveSearchQuery = ""
                     physicalComposingWord = ""
@@ -2202,17 +2342,22 @@ private class DexDesktopSurface(
             tile.addView(ImageView(uiContext).apply {
                 app.iconBitmap?.let { setImageBitmap(it) }
                 setBackgroundColor(Color.TRANSPARENT)
+                scaleType = ImageView.ScaleType.FIT_CENTER
                 layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
             })
             tile.addView(TextView(uiContext).apply {
                 text = app.label
-                textSize = 9.5f
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
-                setTextColor(textColor)
+                setTextColor(Color.WHITE)
+                setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                background = pillBg("#C2090E1A", 8)
                 layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(4) }
             })
@@ -2224,9 +2369,11 @@ private class DexDesktopSurface(
         if (!::appsDrawerGrid.isInitialized) return
         appsDrawerGrid.removeAllViews()
         val list = getFilteredAppsForQuery()
-        val cols = 7
-        val textColor = if (darkPanelMode) Color.WHITE else Color.parseColor("#111827")
-        val iconPx = dp((40 * dexScaleFactor() * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(24, 72))
+        val iconDpVal = (44f * dexScaleFactor() * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(24, 84)
+        val iconPx = dp(iconDpVal)
+        // Tự điều chỉnh số cột theo kích thước icon để tăng/giảm size icon hoạt động rõ rệt không bị khung cột ép lại!
+        val cols = (560 / (iconDpVal + 24).coerceAtLeast(48)).coerceIn(4, 8)
+        val labelSp = (9.5f + (currentSettings.iconScalePercent - 50) * 0.03f).coerceIn(9.5f, 13f) * dexScaleFactor()
         list.chunked(cols).forEach { rowApps ->
             val row = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2252,19 +2399,24 @@ private class DexDesktopSurface(
                 cell.addView(ImageView(uiContext).apply {
                     app.iconBitmap?.let { setImageBitmap(it) }
                     setBackgroundColor(Color.TRANSPARENT)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                     layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
                 })
                 cell.addView(TextView(uiContext).apply {
                     text = app.label
-                    textSize = 9.5f * dexScaleFactor()
+                    textSize = labelSp
+                    setTypeface(null, Typeface.BOLD)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
-                    setTextColor(textColor)
+                    setTextColor(Color.WHITE)
+                    setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    background = pillBg("#C2090E1A", 8)
                     layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(4) }
+                    ).apply { topMargin = dp(5) }
                 })
                 row.addView(cell)
             }
