@@ -535,17 +535,17 @@ fun PixdeskFullControlScreen(
                         btnBg = btnBg,
                         accent = accentBlue,
                         onMinus = {
-                            val next = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
+                            val next = (settings.coverUiScalePercent - 5).coerceIn(75, 125)
                             onUpdateSettings(settings.copy(coverUiScalePercent = next))
                             displayProfile.coverDisplayId?.let { cId ->
-                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * next / 100))
+                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * next / 100), isCoverDisplay = true)
                             }
                         },
                         onPlus = {
-                            val next = (settings.coverUiScalePercent + 5).coerceIn(65, 125)
+                            val next = (settings.coverUiScalePercent + 5).coerceIn(75, 125)
                             onUpdateSettings(settings.copy(coverUiScalePercent = next))
                             displayProfile.coverDisplayId?.let { cId ->
-                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * next / 100))
+                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * next / 100), isCoverDisplay = true)
                             }
                         }
                     )
@@ -754,30 +754,30 @@ fun PixdeskFullControlScreen(
                         Text("DPI màn rời DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                         Text("Bấm − / + để chỉnh kích thước hiển thị DeX", fontSize = 11.sp, color = textSub)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            modifier = Modifier.size(32.dp).clip(CircleShape).background(btnBg).clickable {
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(btnBg).clickable {
                                 val nextDpi = (settings.desktopDpi - 16).coerceIn(160, 360)
                                 onUpdateSettings(settings.copy(desktopDpi = nextDpi))
                                 displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, nextDpi) }
                             },
                             contentAlignment = Alignment.Center
-                        ) { Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textMain) }
+                        ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
                         Box(
-                            modifier = Modifier.size(32.dp).clip(CircleShape).background(btnBg).clickable {
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(btnBg).clickable {
+                                onUpdateSettings(settings.copy(desktopDpi = 240))
+                                displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, null) }
+                            }.padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("${settings.desktopDpi}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = accentBlue) }
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(btnBg).clickable {
                                 val nextDpi = (settings.desktopDpi + 16).coerceIn(160, 360)
                                 onUpdateSettings(settings.copy(desktopDpi = nextDpi))
                                 displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, nextDpi) }
                             },
                             contentAlignment = Alignment.Center
-                        ) { Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textMain) }
-                        Box(
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(btnBg).clickable {
-                                onUpdateSettings(settings.copy(desktopDpi = 240))
-                                displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, null) }
-                            }.padding(horizontal = 9.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) { Text("240", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accentBlue) }
+                        ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
                     }
                 }
                 SettingsDivider(isDark)
@@ -834,7 +834,13 @@ fun PixdeskFullControlScreen(
                     onClick = {
                         val upd = updateState.availableUpdate
                         if (upd != null) {
-                            scope.launch { PixdeskAutoUpdater.downloadAndInstallUpdate(context, upd) }
+                            scope.launch {
+                                PixdeskAutoUpdater.downloadAndInstallUpdate(
+                                    context = context,
+                                    info = upd,
+                                    targetDisplayId = displayProfile.displayId
+                                )
+                            }
                         } else {
                             scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) }
                         }
@@ -1041,44 +1047,44 @@ private fun SettingsStepperRow(
     onPlus: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
             text = title,
-            fontSize = 12.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
             color = textMain,
             modifier = Modifier.weight(1f)
         )
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .background(btnBg)
                 .clickable(onClick = onMinus),
             contentAlignment = Alignment.Center
         ) {
-            Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
+            Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain)
         }
         Text(
             text = valueText,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             color = accent,
-            modifier = Modifier.width(42.dp),
+            modifier = Modifier.widthIn(min = 52.dp),
             textAlign = TextAlign.Center
         )
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .background(btnBg)
                 .clickable(onClick = onPlus),
             contentAlignment = Alignment.Center
         ) {
-            Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
+            Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain)
         }
     }
 }
