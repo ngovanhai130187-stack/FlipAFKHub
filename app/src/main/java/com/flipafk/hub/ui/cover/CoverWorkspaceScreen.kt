@@ -46,6 +46,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -331,6 +332,7 @@ fun CoverWorkspaceScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .background(if (isDark) Color(0xFF141414) else Color(0xFFF5F5F5)),
             contentAlignment = Alignment.Center
         ) {
@@ -506,15 +508,15 @@ fun CoverWorkspaceScreen(
                                             }
                                         }
 
-                                        // Nút tăng/giảm size icon trong suốt có hiển thị % trực tiếp + nút đổi số cột!
+                                        // Nút tăng/giảm size icon trong suốt có khoảng cách thoáng dễ bấm + nút đổi số cột!
                                         Row(
                                             modifier = Modifier
-                                                .height(34.dp)
-                                                .clip(RoundedCornerShape(17.dp))
+                                                .height(36.dp)
+                                                .clip(RoundedCornerShape(18.dp))
                                                 .background(cardBg)
-                                                .padding(horizontal = 4.dp),
+                                                .padding(horizontal = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             MiniStepCircle("−", btnBg, textMain) {
                                                 val nextIcon = (settings.iconScalePercent - 10).coerceIn(50, 160)
@@ -522,9 +524,11 @@ fun CoverWorkspaceScreen(
                                             }
                                             Text(
                                                 text = "${settings.iconScalePercent}%",
-                                                fontSize = 9.5.sp,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = textMain
+                                                color = textMain,
+                                                modifier = Modifier.widthIn(min = 34.dp),
+                                                textAlign = TextAlign.Center
                                             )
                                             MiniStepCircle("+", btnBg, textMain) {
                                                 val nextIcon = (settings.iconScalePercent + 10).coerceIn(50, 160)
@@ -538,11 +542,52 @@ fun CoverWorkspaceScreen(
                                                         val nextCols = if (coverCols >= 5) 3 else coverCols + 1
                                                         updateSettings(settings.copy(coverGridColumns = nextCols))
                                                     }
-                                                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text("${coverCols}c", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
                                             }
+                                        }
+                                    }
+
+                                    // Thanh thông báo cập nhật 1 chạm ngay trên Màn ngoài (không cần mở màn trong!)
+                                    val topUpd = updateState.availableUpdate
+                                    if (topUpd != null || updateState.downloading) {
+                                        Spacer(Modifier.height(5.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(PixdeskColors.ActiveGlowBrush)
+                                                .clickable(enabled = !updateState.downloading && topUpd != null) {
+                                                    if (topUpd != null) {
+                                                        scope.launch {
+                                                            PixdeskAutoUpdater.downloadAndInstallUpdate(
+                                                                context = context,
+                                                                info = topUpd,
+                                                                targetDisplayId = targetCoverDisplayId
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (updateState.downloading) {
+                                                    "Đang tải cập nhật ${(updateState.downloadProgress * 100).toInt()}%..."
+                                                } else {
+                                                    "Có bản mới ${topUpd?.tagName} — Bấm cài ngay"
+                                                },
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF111827),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(15.dp), tint = Color(0xFF111827))
                                         }
                                     }
 
@@ -860,56 +905,58 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
 
-                                            // 1. Cỡ giao diện & app màn ngoài (− / +)
+                                            // 1. Cỡ giao diện & app màn ngoài (− / giá trị / + cách rộng thoáng!)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Cỡ màn ngoài: ${settings.coverUiScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Cỡ màn ngoài", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     MiniStepCircle("−", btnBg, textMain) {
-                                                        val v = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
+                                                        val v = (settings.coverUiScalePercent - 5).coerceIn(75, 125)
                                                         updateSettings(settings.copy(coverUiScalePercent = v))
                                                         activeCoverDispId?.let { cId ->
-                                                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100))
+                                                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100), isCoverDisplay = true)
                                                         }
                                                     }
+                                                    Text("${settings.coverUiScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
                                                     MiniStepCircle("+", btnBg, textMain) {
-                                                        val v = (settings.coverUiScalePercent + 5).coerceIn(65, 125)
+                                                        val v = (settings.coverUiScalePercent + 5).coerceIn(75, 125)
                                                         updateSettings(settings.copy(coverUiScalePercent = v))
                                                         activeCoverDispId?.let { cId ->
-                                                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100))
+                                                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100), isCoverDisplay = true)
                                                         }
                                                     }
                                                     CoverPillBtn("Gốc", false, btnBg, textMain) {
-                                                        updateSettings(settings.copy(coverUiScalePercent = 85, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
+                                                        updateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
                                                         activeCoverDispId?.let { cId -> WirelessAdbEngine.applyCoverAspectPresetAsync(cId, CoverAspectPreset.NATIVE) }
                                                     }
                                                 }
                                             }
 
-                                            // 2. Cỡ icon trong suốt (− / +) + Số cột lưới (3 / 4 / 5)
+                                            // 2. Cỡ icon trong suốt (− / giá trị / + cách rộng) + hàng chọn số cột
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Icon: ${settings.iconScalePercent}%", fontSize = 11.sp, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Cỡ Icon", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     MiniStepCircle("−", btnBg, textMain) {
                                                         updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160)))
                                                     }
+                                                    Text("${settings.iconScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
                                                     MiniStepCircle("+", btnBg, textMain) {
                                                         updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160)))
                                                     }
-                                                    listOf(3, 4, 5).forEach { cols ->
-                                                        CoverPillBtn("${cols}c", settings.coverGridColumns == cols, btnBg, textMain) {
-                                                            updateSettings(settings.copy(coverGridColumns = cols))
-                                                        }
+                                                    CoverPillBtn("${settings.coverGridColumns} cột", false, btnBg, textMain) {
+                                                        val nextCols = if (settings.coverGridColumns >= 5) 3 else settings.coverGridColumns + 1
+                                                        updateSettings(settings.copy(coverGridColumns = nextCols))
                                                     }
                                                 }
                                             }
 
-                                            // 3. Cỡ bàn phím (− / +) + VI Telex/EN + Phím ảo
+                                            // 3. Cỡ bàn phím (− / giá trị / + cách rộng) + VI Telex/EN + Phím ảo
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Bàn phím: ${settings.keyboardHeightPercent}%", fontSize = 11.sp, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Bàn phím", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     MiniStepCircle("−", btnBg, textMain) {
                                                         updateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 4).coerceIn(18, 62)))
                                                     }
+                                                    Text("${settings.keyboardHeightPercent}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 34.dp), textAlign = TextAlign.Center)
                                                     MiniStepCircle("+", btnBg, textMain) {
                                                         updateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 4).coerceIn(18, 62)))
                                                     }
@@ -929,29 +976,31 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
 
-                                            // 4. Cỡ tác vụ & điều hướng (− / +)
+                                            // 4. Cỡ tác vụ & điều hướng (− / giá trị / + cách rộng)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Tác vụ: ${settings.taskScalePercent}%", fontSize = 11.sp, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Tác vụ", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     MiniStepCircle("−", btnBg, textMain) {
                                                         updateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140)))
                                                     }
+                                                    Text("${settings.taskScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
                                                     MiniStepCircle("+", btnBg, textMain) {
                                                         updateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140)))
                                                     }
-                                                    CoverPillBtn(if (settings.virtualNavBarEnabled) "Đ.hướng: BẬT" else "Đ.hướng", settings.virtualNavBarEnabled, btnBg, textMain) {
+                                                    CoverPillBtn(if (settings.virtualNavBarEnabled) "Đ.hướng" else "Đ.hướng", settings.virtualNavBarEnabled, btnBg, textMain) {
                                                         updateSettings(settings.copy(virtualNavBarEnabled = !settings.virtualNavBarEnabled))
                                                     }
                                                 }
                                             }
 
-                                            // 5. Độ nhạy chuột (− / +) & Phong cách giao diện
+                                            // 5. Độ nhạy chuột (− / giá trị / + cách rộng) & Phong cách giao diện
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Chuột: ${"%.2f".format(settings.touchSensitivity)}x", fontSize = 11.sp, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Chuột", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     MiniStepCircle("−", btnBg, textMain) {
                                                         updateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f)))
                                                     }
+                                                    Text("${"%.2f".format(settings.touchSensitivity)}x", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
                                                     MiniStepCircle("+", btnBg, textMain) {
                                                         updateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f)))
                                                     }
@@ -967,34 +1016,52 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
 
-                                            // 6. Độ sáng & Âm lượng Media bằng nút Tăng/Giảm (− / +)
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            // 6. Độ sáng & Âm lượng tách thành 2 hàng rộng thoáng (không ghép 2 cụm sát nhau!)
+                                            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                                 Row(
-                                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(btnBg.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 5.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(btnBg.copy(alpha = 0.55f))
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
-                                                    Icon(Icons.Outlined.Brightness6, null, Modifier.size(14.dp), tint = textMain)
-                                                    MiniStepCircle("−", btnBg, textMain) {
-                                                        quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction - 0.12f).coerceIn(0.05f, 1f))
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Icon(Icons.Outlined.Brightness6, null, Modifier.size(16.dp), tint = textMain)
+                                                        Text("Độ sáng", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                                                     }
-                                                    Text("${(toggleState.systemBrightnessFraction * 100).toInt()}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
-                                                    MiniStepCircle("+", btnBg, textMain) {
-                                                        quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction + 0.12f).coerceIn(0.05f, 1f))
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                        MiniStepCircle("−", btnBg, textMain) {
+                                                            quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction - 0.12f).coerceIn(0.05f, 1f))
+                                                        }
+                                                        Text("${(toggleState.systemBrightnessFraction * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
+                                                        MiniStepCircle("+", btnBg, textMain) {
+                                                            quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction + 0.12f).coerceIn(0.05f, 1f))
+                                                        }
                                                     }
                                                 }
                                                 Row(
-                                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(btnBg.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 5.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(btnBg.copy(alpha = 0.55f))
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
-                                                    Icon(Icons.Outlined.VolumeUp, null, Modifier.size(14.dp), tint = textMain)
-                                                    MiniStepCircle("−", btnBg, textMain) {
-                                                        quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.12f).coerceIn(0f, 1f))
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Icon(Icons.Outlined.VolumeUp, null, Modifier.size(16.dp), tint = textMain)
+                                                        Text("Âm lượng", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                                                     }
-                                                    Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
-                                                    MiniStepCircle("+", btnBg, textMain) {
-                                                        quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.12f).coerceIn(0f, 1f))
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                        MiniStepCircle("−", btnBg, textMain) {
+                                                            quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.12f).coerceIn(0f, 1f))
+                                                        }
+                                                        Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
+                                                        MiniStepCircle("+", btnBg, textMain) {
+                                                            quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.12f).coerceIn(0f, 1f))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1209,7 +1276,6 @@ fun CoverWorkspaceScreen(
                                         }
                                         CoverSwitchLine("Tự xoay chủ động theo hướng máy", settings.coverAutoRotateEnabled, textMain) {
                                             updateSettings(settings.copy(coverAutoRotateEnabled = it, coverRotationDegrees = 0))
-                                            quickActions.setAutoRotateDirect(it)
                                         }
                                         CoverSwitchLine("Nhấp 2 lần tắt màn hình", settings.doubleTapToSleepEnabled, textMain) {
                                             updateSettings(settings.copy(doubleTapToSleepEnabled = it))
@@ -1767,18 +1833,18 @@ private fun CoverFullScreenMusicPlayer(
                     .background(Color(0x24FFFFFF))
                     .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(Icons.Outlined.VolumeDown, null, Modifier.size(16.dp), tint = Color(0xFFE2E8F0))
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(Color(0x33FFFFFF))
                         .clickable { onVolumeChange((volumeFraction - 0.10f).coerceIn(0f, 1f)) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 LinearProgressIndicator(
                     progress = { volumeFraction.coerceIn(0f, 1f) },
@@ -1788,13 +1854,13 @@ private fun CoverFullScreenMusicPlayer(
                 )
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(Color(0x33FFFFFF))
                         .clickable { onVolumeChange((volumeFraction + 0.10f).coerceIn(0f, 1f)) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 Text("${(volumeFraction * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
@@ -1857,10 +1923,15 @@ private fun CoverPillBtn(
 @Composable
 private fun MiniStepCircle(text: String, bg: Color, fg: Color, onClick: () -> Unit) {
     Box(
-        modifier = Modifier.size(26.dp).clip(CircleShape).background(bg).clickable(onClick = onClick),
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, fg.copy(alpha = 0.14f), CircleShape)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = fg)
+        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg)
     }
 }
 
