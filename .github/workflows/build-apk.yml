@@ -72,24 +72,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v22.${{ github.run_number }}"
+          TAG="v23.${{ github.run_number }}"
           REL_APK="release-apks/Pixdesk-Build${{ github.run_number }}-release.apk"
           DBG_APK="release-apks/Pixdesk-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Bản nâng cấp hoàn thiện **Pixdesk v22 — Chữ Icon Tương Phản Cao, Thanh Điều Hướng Không Đè, Resize Phím & Icon Thực, Công Cụ Tùy Biến Ngầm & Trình Phát Nhạc Nền Màn Ngoài**:
-          - **Chữ tên icon độ tương phản cực cao (>12:1 trên mọi hình nền)**: Bổ sung nhãn chữ trắng đậm có bóng đổ sắc nét trên viên kính tối mờ siêu gọn (`HighContrastIconLabel`) cho toàn bộ biểu tượng trong suốt ở Màn hình ngoài, Ngăn kéo ứng dụng và One UI 9 DeX — đọc cực rõ trên cả ảnh sáng, ảnh tối lẫn nền màu.
-          - **Sửa triệt để Thanh điều hướng ảo nằm đè lên thanh điều hướng mặc định**: Tự động đo chính xác chiều cao thanh điều hướng hệ thống (`WindowInsets.Type.navigationBars()` / `navigation_bar_height`), loại bỏ `FLAG_LAYOUT_IN_SCREEN` và nâng thanh điều hướng ảo + bàn phím nổi lên hoàn toàn phía trên thanh điều hướng mặc định (hỗ trợ kéo mượt cả lên/xuống lẫn trái/phải, không bao giờ đè lên thanh gốc).
-          - **Sửa dứt điểm lỗi điều chỉnh kích thước Bàn phím ảo trên thanh điều hướng**: Gỡ giới hạn kẹp chiều cao tối thiểu cứng trên màn ngoài, mở rộng dải cỡ `18%–62%`, hỗ trợ cập nhật chiều cao + cỡ chữ TẠI CHỖ (`updateViewLayout`) tức thì 0ms khi kéo thanh trượt, bấm `−/+` hoặc kéo trực tiếp thanh nắm ở đỉnh bàn phím.
-          - **Sửa Bluetooth, Điểm truy cập cá nhân & mọi công cụ thanh tác vụ tự bật/tắt ngầm KHÔNG chuyển hướng về Cài đặt + Tuỳ chỉnh thêm/bớt công cụ**: Tích hợp bấm Quick Tile hệ thống ngầm qua `cmd statusbar click-tile` (tự dò đúng tên tile Samsung từ `sysui_qs_tiles`), cải thiện nhịp xác nhận radio Bluetooth/Hotspot + tự xác nhận tắt Wi-Fi khi mở Điểm phát qua Trợ năng, loại bỏ hoàn toàn tự động nhảy về trang Cài đặt khi chạm nhanh; thêm bộ **`+ / − Thêm bớt công cụ`** cho phép tự chọn trong 20 công cụ ở cả Màn trong, Màn ngoài và One UI 9 DeX.
-          - **Sửa lỗi tăng/giảm kích thước icon không hoạt động**: Tự động điều chỉnh số cột lưới ứng dụng theo cỡ icon (`50%–160%`, 24dp–88dp) để icon không còn bị khung cột ép cứng, nâng độ phân giải giải mã icon lên `192×192px`, hiển thị `%` trực tiếp cạnh nút `−/+` trên Màn ngoài và đồng bộ tức thì sang One UI 9 DeX.
-          - **Nâng cấp giao diện Trình phát nhạc nền điện thoại trên Màn hình ngoài**: Lắng nghe thời gian thực `MediaController.Callback`, lấy ảnh bìa Album + trích màu nhấn Ambient động + nhận diện thiết bị phát (Tai nghe Bluetooth / Có dây / HDMI / Loa), thêm thanh phát nhạc thu gọn ở đáy màn hình ứng dụng và **Trình phát nhạc toàn màn hình ngoài One UI 9** hỗ trợ kéo tua nhạc trực tiếp (`seekTo`), đồng hồ đếm thời gian thực và thanh chỉnh âm lượng ngay tại chỗ.
+          Bản nâng cấp lớn **Pixdesk v23 — One UI 9 Pro: Sửa Thanh Công Cụ & Icon, App Độc Lập Không Bị Chặn, Chuột Mượt Chuẩn PC, Nhạc Nền Riêng Trong Điều Khiển, Chạy App Ngân Hàng Màn Ngoài, Trợ Lý Gemini AI & Chế Độ Lái Xe One UI 9**:
+          - **Sửa gọn đẹp thanh công cụ & icon trên Điện thoại / Màn hình ngoài**: Cân đối lại toàn bộ `PixdeskTopBar`, `AppllamaMobileTopBar`, thanh công cụ Ngăn kéo ứng dụng và thanh tiêu đề Màn hình ngoài Flex Window để không còn chèn ép hay lệch icon trên màn hình Z Flip 5.
+          - **Trình phát nhạc nền CHỈ nằm trong phần Điều khiển — KHÔNG đè lên giao diện Ứng dụng**: Loại bỏ thanh nhạc nhỏ ở đáy trang Ứng dụng và icon nhạc dư thừa trên thanh tiêu đề màn ngoài; giữ trọn trình phát nhạc nền One UI 9 (có ảnh bìa, tua nhạc, âm lượng) gọn gàng duy nhất bên tab **Điều khiển**.
+          - **Chạy TẤT CẢ ứng dụng ngay bên ngoài màn hình KHÔNG bắt mở màn trong — đặc biệt hỗ trợ Ứng dụng Ngân hàng**:
+            - Bổ sung bộ nhận diện & **Chế độ An toàn Ngân hàng (`BankingAppCompat` + Banking Safe Mode)** tự động cho hơn 50 ngân hàng, ví điện tử, VNeID, OTP (VCB, Techcombank, MB, BIDV, VPBank, VietinBank, ACB, TPBank, Sacombank, VIB, Agribank, MoMo, ZaloPay, Cake, Timo, VNeID...).
+            - Tự động ẩn sạch mọi lớp phủ Pixdesk ngay trước khi mở app ngân hàng và không đọc cây trợ năng trong phiên ngân hàng để tránh kích hoạt chặn chạm chống lớp phủ (`filterTouchesWhenObscured`), đồng thời ghim khởi chạy trực tiếp trên Display Màn ngoài bằng cờ đơn nhiệm chuẩn + preset 1 chạm `250dpi (Ngân hàng)`.
+          - **Ứng dụng hoạt động độc lập trên màn hình rời DeX KHÔNG bị chặn**: Tự động phục hồi nhanh Wireless ADB (<1.5s) khi vừa thức giấc, không chặn cứng theo `isActivityStartAllowedOnDisplay()`, và tự dự phòng cờ đơn nhiệm cho các app đặc thù.
+          - **Điều khiển chuột mượt chuẩn máy tính (PC-grade)**: Nâng cấp con trỏ sang đồng bộ khung hình **Choreographer VSync 60/120Hz** có tăng tốc phần cứng (`FLAG_HARDWARE_ACCELERATED`), hỗ trợ **Kéo & Thả (Drag & Drop)** liên tục xuyên mọi ứng dụng bên thứ 3 trên màn rời, lọc nhiễu vi mô khi rê chậm, chạm đúp & kéo thả, cuộn 2 ngón siêu mịn (ngưỡng 24px) và dự phòng chạm/cuộn qua Wireless ADB.
+          - **Tích hợp Trợ lý ảo Google Gemini AI toàn hệ thống**: Nút **`✦ Gemini`** trực tiếp trên Thanh công cụ, Trang chủ, Bảng Điều khiển nhanh, Màn hình ngoài và Taskbar One UI 9 DeX (hỗ trợ phím tắt bàn phím **`Alt+Space`** / **`Win+G`**).
+          - **Mới — Chế độ Lái xe One UI 9 (qua Gemini & Google Maps)**: Bảng điều khiển lái xe chuyên biệt (`OneUi9DrivingModeScreen`) tương phản cao (Chế độ Đêm AMOLED / Ban ngày, tự giữ sáng màn hình, tự bật Không làm phiền, nhận diện Bluetooth xe hơi), 2 nút cỡ lớn **Trợ lý Gemini giọng nói** & **Google Maps Lái xe**, dẫn đường 1 chạm (Về nhà, Công ty, Trạm xăng, Bãi đỗ xe, Cà phê, Bệnh viện), gợi ý câu lệnh Gemini rảnh tay và trình phát nhạc lái xe nút to dễ bấm — chạy mượt trên cả Điện thoại & Màn hình ngoài!
           EOF
           printf "\n- Tải file **\`Pixdesk-Build%s-release.apk\`** hoặc cập nhật tự động trực tiếp trong Pixdesk.\n- Commit: \`%s\`\n" "${{ github.run_number }}" "${{ github.sha }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk v22.${{ github.run_number }} (High-Contrast Icons, Fixed NavBar/KB/Icon Resize, Silent Tools & Cover Music Player)" \
+              --title "Pixdesk v23.${{ github.run_number }} (One UI 9 Pro: Banking Cover Mode, PC Mouse, Gemini AI & Driving Mode)" \
               --notes-file release-notes.md \
               --latest
           fi
