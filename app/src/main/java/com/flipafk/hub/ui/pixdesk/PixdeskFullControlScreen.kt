@@ -471,13 +471,16 @@ fun PixdeskFullControlScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Tỉ lệ khung hình màn ngoài Flex Window (đảm bảo vừa app & game)
+                    // Khung hình màn ngoài hoàn toàn Tự động Auto theo từng App/Game (an toàn chuẩn gốc 720×748)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Tỉ lệ khung hình màn ngoài (App & Game)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Khung hình màn ngoài: Tự động Auto", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF30D158))
+                            Text("Tự nhận dạng app/game phù hợp chuẩn 720×748, không gây vỡ màn hình", fontSize = 10.5.sp, color = textSub)
+                        }
                         Text(
                             text = "Sửa gốc 720×748",
                             fontSize = 11.sp,
@@ -495,36 +498,6 @@ fun PixdeskFullControlScreen(
                                 }
                             }
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        com.flipafk.hub.model.CoverAspectPreset.entries.forEach { preset ->
-                            val selected = settings.coverAspectPreset == preset
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) accentBlue else btnBg)
-                                    .clickable {
-                                        onUpdateSettings(settings.copy(coverAspectPreset = preset))
-                                        displayProfile.coverDisplayId?.let { cId ->
-                                            WirelessAdbEngine.applyCoverAspectPresetAsync(cId, preset)
-                                        }
-                                    }
-                                    .padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = preset.shortLabel,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else textMain,
-                                    maxLines = 1
-                                )
-                            }
-                        }
                     }
 
                     // Các nút tăng giảm (− / +) chính xác thay thế thanh kéo trượt

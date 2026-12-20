@@ -169,15 +169,13 @@ fun PixdeskQuickSettingsScreen(
         ),
         QuickToolId.COVER_ASPECT.id to PixTile(
             icon = Icons.Outlined.AspectRatio,
-            label = settings.coverAspectPreset.shortLabel,
-            active = settings.coverAspectPreset != CoverAspectPreset.NATIVE,
+            label = "Khung Auto",
+            active = true,
             onClick = {
-                val nextPreset = settings.coverAspectPreset.next()
-                onUpdateSettings(settings.copy(coverAspectPreset = nextPreset, coverUiScalePercent = nextPreset.uiScalePct))
-                displayProfile.coverDisplayId?.let { cId ->
-                    WirelessAdbEngine.applyCoverAspectPresetAsync(cId, nextPreset)
+                onUpdateSettings(settings.copy(coverAspectPreset = CoverAspectPreset.NATIVE))
+                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
+                    Toast.makeText(context, "Khung hình tự động Auto: $msg", Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(context, "Khung màn ngoài: ${nextPreset.label}", Toast.LENGTH_SHORT).show()
             }
         ),
         QuickToolId.LOCATION.id to PixTile(
@@ -643,7 +641,7 @@ fun PixdeskQuickSettingsScreen(
                             fontSize = 11.sp,
                             color = textSub
                         )
-                        QuickToolId.entries.chunked(3).forEach { rowIds ->
+                        QuickToolId.entries.filter { it != QuickToolId.COVER_ASPECT }.chunked(3).forEach { rowIds ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -800,38 +798,33 @@ fun PixdeskQuickSettingsScreen(
                     }
                 )
 
-                // Chọn khung hình & tỉ lệ vừa khít cho App, Ngân hàng & Game trên màn ngoài (720×748)
-                Text("Tỉ lệ khung hình App & Game màn ngoài", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = textSub)
+                // Khung hình App & Game màn ngoài hoàn toàn Tự động Auto (không cho chọn sai tỉ lệ gây vỡ khung!)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isDark) Color(0x1F30D158) else Color(0x1F34C759))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    CoverAspectPreset.entries.forEach { preset ->
-                        val sel = settings.coverAspectPreset == preset
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (sel) PixdeskColors.ToggleOnAmber else btnBg)
-                                .clickable {
-                                    onUpdateSettings(settings.copy(coverAspectPreset = preset, coverUiScalePercent = preset.uiScalePct))
-                                    displayProfile.coverDisplayId?.let { cId ->
-                                        WirelessAdbEngine.applyCoverAspectPresetAsync(cId, preset)
-                                    }
-                                    Toast.makeText(context, "Đã áp dụng tỉ lệ: ${preset.label}", Toast.LENGTH_SHORT).show()
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Khung hình App & Game: Tự động Auto", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF30D158))
+                        Text("Tự nhận dạng từng app/game vừa khít màn ngoài 720×748", fontSize = 10.5.sp, color = textSub)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(btnBg)
+                            .clickable {
+                                onUpdateSettings(settings.copy(coverUiScalePercent = 88, coverAspectPreset = CoverAspectPreset.NATIVE))
+                                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
-                                .padding(vertical = 7.dp, horizontal = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = preset.shortLabel,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (sel) Color(0xFF111827) else textMain,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Sửa gốc", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A84FF))
                     }
                 }
 
@@ -1105,7 +1098,13 @@ fun PixdeskQuickSettingsScreen(
                     }
                 )
 
-                ActionPillRow(title = "Hình nền", pillText = "Đổi", isDark = isDark, onClick = onOpenWallpaperDialog)
+                ActionPillRow(
+                    title = "Hình nền (${settings.wallpaperPreset.title})",
+                    pillText = "Đổi hình nền",
+                    highlightAmber = true,
+                    isDark = isDark,
+                    onClick = onOpenWallpaperDialog
+                )
 
                 ActionPillRow(
                     title = "Ứng dụng đã ẩn",

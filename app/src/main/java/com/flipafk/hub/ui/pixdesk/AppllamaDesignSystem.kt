@@ -76,48 +76,54 @@ data class AppllamaPalette(
 object AppllamaTheme {
     val Dark = AppllamaPalette(
         isDark = true,
-        ink = Color(0xFF141414),
-        lensCard = Color(0xE61A1D24),
-        surface = Color(0xEB222630),
-        surfaceRaised = Color(0xF02E3442),
-        field = Color(0xE6252933),
+        ink = Color(0xFF0A0C10),
+        lensCard = Color(0xED151821),
+        surface = Color(0xF21E2330),
+        surfaceRaised = Color(0xF52A3040),
+        field = Color(0xEC1D222E),
         labelPrimary = Color(0xFFFFFFFF),
-        labelSecondary = Color(0xFFD6DBE4),
-        labelTertiary = Color(0xFFAEB6C4),
-        accent = Color(0xFFF0DCC8),
-        accentInk = Color(0xFF2B2725),
-        brandChampagne = Color(0xFFF0DCC8),
-        brandInk = Color(0xFF221C16),
-        hairline = Color(0x1CFFFFFF),
-        hairlineStrong = Color(0x30FFFFFF),
-        rimTop = Color(0x2EFFFFFF),
-        footerBg = Color(0xFFF0DCC8),
-        footerInk = Color(0xFF221C16),
-        footerMuted = Color(0xFF57493B),
-        footerWatermark = Color(0xFFDFC6A3)
+        labelSecondary = Color(0xFFD6DAE3),
+        labelTertiary = Color(0xFF9EA6B8),
+        accent = Color(0xFF0A84FF),
+        accentInk = Color(0xFFFFFFFF),
+        brandChampagne = Color(0xFF64D2FF),
+        brandInk = Color(0xFF0A0C10),
+        hairline = Color(0x22FFFFFF),
+        hairlineStrong = Color(0x38FFFFFF),
+        rimTop = Color(0x3DFFFFFF),
+        footerBg = Color(0xED161B26),
+        footerInk = Color(0xFFFFFFFF),
+        footerMuted = Color(0xFF9EA6B8),
+        footerWatermark = Color(0xFF283144),
+        success = Color(0xFF30D158),
+        warning = Color(0xFFFF9F0A),
+        critical = Color(0xFFFF453A)
     )
 
     val Light = AppllamaPalette(
         isDark = false,
-        ink = Color(0xFFFFFFFF),
-        lensCard = Color(0xECFFFFFF),
-        surface = Color(0xF0F1F5F9),
-        surfaceRaised = Color(0xF2E2E8F0),
-        field = Color(0xECF1F5F9),
-        labelPrimary = Color(0xFF0F172A),
-        labelSecondary = Color(0xFF334155),
-        labelTertiary = Color(0xFF475569),
-        accent = Color(0xFF111111),
+        ink = Color(0xFFF2F2F7),
+        lensCard = Color(0xFAFFFFFF),
+        surface = Color(0xF5E5E5EA),
+        surfaceRaised = Color(0xF5DCDCE4),
+        field = Color(0xF2E5E5EA),
+        labelPrimary = Color(0xFF000000),
+        labelSecondary = Color(0xFF3A3A3C),
+        labelTertiary = Color(0xFF636366),
+        accent = Color(0xFF007AFF),
         accentInk = Color(0xFFFFFFFF),
-        brandChampagne = Color(0xFFF0DCC8),
-        brandInk = Color(0xFF221C16),
-        hairline = Color(0x1A000000),
-        hairlineStrong = Color(0x26000000),
-        rimTop = Color(0x1F000000),
-        footerBg = Color(0xFFF5ECE2),
-        footerInk = Color(0xFF221C16),
-        footerMuted = Color(0xFF57493B),
-        footerWatermark = Color(0xFFE4D2BC)
+        brandChampagne = Color(0xFF007AFF),
+        brandInk = Color(0xFFFFFFFF),
+        hairline = Color(0x1F000000),
+        hairlineStrong = Color(0x2E000000),
+        rimTop = Color(0x24000000),
+        footerBg = Color(0xFAFFFFFF),
+        footerInk = Color(0xFF000000),
+        footerMuted = Color(0xFF636366),
+        footerWatermark = Color(0xFFE5E5EA),
+        success = Color(0xFF34C759),
+        warning = Color(0xFFFF9500),
+        critical = Color(0xFFFF3B30)
     )
 
     fun paletteFor(settings: PixdeskSettings): AppllamaPalette {
@@ -170,8 +176,8 @@ fun AppllamaPrimaryPillButton(
 ) {
     val topSheen = remember(palette.isDark) {
         Brush.verticalGradient(
-            if (palette.isDark) listOf(Color(0xFFFBEBD9), Color(0xFFF0DCC8))
-            else listOf(Color(0xFF242424), Color(0xFF111111))
+            if (palette.isDark) listOf(Color(0xFF2E9BFF), Color(0xFF0A84FF))
+            else listOf(Color(0xFF1E8FFF), Color(0xFF007AFF))
         )
     }
     Row(
@@ -213,8 +219,8 @@ fun AppllamaGlassPillButton(
 ) {
     val glassFill = remember(palette.isDark) {
         Brush.verticalGradient(
-            if (palette.isDark) listOf(Color(0xFF2B2B2E), Color(0xFF1B1B1D))
-            else listOf(Color(0xFFF7F7F7), Color(0xFFEBEBEB))
+            if (palette.isDark) listOf(Color(0xFF262C3B), Color(0xFF191E2A))
+            else listOf(Color(0xFFFFFFFF), Color(0xFFECECF2))
         )
     }
     val glassBorder = remember(palette.isDark) {
@@ -384,6 +390,7 @@ fun AppllamaMobileTopBar(
     onSelectTab: (PixdeskTab) -> Unit,
     onSearchBarClick: () -> Unit,
     onQuickStyleCycle: () -> Unit,
+    onOpenWallpaper: () -> Unit = onQuickStyleCycle,
     onOpenCoverWorkspace: () -> Unit = {},
     onDoubleTapAvatar: () -> Unit
 ) {
@@ -451,22 +458,34 @@ fun AppllamaMobileTopBar(
             ) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(15.dp), tint = palette.labelTertiary)
                 Spacer(Modifier.width(6.dp))
+                val netBadge = when {
+                    toggleState.airplaneModeOn -> "✈"
+                    toggleState.wifiConnected -> "Wi-Fi"
+                    toggleState.mobileDataConnected && toggleState.mobileNetworkType.isNotEmpty() -> toggleState.mobileNetworkType
+                    toggleState.mobileDataConnected -> "4G"
+                    else -> ""
+                }
                 Text(
-                    text = "Tìm app · $timeStr · ${toggleState.batteryPercent}%",
+                    text = listOfNotNull(
+                        timeStr,
+                        netBadge.ifBlank { null },
+                        "${toggleState.batteryPercent}%"
+                    ).joinToString(" · "),
                     fontSize = 11.5.sp,
-                    color = palette.labelSecondary,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.labelPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Icon(
-                    imageVector = Icons.Outlined.Palette,
-                    contentDescription = "Đổi phong cách",
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = "Đổi hình nền",
                     modifier = Modifier
                         .size(17.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onQuickStyleCycle),
-                    tint = palette.labelSecondary
+                        .clickable(onClick = onOpenWallpaper),
+                    tint = palette.accent
                 )
             }
 
@@ -587,14 +606,16 @@ fun AppllamaWarmFooterBanner(
     palette: AppllamaPalette,
     versionLabel: String,
     onCycleStyle: () -> Unit,
+    onOpenWallpaper: () -> Unit = {},
     onCheckUpdate: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(26.dp))
             .background(palette.footerBg)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(26.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -604,14 +625,14 @@ fun AppllamaWarmFooterBanner(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "pixdesk · appllama edition",
-                    fontSize = 17.sp,
+                    text = "Pixdesk Pro · $versionLabel",
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
+                    letterSpacing = (-0.4).sp,
                     color = palette.footerInk
                 )
                 Text(
-                    text = "Giao diện: ${currentStyle.label} · $versionLabel",
+                    text = "Giao diện: ${currentStyle.label}",
                     fontSize = 11.sp,
                     color = palette.footerMuted
                 )
@@ -619,11 +640,11 @@ fun AppllamaWarmFooterBanner(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(palette.footerInk)
+                    .background(palette.accent)
                     .clickable(onClick = onCycleStyle)
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
-                Text("Đổi style", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.footerBg)
+                Text("Đổi style", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.accentInk)
             }
         }
 
@@ -631,9 +652,18 @@ fun AppllamaWarmFooterBanner(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(palette.footerWatermark.copy(alpha = 0.65f))
+                    .background(palette.footerWatermark)
+                    .clickable(onClick = onOpenWallpaper)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Text("Đổi hình nền", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.footerInk)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.footerWatermark)
                     .clickable(onClick = onCheckUpdate)
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 Text("Kiểm tra cập nhật APK", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.footerInk)
             }

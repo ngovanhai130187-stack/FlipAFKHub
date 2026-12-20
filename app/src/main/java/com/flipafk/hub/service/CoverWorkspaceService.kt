@@ -267,6 +267,9 @@ class CoverWorkspaceService : Service() {
         if (!settings.replaceSamsungCoverHome && !settings.autoMoveToCoverEnabled) return
         // Nếu AccessibilityService đang bật, để AccessibilityService lo tránh chạy trùng 2 lần
         if (FlipControlAccessibilityService.isEnabled) return
+        // ƯU TIÊN TUYỆT ĐỐI CHO ỨNG DỤNG ĐANG MỞ TRÊN MÀN NGOÀI — KHÔNG ĐÈ LẠI PIXDESK GÂY CHUYỂN CẢNH LIÊN TỤC!
+        val lastAppMs = CoverSessionStore.state.value.lastCoverUserAppLaunchMs
+        if (System.currentTimeMillis() - lastAppMs < 15_000L) return
 
         val cover = findActiveCoverDisplay() ?: return
         val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)

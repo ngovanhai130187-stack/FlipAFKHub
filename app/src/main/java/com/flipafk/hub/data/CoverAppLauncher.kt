@@ -299,10 +299,7 @@ object CoverAppLauncher {
                 Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
 
-        // Kiểm tra display có thực sự hỗ trợ Activity đa màn hình trước khi xác nhận thành công (tránh false positive trên Smart View mirror #71!)
-        val allowedBySystem = canStartActivityOnDisplay(launcherCtx, targetDisplayId, launchIntent)
-        if (!allowedBySystem) return false
-
+        // Luôn thử khởi chạy đa màn hình gốc (LauncherApps + ActivityOptions.launchDisplayId) ngay cả khi One UI báo false!
         val bounds = if (isSensitive) null else computeDesktopPlacementBounds(targetDisp, placement)
         val cn = resolveLauncherComponent(launcherCtx, packageName, resolvedActivity)
         if (cn != null) {
@@ -376,13 +373,18 @@ object CoverAppLauncher {
             val isOnCoverDisplay = currentDisplayId != Display.DEFAULT_DISPLAY
 
             // Khi đang ở Màn ngoài Flex Window (Z Flip 5 Display #1):
-            // Ưu tiên khởi chạy ĐÍCH DANH lên Cover Display bằng Wireless ADB hoặc launchDisplayId
-            // -> Đảm bảo 100% ứng dụng (Ngân hàng, Game, Mạng xã hội) mở NGAY MÀN NGOÀI, TUYỆT ĐỐI KHÔNG đề nghị mở màn hình trong!
+            // 1. Đánh dấu ưu tiên TUYỆT ĐỐI cho ứng dụng sắp mở (chống chuyển cảnh liên tục về lại Pixdesk!).
+            // 2. Tự động nhận dạng chế độ Auto an toàn cho từng app (KHÔNG BAO GIỜ thay đổi wm size, không gây lag!).
+            // 3. Khởi chạy trực tiếp trên màn hình ngoài Flex Window — không đề nghị mở màn hình trong!
             if (isOnCoverDisplay) {
-                val preset = AppRepository.settingsFlow.value.coverAspectPreset
+                CoverSessionStore.recordCoverUserAppLaunch(packageName)
                 if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
-                    if (preset != com.flipafk.hub.model.CoverAspectPreset.NATIVE) {
-                        WirelessAdbEngine.applyCoverAspectPresetAsync(currentDisplayId, preset)
+                    // Auto-Safe thông minh cho từng loại app: chỉ áp mật độ nhẹ an toàn cho Ngân hàng/Game, không gọi wm thừa gây lag app thường!
+                    val isLikelyGame = isLikelyGamePackage(context, packageName)
+                    if (isBankingApp) {
+                        WirelessAdbEngine.applyDisplayDensityAsync(currentDisplayId, 268, isCoverDisplay = true)
+                    } else if (isLikelyGame) {
+                        WirelessAdbEngine.applyDisplayDensityAsync(currentDisplayId, 260, isCoverDisplay = true)
                     }
                     WirelessAdbEngine.launchAppOnCoverDisplayAsync(
                         packageName = packageName,
@@ -588,6 +590,17 @@ object CoverAppLauncher {
             CoverSessionStore.setSystemBlockMessage(result.message)
         }
         return result.launched && result.landedOnTargetDisplay
+    }
+
+    private fun isLikelyGamePackage(context: Context, packageName: String): Boolean {
+        val info = runCatching { context.packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+        if (info != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (info.category == android.content.pm.ApplicationInfo.CATEGORY_GAME) return true
+        }
+        val lower = packageName.lowercase()
+        return lower.contains("game") || lower.contains("garena") || lower.contains("mihoyo") ||
+            lower.contains("roblox") || lower.contains("pubg") || lower.contains("freefire") ||
+            lower.contains("supercell") || lower.contains("vng.") || lower.contains("mobile.legends")
     }
 
     private fun resolveLaunchIntent(context: Context, packageName: String, activityName: String?): Intent? {

@@ -60,6 +60,7 @@ fun PixdeskHomeWorkspaceScreen(
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
+    onOpenWallpaper: () -> Unit = {},
     onOpenPermissionWizard: () -> Unit,
     onCycleUiStyle: () -> Unit = {},
     onCheckAutoUpdate: () -> Unit = {},
@@ -96,6 +97,7 @@ fun PixdeskHomeWorkspaceScreen(
             onToggleAdvancedCoverBar = onToggleAdvancedCoverBar,
             onOpenCoverWorkspace = onOpenCoverWorkspace,
             onOpenCoverAppsPicker = onOpenCoverAppsPicker,
+            onOpenWallpaper = onOpenWallpaper,
             onOpenPermissionWizard = onOpenPermissionWizard,
             onCycleUiStyle = onCycleUiStyle,
             onCheckAutoUpdate = onCheckAutoUpdate,
@@ -416,8 +418,8 @@ fun PixdeskHomeWorkspaceScreen(
                         Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(21.dp), tint = Color.White)
                     }
                     Column {
-                        Text("Hỗ trợ Lái xe One UI 9", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                        Text("Biển báo VN · Đèn giao thông · Giọng đọc tiếng Việt", fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.88f), maxLines = 1)
+                        Text("Lái xe + Radar Camera VN & Maps", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text("Đồng hồ GPS · Camera phạt nguội · Đèn đỏ · HUD nổi Google Maps", fontSize = 10.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
                     }
                 }
                 Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Color.White)
@@ -489,12 +491,23 @@ fun PixdeskHomeWorkspaceScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
+                            .background(PixdeskColors.ToggleOnAmber)
+                            .clickable(onClick = onOpenWallpaper)
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Hình nền", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A), maxLines = 1)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(btnBg)
                             .clickable(onClick = onOpenCoverAppsPicker)
                             .padding(vertical = 8.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("App ngoài ($coverAppCount)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
+                        Text("App ($coverAppCount)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
                     }
                     Box(
                         modifier = Modifier
@@ -505,7 +518,7 @@ fun PixdeskHomeWorkspaceScreen(
                             .padding(vertical = 8.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Chiếu TV DeX", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
+                        Text("Chiếu TV", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
                     }
                     Box(
                         modifier = Modifier
@@ -517,7 +530,7 @@ fun PixdeskHomeWorkspaceScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (updateState.checking) "Đang kiểm..." else "Cập nhật",
+                            text = if (updateState.checking) "Kiểm..." else "Cập nhật",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = textMain,
@@ -637,6 +650,7 @@ private fun AppllamaHomeWorkspaceContent(
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
+    onOpenWallpaper: () -> Unit = {},
     onOpenPermissionWizard: () -> Unit,
     onCycleUiStyle: () -> Unit,
     onCheckAutoUpdate: () -> Unit,
@@ -858,11 +872,19 @@ private fun AppllamaHomeWorkspaceContent(
                     )
                 }
 
-                // Hàng chip nhanh phụ dạng kính mờ
+                // Hàng chip nhanh phụ dạng kính mờ (bổ sung nút Đổi hình nền rõ ràng ngay màn chính!)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    AppllamaMiniActionChip(
+                        icon = Icons.Outlined.Image,
+                        label = "Hình nền",
+                        active = true,
+                        palette = palette,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenWallpaper
+                    )
                     AppllamaMiniActionChip(
                         icon = Icons.Outlined.Mouse,
                         label = "Chuột DeX",
@@ -873,7 +895,7 @@ private fun AppllamaHomeWorkspaceContent(
                     )
                     AppllamaMiniActionChip(
                         icon = Icons.Outlined.DoNotTouch,
-                        label = if (settings.innerTouchLocked) "Mở khoá trong" else "Khoá trong",
+                        label = if (settings.innerTouchLocked) "Mở trong" else "Khoá trong",
                         active = settings.innerTouchLocked,
                         palette = palette,
                         modifier = Modifier.weight(1f),
@@ -889,12 +911,12 @@ private fun AppllamaHomeWorkspaceContent(
                     )
                 }
 
-                // Thẻ Hỗ trợ Lái xe One UI 9 (Biển báo VN + Đèn giao thông + Người đọc tiếng Việt)
+                // Thẻ Hỗ trợ Lái xe One UI 9 + Radar Camera giao thông VN & HUD nổi trên Google Maps
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF0369A1))))
+                        .background(Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF047857))))
                         .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp))
                         .clickable(onClick = onOpenDrivingMode)
                         .padding(horizontal = 14.dp, vertical = 11.dp),
@@ -908,8 +930,8 @@ private fun AppllamaHomeWorkspaceContent(
                     ) {
                         Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(21.dp), tint = Color.White)
                         Column {
-                            Text("Hỗ trợ Lái xe One UI 9", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                            Text("Biển báo VN · Đèn giao thông · Người đọc tiếng Việt", fontSize = 10.sp, color = Color.White.copy(alpha = 0.88f), maxLines = 1)
+                            Text("Lái xe + Radar Camera VN & Maps", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Đồng hồ GPS · Camera phạt nguội · Đèn đỏ · HUD nổi trên Maps", fontSize = 10.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
                         }
                     }
                     Icon(Icons.Outlined.ChevronRight, null, Modifier.size(19.dp), tint = Color.White)
@@ -1083,6 +1105,7 @@ private fun AppllamaHomeWorkspaceContent(
                 palette = palette,
                 versionLabel = BuildConfig.VERSION_NAME.substringBefore('-'),
                 onCycleStyle = onCycleUiStyle,
+                onOpenWallpaper = onOpenWallpaper,
                 onCheckUpdate = onCheckAutoUpdate
             )
             updateState.statusMessage?.let { msg ->

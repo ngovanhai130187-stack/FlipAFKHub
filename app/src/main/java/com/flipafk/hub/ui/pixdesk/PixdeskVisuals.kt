@@ -57,26 +57,26 @@ enum class PixdeskTab {
 object PixdeskColors {
     val ActiveGlowBrush = Brush.linearGradient(
         colors = listOf(
-            Color(0xFFE7DF74),
-            Color(0xFF7BE5A3),
-            Color(0xFF7ED4FA)
+            Color(0xFF7DD3FC),
+            Color(0xFF67E8F9),
+            Color(0xFF6EE7B7)
         )
     )
 
-    val ToggleOnAmber = Color(0xFFFFC72C)
-    val BadgeRed = Color(0xFFE53935)
+    val ToggleOnAmber = Color(0xFF5AC8FA)
+    val BadgeRed = Color(0xFFFF453A)
 
     fun cardSurface(isDark: Boolean): Color =
-        if (isDark) Color(0xEB141925) else Color(0xF0FFFFFF)
+        if (isDark) Color(0xED151821) else Color(0xFAFFFFFF)
 
     fun softButtonSurface(isDark: Boolean): Color =
-        if (isDark) Color(0xFF263147) else Color(0xFFE2E8F0)
+        if (isDark) Color(0xFF252B3A) else Color(0xFFE5E5EA)
 
     fun primaryText(isDark: Boolean): Color =
-        if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
+        if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
 
     fun secondaryText(isDark: Boolean): Color =
-        if (isDark) Color(0xFFCBD5E1) else Color(0xFF334155)
+        if (isDark) Color(0xFFD1D5DB) else Color(0xFF3A3A3C)
 }
 
 /**
@@ -213,35 +213,52 @@ fun PixdeskTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    Icons.Outlined.Wifi, null, Modifier.size(10.dp),
-                    tint = if (toggleState.wifiConnected) textMain else textSub.copy(alpha = 0.45f)
-                )
-                Icon(
-                    Icons.Outlined.Bluetooth, null, Modifier.size(10.dp),
-                    tint = if (toggleState.bluetoothEnabled) textMain else textSub.copy(alpha = 0.45f)
-                )
-                Icon(
-                    Icons.Outlined.SwapVert, null, Modifier.size(10.dp),
-                    tint = if (toggleState.mobileDataConnected) textMain else textSub.copy(alpha = 0.45f)
-                )
-                Icon(
-                    when (toggleState.ringerMode) {
-                        AudioManager.RINGER_MODE_VIBRATE -> Icons.Outlined.Vibration
-                        AudioManager.RINGER_MODE_SILENT -> Icons.Outlined.NotificationsOff
-                        else -> Icons.Outlined.VolumeUp
-                    },
-                    null, Modifier.size(10.dp),
-                    tint = if (toggleState.ringerMode == AudioManager.RINGER_MODE_VIBRATE) Color(0xFFEAB308) else textSub
-                )
+                if (toggleState.airplaneModeOn) {
+                    Icon(Icons.Outlined.AirplanemodeActive, null, Modifier.size(10.dp), tint = Color(0xFFFF9F0A))
+                } else {
+                    if (toggleState.wifiConnected) {
+                        Icon(Icons.Outlined.Wifi, null, Modifier.size(10.dp), tint = Color(0xFF0A84FF))
+                    }
+                    if (toggleState.mobileDataConnected) {
+                        Text(
+                            text = toggleState.mobileNetworkType.ifBlank { "4G" },
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF30D158),
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (toggleState.bluetoothEnabled) {
+                    Icon(Icons.Outlined.Bluetooth, null, Modifier.size(10.dp), tint = Color(0xFF0A84FF))
+                }
+                if (toggleState.locationEnabled) {
+                    Icon(Icons.Outlined.LocationOn, null, Modifier.size(10.dp), tint = Color(0xFF30D158))
+                }
+                if (toggleState.hotspotEnabled) {
+                    Icon(Icons.Outlined.WifiTethering, null, Modifier.size(10.dp), tint = Color(0xFFFF9F0A))
+                }
+                if (toggleState.dndEnabled) {
+                    Icon(Icons.Outlined.DoNotDisturbOn, null, Modifier.size(10.dp), tint = Color(0xFFBF5AF2))
+                }
+                if (toggleState.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+                    Icon(
+                        if (toggleState.ringerMode == AudioManager.RINGER_MODE_VIBRATE) Icons.Outlined.Vibration else Icons.Outlined.NotificationsOff,
+                        null, Modifier.size(10.dp),
+                        tint = if (toggleState.ringerMode == AudioManager.RINGER_MODE_VIBRATE) Color(0xFFFF9F0A) else PixdeskColors.BadgeRed
+                    )
+                }
                 Text(
-                    text = "${toggleState.batteryPercent}%",
+                    text = "${if (toggleState.isCharging) "⚡" else ""}${toggleState.batteryPercent}%",
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (toggleState.batteryPercent <= 15) PixdeskColors.BadgeRed else textMain,
+                    color = when {
+                        toggleState.batteryPercent <= 15 -> PixdeskColors.BadgeRed
+                        toggleState.isCharging -> Color(0xFF30D158)
+                        else -> textMain
+                    },
                     maxLines = 1
                 )
-                Text(text = "${toggleState.batteryTempC.toInt()}°", fontSize = 9.5.sp, color = textSub, maxLines = 1)
             }
         }
 

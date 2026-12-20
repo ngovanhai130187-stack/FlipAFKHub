@@ -2095,8 +2095,16 @@ private class DexDesktopSurface(
 
     private fun applyStatusState(st: SystemToggleState) {
         currentToggleState = st
-        taskbarWifiText.text = if (st.wifiConnected) "Wi-Fi" else "Off"
-        taskbarBatteryPill.text = "${st.batteryPercent}"
+        val netText = buildString {
+            if (st.wifiConnected) append("Wi-Fi")
+            else if (st.mobileDataConnected) append(st.mobileNetworkType.ifBlank { "4G" })
+            else if (st.airplaneModeOn) append("✈")
+            else append("Off")
+            if (st.bluetoothEnabled) append(" · BT")
+            if (st.hotspotEnabled) append(" · AP")
+        }
+        taskbarWifiText.text = netText
+        taskbarBatteryPill.text = if (st.isCharging) "⚡${st.batteryPercent}" else "${st.batteryPercent}"
         if (::qsWifiSub.isInitialized) {
             qsWifiSub.text = if (st.wifiConnected) "Đã kết nối" else "Đang tắt"
             qsWifiPill.background = pillBg(if (st.wifiConnected) "#323742" else "#26292E", 26)
@@ -2550,6 +2558,16 @@ private class DexDesktopSurface(
         val runClick = Runnable {
             cursorOverlay.triggerClickPulse()
             CoverWorkspaceService.pulseOverlayCursorClick()
+            if (rootLayout.width > 0 && rootLayout.height > 0) {
+                val x = (cursorNormX * rootLayout.width).coerceIn(2f, (rootLayout.width - 2).toFloat())
+                val y = (cursorNormY * rootLayout.height).coerceIn(2f, (rootLayout.height - 2).toFloat())
+                // Hit-test trực tiếp View bấm được (icon app / nút taskbar / ngăn kéo app) để click 100% trúng, không bao giờ bị ScrollView nuốt sự kiện!
+                val directTarget = findClickableChildAt(rootLayout, x, y)
+                if (directTarget != null && directTarget !== rootLayout) {
+                    directTarget.performClick()
+                    return@Runnable
+                }
+            }
             val downTime = SystemClock.uptimeMillis()
             dispatchMotion(MotionEvent.ACTION_DOWN, downTime, downTime)
             mainHandler.postDelayed({
@@ -2558,6 +2576,33 @@ private class DexDesktopSurface(
         }
         if (Looper.myLooper() == Looper.getMainLooper()) runClick.run() else mainHandler.post(runClick)
         return true
+    }
+
+    private fun findClickableChildAt(root: android.view.ViewGroup, xInRoot: Float, yInRoot: Float): View? {
+        val rootLoc = IntArray(2)
+        root.getLocationInWindow(rootLoc)
+        val winX = rootLoc[0] + xInRoot
+        val winY = rootLoc[1] + yInRoot
+        return hitTestClickableRecursive(root, winX, winY)
+    }
+
+    private fun hitTestClickableRecursive(view: View, winX: Float, winY: Float): View? {
+        if (view.visibility != View.VISIBLE || view === cursorOverlay) return null
+        val loc = IntArray(2)
+        view.getLocationInWindow(loc)
+        val left = loc[0].toFloat()
+        val top = loc[1].toFloat()
+        val right = left + view.width
+        val bottom = top + view.height
+        if (winX < left || winX > right || winY < top || winY > bottom) return null
+
+        if (view is android.view.ViewGroup) {
+            for (i in view.childCount - 1 downTo 0) {
+                val hit = hitTestClickableRecursive(view.getChildAt(i), winX, winY)
+                if (hit != null) return hit
+            }
+        }
+        return if (view.isClickable && view.isEnabled && view !== rootLayout) view else null
     }
 
     fun dispatchDoubleClick(): Boolean {

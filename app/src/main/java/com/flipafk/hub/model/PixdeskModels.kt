@@ -55,7 +55,7 @@ enum class QuickToolId(
     SOUND("sound", "Âm thanh", "Âm thanh", true, true, true),
     DND("dnd", "Không làm phiền", "K.làm phiền", true, true, false),
     DRIVING_MODE("driving_mode", "Hỗ trợ Lái xe", "Lái xe", true, true, false),
-    COVER_ASPECT("cover_aspect", "Tỉ lệ màn ngoài", "Tỉ lệ", true, true, false),
+    COVER_ASPECT("cover_aspect", "Tự động khung", "Tự động", false, false, false),
     LOCATION("location", "Vị trí", "Vị trí", true, false, false),
     AIRPLANE("airplane", "Chế độ máy bay", "Máy bay", true, false, false),
     POWER_SAVE("power_save", "Tiết kiệm pin", "T.kiệm pin", true, false, false),

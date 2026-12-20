@@ -27,6 +27,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.compose.runtime.Immutable
@@ -47,6 +48,7 @@ data class SystemToggleState(
     val wifiConnected: Boolean = false,
     val bluetoothEnabled: Boolean = false,
     val mobileDataConnected: Boolean = false,
+    val mobileNetworkType: String = "",
     val hotspotEnabled: Boolean = false,
     val flashlightOn: Boolean = false,
     val torchStrength: Int = 1,
@@ -165,6 +167,7 @@ class QuickActionsController(private val context: Context) {
         val cellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true || runCatching {
             Settings.Global.getInt(appCtx.contentResolver, "mobile_data", 0) == 1
         }.getOrDefault(false)
+        val mobileNetLabel = if (cellular) detectMobileNetworkTypeLabel(caps) else ""
 
         val bt = isBluetoothActive()
         val hotspotOn = isPersonalHotspotActive()
@@ -219,6 +222,7 @@ class QuickActionsController(private val context: Context) {
             wifiConnected = wifi,
             bluetoothEnabled = bt,
             mobileDataConnected = cellular,
+            mobileNetworkType = mobileNetLabel,
             hotspotEnabled = hotspotOn,
             flashlightOn = sharedTorchEnabled,
             torchStrength = currentTorchStrength.coerceIn(1, maxTorchStrength.coerceAtLeast(1)),
@@ -291,8 +295,46 @@ class QuickActionsController(private val context: Context) {
 
     fun isBluetoothActive(): Boolean = runCatching {
         val bm = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-        bm.adapter?.isEnabled == true
+        val adapter = bm.adapter ?: return@runCatching false
+        val st = adapter.state
+        st == BluetoothAdapter.STATE_ON || st == BluetoothAdapter.STATE_TURNING_ON
     }.getOrDefault(false)
+
+    private fun isBluetoothInTargetOrTransition(targetEnabled: Boolean): Boolean = runCatching {
+        val bm = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val adapter = bm.adapter ?: return@runCatching false
+        val st = adapter.state
+        if (targetEnabled) {
+            st == BluetoothAdapter.STATE_ON || st == BluetoothAdapter.STATE_TURNING_ON
+        } else {
+            st == BluetoothAdapter.STATE_OFF || st == BluetoothAdapter.STATE_TURNING_OFF
+        }
+    }.getOrDefault(false)
+
+    @Suppress("DEPRECATION")
+    private fun detectMobileNetworkTypeLabel(caps: NetworkCapabilities?): String {
+        val tm = appCtx.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        val netType = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) tm?.dataNetworkType else tm?.networkType
+        }.getOrNull() ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+        return when (netType) {
+            TelephonyManager.NETWORK_TYPE_NR -> "5G"
+            TelephonyManager.NETWORK_TYPE_LTE -> "4G"
+            TelephonyManager.NETWORK_TYPE_HSPAP,
+            TelephonyManager.NETWORK_TYPE_HSPA,
+            TelephonyManager.NETWORK_TYPE_HSDPA,
+            TelephonyManager.NETWORK_TYPE_HSUPA,
+            TelephonyManager.NETWORK_TYPE_UMTS,
+            TelephonyManager.NETWORK_TYPE_EVDO_0,
+            TelephonyManager.NETWORK_TYPE_EVDO_A,
+            TelephonyManager.NETWORK_TYPE_EVDO_B,
+            TelephonyManager.NETWORK_TYPE_EHRPD,
+            TelephonyManager.NETWORK_TYPE_TD_SCDMA -> "3G"
+            TelephonyManager.NETWORK_TYPE_EDGE,
+            TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
+            else -> if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) "4G" else "4G"
+        }
+    }
 
     fun isWifiActive(): Boolean = runCatching {
         val wm = appCtx.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -416,26 +458,31 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(bluetoothEnabled = next) }
 
         toggleExecutor.execute {
-            // Tầng 1: Wireless ADB (cmd bluetooth_manager / svc bluetooth / cmd statusbar click-tile Bluetooth — NGẦM 100%!)
+            // Tầng 1: Wireless ADB (cmd bluetooth_manager / svc bluetooth — CHỜ ĐỦ 2.2s cho STATE_TURNING_OFF để KHÔNG bấm đúp bật ngược lại!)
             if (tryEnsureAdbSilent()) {
                 val cmdOk = runCatching { WirelessAdbEngine.setBluetoothEnabledDirect(next) }.getOrDefault(false)
                 if (cmdOk) {
-                    for (attempt in 0 until 5) {
-                        runCatching { Thread.sleep(170L) }
-                        if (isBluetoothActive() == next) {
-                            mainHandler.post { refreshNowAsync(onRefreshed) }
+                    for (attempt in 0 until 10) {
+                        runCatching { Thread.sleep(200L) }
+                        if (isBluetoothInTargetOrTransition(next)) {
+                            mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 350L)
                             return@execute
                         }
                     }
+                    // Nếu lệnh shell đã báo exit 0 -> KHÔNG bấm thêm Quick Tile nữa để tránh bật ngược lại!
+                    mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 500L)
+                    return@execute
                 }
                 if (WirelessAdbEngine.clickSystemQuickTileDirect(listOf("Bluetooth", "bt"))) {
-                    for (attempt in 0 until 5) {
-                        runCatching { Thread.sleep(170L) }
-                        if (isBluetoothActive() == next) {
-                            mainHandler.post { refreshNowAsync(onRefreshed) }
+                    for (attempt in 0 until 8) {
+                        runCatching { Thread.sleep(200L) }
+                        if (isBluetoothInTargetOrTransition(next)) {
+                            mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 350L)
                             return@execute
                         }
                     }
+                    mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 450L)
+                    return@execute
                 }
             }
             // Tầng 2: API BluetoothAdapter trực tiếp (Android <=12)
@@ -453,10 +500,14 @@ class QuickActionsController(private val context: Context) {
                 }
             }
             mainHandler.post {
+                if (isBluetoothInTargetOrTransition(next)) {
+                    refreshNowAsync(onRefreshed)
+                    return@post
+                }
                 triggerAccessibilityTileSilent(
                     keywords = listOf("bluetooth"),
                     friendlyName = "Bluetooth",
-                    verifier = { isBluetoothActive() == next },
+                    verifier = { isBluetoothInTargetOrTransition(next) },
                     onRefreshed = onRefreshed,
                     onNeedUnlockWizard = onNeedUnlockWizard
                 )
@@ -529,21 +580,48 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(locationEnabled = next) }
 
         toggleExecutor.execute {
-            if (tryEnsureAdbSilent() && WirelessAdbEngine.setLocationEnabledDirect(next)) {
-                scheduleFastStateVerify(onRefreshed)
-                return@execute
+            if (tryEnsureAdbSilent()) {
+                val adbOk = WirelessAdbEngine.setLocationEnabledDirect(next)
+                if (adbOk) {
+                    for (attempt in 0 until 6) {
+                        runCatching { Thread.sleep(180L) }
+                        if (isLocationActive() == next) {
+                            mainHandler.post { refreshNowAsync(onRefreshed) }
+                            return@execute
+                        }
+                    }
+                }
+                if (isLocationActive() != next && WirelessAdbEngine.clickSystemQuickTileDirect(listOf("Location", "location", "Gps"))) {
+                    for (attempt in 0 until 6) {
+                        runCatching { Thread.sleep(180L) }
+                        if (isLocationActive() == next) {
+                            mainHandler.post { refreshNowAsync(onRefreshed) }
+                            return@execute
+                        }
+                    }
+                    mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 400L)
+                    return@execute
+                }
             }
-            val directSilent = runCatching {
+            // Kiểm tra thực tế sau putInt (Android 14/15 có thể bỏ qua LOCATION_MODE -> chỉ return nếu isLocationActive thực sự đổi!)
+            val putOk = runCatching {
                 @Suppress("DEPRECATION")
                 val mode = if (next) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY else Settings.Secure.LOCATION_MODE_OFF
                 @Suppress("DEPRECATION")
                 Settings.Secure.putInt(appCtx.contentResolver, Settings.Secure.LOCATION_MODE, mode)
             }.getOrDefault(false)
-            if (directSilent) {
-                scheduleFastStateVerify(onRefreshed)
-                return@execute
+            if (putOk) {
+                runCatching { Thread.sleep(240L) }
+                if (isLocationActive() == next) {
+                    scheduleFastStateVerify(onRefreshed)
+                    return@execute
+                }
             }
             mainHandler.post {
+                if (isLocationActive() == next) {
+                    refreshNowAsync(onRefreshed)
+                    return@post
+                }
                 triggerAccessibilityTileSilent(
                     keywords = listOf("vi tri", "location", "gps"),
                     friendlyName = "Vị trí",

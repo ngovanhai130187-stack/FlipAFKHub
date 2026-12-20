@@ -21,6 +21,8 @@ data class CoverSharedState(
     val activeCoverDisplayId: Int? = null,
     val lastSystemBlockMessage: String? = null,
     val mirrorLaunchNonce: Long = 0L,
+    val lastCoverUserAppPkg: String? = null,
+    val lastCoverUserAppLaunchMs: Long = 0L,
     val sessions: List<WindowSessionCard> = listOf(
         WindowSessionCard(
             packageName = "com.flipafk.hub",
@@ -55,6 +57,24 @@ object CoverSessionStore {
 
     fun notifyMirroredAppLaunched() {
         _state.update { it.copy(mirrorLaunchNonce = System.currentTimeMillis()) }
+    }
+
+    fun recordCoverUserAppLaunch(packageName: String) {
+        _state.update {
+            it.copy(
+                lastCoverUserAppPkg = packageName,
+                lastCoverUserAppLaunchMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    fun clearCoverUserAppLaunch() {
+        _state.update {
+            it.copy(
+                lastCoverUserAppPkg = null,
+                lastCoverUserAppLaunchMs = 0L
+            )
+        }
     }
 
     fun recordSession(card: WindowSessionCard) {
