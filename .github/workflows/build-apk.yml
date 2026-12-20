@@ -52,49 +52,46 @@ jobs:
       - name: Rename Direct APK Files
         run: |
           mkdir -p release-apks
-          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.1-Build${{ github.run_number }}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.1-Build${{ github.run_number }}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-debug.apk"
 
       - name: Upload Pixdesk Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.1-Build${{ github.run_number }}-release-apk
-          path: release-apks/Pixdesk-V1.0.1-Build${{ github.run_number }}-release.apk
+          name: Pixdesk-V1.0.2-Build${{ github.run_number }}-release-apk
+          path: release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-release.apk
 
       - name: Upload Pixdesk Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.1-Build${{ github.run_number }}-debug-apk
-          path: release-apks/Pixdesk-V1.0.1-Build${{ github.run_number }}-debug.apk
+          name: Pixdesk-V1.0.2-Build${{ github.run_number }}-debug-apk
+          path: release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-debug.apk
 
       - name: Publish GitHub Release (Tải thẳng file .apk không cần đăng nhập hay giải nén)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="V1.0.1"
-          REL_APK="release-apks/Pixdesk-V1.0.1-Build${{ github.run_number }}-release.apk"
-          DBG_APK="release-apks/Pixdesk-V1.0.1-Build${{ github.run_number }}-debug.apk"
+          TAG="V1.0.2"
+          REL_APK="release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-release.apk"
+          DBG_APK="release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Phiên bản chính thức **Pixdesk V1.0.1 — One UI 9 Pro (DeX Độc Lập 0ms, Chuột Mượt Chuẩn PC, Khung Hình Game/App Màn Ngoài, Công Cụ +/- Gọn Đẹp & Hỗ Trợ Lái Xe Có Biển Báo, Đèn Giao Thông, Giọng Đọc Tiếng Việt)**:
-          - **Khắc phục triệt để DeX mở app độc lập & Chuột PC 120Hz không độ trễ**:
-            - Sửa lỗi chặn Background Activity Launch (BAL) khi mở ứng dụng từ `DexPcPresentation` (ưu tiên ngữ cảnh Foreground Activity + `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` + xác minh thực thi `am start --user 0 --display <id>`).
-            - Loại bỏ hoàn toàn `wm.updateViewLayout()` gây trễ chuột; nâng cấp con trỏ phần cứng toàn màn hình 0ms + bổ sung con trỏ & Taskbar DeX chạy độc lập không cần bật Trợ năng, hỗ trợ click/cuộn trực tiếp qua Wireless ADB.
-          - **Màn hình ngoài KHÔNG BAO GIỜ đề nghị mở màn hình trong + Cân chỉnh tỉ lệ Game & App vừa khít + Sửa app yêu cầu tắt Pixdesk Quick Control**:
-            - Khởi chạy 100% ứng dụng (bao gồm Ngân hàng, Ví điện tử, Game) trực tiếp lên màn hình ngoài Flex Window (`720×748`), bổ sung bộ chọn tỉ lệ **Vừa App / Ngân hàng / Game 16:9 / Game 4:3 / Gốc** để mọi ứng dụng và trò chơi vừa khít khung hình dễ thao tác.
-            - Toàn bộ tính năng Pixdesk (công cụ nhanh, DeX, chuột, màn ngoài) hoạt động hoàn chỉnh **không cần bật Trợ năng**; tích hợp nút 1 chạm **Tạm tắt Trợ năng (`disableSelf()`)** giúp 100% ứng dụng ngân hàng & game chạy không bị cảnh báo.
-          - **Nâng cấp giao diện gọn đẹp hơn — Đổi toàn bộ thanh kéo thả thành nút Tăng/Giảm (`−` / `+`)**:
-            - Thay thế toàn bộ thanh trượt kéo thả trên Điện thoại, Màn ngoài và DeX bằng cụm nút `−` / `+` bấm cực chuẩn, không cấn cử chỉ vuốt trang; làm gọn đẹp thẻ phát nhạc nền duy nhất bên phần Điều khiển; bật/tắt tùy chọn nhanh ngầm **tuyệt đối không nhảy qua Cài đặt**.
-          - **Bỏ trợ lý Gemini — Nâng cấp Chế độ Hỗ trợ Lái xe chuyên biệt Việt Nam**:
-            - Bảng chỉ dẫn trực quan **Biển báo giao thông đường bộ VN** (Biển Cấm, Nguy hiểm, Hiệu lệnh, Tốc độ & Cao tốc), mô phỏng & nhắc luật **Đèn tín hiệu giao thông (Đỏ / Vàng / Xanh)**, đồng hồ tốc độ GPS cảnh báo vượt tốc độ, cùng **Người đọc giọng tiếng Việt (TextToSpeech)** phát âm rõ ràng khi chạm biển báo, đèn giao thông hoặc vượt tốc độ!
+          Phiên bản chính thức **Pixdesk V1.0.2 — Cập nhật trực tiếp trên màn ngoài, Giãn rộng nút Tăng/Giảm & Khắc phục triệt để lỗi chia màn hình ngoài**:
+          - **Cập nhật phiên bản mới TRỰC TIẾP ngay trên màn hình ngoài (KHÔNG cần mở màn hình trong)**:
+            - Bổ sung cơ chế cài đè trực tiếp 3 tầng: cài ngầm tức thì qua Wireless ADB (`pm install -r -d` rồi tự mở lại Pixdesk ngay trên màn hình ngoài), `PackageInstaller.Session` chuẩn Android 12+ (`USER_ACTION_NOT_REQUIRED` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION`) không cần hộp thoại hệ thống chặn màn ngoài, và thanh báo cập nhật 1 chạm ngay trên trang Ứng dụng màn ngoài.
+          - **Giãn rộng khoảng cách toàn bộ nút Tăng / Giảm (`−` / `+`) chống bấm nhầm**:
+            - Đặt giá trị hiển thị nằm chính giữa hai nút `−` và `+`, tăng kích thước nút và nới rộng khoảng cách (`10–16dp`) trên toàn bộ Màn hình ngoài Flex Window, Bảng điều khiển nhanh, Cài đặt Pixdesk, Ngăn kéo app, Bàn di chuột, DeX và Chế độ hỗ trợ lái xe; tách riêng 2 hàng Độ sáng & Âm lượng trên màn ngoài rộng thoáng hơn.
+          - **Khắc phục triệt để lỗi chia đôi / cắt khung Màn hình ngoài Flex Window**:
+            - Loại bỏ hoàn toàn ghi đè `wm size` lệch tỉ lệ vuông trên Display #1 Z Flip 5 và giữ mật độ hiển thị an toàn (`>= 256 dpi`, dưới ngưỡng chia 2 cột tablet); tự động khôi phục hình học gốc `wm size reset` ngay khi mở Pixdesk để tự chữa lỗi nếu máy từng bị chia màn hình từ bản trước.
+            - Khóa chống xoay kép giữa cảm biến GPU Compose và xoay hệ thống, đồng thời ép khởi chạy toàn màn hình (`--windowingMode 1`) cho mọi ứng dụng trên màn ngoài.
           EOF
-          printf "\n- Phiên bản: **\`V1.0.1\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.1-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
+          printf "\n- Phiên bản: **\`V1.0.2\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.2-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp ngay trên màn hình ngoài Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
-            gh release edit "$TAG" --title "Pixdesk V1.0.1 — One UI 9 Pro (DeX PC Mouse, Cover Game/Bank Fit & Driving Assistant)" --notes-file release-notes.md --latest
+            gh release edit "$TAG" --title "Pixdesk V1.0.2 — Direct Cover Update, Spacious Steppers & Cover Split Fix" --notes-file release-notes.md --latest
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk V1.0.1 — One UI 9 Pro (DeX PC Mouse, Cover Game/Bank Fit & Driving Assistant)" \
+              --title "Pixdesk V1.0.2 — Direct Cover Update, Spacious Steppers & Cover Split Fix" \
               --notes-file release-notes.md \
               --latest
           fi
