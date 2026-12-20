@@ -479,19 +479,19 @@ fun PixdeskFullControlScreen(
                     ) {
                         Text("Tỉ lệ khung hình màn ngoài (App & Game)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                         Text(
-                            text = "Đặt lại",
+                            text = "Sửa gốc 720×748",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = accentBlue,
                             modifier = Modifier.clickable {
                                 onUpdateSettings(
                                     settings.copy(
-                                        coverUiScalePercent = 85,
-                                        coverAspectPreset = com.flipafk.hub.model.CoverAspectPreset.AUTO_FIT
+                                        coverUiScalePercent = 88,
+                                        coverAspectPreset = com.flipafk.hub.model.CoverAspectPreset.NATIVE
                                     )
                                 )
-                                displayProfile.coverDisplayId?.let { cId ->
-                                    WirelessAdbEngine.applyCoverAspectPresetAsync(cId, com.flipafk.hub.model.CoverAspectPreset.AUTO_FIT)
+                                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             }
                         )
