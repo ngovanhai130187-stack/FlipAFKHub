@@ -1758,10 +1758,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         val latestSettings = AppRepository.settingsFlow.value
-        val coverDm = DisplayMetrics().also { runCatching { targetDisplay.getRealMetrics(it) } }
         val drawerDensity = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
         val iconPx = (44f * (latestSettings.iconScalePercent / 100f) * drawerDensity).toInt().coerceIn((24 * drawerDensity).toInt(), (82 * drawerDensity).toInt())
-        val availPx = (coverDm.widthPixels.takeIf { it > 0 } ?: 720) - 96
+        val availPx = (targetCtx.resources.displayMetrics.widthPixels.takeIf { it > 0 } ?: 720) - 96
         val maxColsByIcon = (availPx / (iconPx + (18 * drawerDensity).toInt()).coerceAtLeast(1)).coerceIn(2, 5)
         val coverCols = minOf(latestSettings.coverGridColumns.coerceIn(3, 5), maxColsByIcon)
 
