@@ -21,6 +21,7 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -115,6 +116,11 @@
         <!-- Receiver nhận mã ghép nối 6 số Gỡ lỗi Wi-Fi nhập trực tiếp từ thông báo (RemoteInput) -->
         <receiver
             android:name=".data.WirelessAdbPairingReceiver"
+            android:exported="false" />
+
+        <!-- Receiver nhận kết quả cài đặt cập nhật trực tiếp ngay trên màn hình ngoài (PackageInstaller Session) -->
+        <receiver
+            android:name=".data.PixdeskUpdateResultReceiver"
             android:exported="false" />
 
         <!-- Widget mở nhanh Pixdesk trên Flex Window & Màn hình chính -->
