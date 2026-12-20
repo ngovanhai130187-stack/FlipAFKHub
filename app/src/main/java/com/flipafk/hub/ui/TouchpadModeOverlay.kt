@@ -794,11 +794,11 @@ fun TouchpadModeOverlay(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Độ nhạy con trỏ: ${"%.2f".format(sensitivity)}x", fontSize = 12.5.sp, color = Color(0xFFCBD5E1))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Độ nhạy con trỏ", fontSize = 12.5.sp, color = Color(0xFFCBD5E1))
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(38.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFF1E293B))
                                         .clickable {
@@ -807,10 +807,11 @@ fun TouchpadModeOverlay(
                                             onSensitivityChanged(next)
                                         },
                                     contentAlignment = Alignment.Center
-                                ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                                ) { Text("−", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                                Text("${"%.2f".format(sensitivity)}x", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(38.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFF2563EB))
                                         .clickable {
@@ -819,7 +820,7 @@ fun TouchpadModeOverlay(
                                             onSensitivityChanged(next)
                                         },
                                     contentAlignment = Alignment.Center
-                                ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                                ) { Text("+", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White) }
                             }
                         }
 

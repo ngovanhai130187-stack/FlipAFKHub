@@ -912,14 +912,14 @@ fun OneUi9DrivingModeScreen(
                             }
                         }
 
-                        // Biển tròn giới hạn tốc độ P.127 thật + nút tăng giảm (− / +)
+                        // Biển tròn giới hạn tốc độ P.127 thật + nút tăng giảm (− / +) khoảng cách thoáng!
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(if (isCompactCover) 30.dp else 34.dp)
+                                    .size(if (isCompactCover) 34.dp else 38.dp)
                                     .clip(CircleShape)
                                     .background(cardElevated)
                                     .clickable {
@@ -930,7 +930,7 @@ fun OneUi9DrivingModeScreen(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                Text("−", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = textMain)
                             }
                             VnRoadSignBadge(
                                 visualType = RoadSignVisualType.SPEED_LIMIT,
@@ -939,7 +939,7 @@ fun OneUi9DrivingModeScreen(
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(if (isCompactCover) 30.dp else 34.dp)
+                                    .size(if (isCompactCover) 34.dp else 38.dp)
                                     .clip(CircleShape)
                                     .background(cardElevated)
                                     .clickable {
@@ -950,7 +950,7 @@ fun OneUi9DrivingModeScreen(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                Text("+", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = textMain)
                             }
                         }
                     }
@@ -993,18 +993,19 @@ fun OneUi9DrivingModeScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(cardElevated)
                                 .clickable { manualTestSpeedKmh = (manualTestSpeedKmh - 10).coerceAtLeast(0) }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
-                            Text("−10", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textMain)
+                            Text("−10", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain)
                         }
+                        Spacer(Modifier.width(10.dp))
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(cardElevated)
                                 .clickable { manualTestSpeedKmh = (manualTestSpeedKmh + 10).coerceAtMost(140) }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
-                            Text("+10", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textMain)
+                            Text("+10", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain)
                         }
                     }
                 }
