@@ -164,10 +164,14 @@ fun PixdeskApp(
     }
 
     fun updateSettings(next: PixdeskSettings) {
+        val rotChanged = next.coverAutoRotateEnabled != settings.coverAutoRotateEnabled ||
+            next.coverRotationDegrees != settings.coverRotationDegrees
         appRepository.savePixdeskSettings(next)
         // Đồng bộ TỨC THÌ xuống Trợ năng & bộ xoay màn hình ngoài!
         FlipControlAccessibilityService.syncCoverConfig()
-        onCoverRotationChanged(next.coverAutoRotateEnabled, next.coverRotationDegrees)
+        if (rotChanged) {
+            onCoverRotationChanged(next.coverAutoRotateEnabled, next.coverRotationDegrees)
+        }
     }
 
     fun refreshTogglesAsync() {
@@ -221,7 +225,7 @@ fun PixdeskApp(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 quickActions.readStateAsync()
-                delay(15_000L)
+                delay(30_000L)
             }
         }
     }
@@ -456,6 +460,7 @@ fun PixdeskApp(
                                     onSelectTab = ::navigateToTab,
                                     onSearchBarClick = { navigateToTab(PixdeskTab.APPS) },
                                     onQuickStyleCycle = ::cycleUiStyleQuick,
+                                    onOpenWallpaper = { showWallpaperDialog = true },
                                     onOpenCoverWorkspace = {
                                         CoverSessionStore.selectTab(CoverTab.APPS)
                                         onOpenCoverWorkspace()
@@ -513,6 +518,7 @@ fun PixdeskApp(
                                                 onOpenCoverWorkspace()
                                             },
                                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },
+                                            onOpenWallpaper = { showWallpaperDialog = true },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
                                             onCycleUiStyle = ::cycleUiStyleQuick,
                                             onCheckAutoUpdate = { scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) } },
