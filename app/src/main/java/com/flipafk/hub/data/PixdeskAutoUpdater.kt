@@ -1,10 +1,15 @@
 package com.flipafk.hub.data
 
 import android.app.ActivityOptions
+import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Display
 import android.widget.Toast
@@ -39,9 +44,13 @@ data class AppUpdateUiState(
 )
 
 /**
- * Trình tự động kiểm tra, tải và cài cập nhật đè Pixdesk trực tiếp từ GitHub Releases:
- * - So sánh tự động Build number từ tag GitHub Release (VD: v14.19 -> versionCode = 10 + 19 = 29)
- * - Tải thẳng file .apk ký bằng cùng chữ ký cố định (pixdesk-signing.p12) -> cập nhật đè 100% không cần gỡ bản cũ!
+ * Trình tự động kiểm tra, tải và cài cập nhật đè Pixdesk trực tiếp từ GitHub Releases —
+ * HOẠT ĐỘNG TRỰC TIẾP NGAY TRÊN MÀN HÌNH NGOÀI FLEX WINDOW KHÔNG CẦN MỞ MÀN HÌNH TRONG:
+ * - Tầng 1 (Ưu tiên cao nhất — Wireless ADB): Cài ngầm trực tiếp `pm install -r -d` và tự mở lại Pixdesk
+ *   trên đúng màn hình ngoài đang dùng, 0% bị One UI yêu cầu mở màn trong!
+ * - Tầng 2 (Android 12+ `PackageInstaller.Session` + `USER_ACTION_NOT_REQUIRED`): Tự cập nhật không cần hộp thoại
+ *   xác nhận (không bị chặn bởi PackageInstaller trên màn ngoài), hoặc mở hộp thoại xác nhận đúng trên `targetDisplayId`.
+ * - Tầng 3 (Dự phòng): `FileProvider` + `ActivityOptions.setLaunchDisplayId` + `MODE_BACKGROUND_ACTIVITY_START_ALLOWED`.
  */
 object PixdeskAutoUpdater {
 
@@ -50,6 +59,10 @@ object PixdeskAutoUpdater {
 
     private val _state = MutableStateFlow(AppUpdateUiState())
     val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()
+
+    fun onInstallStatus(message: String) {
+        _state.update { it.copy(downloading = false, statusMessage = message) }
+    }
 
     suspend fun checkForUpdates(force: Boolean = false) {
         if (!force && checkedThisSession) return
@@ -92,7 +105,6 @@ object PixdeskAutoUpdater {
                 }
                 if (releaseUrl.isNullOrBlank()) return@runCatching null
 
-                // Trích số Build từ tên file (VD: Pixdesk-V1.0.1-Build42-release.apk -> 42) và so sánh cả phiên bản ngữ nghĩa V1.0.x!
                 val buildFromName = Regex("Build(\\d+)", RegexOption.IGNORE_CASE).find(releaseName)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 val buildFromTag = if (!tag.startsWith("V1.", ignoreCase = true)) tag.substringAfterLast('.', "").toIntOrNull() else null
                 val remoteRunNum = buildFromName ?: buildFromTag ?: 0
@@ -121,7 +133,7 @@ object PixdeskAutoUpdater {
                 checking = false,
                 availableUpdate = result,
                 statusMessage = when {
-                    result != null -> "Đã có bản mới ${result.tagName} (tự cập nhật đè không mất dữ liệu)"
+                    result != null -> "Đã có bản mới ${result.tagName} (cài đè trực tiếp không cần mở màn trong)"
                     force -> "Bạn đang dùng phiên bản mới nhất (${BuildConfig.VERSION_NAME}) ✅"
                     else -> null
                 }
@@ -138,19 +150,19 @@ object PixdeskAutoUpdater {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display?.displayId else null
         }.getOrNull() ?: Display.DEFAULT_DISPLAY
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        val adbAvailable = WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)
+
+        // Nếu CHƯA có Wireless ADB và CHƯA cấp quyền cài nguồn lạ -> mới cần mở mục cấp quyền trên đúng màn hiện tại
+        if (!adbAvailable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             withContext(Dispatchers.Main) {
                 Toast.makeText(
                     context,
-                    "Bật 'Cài đặt ứng dụng không xác định' cho Pixdesk để tự cập nhật trực tiếp",
+                    "Bật 'Cài đặt ứng dụng không xác định' cho Pixdesk (hoặc bật Gỡ lỗi Wi-Fi để cập nhật thẳng không cần mở màn trong)",
                     Toast.LENGTH_LONG
                 ).show()
                 val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                     data = Uri.parse("package:${context.packageName}")
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            if (resolvedDisplayId != Display.DEFAULT_DISPLAY) Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0
-                    )
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 startIntentOnDisplay(context, permIntent, resolvedDisplayId)
             }
@@ -221,11 +233,72 @@ object PixdeskAutoUpdater {
             return false
         }
 
+        // TẦNG 1: Cài ngầm trực tiếp bằng Wireless ADB (`pm install -r -d`) — 100% NGAY TRÊN MÀN HÌNH NGOÀI, KHÔNG CẦN MỞ MÀN TRONG!
+        if (adbAvailable) {
+            _state.update {
+                it.copy(
+                    downloading = true,
+                    downloadProgress = 1f,
+                    statusMessage = "Đang cài đè trực tiếp ngay trên màn hình hiện tại (không cần mở màn trong)..."
+                )
+            }
+            val silentInstalled = withContext(Dispatchers.IO) {
+                val candidatePaths = prepareAdbReadableCopies(context, downloadedFile)
+                val relaunchComp = if (resolvedDisplayId != Display.DEFAULT_DISPLAY) {
+                    "com.flipafk.hub/.cover.CoverActivity"
+                } else {
+                    "com.flipafk.hub/.MainActivity"
+                }
+                WirelessAdbEngine.installApkSilentlyOverAdb(
+                    candidatePaths = candidatePaths,
+                    relaunchDisplayId = resolvedDisplayId,
+                    relaunchComponent = relaunchComp
+                )
+            }
+            if (silentInstalled) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        "Đang cài đặt bản mới ${info.tagName} trực tiếp — ứng dụng sẽ tự mở lại sau vài giây!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                _state.update {
+                    it.copy(
+                        downloading = false,
+                        downloadProgress = 1f,
+                        statusMessage = "Đang hoàn tất cài đặt ${info.tagName}... Pixdesk sẽ tự mở lại sau 3–5 giây!"
+                    )
+                }
+                return true
+            }
+        }
+
+        // TẦNG 2: Official Android 12+ PackageInstaller Session (USER_ACTION_NOT_REQUIRED -> tự cài đè trực tiếp không yêu cầu mở màn trong!)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            context.packageManager.canRequestPackageInstalls()
+        ) {
+            _state.update {
+                it.copy(
+                    downloading = false,
+                    downloadProgress = 1f,
+                    statusMessage = "Đang cài đặt cập nhật trực tiếp trên màn hình hiện tại..."
+                )
+            }
+            val sessionCommitted = withContext(Dispatchers.IO) {
+                commitPackageInstallerSession(context, downloadedFile, resolvedDisplayId)
+            }
+            if (sessionCommitted) {
+                return true
+            }
+        }
+
+        // TẦNG 3: Dự phòng chuẩn FileProvider + ActivityOptions.setLaunchDisplayId + MODE_BACKGROUND_ACTIVITY_START_ALLOWED
         _state.update {
             it.copy(
                 downloading = false,
                 downloadProgress = 1f,
-                statusMessage = "Đã tải xong — đang mở trình cài đặt trực tiếp..."
+                statusMessage = "Đã tải xong — đang mở bộ cài trực tiếp..."
             )
         }
 
@@ -236,15 +309,14 @@ object PixdeskAutoUpdater {
                     setDataAndType(apkUri, "application/vnd.android.package-archive")
                     addFlags(
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                            if (resolvedDisplayId != Display.DEFAULT_DISPLAY) Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0
+                            Intent.FLAG_ACTIVITY_NEW_TASK
                     )
                 }
                 val landedOnTarget = startIntentOnDisplay(context, installIntent, resolvedDisplayId)
                 if (!landedOnTarget && resolvedDisplayId != Display.DEFAULT_DISPLAY) {
                     Toast.makeText(
                         context,
-                        "One UI giới hạn mở trình cài đặt trực tiếp trên màn hình #$resolvedDisplayId — đã mở ở màn hình chính.",
+                        "Bật Gỡ lỗi Wi-Fi để cập nhật tự động 100% trên màn ngoài không cần mở màn trong.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -257,28 +329,107 @@ object PixdeskAutoUpdater {
     }
 
     /**
-     * Khởi chạy Intent (trình cài APK / màn cấp quyền cài nguồn lạ) trực tiếp lên đúng màn hình đang xem
-     * (Flex Window màn ngoài hoặc màn hình rời DeX) bằng ActivityOptions.launchDisplayId.
-     * Trả về true nếu đã mở đúng lên màn hình mục tiêu.
+     * Tạo bản sao APK ở thư mục chia sẻ mà shell ADB (`uid 2000`) đọc được 100% trên Android 10–16
+     * (ưu tiên `MediaStore.Downloads` -> `/sdcard/Download/Pixdesk-Update.apk`, không cần xin quyền bộ nhớ!).
      */
+    private fun prepareAdbReadableCopies(context: Context, sourceApk: File): List<String> {
+        val paths = mutableListOf<String>()
+
+        // 1. Ghi vào /sdcard/Download/Pixdesk-Update.apk qua MediaStore.Downloads (API 29+, không cần quyền Storage)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val resolver = context.contentResolver
+                val fileName = "Pixdesk-Update.apk"
+                // Xóa bản cũ cùng tên nếu có
+                resolver.delete(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                    arrayOf(fileName)
+                )
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceApk.inputStream().use { inp -> inp.copyTo(out) }
+                    }
+                    paths.add("/sdcard/Download/$fileName")
+                    paths.add("/storage/emulated/0/Download/$fileName")
+                }
+            }
+        }
+
+        // 2. Bản sao dự phòng trong ExternalFilesDir/Download của ứng dụng
+        runCatching {
+            val extDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            if (extDir != null) {
+                val extApk = File(extDir, "pixdesk_auto_update.apk")
+                sourceApk.copyTo(extApk, overwrite = true)
+                paths.add(extApk.absolutePath)
+            }
+        }
+
+        return paths.distinct()
+    }
+
+    /**
+     * Cài đặt bằng `PackageInstaller.Session` chuẩn Android 12+ (`USER_ACTION_NOT_REQUIRED`):
+     * Cho phép cập nhật đè ngay trên màn hình ngoài mà không bị hộp thoại hệ thống chặn.
+     */
+    private fun commitPackageInstallerSession(
+        context: Context,
+        apkFile: File,
+        targetDisplayId: Int
+    ): Boolean = runCatching {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+            setSize(apkFile.length())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE)
+            }
+        }
+        val sessionId = installer.createSession(params)
+        installer.openSession(sessionId).use { session ->
+            session.openWrite("pixdesk_update.apk", 0L, apkFile.length()).use { out ->
+                apkFile.inputStream().use { inp -> inp.copyTo(out) }
+                session.fsync(out)
+            }
+            val callbackIntent = Intent(context, PixdeskUpdateResultReceiver::class.java).apply {
+                action = PixdeskUpdateResultReceiver.ACTION_INSTALL_RESULT
+                putExtra(PixdeskUpdateResultReceiver.EXTRA_TARGET_DISPLAY_ID, targetDisplayId)
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val pending = PendingIntent.getBroadcast(context, sessionId, callbackIntent, piFlags)
+            session.commit(pending.intentSender)
+        }
+        true
+    }.getOrDefault(false)
+
     private fun startIntentOnDisplay(context: Context, intent: Intent, targetDisplayId: Int): Boolean {
         if (targetDisplayId != Display.DEFAULT_DISPLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val allowed = CoverAppLauncher.canStartActivityOnDisplay(context, targetDisplayId, intent)
-            if (allowed) {
-                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-                val ok = runCatching {
-                    context.startActivity(intent, opts.toBundle())
-                    true
-                }.getOrDefault(false)
-                if (ok) return true
+            val opts = ActivityOptions.makeBasic().apply {
+                launchDisplayId = targetDisplayId
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    runCatching {
+                        setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    }
+                }
             }
-            // Một số bản Samsung One UI vẫn chấp nhận launchDisplayId dù isActivityStartAllowedOnDisplay trả false
-            val directAttempt = runCatching {
-                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+            val ok = runCatching {
                 context.startActivity(intent, opts.toBundle())
                 true
             }.getOrDefault(false)
-            if (directAttempt) return true
+            if (ok) return true
         }
         return runCatching {
             context.startActivity(intent)
@@ -286,9 +437,6 @@ object PixdeskAutoUpdater {
         }.getOrDefault(false)
     }
 
-    /**
-     * So sánh 2 chuỗi phiên bản dạng `V1.0.2` vs `V1.0.1` (trả về >0 nếu remote mới hơn local).
-     */
     private fun compareSemverTags(remoteRaw: String, localRaw: String): Int {
         val rMatch = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)", RegexOption.IGNORE_CASE).find(remoteRaw.trim()) ?: return 0
         val lMatch = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)", RegexOption.IGNORE_CASE).find(localRaw.trim()) ?: return 0
