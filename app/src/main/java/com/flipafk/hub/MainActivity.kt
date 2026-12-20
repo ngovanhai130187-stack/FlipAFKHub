@@ -326,6 +326,11 @@ class MainActivity : ComponentActivity() {
         refreshDisplayAndRouting()
     }
 
+    override fun onResume() {
+        super.onResume()
+        CoverAppLauncher.registerForegroundActivity(this)
+    }
+
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, mainHandler)
