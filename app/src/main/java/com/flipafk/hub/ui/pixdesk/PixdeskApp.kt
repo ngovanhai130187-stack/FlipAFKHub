@@ -54,6 +54,7 @@ import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.*
+import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
@@ -270,8 +271,9 @@ fun PixdeskApp(
                     placement = placement,
                     activityName = item.activityName
                 ) { res ->
-                    if (res.launched && res.landedOnTargetDisplay) {
-                        CoverSessionStore.recordSession(WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX"))
+                    if (res.launched) {
+                        CoverWorkspaceService.notifyDexAppLaunchedById(extId, res.mirroredOnExternal)
+                        CoverSessionStore.recordSession(WindowSessionCard(item.packageName, item.label, if (res.mirroredOnExternal) "Chiếu lên TV" else "Độc lập trên DeX"))
                     } else if (!res.message.isNullOrBlank()) {
                         CoverSessionStore.setSystemBlockMessage(res.message)
                         Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
@@ -400,8 +402,9 @@ fun PixdeskApp(
                                         placement = placement,
                                         activityName = app.activityName
                                     ) { res ->
-                                        if (res.launched && res.landedOnTargetDisplay) {
-                                            CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
+                                        if (res.launched) {
+                                            CoverWorkspaceService.notifyDexAppLaunchedById(extId, res.mirroredOnExternal)
+                                            CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, if (res.mirroredOnExternal) "Chiếu lên TV" else "Độc lập trên DeX"))
                                         } else {
                                             Toast.makeText(
                                                 context,
