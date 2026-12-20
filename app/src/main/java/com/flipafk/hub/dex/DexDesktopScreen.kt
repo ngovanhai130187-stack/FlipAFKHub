@@ -68,6 +68,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.DexWindowPlacement
+import com.flipafk.hub.data.GeminiAssistantController
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.AppItem
@@ -704,6 +705,8 @@ fun DexDesktopScreen(
                                     QuickToolId.HOTSPOT.id -> add(DexComposeTile(Icons.Outlined.WifiTethering, "Điểm phát", toggleState.hotspotEnabled) { quickActions.toggleHotspotDirect() })
                                     QuickToolId.FLASHLIGHT.id -> add(DexComposeTile(Icons.Outlined.FlashlightOn, "Đèn pin", toggleState.flashlightOn) { quickActions.toggleFlashlight() })
                                     QuickToolId.DND.id -> add(DexComposeTile(Icons.Outlined.DoNotDisturbOn, "K.làm phiền", toggleState.dndEnabled) { quickActions.toggleDnd() })
+                                    QuickToolId.GEMINI.id -> add(DexComposeTile(Icons.Outlined.AutoAwesome, "Gemini AI", true) { hideAllPanels(); onBeforeLaunchApp(); GeminiAssistantController.launchGeminiVoice(context, targetDisplayId) })
+                                    QuickToolId.DRIVING_MODE.id -> add(DexComposeTile(Icons.Outlined.DirectionsCar, "Lái xe", false) { hideAllPanels(); onBeforeLaunchApp(); GeminiAssistantController.launchGoogleMapsApp(context, targetDisplayId) })
                                     QuickToolId.LOCATION.id -> add(DexComposeTile(Icons.Outlined.LocationOn, "Vị trí", toggleState.locationEnabled) { quickActions.toggleLocationDirect() })
                                     QuickToolId.AIRPLANE.id -> add(DexComposeTile(Icons.Outlined.AirplanemodeActive, "Máy bay", toggleState.airplaneModeOn) { quickActions.toggleAirplaneDirect() })
                                     QuickToolId.POWER_SAVE.id -> add(DexComposeTile(Icons.Outlined.BatterySaver, "T.kiệm pin", toggleState.powerSaveEnabled) { quickActions.togglePowerSavingDirect() })
@@ -888,6 +891,20 @@ fun DexDesktopScreen(
                         },
                         modifier = Modifier.size((32f * taskScale).dp)
                     ) { Icon(Icons.Outlined.Search, "Tìm kiếm", tint = Color.White, modifier = Modifier.size((18f * taskScale).dp)) }
+                    Box(
+                        modifier = Modifier
+                            .size((28f * taskScale).dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED))))
+                            .clickable {
+                                hideAllPanels()
+                                onBeforeLaunchApp()
+                                GeminiAssistantController.launchGeminiVoice(context, targetDisplayId)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, "Trợ lý Gemini", tint = Color.White, modifier = Modifier.size((15f * taskScale).dp))
+                    }
 
                     Box(
                         modifier = Modifier
