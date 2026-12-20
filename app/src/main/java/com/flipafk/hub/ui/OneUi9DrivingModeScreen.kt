@@ -73,6 +73,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.driving.DrivingHudOverlayController
+import com.flipafk.hub.driving.VietnamTrafficRadarEngine
 import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.service.PixdeskNotificationListenerService
@@ -381,6 +383,8 @@ fun OneUi9DrivingModeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val toggleState by QuickActionsController.stateFlow.collectAsState()
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
+    val radarState by VietnamTrafficRadarEngine.state.collectAsState()
+    val isFloatingHudRunning by DrivingHudOverlayController.isRunningFlow.collectAsState()
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var destinationInput by remember { mutableStateOf("") }
@@ -502,7 +506,7 @@ fun OneUi9DrivingModeScreen(
         }
     }
 
-    // Lắng nghe tốc độ GPS thực tế nếu người dùng đã cấp quyền vị trí
+    // Lắng nghe tốc độ GPS thực tế & cập nhật Radar Camera phạt nguội / Đèn đỏ / Giới hạn tốc độ trực tiếp!
     DisposableEffect(context, gpsActive, hasLocationPermission) {
         if (!gpsActive || !hasLocationPermission) {
             onDispose { }
@@ -513,6 +517,7 @@ fun OneUi9DrivingModeScreen(
                     if (location.hasSpeed()) {
                         gpsSpeedKmh = (location.speed * 3.6f).roundToInt().coerceAtLeast(0)
                     }
+                    VietnamTrafficRadarEngine.updateLocation(location.latitude, location.longitude)
                 }
 
                 @Deprecated("Deprecated in Java")
@@ -522,6 +527,20 @@ fun OneUi9DrivingModeScreen(
             onDispose {
                 runCatching { lm?.removeUpdates(listener) }
             }
+        }
+    }
+
+    // Tự động đọc cảnh báo khi sắp tới Camera phạt nguội thực tế từ Radar GPS!
+    var lastSpokenCamId by remember { mutableStateOf("") }
+    LaunchedEffect(radarState.nearestCamera?.id, radarState.nearestCamera?.distanceMeters, voiceEnabled, ttsReady) {
+        val cam = radarState.nearestCamera ?: return@LaunchedEffect
+        if (cam.distanceMeters in 1..550 && cam.id != lastSpokenCamId && voiceEnabled && ttsReady) {
+            lastSpokenCamId = cam.id
+            val lim = cam.speedLimitKmh ?: radarState.detectedRoadMaxSpeedKmh ?: speedLimitKmh
+            speakVietnamese(
+                "Cảnh báo! Phía trước ${cam.distanceMeters} mét có ${cam.name}. Giới hạn tốc độ $lim ki lô mét trên giờ.",
+                false
+            )
         }
     }
 
@@ -1006,6 +1025,189 @@ fun OneUi9DrivingModeScreen(
                                 .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
                             Text("+10", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain)
+                        }
+                    }
+                }
+            }
+
+            // 3.5. RADAR CAMERA PHẠT NGUỘI & ĐÈN ĐỎ TRỰC TIẾP (OSM + DỮ LIỆU VN) + HUD NỔI CHẠY CÙNG GOOGLE MAPS!
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(cardColor)
+                        .border(1.dp, borderCol, RoundedCornerShape(22.dp))
+                        .padding(if (isCompactCover) 10.dp else 13.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Icon(Icons.Outlined.Videocam, null, Modifier.size(18.dp), tint = Color(0xFFFF9F0A))
+                            Column {
+                                Text(
+                                    text = "Radar Camera phạt nguội & Đèn đỏ",
+                                    fontSize = if (isCompactCover) 12.sp else 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textMain
+                                )
+                                Text(
+                                    text = if (radarState.detectedRoadName.isNotBlank()) {
+                                        "${radarState.detectedRoadName} · ${radarState.sourceLabel}"
+                                    } else {
+                                        radarState.sourceLabel
+                                    },
+                                    fontSize = 10.sp,
+                                    color = textSub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (radarState.detectedRoadMaxSpeedKmh != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x28DC2626))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "Đường ${radarState.detectedRoadMaxSpeedKmh} km/h",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFF453A)
+                                )
+                            }
+                        }
+                    }
+
+                    // 2 ô tóm tắt Camera gần nhất & Đèn tín hiệu gần nhất
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val cam = radarState.nearestCamera
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cardElevated)
+                                .clickable {
+                                    if (cam != null) {
+                                        speakVietnamese("Camera phạt nguội gần nhất cách ${cam.distanceMeters} mét: ${cam.name}.", true)
+                                    } else {
+                                        speakVietnamese("Bật GPS để quét trực tiếp các điểm camera phạt nguội xung quanh bạn.", true)
+                                    }
+                                }
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Camera phạt nguội", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFFF9F0A))
+                            Text(
+                                text = if (cam != null) "${cam.distanceMeters}m" else if (gpsActive) "An toàn" else "Chờ GPS",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textMain
+                            )
+                            Text(
+                                text = cam?.name ?: "Quét bán kính 2 km",
+                                fontSize = 9.5.sp,
+                                color = textSub,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        val light = radarState.nearestTrafficLight
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cardElevated)
+                                .clickable {
+                                    if (light != null) {
+                                        speakVietnamese("Giao lộ đèn tín hiệu giao thông gần nhất cách ${light.distanceMeters} mét.", true)
+                                    } else {
+                                        speakVietnamese("Bật GPS để phát hiện trước các ngã tư có đèn đỏ phía trước.", true)
+                                    }
+                                }
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Ngã tư Đèn đỏ", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF30D158))
+                            Text(
+                                text = if (light != null) "${light.distanceMeters}m" else if (gpsActive) "${radarState.lightsInAreaCount} điểm" else "Chờ GPS",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textMain
+                            )
+                            Text(
+                                text = light?.name ?: "Phát hiện tự động OSM",
+                                fontSize = 9.5.sp,
+                                color = textSub,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Nút vàng/xanh Apple: CHẠY SONG SONG HUD NỔI CÙNG GOOGLE MAPS!
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isFloatingHudRunning) Color(0xFF30D158) else Color(0xFF0A84FF))
+                                .clickable {
+                                    if (!hasLocationPermission) {
+                                        locationPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    }
+                                    val started = DrivingHudOverlayController.start(
+                                        context = context,
+                                        speedLimitKmh = radarState.detectedRoadMaxSpeedKmh ?: speedLimitKmh,
+                                        enableVoice = voiceEnabled
+                                    )
+                                    if (started) {
+                                        val q = destinationInput.trim()
+                                        if (q.isNotBlank()) {
+                                            launchGoogleMapsNavigation(context, q, targetDisplayId)
+                                        } else {
+                                            launchGoogleMapsApp(context, targetDisplayId)
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Outlined.Navigation, null, Modifier.size(16.dp), tint = Color.White)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (isFloatingHudRunning) "Đang bật HUD · Mở Google Maps" else "Chạy cùng Google Maps (HUD nổi)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isFloatingHudRunning) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0x33FF453A))
+                                    .clickable { DrivingHudOverlayController.stop() }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Tắt HUD", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF453A))
+                            }
                         }
                     }
                 }
@@ -1957,6 +2159,13 @@ private fun registerGpsSpeedListener(lm: LocationManager?, listener: LocationLis
     runCatching {
         if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
             lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 5f, listener)
+        }
+    }
+    runCatching {
+        val last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        if (last != null) {
+            VietnamTrafficRadarEngine.updateLocation(last.latitude, last.longitude)
         }
     }
 }
