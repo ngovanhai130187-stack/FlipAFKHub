@@ -92,16 +92,19 @@ object PixdeskAutoUpdater {
                 }
                 if (releaseUrl.isNullOrBlank()) return@runCatching null
 
-                // Trích số Build từ tag (VD: v13.18 -> 18) hoặc tên file (Pixdesk-Build18-release.apk -> 18)
+                // Trích số Build từ tên file (VD: Pixdesk-V1.0.1-Build42-release.apk -> 42) và so sánh cả phiên bản ngữ nghĩa V1.0.x!
                 val buildFromName = Regex("Build(\\d+)", RegexOption.IGNORE_CASE).find(releaseName)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                val buildFromTag = tag.substringAfterLast('.', "").toIntOrNull()
+                val buildFromTag = if (!tag.startsWith("V1.", ignoreCase = true)) tag.substringAfterLast('.', "").toIntOrNull() else null
                 val remoteRunNum = buildFromName ?: buildFromTag ?: 0
                 val remoteVersionCode = if (remoteRunNum > 0) 10 + remoteRunNum else 0
 
-                if (remoteVersionCode > BuildConfig.VERSION_CODE) {
+                val isSemverNewer = compareSemverTags(tag, BuildConfig.VERSION_NAME) > 0
+                val isNewer = (remoteVersionCode > BuildConfig.VERSION_CODE) || isSemverNewer
+
+                if (isNewer) {
                     AppUpdateInfo(
                         tagName = tag.ifBlank { "Build #$remoteRunNum" },
-                        remoteVersionCode = remoteVersionCode,
+                        remoteVersionCode = maxOf(remoteVersionCode, BuildConfig.VERSION_CODE + 1),
                         downloadUrl = releaseUrl,
                         assetName = releaseName,
                         sizeBytes = releaseSize,
@@ -281,5 +284,19 @@ object PixdeskAutoUpdater {
             context.startActivity(intent)
             targetDisplayId == Display.DEFAULT_DISPLAY
         }.getOrDefault(false)
+    }
+
+    /**
+     * So sánh 2 chuỗi phiên bản dạng `V1.0.2` vs `V1.0.1` (trả về >0 nếu remote mới hơn local).
+     */
+    private fun compareSemverTags(remoteRaw: String, localRaw: String): Int {
+        val rMatch = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)", RegexOption.IGNORE_CASE).find(remoteRaw.trim()) ?: return 0
+        val lMatch = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)", RegexOption.IGNORE_CASE).find(localRaw.trim()) ?: return 0
+        val rNums = listOf(1, 2, 3).map { rMatch.groupValues[it].toIntOrNull() ?: 0 }
+        val lNums = listOf(1, 2, 3).map { lMatch.groupValues[it].toIntOrNull() ?: 0 }
+        for (i in 0..2) {
+            if (rNums[i] != lNums[i]) return rNums[i].compareTo(lNums[i])
+        }
+        return 0
     }
 }

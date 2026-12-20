@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -27,18 +26,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.flipafk.hub.data.GeminiAssistantController
+import androidx.compose.foundation.Image
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.model.CoverAspectPreset
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
@@ -158,19 +161,24 @@ fun PixdeskQuickSettingsScreen(
             onClick = { quickActions.toggleDnd(onOpenPermissionWizard); onRefreshToggles() },
             onLongClick = { quickActions.openDndPolicySettings() }
         ),
-        QuickToolId.GEMINI.id to PixTile(
-            icon = Icons.Outlined.AutoAwesome,
-            label = "Gemini AI",
-            active = true,
-            onClick = { GeminiAssistantController.launchGeminiVoice(context, displayProfile.displayId) },
-            onLongClick = { GeminiAssistantController.launchGeminiApp(context, displayProfile.displayId) }
-        ),
         QuickToolId.DRIVING_MODE.id to PixTile(
             icon = Icons.Outlined.DirectionsCar,
-            label = "Lái xe UI 9",
+            label = "Hỗ trợ Lái xe",
             active = false,
-            onClick = onOpenDrivingMode,
-            onLongClick = { GeminiAssistantController.launchGoogleMapsApp(context, displayProfile.displayId) }
+            onClick = onOpenDrivingMode
+        ),
+        QuickToolId.COVER_ASPECT.id to PixTile(
+            icon = Icons.Outlined.AspectRatio,
+            label = settings.coverAspectPreset.shortLabel,
+            active = settings.coverAspectPreset != CoverAspectPreset.NATIVE,
+            onClick = {
+                val nextPreset = settings.coverAspectPreset.next()
+                onUpdateSettings(settings.copy(coverAspectPreset = nextPreset, coverUiScalePercent = nextPreset.uiScalePct))
+                displayProfile.coverDisplayId?.let { cId ->
+                    WirelessAdbEngine.applyCoverAspectPresetAsync(cId, nextPreset)
+                }
+                Toast.makeText(context, "Khung màn ngoài: ${nextPreset.label}", Toast.LENGTH_SHORT).show()
+            }
         ),
         QuickToolId.LOCATION.id to PixTile(
             icon = Icons.Outlined.LocationOn,
@@ -333,91 +341,117 @@ fun PixdeskQuickSettingsScreen(
             }
         }
 
-        // Banner 1 chạm mở khoá quyền Trợ năng bị chặn trên điện thoại Samsung
-        if (!toggleState.accessibilityReady) {
-            item(key = "perm_unlock_pill") {
+        // Banner 1 chạm Tạm tắt Trợ năng nếu đang bật (giúp 100% app Ngân hàng & Game yêu cầu tắt Pixdesk Quick Control chạy ngay!)
+        if (toggleState.accessibilityReady) {
+            item(key = "acc_bank_compat_pill") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFFFEF3C7))
-                        .clickable(onClick = onOpenPermissionWizard)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(cardBg)
+                        .then(cardBorderMod)
+                        .clickable {
+                            if (FlipControlAccessibilityService.disableServiceSelf()) {
+                                onRefreshToggles()
+                                Toast.makeText(context, "Đã tạm tắt Pixdesk Quick Control — App Ngân hàng & Game hoạt động bình thường!", Toast.LENGTH_LONG).show()
+                            } else {
+                                quickActions.openAccessibilitySettings()
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.Security, null, tint = Color(0xFFB45309), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.VerifiedUser, null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
                     Text(
-                        text = "Trợ năng Quick Control bị chặn? Bấm mở khoá 2 bước để bật/tắt nhanh trực tiếp ›",
+                        text = "App Ngân hàng / Game yêu cầu tắt Trợ năng? Chạm để tắt nhanh Pixdesk Quick Control (DeX & nút nhanh vẫn chạy qua Wi-Fi ADB)",
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF78350F),
+                        fontWeight = FontWeight.Medium,
+                        color = textMain,
                         lineHeight = 14.sp
                     )
                 }
             }
         }
 
-        // 1. Thẻ Media / Audio + Độ sáng & Âm lượng trực tiếp
+        // 1. Thẻ Phát nhạc nền SIÊU GỌN ĐẸP (chỉ nằm trong Điều khiển, thiết kế 1 hàng tinh gọn chuẩn One UI 9!)
         item(key = "pixdesk_media_card") {
             val hasMediaDuration = mediaSnapshot.durationMs > 0L
             val progress = if (hasMediaDuration) {
                 (mediaSnapshot.positionMs.toFloat() / mediaSnapshot.durationMs.toFloat()).coerceIn(0f, 1f)
             } else if (mediaSnapshot.isPlaying) {
-                0.55f
+                0.5f
             } else {
-                0.28f
+                0.0f
             }
-            val leftTime = if (hasMediaDuration) formatMs(mediaSnapshot.positionMs) else if (mediaSnapshot.isPlaying) "Đang phát" else "00:00"
-            val rightTime = if (hasMediaDuration) formatMs(mediaSnapshot.durationMs) else mediaSnapshot.title.ifBlank { "Media" }
+            val artBitmap = remember(mediaSnapshot.artwork) { mediaSnapshot.artwork?.asImageBitmap() }
+            val accentCol = Color(mediaSnapshot.accentColorHex)
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(cardBg)
-                    .then(cardBorderMod)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                accentCol.copy(alpha = if (isDark) 0.30f else 0.16f),
+                                cardBg
+                            )
+                        )
+                    )
+                    .border(1.dp, if (isDark) Color(0x28FFFFFF) else Color(0x180F172A), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SquigglyMediaProgressBar(progress = progress, isDark = isDark)
-                Spacer(Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(leftTime, fontSize = 12.sp, color = textSub)
-                    Text(rightTime, fontSize = 12.sp, color = textSub)
-                }
-                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(btnBg)
-                            .clickable { quickActions.openSoundOutputSettings() }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accentCol.copy(alpha = 0.25f))
+                            .clickable { quickActions.openSoundOutputSettings() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Smartphone, null, Modifier.size(16.dp), tint = textMain)
-                        Text(mediaSnapshot.outputLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textMain, maxLines = 1)
+                        if (artBitmap != null) {
+                            Image(bitmap = artBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        } else {
+                            Icon(Icons.Outlined.MusicNote, null, Modifier.size(20.dp), tint = textMain)
+                        }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = mediaSnapshot.title.ifBlank { "Chưa có nhạc nền" },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textMain,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${mediaSnapshot.artist.ifBlank { mediaSnapshot.outputLabel }} · ${mediaSnapshot.outputLabel}",
+                            fontSize = 10.5.sp,
+                            color = textSub,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         IconButton(
                             onClick = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
-                            modifier = Modifier.size(36.dp)
-                        ) { Icon(Icons.Outlined.SkipPrevious, "Trước", Modifier.size(22.dp), tint = textMain) }
+                            modifier = Modifier.size(32.dp)
+                        ) { Icon(Icons.Outlined.SkipPrevious, "Trước", Modifier.size(20.dp), tint = textMain) }
 
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
-                                .then(
-                                    if (isAppllama) Modifier.background(palette.accent)
-                                    else Modifier.background(PixdeskColors.ActiveGlowBrush)
-                                )
+                                .background(if (isAppllama) palette.accent else PixdeskColors.ToggleOnAmber)
                                 .clickable {
                                     PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                                 },
@@ -426,107 +460,120 @@ fun PixdeskQuickSettingsScreen(
                             Icon(
                                 if (mediaSnapshot.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                 contentDescription = "Phát / Tạm dừng",
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(20.dp),
                                 tint = if (isAppllama) palette.accentInk else Color(0xFF111827)
                             )
                         }
 
                         IconButton(
                             onClick = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_NEXT) },
-                            modifier = Modifier.size(36.dp)
-                        ) { Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(22.dp), tint = textMain) }
+                            modifier = Modifier.size(32.dp)
+                        ) { Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(20.dp), tint = textMain) }
+                    }
+                }
+
+                if (progress > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(if (isDark) Color(0x28FFFFFF) else Color(0x1F0F172A))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(if (isAppllama) palette.brandChampagne else Color(0xFF2563EB))
+                        )
                     }
                 }
             }
         }
 
-        // 1b. Thanh trượt Độ sáng & Âm lượng trực tiếp (phản hồi tức thì 0ms)
+        // 1b. Bộ chỉnh Độ sáng & Âm lượng bằng nút Tăng/Giảm (− / +) siêu gọn, bấm cực chuẩn!
         item(key = "pixdesk_brightness_volume_card") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(cardBg)
                     .then(cardBorderMod)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Outlined.Brightness6, "Độ sáng", tint = textMain, modifier = Modifier.size(18.dp))
-                    Slider(
-                        value = toggleState.systemBrightnessFraction.coerceIn(0.02f, 1f),
-                        onValueChange = { quickActions.setSystemBrightnessFraction(it, onSetWindowBrightness) },
-                        valueRange = 0.02f..1f,
-                        modifier = Modifier.weight(1f).height(26.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (toggleState.autoBrightnessEnabled) PixdeskColors.ToggleOnAmber else btnBg)
-                            .clickable { quickActions.toggleAutoBrightness() }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = if (toggleState.autoBrightnessEnabled) "Tự động" else "${(toggleState.systemBrightnessFraction * 100).toInt()}%",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (toggleState.autoBrightnessEnabled) Color(0xFF111827) else textMain
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.Brightness6, "Độ sáng", tint = textMain, modifier = Modifier.size(18.dp))
+                        Text("Độ sáng", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textMain)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (toggleState.autoBrightnessEnabled) PixdeskColors.ToggleOnAmber else btnBg)
+                                .clickable { quickActions.toggleAutoBrightness() }
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (toggleState.autoBrightnessEnabled) "Tự động" else "Thủ công",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (toggleState.autoBrightnessEnabled) Color(0xFF111827) else textSub
+                            )
+                        }
                     }
+                    CompactStepperButtons(
+                        valueText = "${(toggleState.systemBrightnessFraction * 100).toInt()}%",
+                        isDark = isDark,
+                        onMinus = { quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction - 0.1f).coerceIn(0.05f, 1f), onSetWindowBrightness) },
+                        onPlus = { quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction + 0.1f).coerceIn(0.05f, 1f), onSetWindowBrightness) }
+                    )
                 }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Outlined.VolumeUp, "Âm lượng", tint = textMain, modifier = Modifier.size(18.dp))
-                    Slider(
-                        value = toggleState.mediaVolumeFraction.coerceIn(0f, 1f),
-                        onValueChange = { quickActions.setMediaVolumeFraction(it) },
-                        valueRange = 0f..1f,
-                        modifier = Modifier.weight(1f).height(26.dp)
-                    )
-                    Text(
-                        text = "${(toggleState.mediaVolumeFraction * 100).toInt()}%",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = textSub,
-                        modifier = Modifier.widthIn(min = 34.dp),
-                        textAlign = TextAlign.End
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.VolumeUp, "Âm lượng", tint = textMain, modifier = Modifier.size(18.dp))
+                        Text("Âm lượng", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textMain)
+                    }
+                    CompactStepperButtons(
+                        valueText = "${(toggleState.mediaVolumeFraction * 100).toInt()}%",
+                        isDark = isDark,
+                        onMinus = { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.1f).coerceIn(0f, 1f)) },
+                        onPlus = { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.1f).coerceIn(0f, 1f)) }
                     )
                 }
-            }
-        }
 
-        // Thanh chỉnh mức sáng Đèn pin
-        if (toggleState.flashlightOn && toggleState.maxTorchStrength > 1) {
-            item(key = "torch_slider") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(cardBg)
-                        .animateContentSize()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.FlashlightOn, null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Độ sáng đèn: ${toggleState.torchStrength}/${toggleState.maxTorchStrength}", fontSize = 11.sp, color = textMain)
-                    Slider(
-                        value = toggleState.torchStrength.toFloat(),
-                        onValueChange = {
-                            quickActions.setFlashlightStrength(it.toInt())
-                            onRefreshToggles()
-                        },
-                        valueRange = 1f..toggleState.maxTorchStrength.toFloat(),
-                        steps = (toggleState.maxTorchStrength - 2).coerceAtLeast(0),
-                        modifier = Modifier.weight(1f).height(26.dp).padding(start = 8.dp)
-                    )
+                if (toggleState.flashlightOn && toggleState.maxTorchStrength > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.FlashlightOn, null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
+                            Text("Đèn pin", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textMain)
+                        }
+                        CompactStepperButtons(
+                            valueText = "${toggleState.torchStrength}/${toggleState.maxTorchStrength}",
+                            isDark = isDark,
+                            onMinus = {
+                                quickActions.setFlashlightStrength((toggleState.torchStrength - 1).coerceAtLeast(1))
+                                onRefreshToggles()
+                            },
+                            onPlus = {
+                                quickActions.setFlashlightStrength((toggleState.torchStrength + 1).coerceAtMost(toggleState.maxTorchStrength))
+                                onRefreshToggles()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -752,6 +799,41 @@ fun PixdeskQuickSettingsScreen(
                         }
                     }
                 )
+
+                // Chọn khung hình & tỉ lệ vừa khít cho App, Ngân hàng & Game trên màn ngoài (720×748)
+                Text("Tỉ lệ khung hình App & Game màn ngoài", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = textSub)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    CoverAspectPreset.entries.forEach { preset ->
+                        val sel = settings.coverAspectPreset == preset
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (sel) PixdeskColors.ToggleOnAmber else btnBg)
+                                .clickable {
+                                    onUpdateSettings(settings.copy(coverAspectPreset = preset, coverUiScalePercent = preset.uiScalePct))
+                                    displayProfile.coverDisplayId?.let { cId ->
+                                        WirelessAdbEngine.applyCoverAspectPresetAsync(cId, preset)
+                                    }
+                                    Toast.makeText(context, "Đã áp dụng tỉ lệ: ${preset.label}", Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(vertical = 7.dp, horizontal = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = preset.shortLabel,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sel) Color(0xFF111827) else textMain,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
 
                 // 3 chế độ khung hình màn hình ngoài (Tràn Flex / Gọn tránh Camera / Chuẩn One UI)
                 Row(
@@ -1049,6 +1131,37 @@ fun PixdeskQuickSettingsScreen(
 }
 
 @Composable
+private fun CompactStepperButtons(
+    valueText: String,
+    isDark: Boolean,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    val textMain = PixdeskColors.primaryText(isDark)
+    val btnBg = PixdeskColors.softButtonSurface(isDark)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            modifier = Modifier.size(30.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
+            contentAlignment = Alignment.Center
+        ) { Text("−", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textMain) }
+
+        Text(
+            text = valueText,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textMain,
+            modifier = Modifier.widthIn(min = 46.dp),
+            textAlign = TextAlign.Center
+        )
+
+        Box(
+            modifier = Modifier.size(30.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
+            contentAlignment = Alignment.Center
+        ) { Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textMain) }
+    }
+}
+
+@Composable
 private fun SliderStepperBlock(
     title: String,
     valueText: String,
@@ -1061,41 +1174,28 @@ private fun SliderStepperBlock(
     onPlus: () -> Unit
 ) {
     val textMain = PixdeskColors.primaryText(isDark)
-    val btnBg = PixdeskColors.softButtonSurface(isDark)
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(text = title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = textMain, modifier = Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    modifier = Modifier.size(30.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
-                    contentAlignment = Alignment.Center
-                ) { Text("−", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = textMain) }
-
-                Text(
-                    text = valueText,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textMain,
-                    modifier = Modifier.widthIn(min = 48.dp),
-                    textAlign = TextAlign.Center
-                )
-
-                Box(
-                    modifier = Modifier.size(30.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
-                    contentAlignment = Alignment.Center
-                ) { Text("+", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = textMain) }
-            }
-        }
-        Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = valueRange,
-            modifier = Modifier.fillMaxWidth().height(28.dp)
+    // Toàn bộ thanh kéo thả đã đổi thành nút Tăng / Giảm (− / +) siêu gọn, dễ bấm chuẩn xác!
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = textMain,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        CompactStepperButtons(
+            valueText = valueText,
+            isDark = isDark,
+            onMinus = onMinus,
+            onPlus = onPlus
         )
     }
 }

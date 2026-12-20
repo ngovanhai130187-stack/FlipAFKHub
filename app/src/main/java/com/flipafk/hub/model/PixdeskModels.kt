@@ -4,6 +4,35 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 
 /**
+ * Tỉ lệ khung hình & mật độ hiển thị Màn hình ngoài Flex Window (Z Flip 5 — 720×748):
+ * Giúp TẤT CẢ ứng dụng (kể cả app Ngân hàng & Game) hiển thị vừa khít tỉ lệ màn hình ngoài, dễ thao tác 100%!
+ */
+enum class CoverAspectPreset(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val wmSizeSpec: String?,
+    val dpi: Int?,
+    val uiScalePct: Int
+) {
+    AUTO_FIT("auto_fit", "Vừa khít App", "Vừa App", null, 240, 86),
+    BANKING_FIT("banking_fit", "Chuẩn Ngân hàng", "Ngân hàng", null, 215, 80),
+    GAME_16_9("game_16_9", "Game 16:9 Vừa màn", "Game 16:9", "720x1280", 200, 78),
+    GAME_4_3("game_4_3", "Game Gọn 4:3", "Game 4:3", "720x960", 195, 80),
+    NATIVE("native", "Gốc One UI", "Gốc", null, null, 85);
+
+    fun next(): CoverAspectPreset {
+        val list = entries
+        return list[(list.indexOf(this) + 1) % list.size]
+    }
+
+    companion object {
+        fun fromId(id: String?): CoverAspectPreset =
+            entries.firstOrNull { it.id == id } ?: AUTO_FIT
+    }
+}
+
+/**
  * Danh mục 22 công cụ điều khiển nhanh có thể TÙY CHỈNH THÊM / BỚT trong thanh tác vụ & bảng điều khiển
  * (đồng bộ xuyên suốt Màn trong, Màn ngoài Flex Window và One UI 9 DeX — hoạt động ngầm không chuyển hướng Cài đặt!).
  */
@@ -23,8 +52,8 @@ enum class QuickToolId(
     AUTO_ROTATE("auto_rotate", "Tự xoay", "Tự xoay", true, true, false),
     SOUND("sound", "Âm thanh", "Âm thanh", true, true, true),
     DND("dnd", "Không làm phiền", "K.làm phiền", true, true, false),
-    GEMINI("gemini", "Trợ lý Gemini", "Gemini AI", true, true, true),
-    DRIVING_MODE("driving_mode", "Chế độ Lái xe", "Lái xe", true, true, true),
+    DRIVING_MODE("driving_mode", "Hỗ trợ Lái xe", "Lái xe", true, true, false),
+    COVER_ASPECT("cover_aspect", "Tỉ lệ màn ngoài", "Tỉ lệ", true, true, false),
     LOCATION("location", "Vị trí", "Vị trí", true, false, false),
     AIRPLANE("airplane", "Chế độ máy bay", "Máy bay", true, false, false),
     POWER_SAVE("power_save", "Tiết kiệm pin", "T.kiệm pin", true, false, false),
@@ -212,12 +241,15 @@ data class PixdeskSettings(
     val desktopLandscape: Boolean = true,            // Hướng màn hình Ngang / Dọc
     val autoFitDesktopScreen: Boolean = true,        // Tự động vừa màn hình
 
-    // Chế độ An toàn Ngân hàng trên Màn ngoài & Chế độ Lái xe One UI 9 + Gemini AI (v23)
-    val bankingSafeModeEnabled: Boolean = true,      // Tự ẩn lớp phủ Pixdesk khi mở app ngân hàng trên màn ngoài
-    val drivingHomeAddress: String = "",             // Địa chỉ "Về nhà" cho Chế độ Lái xe One UI 9
-    val drivingWorkAddress: String = "",             // Địa chỉ "Công ty" cho Chế độ Lái xe One UI 9
-    val drivingNightMode: Boolean = true,            // Giao diện tối AMOLED chống chói khi lái xe
-    val drivingAutoDnd: Boolean = true               // Tự bật Không làm phiền khi vào Chế độ Lái xe
+    // Chế độ An toàn Ngân hàng / Tỉ lệ khung hình Game Màn ngoài & Chế độ Hỗ trợ Lái xe (Biển báo + Đèn + Giọng đọc TTS)
+    val bankingSafeModeEnabled: Boolean = true,
+    val coverAspectPreset: CoverAspectPreset = CoverAspectPreset.AUTO_FIT,
+    val drivingHomeAddress: String = "",
+    val drivingWorkAddress: String = "",
+    val drivingNightMode: Boolean = true,
+    val drivingAutoDnd: Boolean = true,
+    val drivingVoiceEnabled: Boolean = true,
+    val drivingSpeedLimitKmh: Int = 60
 )
 
 @Immutable

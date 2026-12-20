@@ -21,7 +21,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -171,37 +170,34 @@ fun PixdeskFullControlScreen(
             }
         }
 
-        // 3. Banner nổi bật Mở khoá Trợ năng nếu điện thoại đang chặn Quick Control
-        if (!toggleState.accessibilityReady) {
-            item(key = "unlock_acc_banner") {
+        // 3. Nút 1 chạm tắt Trợ năng khi đang bật (giúp app Ngân hàng & Game yêu cầu tắt Pixdesk Quick Control chạy mượt!)
+        if (toggleState.accessibilityReady) {
+            item(key = "compat_acc_banner") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFFFEF3C7))
-                        .clickable(onClick = onOpenPermissionWizard)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .background(cardBg)
+                        .clickable {
+                            if (FlipControlAccessibilityService.disableServiceSelf()) {
+                                Toast.makeText(context, "Đã tạm tắt Pixdesk Quick Control cho App Ngân hàng & Game!", Toast.LENGTH_LONG).show()
+                            } else {
+                                quickActions.openAccessibilitySettings()
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFF59E0B)),
+                        modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF10B981)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Security, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.VerifiedUser, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Điện thoại đang chặn Trợ năng Quick Control?",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF78350F)
-                        )
-                        Text(
-                            "Bấm vào đây để mở khoá 'Cài đặt bị hạn chế' trong 2 bước → bật/tắt nhanh & Chuột bay",
-                            fontSize = 11.sp,
-                            color = Color(0xFF92400E)
-                        )
+                        Text("Tạm tắt Pixdesk Quick Control", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textMain)
+                        Text("Chạm 1 lần nếu App Ngân hàng / Game yêu cầu tắt Trợ năng (DeX & nút nhanh vẫn hoạt động qua Wi-Fi ADB)", fontSize = 11.sp, color = textSub)
                     }
                 }
             }
@@ -471,54 +467,114 @@ fun PixdeskFullControlScreen(
                     onClick = onOpenCoverAppsPicker
                 )
                 SettingsDivider(isDark)
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Tỉ lệ khung hình màn ngoài Flex Window (đảm bảo vừa app & game)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Giao diện màn hình ngoài (Flex): ${settings.coverUiScalePercent}%", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Text("Tỉ lệ khung hình màn ngoài (App & Game)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                         Text(
-                            text = "Mặc định",
+                            text = "Đặt lại",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = accentBlue,
                             modifier = Modifier.clickable {
-                                onUpdateSettings(settings.copy(coverUiScalePercent = 85))
-                                displayProfile.coverDisplayId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, null) }
+                                onUpdateSettings(
+                                    settings.copy(
+                                        coverUiScalePercent = 85,
+                                        coverAspectPreset = com.flipafk.hub.model.CoverAspectPreset.AUTO_FIT
+                                    )
+                                )
+                                displayProfile.coverDisplayId?.let { cId ->
+                                    WirelessAdbEngine.applyCoverAspectPresetAsync(cId, com.flipafk.hub.model.CoverAspectPreset.AUTO_FIT)
+                                }
                             }
                         )
                     }
-                    Slider(
-                        value = settings.coverUiScalePercent.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(coverUiScalePercent = it.toInt().coerceIn(65, 125))) },
-                        onValueChangeFinished = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.flipafk.hub.model.CoverAspectPreset.entries.forEach { preset ->
+                            val selected = settings.coverAspectPreset == preset
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) accentBlue else btnBg)
+                                    .clickable {
+                                        onUpdateSettings(settings.copy(coverAspectPreset = preset))
+                                        displayProfile.coverDisplayId?.let { cId ->
+                                            WirelessAdbEngine.applyCoverAspectPresetAsync(cId, preset)
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = preset.shortLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else textMain,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Các nút tăng giảm (− / +) chính xác thay thế thanh kéo trượt
+                    SettingsStepperRow(
+                        title = "Mật độ màn hình ngoài (Flex)",
+                        valueText = "${settings.coverUiScalePercent}%",
+                        textMain = textMain,
+                        btnBg = btnBg,
+                        accent = accentBlue,
+                        onMinus = {
+                            val next = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
+                            onUpdateSettings(settings.copy(coverUiScalePercent = next))
                             displayProfile.coverDisplayId?.let { cId ->
-                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * settings.coverUiScalePercent / 100))
+                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * next / 100))
                             }
                         },
-                        valueRange = 65f..125f,
-                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                        onPlus = {
+                            val next = (settings.coverUiScalePercent + 5).coerceIn(65, 125)
+                            onUpdateSettings(settings.copy(coverUiScalePercent = next))
+                            displayProfile.coverDisplayId?.let { cId ->
+                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * next / 100))
+                            }
+                        }
                     )
-                    Text("Cỡ biểu tượng trong suốt: ${settings.iconScalePercent}%", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textMain)
-                    Slider(
-                        value = settings.iconScalePercent.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(iconScalePercent = it.toInt().coerceIn(50, 160))) },
-                        valueRange = 50f..160f,
-                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    SettingsStepperRow(
+                        title = "Cỡ biểu tượng ứng dụng",
+                        valueText = "${settings.iconScalePercent}%",
+                        textMain = textMain,
+                        btnBg = btnBg,
+                        accent = accentBlue,
+                        onMinus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160))) },
+                        onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160))) }
                     )
-                    Text("Kích cỡ bàn phím: ${settings.keyboardHeightPercent}% · Tác vụ: ${settings.taskScalePercent}%", fontSize = 11.sp, color = textSub)
-                    Slider(
-                        value = settings.keyboardHeightPercent.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(keyboardHeightPercent = it.toInt().coerceIn(18, 62))) },
-                        valueRange = 18f..62f,
-                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    SettingsStepperRow(
+                        title = "Kích cỡ bàn phím ảo",
+                        valueText = "${settings.keyboardHeightPercent}%",
+                        textMain = textMain,
+                        btnBg = btnBg,
+                        accent = accentBlue,
+                        onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 4).coerceIn(18, 62))) },
+                        onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 4).coerceIn(18, 62))) }
                     )
-                    Slider(
-                        value = settings.taskScalePercent.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(taskScalePercent = it.toInt().coerceIn(70, 140))) },
-                        valueRange = 70f..140f,
-                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    SettingsStepperRow(
+                        title = "Kích cỡ cửa sổ tác vụ",
+                        valueText = "${settings.taskScalePercent}%",
+                        textMain = textMain,
+                        btnBg = btnBg,
+                        accent = accentBlue,
+                        onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
+                        onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
                     )
                 }
                 SettingsDivider(isDark)
@@ -689,38 +745,40 @@ fun PixdeskFullControlScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(boost120Hz = it)) }
                 )
                 SettingsDivider(isDark)
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Chỉnh DPI & Giao diện One UI 9 DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                            Text("Áp dụng tức thì cho giao diện One UI 9 DeX độc lập trên màn hình rời", fontSize = 11.sp, color = textSub)
-                        }
-                        Text(
-                            text = "240 dpi",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentBlue,
-                            modifier = Modifier.clickable {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("DPI màn rời DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Text("Bấm − / + để chỉnh kích thước hiển thị DeX", fontSize = 11.sp, color = textSub)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(32.dp).clip(CircleShape).background(btnBg).clickable {
+                                val nextDpi = (settings.desktopDpi - 16).coerceIn(160, 360)
+                                onUpdateSettings(settings.copy(desktopDpi = nextDpi))
+                                displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, nextDpi) }
+                            },
+                            contentAlignment = Alignment.Center
+                        ) { Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textMain) }
+                        Box(
+                            modifier = Modifier.size(32.dp).clip(CircleShape).background(btnBg).clickable {
+                                val nextDpi = (settings.desktopDpi + 16).coerceIn(160, 360)
+                                onUpdateSettings(settings.copy(desktopDpi = nextDpi))
+                                displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, nextDpi) }
+                            },
+                            contentAlignment = Alignment.Center
+                        ) { Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textMain) }
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(btnBg).clickable {
                                 onUpdateSettings(settings.copy(desktopDpi = 240))
                                 displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, null) }
-                            }
-                        )
+                            }.padding(horizontal = 9.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("240", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accentBlue) }
                     }
-                    Slider(
-                        value = settings.desktopDpi.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(desktopDpi = it.toInt().coerceIn(160, 360))) },
-                        onValueChangeFinished = {
-                            displayProfile.externalDisplayId?.let { extId ->
-                                WirelessAdbEngine.applyDisplayDensityAsync(extId, settings.desktopDpi)
-                            }
-                        },
-                        valueRange = 160f..360f,
-                        modifier = Modifier.fillMaxWidth().height(28.dp)
-                    )
                 }
                 SettingsDivider(isDark)
                 SettingsActionItem(
@@ -968,6 +1026,59 @@ private fun SettingsActionItem(
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
             Text(subtitle, fontSize = 11.sp, color = textSub, lineHeight = 15.sp)
+        }
+    }
+}
+
+@Composable
+private fun SettingsStepperRow(
+    title: String,
+    valueText: String,
+    textMain: Color,
+    btnBg: Color,
+    accent: Color,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = textMain,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(btnBg)
+                .clickable(onClick = onMinus),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
+        }
+        Text(
+            text = valueText,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            modifier = Modifier.width(42.dp),
+            textAlign = TextAlign.Center
+        )
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(btnBg)
+                .clickable(onClick = onPlus),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
         }
     }
 }

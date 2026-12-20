@@ -68,7 +68,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.DexWindowPlacement
-import com.flipafk.hub.data.GeminiAssistantController
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.AppItem
@@ -705,8 +704,6 @@ fun DexDesktopScreen(
                                     QuickToolId.HOTSPOT.id -> add(DexComposeTile(Icons.Outlined.WifiTethering, "Điểm phát", toggleState.hotspotEnabled) { quickActions.toggleHotspotDirect() })
                                     QuickToolId.FLASHLIGHT.id -> add(DexComposeTile(Icons.Outlined.FlashlightOn, "Đèn pin", toggleState.flashlightOn) { quickActions.toggleFlashlight() })
                                     QuickToolId.DND.id -> add(DexComposeTile(Icons.Outlined.DoNotDisturbOn, "K.làm phiền", toggleState.dndEnabled) { quickActions.toggleDnd() })
-                                    QuickToolId.GEMINI.id -> add(DexComposeTile(Icons.Outlined.AutoAwesome, "Gemini AI", true) { hideAllPanels(); onBeforeLaunchApp(); GeminiAssistantController.launchGeminiVoice(context, targetDisplayId) })
-                                    QuickToolId.DRIVING_MODE.id -> add(DexComposeTile(Icons.Outlined.DirectionsCar, "Lái xe", false) { hideAllPanels(); onBeforeLaunchApp(); GeminiAssistantController.launchGoogleMapsApp(context, targetDisplayId) })
                                     QuickToolId.LOCATION.id -> add(DexComposeTile(Icons.Outlined.LocationOn, "Vị trí", toggleState.locationEnabled) { quickActions.toggleLocationDirect() })
                                     QuickToolId.AIRPLANE.id -> add(DexComposeTile(Icons.Outlined.AirplanemodeActive, "Máy bay", toggleState.airplaneModeOn) { quickActions.toggleAirplaneDirect() })
                                     QuickToolId.POWER_SAVE.id -> add(DexComposeTile(Icons.Outlined.BatterySaver, "T.kiệm pin", toggleState.powerSaveEnabled) { quickActions.togglePowerSavingDirect() })
@@ -732,38 +729,44 @@ fun DexDesktopScreen(
                         }
                     }
 
-                    // Thanh Âm lượng + DPI + Cỡ Icon trong suốt
+                    // Chỉnh Âm lượng, DPI & Cỡ Icon bằng nút Tăng/Giảm (− / +) siêu gọn!
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
                             .background(Color(0xFF26292E))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Âm lượng: ${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 10.5.sp, color = Color(0xFFE5E7EB))
-                        Slider(
-                            value = toggleState.mediaVolumeFraction,
-                            onValueChange = { quickActions.setMediaVolumeFraction(it) },
-                            modifier = Modifier.fillMaxWidth().height(24.dp)
-                        )
-                        Text("DPI màn rời: ${settings.desktopDpi} · Cỡ Icon: ${settings.iconScalePercent}%", fontSize = 10.5.sp, color = Color(0xFFE5E7EB))
-                        Slider(
-                            value = settings.desktopDpi.toFloat(),
-                            onValueChange = {
-                                val nextDpi = it.toInt().coerceIn(160, 360)
-                                updateSettings(settings.copy(desktopDpi = nextDpi))
-                                WirelessAdbEngine.applyDisplayDensityAsync(targetDisplayId, nextDpi)
-                            },
-                            valueRange = 160f..360f,
-                            modifier = Modifier.fillMaxWidth().height(24.dp)
-                        )
-                        Slider(
-                            value = settings.iconScalePercent.toFloat(),
-                            onValueChange = { updateSettings(settings.copy(iconScalePercent = it.toInt().coerceIn(50, 160))) },
-                            valueRange = 50f..160f,
-                            modifier = Modifier.fillMaxWidth().height(24.dp)
-                        )
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Âm lượng: ${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.1f).coerceIn(0f, 1f)) }, contentAlignment = Alignment.Center) { Text("−", color = Color.White, fontWeight = FontWeight.Bold) }
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.1f).coerceIn(0f, 1f)) }, contentAlignment = Alignment.Center) { Text("+", color = Color.White, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("DPI màn rời: ${settings.desktopDpi}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable {
+                                    val nextDpi = (settings.desktopDpi - 16).coerceIn(160, 360)
+                                    updateSettings(settings.copy(desktopDpi = nextDpi))
+                                    WirelessAdbEngine.applyDisplayDensityAsync(targetDisplayId, nextDpi)
+                                }, contentAlignment = Alignment.Center) { Text("−", color = Color.White, fontWeight = FontWeight.Bold) }
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable {
+                                    val nextDpi = (settings.desktopDpi + 16).coerceIn(160, 360)
+                                    updateSettings(settings.copy(desktopDpi = nextDpi))
+                                    WirelessAdbEngine.applyDisplayDensityAsync(targetDisplayId, nextDpi)
+                                }, contentAlignment = Alignment.Center) { Text("+", color = Color.White, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Cỡ Icon: ${settings.iconScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160))) }, contentAlignment = Alignment.Center) { Text("−", color = Color.White, fontWeight = FontWeight.Bold) }
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160))) }, contentAlignment = Alignment.Center) { Text("+", color = Color.White, fontWeight = FontWeight.Bold) }
+                            }
+                        }
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -891,20 +894,6 @@ fun DexDesktopScreen(
                         },
                         modifier = Modifier.size((32f * taskScale).dp)
                     ) { Icon(Icons.Outlined.Search, "Tìm kiếm", tint = Color.White, modifier = Modifier.size((18f * taskScale).dp)) }
-                    Box(
-                        modifier = Modifier
-                            .size((28f * taskScale).dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED))))
-                            .clickable {
-                                hideAllPanels()
-                                onBeforeLaunchApp()
-                                GeminiAssistantController.launchGeminiVoice(context, targetDisplayId)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.AutoAwesome, "Trợ lý Gemini", tint = Color.White, modifier = Modifier.size((15f * taskScale).dp))
-                    }
 
                     Box(
                         modifier = Modifier

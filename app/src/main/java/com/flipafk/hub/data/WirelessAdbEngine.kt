@@ -25,6 +25,7 @@ import android.sun.security.x509.X509CertImpl
 import android.sun.security.x509.X509CertInfo
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.model.CoverAspectPreset
 import com.flipafk.hub.service.CoverWorkspaceService
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbPairingRequiredException
@@ -719,6 +720,7 @@ object WirelessAdbEngine {
         val f2 = execShellOk("settings put global enable_freeform_support 1")
         val f3 = execShellOk("settings put global force_resizable_activities 1")
         val f4 = execShellOk("settings put global enable_non_resizable_multi_window 1")
+        execShellOk("settings put system cover_screen_continue_apps 1")
         if (f1 || f2 || f3 || f4) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_DESKTOP_FLAGS, true)
@@ -885,6 +887,44 @@ object WirelessAdbEngine {
 
     fun setNfcEnabledDirect(enabled: Boolean): Boolean =
         execShellOk("svc nfc ${if (enabled) "enable" else "disable"}")
+
+    fun setDndEnabledDirect(enabled: Boolean): Boolean =
+        execShellOk("cmd notification set_dnd ${if (enabled) "priority" else "off"}") ||
+            execShellOk("settings put global zen_mode ${if (enabled) "1" else "0"}")
+
+    /**
+     * Cân chỉnh tỉ lệ khung hình (`wm size`) và mật độ hiển thị (`wm density`) riêng cho Màn hình ngoài Flex Window
+     * giúp TẤT CẢ ứng dụng (Ngân hàng, Mạng xã hội) và TRÒ CHƠI vừa khít tỉ lệ màn ngoài, dễ thao tác 100%!
+     */
+    fun applyCoverAspectPresetAsync(
+        coverDisplayId: Int,
+        preset: CoverAspectPreset,
+        onDone: ((Boolean) -> Unit)? = null
+    ) {
+        if (coverDisplayId == android.view.Display.DEFAULT_DISPLAY) {
+            onDone?.let { mainHandler.post { it(false) } }
+            return
+        }
+        ioScope.launch {
+            if (!ensureConnectedFast()) {
+                onDone?.let { mainHandler.post { it(false) } }
+                return@launch
+            }
+            val sizeCmd = if (preset.wmSizeSpec != null) {
+                "wm size ${preset.wmSizeSpec} -d $coverDisplayId"
+            } else {
+                "wm size reset -d $coverDisplayId"
+            }
+            val dpiCmd = if (preset.dpi != null) {
+                "wm density ${preset.dpi.coerceIn(140, 420)} -d $coverDisplayId"
+            } else {
+                "wm density reset -d $coverDisplayId"
+            }
+            val ok1 = execShellOk(sizeCmd)
+            val ok2 = execShellOk(dpiCmd)
+            onDone?.let { cb -> mainHandler.post { cb(ok1 || ok2) } }
+        }
+    }
 
     /**
      * Gửi phím điều hướng / phím hệ thống ĐỘC LẬP lên đúng màn hình [displayId] (Android 10+: `input -d <id>`)
@@ -1064,15 +1104,20 @@ object WirelessAdbEngine {
             resolved?.takeIf { it.isNotBlank() }
         } ?: return false
 
-        // Cờ đơn nhiệm chuẩn (KHÔNG MULTIPLE_TASK, KHÔNG freeform) giúp 100% app Ngân hàng chạy ổn định trên màn ngoài!
+        // Cờ đơn nhiệm chuẩn (KHÔNG MULTIPLE_TASK, KHÔNG freeform) giúp 100% app Ngân hàng & Game mở thẳng trên màn ngoài, KHÔNG hỏi mở màn trong!
         val cleanCoverFlags = "0x10200000"
+        val outFullMode = execShellWithFastRetry(
+            "am start --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+        )
+        if (isAmStartSuccessful(outFullMode)) return true
+
         val outFull = execShellWithFastRetry(
-            "am start --display $coverDisplayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+            "am start --user 0 --display $coverDisplayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
         )
         if (isAmStartSuccessful(outFull)) return true
 
         val outCmd = execShellWithFastRetry(
-            "cmd activity start-activity --display $coverDisplayId -f $cleanCoverFlags -n \"$resolvedComponent\""
+            "cmd activity start-activity --user 0 --display $coverDisplayId -f $cleanCoverFlags -n \"$resolvedComponent\""
         )
         return isAmStartSuccessful(outCmd)
     }
@@ -1122,42 +1167,50 @@ object WirelessAdbEngine {
 
         if (freeform && !isSensitive) {
             val outFreeform = execShellWithFastRetry(
-                "am start --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+                "am start --user 0 --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
             )
             if (isAmStartSuccessful(outFreeform)) return true
         }
 
         if (!isSensitive) {
             val outFullMode = execShellWithFastRetry(
-                "am start --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+                "am start --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
             )
             if (isAmStartSuccessful(outFullMode)) return true
 
             val outPlain = execShellWithFastRetry(
-                "am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+                "am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
             )
             if (isAmStartSuccessful(outPlain)) return true
         }
 
         // Dự phòng cờ đơn nhiệm (singleInstance / app Samsung / app Ngân hàng từ chối MULTIPLE_TASK vẫn mở độc lập trên DeX!)
         val outSingle = execShellWithFastRetry(
-            "am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+            "am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
         )
         if (isAmStartSuccessful(outSingle)) return true
 
         val outCmd = execShellWithFastRetry(
-            "cmd activity start-activity --display $displayId -f $singleTaskFlags -n \"$resolvedComponent\""
+            "cmd activity start-activity --user 0 --display $displayId -f $singleTaskFlags -n \"$resolvedComponent\""
         )
         // TUYỆT ĐỐI KHÔNG dùng `monkey -p` vì monkey luôn mở app trên Display 0 (điện thoại)!
         return isAmStartSuccessful(outCmd)
     }
 
     private fun isAmStartSuccessful(output: String?): Boolean {
-        if (output == null) return false
-        return !output.contains("Error", ignoreCase = true) &&
-            !output.contains("Exception", ignoreCase = true) &&
-            !output.contains("SecurityException", ignoreCase = true) &&
-            !output.contains("does not exist", ignoreCase = true)
+        if (output.isNullOrBlank()) return false
+        val hasError = output.contains("Error", ignoreCase = true) ||
+            output.contains("Exception", ignoreCase = true) ||
+            output.contains("SecurityException", ignoreCase = true) ||
+            output.contains("Permission Denial", ignoreCase = true) ||
+            output.contains("unable to resolve", ignoreCase = true) ||
+            output.contains("does not exist", ignoreCase = true) ||
+            output.contains("Aborted", ignoreCase = true) ||
+            output.contains("Failure", ignoreCase = true)
+        if (hasError) return false
+        return output.contains("Starting:", ignoreCase = true) ||
+            output.contains("Status: ok", ignoreCase = true) ||
+            output.contains("Warning: Activity not started", ignoreCase = true)
     }
 
     fun enableTrueDesktopFlagsNow(): Boolean {

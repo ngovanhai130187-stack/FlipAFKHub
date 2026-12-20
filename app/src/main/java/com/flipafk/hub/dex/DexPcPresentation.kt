@@ -31,14 +31,12 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.DexWindowPlacement
-import com.flipafk.hub.data.GeminiAssistantController
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
@@ -49,6 +47,7 @@ import com.flipafk.hub.model.PixdeskNotificationItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.model.QuickToolId
+import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.DexVirtualKeyboardConsumer
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
@@ -360,7 +359,6 @@ private class DexDesktopSurface(
     private lateinit var qsEditToolsBtn: TextView
     private var qsEditingTools: Boolean = false
     private lateinit var qsVolLabel: TextView
-    private lateinit var qsVolSeek: SeekBar
     private lateinit var qsDpiLabel: TextView
     private lateinit var qsTaskLabel: TextView
     private lateinit var qsIconSizeLabel: TextView
@@ -691,17 +689,9 @@ private class DexDesktopSurface(
             ).apply { marginEnd = dp(6) }
             setOnClickListener { onTap() }
         }
-        chipRow1.addView(topicChip("✦ Trợ lý Gemini AI") {
-            hideAllPopups()
-            onAppLaunchedHide()
-            GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
-        })
-        chipRow1.addView(topicChip("🚗 Lái xe Google Maps") {
-            hideAllPopups()
-            onAppLaunchedHide()
-            GeminiAssistantController.launchGoogleMapsApp(hostContext, externalDisplay.displayId)
-        })
+        chipRow1.addView(topicChip("☾ Tối / Sáng") { toggleDexDarkMode() })
         chipRow1.addView(topicChip("⚙ DPI & Bố cục") { toggleQuickPanel() })
+        chipRow1.addView(topicChip("🖱 Chuột / Phím BT") { quickActions.openBluetoothDetail() })
         chipRow1.addView(topicChip("🖼 Đổi hình nền") { cycleDexWallpaper() })
         topicsCard.addView(chipRow1)
         searchPopupOverlay.addView(topicsCard)
@@ -1057,11 +1047,12 @@ private class DexDesktopSurface(
         quickPanelOverlay.addView(gridCard)
         renderDexQuickTilesGrid()
 
-        // HÀNG 3: Thanh Âm lượng viên thuốc kiểu One UI 8 (Image 4!)
+        // HÀNG 3: Chỉnh Âm lượng bằng nút Tăng/Giảm (− / +) siêu gọn, dễ bấm chuẩn chuột PC!
         val volCard = LinearLayout(uiContext).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            background = pillBg("#26292E", 22)
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(10), dp(8))
+            background = pillBg("#26292E", 20)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1069,27 +1060,29 @@ private class DexDesktopSurface(
         }
         qsVolLabel = TextView(uiContext).apply {
             text = "🔊 Âm lượng: ${(currentToggleState.mediaVolumeFraction * 100).toInt()}%"
-            textSize = 10.5f
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#E5E7EB"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        qsVolSeek = SeekBar(uiContext).apply {
-            max = 100
-            progress = (currentToggleState.mediaVolumeFraction * 100).toInt().coerceIn(0, 100)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        val frac = p / 100f
-                        quickActions.setMediaVolumeFraction(frac)
-                        currentToggleState = currentToggleState.copy(mediaVolumeFraction = frac)
-                        qsVolLabel.text = "🔊 Âm lượng: $p%"
-                    }
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
+        fun volStepBtn(label: String, delta: Float): TextView = TextView(uiContext).apply {
+            text = label
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = pillBg("#3A3F49", 13)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(26)).apply { marginStart = dp(6) }
+            setOnClickListener {
+                val nextFrac = (currentToggleState.mediaVolumeFraction + delta).coerceIn(0f, 1f)
+                quickActions.setMediaVolumeFraction(nextFrac)
+                currentToggleState = currentToggleState.copy(mediaVolumeFraction = nextFrac)
+                qsVolLabel.text = "🔊 Âm lượng: ${(nextFrac * 100).toInt()}%"
+            }
         }
         volCard.addView(qsVolLabel)
-        volCard.addView(qsVolSeek)
+        volCard.addView(volStepBtn("−", -0.1f))
+        volCard.addView(volStepBtn("+", 0.1f))
         quickPanelOverlay.addView(volCard)
 
         // HÀNG 4: Chỉnh nhanh DPI & Cỡ Taskbar gọn đẹp (bấm − / + tức thì!)
@@ -1485,23 +1478,6 @@ private class DexDesktopSurface(
         }
         centerCluster.addView(taskbarSearchBtn)
         centerCluster.addView(taskbarAppsBtn)
-        val taskbarGeminiBtn = TextView(uiContext).apply {
-            text = "✦"
-            textSize = 14f * taskScaleFactor()
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#7C3AED"))
-            ).apply { cornerRadius = taskDp(14).toFloat() }
-            layoutParams = LinearLayout.LayoutParams(taskDp(28), taskDp(28)).apply { marginEnd = dp(8) }
-            setOnClickListener {
-                hideAllPopups()
-                onAppLaunchedHide()
-                GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
-            }
-        }
-        centerCluster.addView(taskbarGeminiBtn)
 
         val appsScroll = HorizontalScrollView(uiContext).apply {
             isHorizontalScrollBarEnabled = false
@@ -1628,14 +1604,6 @@ private class DexDesktopSurface(
             }
         }
 
-        rightClickMenuOverlay.addView(menuItem("✦ Trợ lý Google Gemini (Alt+Space)") {
-            onAppLaunchedHide()
-            GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
-        })
-        rightClickMenuOverlay.addView(menuItem("🚗 Dẫn đường Google Maps (Lái xe)") {
-            onAppLaunchedHide()
-            GeminiAssistantController.launchGoogleMapsApp(hostContext, externalDisplay.displayId)
-        })
         rightClickMenuOverlay.addView(menuItem("🔍 Tìm kiếm nhanh (Win+S)") { toggleSearchPopup() })
         rightClickMenuOverlay.addView(menuItem("⋮⋮⋮ Tất cả ứng dụng (Win)") { toggleAppsDrawer() })
         rightClickMenuOverlay.addView(menuItem("⚙ Cài đặt nhanh One UI 9") { toggleQuickPanel() })
@@ -1784,17 +1752,6 @@ private class DexDesktopSurface(
                     if (nextVi) "Bàn phím DeX: Tiếng Việt (Telex)" else "Bàn phím DeX: English",
                     Toast.LENGTH_SHORT
                 ).show()
-            }
-            return true
-        }
-        // Alt + Space hoặc Win + G: Kích hoạt nhanh Trợ lý ảo Google Gemini ngay trên màn rời DeX!
-        if ((keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed) ||
-            (keyCode == KeyEvent.KEYCODE_G && event.isMetaPressed)
-        ) {
-            mainHandler.post {
-                hideAllPopups()
-                onAppLaunchedHide()
-                GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
             }
             return true
         }
@@ -2150,7 +2107,6 @@ private class DexDesktopSurface(
         if (::qsVolLabel.isInitialized) {
             val pct = (st.mediaVolumeFraction * 100).toInt().coerceIn(0, 100)
             qsVolLabel.text = "🔊 Âm lượng: $pct%"
-            qsVolSeek.progress = pct
         }
 
         val cal = Calendar.getInstance()
@@ -2252,16 +2208,6 @@ private class DexDesktopSurface(
                 }
                 QuickToolId.DND.id -> DexTileSpec("⊘", "K.làm phiền", st.dndEnabled) {
                     quickActions.toggleDnd(); refreshStatusAsync()
-                }
-                QuickToolId.GEMINI.id -> DexTileSpec("✦", "Gemini AI", true) {
-                    hideAllPopups()
-                    onAppLaunchedHide()
-                    GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
-                }
-                QuickToolId.DRIVING_MODE.id -> DexTileSpec("🚗", "Lái xe", false) {
-                    hideAllPopups()
-                    onAppLaunchedHide()
-                    GeminiAssistantController.launchGoogleMapsApp(hostContext, externalDisplay.displayId)
                 }
                 QuickToolId.LOCATION.id -> DexTileSpec("⌖", "Vị trí", st.locationEnabled) {
                     quickActions.toggleLocationDirect(onRefreshed = { refreshStatusAsync() })
@@ -2569,7 +2515,8 @@ private class DexDesktopSurface(
     fun updateCursorPosition(xNorm: Float, yNorm: Float) {
         cursorNormX = xNorm.coerceIn(0f, 1f)
         cursorNormY = yNorm.coerceIn(0f, 1f)
-        cursorOverlay.visibility = if (FlipControlAccessibilityService.isSystemCursorActive) View.GONE else View.VISIBLE
+        val hasExternalCursor = FlipControlAccessibilityService.isSystemCursorActive || CoverWorkspaceService.isOverlayCursorActive
+        cursorOverlay.visibility = if (hasExternalCursor) View.GONE else View.VISIBLE
         if (cursorOverlay.visibility == View.VISIBLE) {
             cursorOverlay.setNormalizedPosition(cursorNormX, cursorNormY)
         }
@@ -2580,14 +2527,16 @@ private class DexDesktopSurface(
 
     fun dispatchLeftClick(): Boolean {
         if (!isShowingProvider()) return false
-        mainHandler.post {
+        val runClick = Runnable {
             cursorOverlay.triggerClickPulse()
+            CoverWorkspaceService.pulseOverlayCursorClick()
             val downTime = SystemClock.uptimeMillis()
             dispatchMotion(MotionEvent.ACTION_DOWN, downTime, downTime)
             mainHandler.postDelayed({
                 dispatchMotion(MotionEvent.ACTION_UP, downTime, SystemClock.uptimeMillis())
-            }, 34L)
+            }, 16L)
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) runClick.run() else mainHandler.post(runClick)
         return true
     }
 

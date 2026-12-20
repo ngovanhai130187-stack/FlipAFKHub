@@ -138,15 +138,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private val cursorFrameCallback = Choreographer.FrameCallback {
         cursorUpdateScheduled.set(false)
         val view = cursorView ?: return@FrameCallback
-        val lp = cursorParams ?: return@FrameCallback
-        val wm = cursorWindowManager ?: defaultWindowManager
-        val nx = cursorX.toInt()
-        val ny = cursorY.toInt()
-        if (lp.x != nx || lp.y != ny) {
-            lp.x = nx
-            lp.y = ny
-            runCatching { wm.updateViewLayout(view, lp) }
-        }
+        // KHÔNG GỌI wm.updateViewLayout() -> 0ms IPC, vẽ trực tiếp trên GPU 120Hz không độ trễ như chuột PC thật!
+        view.setCursorPositionPx(cursorX, cursorY)
         if (isSystemDragHolding) {
             pumpSystemDragStrokeIfDue(finalRelease = false)
         }
@@ -1484,11 +1477,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
             cursorX = cursorScreenW * 0.5f
             cursorY = cursorScreenH * 0.5f
 
-            val view = DeXSystemCursorView(targetCtx).apply { updateScale(scale) }
-            val boxPx = (88 * scale).toInt().coerceIn(64, 150)
+            val view = DeXSystemCursorView(targetCtx).apply {
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                updateScale(scale)
+                setCursorPositionPx(cursorX, cursorY)
+            }
+            // Lớp phủ toàn màn hình trong suốt không nhận chạm -> di chuyển con trỏ hoàn toàn bằng GPU Canvas, 0ms IPC!
             val params = WindowManager.LayoutParams(
-                boxPx,
-                boxPx,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -1498,8 +1495,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = cursorX.toInt()
-                y = cursorY.toInt()
+                x = 0
+                y = 0
                 windowAnimations = 0
             }
 
@@ -3024,6 +3021,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
             instanceRef?.get()?.exitBankingSafeModeInternal()
         }
 
+        /**
+         * Chủ động tắt sạch dịch vụ Trợ năng 'Pixdesk Quick Control' bằng API Android chính thức `disableSelf()`
+         * khi người dùng mở ứng dụng Ngân hàng / Game yêu cầu tắt Trợ năng (1 chạm, không cần vào Cài đặt!).
+         */
+        fun disableServiceSelf(): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            return runCatching {
+                svc.disableSelf()
+                true
+            }.getOrDefault(false)
+        }
+
         val isEnabled: Boolean get() = instanceRef?.get() != null
         val isFlexEdgePillActive: Boolean get() = instanceRef?.get()?.edgePillView != null
         val isVirtualNavBarActive: Boolean get() = instanceRef?.get()?.virtualNavBarView != null
@@ -3214,21 +3223,24 @@ class FlipControlAccessibilityService : AccessibilityService() {
 }
 
 /**
- * Con trỏ Chuột chuẩn PC với ĐỈNH MŨI TÊN ĐẶT CHÍNH XÁC TẠI (0f, 0f) -> Click đúng pixel đang chỉ!
+ * Con trỏ Chuột chuẩn PC toàn màn hình GPU 120Hz (0ms WindowManager IPC) — đầu mũi tên đặt chính xác tại (posX, posY)!
  */
 private class DeXSystemCursorView(context: Context) : View(context) {
+    private var posX = 960f
+    private var posY = 540f
     private var pulseAlpha = 0
     private var scaleFactor = 1.0f
     private var dragging = false
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = Color.parseColor("#0F172A")
         style = Paint.Style.FILL
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#0F172A")
+        color = Color.WHITE
         style = Paint.Style.STROKE
-        strokeWidth = 3f
+        strokeWidth = 3.2f
+        strokeJoin = Paint.Join.ROUND
     }
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#3B82F6")
@@ -3237,13 +3249,21 @@ private class DeXSystemCursorView(context: Context) : View(context) {
     }
     private val arrowPath = Path().apply {
         moveTo(0f, 0f)
-        lineTo(0f, 42f)
-        lineTo(12f, 31f)
-        lineTo(22f, 48f)
-        lineTo(28f, 44f)
-        lineTo(18f, 27f)
-        lineTo(34f, 27f)
+        lineTo(0f, 38f)
+        lineTo(10.5f, 28f)
+        lineTo(19.5f, 44f)
+        lineTo(25.5f, 40.5f)
+        lineTo(16.5f, 24.5f)
+        lineTo(31f, 24.5f)
         close()
+    }
+
+    fun setCursorPositionPx(x: Float, y: Float) {
+        if (posX != x || posY != y) {
+            posX = x
+            posY = y
+            invalidate()
+        }
     }
 
     fun updateScale(scale: Float) {
@@ -3264,19 +3284,20 @@ private class DeXSystemCursorView(context: Context) : View(context) {
         postDelayed({
             pulseAlpha = 0
             invalidate()
-        }, 160L)
+        }, 140L)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.save()
+        canvas.translate(posX, posY)
         canvas.scale(scaleFactor, scaleFactor)
         if (dragging) {
-            ripplePaint.alpha = 180
+            ripplePaint.alpha = 190
             canvas.drawCircle(4f, 4f, 11f, ripplePaint)
         } else if (pulseAlpha > 0) {
             ripplePaint.alpha = pulseAlpha
-            canvas.drawCircle(6f, 6f, 14f, ripplePaint)
+            canvas.drawCircle(5f, 5f, 13f, ripplePaint)
         }
         canvas.drawPath(arrowPath, fillPaint)
         canvas.drawPath(arrowPath, strokePaint)

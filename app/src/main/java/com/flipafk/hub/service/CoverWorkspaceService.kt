@@ -10,15 +10,30 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.util.DisplayMetrics
 import android.view.Display
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import java.lang.ref.WeakReference
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
@@ -50,6 +65,15 @@ class CoverWorkspaceService : Service() {
 
     private var dexPresentation: DexDesktopHost? = null
     private var attachedDexDisplayId: Int? = null
+    private var overlayCursorView: OverlayPcCursorView? = null
+    private var overlayCursorWm: WindowManager? = null
+    private var overlayCursorDisplayId: Int = Display.DEFAULT_DISPLAY
+    private var overlayCursorW: Int = 1920
+    private var overlayCursorH: Int = 1080
+    @Volatile private var overlayCursorX: Float = 960f
+    @Volatile private var overlayCursorY: Float = 540f
+    private var overlayReturnBarView: View? = null
+    private var overlayReturnBarWm: WindowManager? = null
     private var listenerRegistered = false
     private var wakeReceiverRegistered = false
     private var wasCoverAwakeInService = false
@@ -85,6 +109,7 @@ class CoverWorkspaceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        serviceInstanceRef = WeakReference(this)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         appRepository = AppRepository(applicationContext)
         appRepository.loadPixdeskSettings()
@@ -151,6 +176,10 @@ class CoverWorkspaceService : Service() {
         }
         dismissCoverPresentation()
         dismissDexPresentation()
+        hideOverlayMouseCursorSync()
+        hideOverlayReturnBarSync()
+        serviceInstanceRef?.clear()
+        serviceInstanceRef = null
         CoverSessionStore.setServiceStatus(running = false, coverDisplayId = null, presentationShowing = false)
         super.onDestroy()
     }
@@ -162,6 +191,10 @@ class CoverWorkspaceService : Service() {
         }
         dismissCoverPresentation()
         dismissDexPresentation()
+        hideOverlayMouseCursorSync()
+        hideOverlayReturnBarSync()
+        serviceInstanceRef?.clear()
+        serviceInstanceRef = null
         CoverSessionStore.setServiceStatus(running = false, coverDisplayId = null, presentationShowing = false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -204,6 +237,8 @@ class CoverWorkspaceService : Service() {
         val ext = findActiveExternalDexDisplay()
         if (ext == null) {
             dismissDexPresentation()
+            hideOverlayMouseCursorSync()
+            hideOverlayReturnBarSync()
         } else {
             if (settings.pixdeskEnabled && settings.autoStartDesktopOnPlug && attachedDexDisplayId != ext.displayId && Settings.canDrawOverlays(this)) {
                 showDexPresentationOnExternal()
@@ -356,8 +391,8 @@ class CoverWorkspaceService : Service() {
                 appRepository = appRepository,
                 quickActions = quickActions,
                 useOverlayWindowType = true,
-                onAppLaunchedHidePresentation = { dismissDexPresentation() },
-                onExitDesktop = { dismissDexPresentation() }
+                onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext) },
+                onExitDesktop = { dismissDexPresentation(); hideOverlayReturnBarSync() }
             )
             pres.show()
             pres
@@ -376,8 +411,8 @@ class CoverWorkspaceService : Service() {
                 externalDisplay = ext,
                 appRepository = appRepository,
                 quickActions = quickActions,
-                onAppLaunchedHidePresentation = { dismissDexPresentation() },
-                onExitDesktop = { dismissDexPresentation() }
+                onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext) },
+                onExitDesktop = { dismissDexPresentation(); hideOverlayReturnBarSync() }
             )
             overlayHost.show()
             overlayHost
@@ -401,11 +436,150 @@ class CoverWorkspaceService : Service() {
     }
 
     private fun attachDexHost(host: DexDesktopHost, displayId: Int) {
+        hideOverlayReturnBarSync()
         dexPresentation = host
         attachedDexDisplayId = displayId
         activeDexPresentation = host
         isDexPresentationShowing = true
         FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
+    }
+
+    private fun hideDexForLaunchedApp(extDisplay: Display) {
+        mainHandler.postDelayed({
+            dismissDexPresentation()
+            // Nếu Trợ năng đang tắt (để chạy app Ngân hàng / Game), tự hiện thanh điều hướng DeX gọn nhẹ bằng Overlay!
+            if (!FlipControlAccessibilityService.isEnabled && Settings.canDrawOverlays(this)) {
+                showOverlayReturnBarSync(extDisplay)
+            }
+        }, 120L)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun showOverlayMouseCursorInternal(scale: Float, targetDisplayId: Int) {
+        mainHandler.post {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return@post
+            val disp = displayManager.getDisplay(targetDisplayId) ?: return@post
+            val dm = DisplayMetrics()
+            runCatching { disp.getRealMetrics(dm) }
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                overlayCursorW = dm.widthPixels
+                overlayCursorH = dm.heightPixels
+            }
+            if (overlayCursorView != null && overlayCursorDisplayId == targetDisplayId) {
+                overlayCursorView?.updateScale(scale)
+                return@post
+            }
+            hideOverlayMouseCursorSync()
+            val dispCtx = createDisplayContext(disp)
+            val overlayCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrDefault(dispCtx)
+            } else dispCtx
+            val wm = overlayCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+            overlayCursorX = overlayCursorW * 0.5f
+            overlayCursorY = overlayCursorH * 0.5f
+            val view = OverlayPcCursorView(overlayCtx).apply {
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                updateScale(scale)
+                setCursorPx(overlayCursorX, overlayCursorY)
+            }
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                windowAnimations = 0
+            }
+            runCatching {
+                wm.addView(view, lp)
+                overlayCursorView = view
+                overlayCursorWm = wm
+                overlayCursorDisplayId = targetDisplayId
+                isOverlayCursorActive = true
+            }
+        }
+    }
+
+    private fun hideOverlayMouseCursorSync() {
+        val v = overlayCursorView
+        val wm = overlayCursorWm
+        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
+        overlayCursorView = null
+        overlayCursorWm = null
+        isOverlayCursorActive = false
+    }
+
+    private fun showOverlayReturnBarSync(extDisplay: Display) {
+        hideOverlayReturnBarSync()
+        val dispCtx = createDisplayContext(extDisplay)
+        val overlayCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrDefault(dispCtx)
+        } else dispCtx
+        val wm = overlayCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val density = overlayCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+        fun d(v: Int) = (v * density).toInt()
+
+        val pill = LinearLayout(overlayCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(d(12), d(5), d(12), d(5))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E6111622"))
+                cornerRadius = d(20).toFloat()
+                setStroke(d(1), Color.parseColor("#3DFFFFFF"))
+            }
+        }
+        fun btn(label: String, highlight: Boolean = false, onTap: () -> Unit): TextView = TextView(overlayCtx).apply {
+            text = label
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (highlight) Color.parseColor("#111827") else Color.WHITE)
+            setPadding(d(11), d(5), d(11), d(5))
+            if (highlight) {
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#F0DCC8"))
+                    cornerRadius = d(14).toFloat()
+                }
+            }
+            setOnClickListener { onTap() }
+        }
+        pill.addView(btn("◁") { WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_BACK) })
+        pill.addView(btn("▢") { WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_APP_SWITCH) })
+        pill.addView(btn("DeX", highlight = true) { showDexPresentationOnExternal() })
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = d(8)
+            windowAnimations = 0
+        }
+        runCatching {
+            wm.addView(pill, lp)
+            overlayReturnBarView = pill
+            overlayReturnBarWm = wm
+        }
+    }
+
+    private fun hideOverlayReturnBarSync() {
+        val v = overlayReturnBarView
+        val wm = overlayReturnBarWm
+        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
+        overlayReturnBarView = null
+        overlayReturnBarWm = null
     }
 
     private fun dismissCoverPresentation() {
@@ -493,5 +667,133 @@ class CoverWorkspaceService : Service() {
 
         @Volatile
         var isDexPresentationShowing: Boolean = false
+
+        @Volatile
+        var isOverlayCursorActive: Boolean = false
+
+        private var serviceInstanceRef: WeakReference<CoverWorkspaceService>? = null
+
+        fun setOverlayMouseVisible(visible: Boolean, scale: Float = 1.0f, targetDisplayId: Int = Display.DEFAULT_DISPLAY) {
+            val svc = serviceInstanceRef?.get() ?: return
+            if (visible) svc.showOverlayMouseCursorInternal(scale, targetDisplayId)
+            else svc.mainHandler.post { svc.hideOverlayMouseCursorSync() }
+        }
+
+        fun moveOverlayCursorBy(dxPx: Float, dyPx: Float): Pair<Float, Float>? {
+            val svc = serviceInstanceRef?.get() ?: return null
+            if (!isOverlayCursorActive) return null
+            svc.overlayCursorX = (svc.overlayCursorX + dxPx).coerceIn(0f, (svc.overlayCursorW - 4).toFloat())
+            svc.overlayCursorY = (svc.overlayCursorY + dyPx).coerceIn(0f, (svc.overlayCursorH - 4).toFloat())
+            val x = svc.overlayCursorX
+            val y = svc.overlayCursorY
+            svc.mainHandler.post { svc.overlayCursorView?.setCursorPx(x, y) }
+            return (x / svc.overlayCursorW.coerceAtLeast(1)) to (y / svc.overlayCursorH.coerceAtLeast(1))
+        }
+
+        fun setOverlayCursorNormalized(xNorm: Float, yNorm: Float): Pair<Float, Float>? {
+            val svc = serviceInstanceRef?.get() ?: return null
+            if (!isOverlayCursorActive) return null
+            val nx = xNorm.coerceIn(0f, 1f)
+            val ny = yNorm.coerceIn(0f, 1f)
+            svc.overlayCursorX = (nx * (svc.overlayCursorW - 4).coerceAtLeast(1))
+            svc.overlayCursorY = (ny * (svc.overlayCursorH - 4).coerceAtLeast(1))
+            val x = svc.overlayCursorX
+            val y = svc.overlayCursorY
+            svc.mainHandler.post { svc.overlayCursorView?.setCursorPx(x, y) }
+            return nx to ny
+        }
+
+        fun recenterOverlayCursor(): Pair<Float, Float>? {
+            val svc = serviceInstanceRef?.get() ?: return null
+            if (!isOverlayCursorActive) return null
+            svc.overlayCursorX = svc.overlayCursorW * 0.5f
+            svc.overlayCursorY = svc.overlayCursorH * 0.5f
+            val x = svc.overlayCursorX
+            val y = svc.overlayCursorY
+            svc.mainHandler.post { svc.overlayCursorView?.setCursorPx(x, y) }
+            return 0.5f to 0.5f
+        }
+
+        fun getOverlayCursorPx(): Pair<Float, Float>? {
+            val svc = serviceInstanceRef?.get() ?: return null
+            return svc.overlayCursorX to svc.overlayCursorY
+        }
+
+        fun pulseOverlayCursorClick() {
+            val svc = serviceInstanceRef?.get() ?: return
+            svc.mainHandler.post { svc.overlayCursorView?.pulseClick() }
+        }
+    }
+}
+
+/**
+ * Con trỏ Chuột PC phần cứng 120Hz chạy bằng Overlay (KHÔNG cần bật Trợ năng 'Pixdesk Quick Control'!)
+ */
+private class OverlayPcCursorView(context: Context) : View(context) {
+    private var pxX = 960f
+    private var pxY = 540f
+    private var scale = 1.0f
+    private var pulseAlpha = 0
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0F172A")
+        style = Paint.Style.FILL
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 3.2f
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38BDF8")
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f
+    }
+    private val arrowPath = Path().apply {
+        moveTo(0f, 0f)
+        lineTo(0f, 38f)
+        lineTo(10.5f, 28f)
+        lineTo(19.5f, 44f)
+        lineTo(25.5f, 40.5f)
+        lineTo(16.5f, 24.5f)
+        lineTo(31f, 24.5f)
+        close()
+    }
+
+    fun setCursorPx(x: Float, y: Float) {
+        if (pxX != x || pxY != y) {
+            pxX = x
+            pxY = y
+            invalidate()
+        }
+    }
+
+    fun updateScale(s: Float) {
+        scale = s.coerceIn(0.75f, 1.5f)
+        invalidate()
+    }
+
+    fun pulseClick() {
+        pulseAlpha = 220
+        invalidate()
+        postDelayed({
+            pulseAlpha = 0
+            invalidate()
+        }, 140L)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.save()
+        canvas.translate(pxX, pxY)
+        canvas.scale(scale, scale)
+        if (pulseAlpha > 0) {
+            ripplePaint.alpha = pulseAlpha
+            canvas.drawCircle(5f, 5f, 13f, ripplePaint)
+        }
+        canvas.drawPath(arrowPath, fillPaint)
+        canvas.drawPath(arrowPath, strokePaint)
+        canvas.restore()
     }
 }

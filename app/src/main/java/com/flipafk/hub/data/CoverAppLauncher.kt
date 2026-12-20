@@ -1,5 +1,6 @@
 package com.flipafk.hub.data
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.ComponentName
@@ -17,6 +18,7 @@ import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.dex.DexDesktopActivity
 import com.flipafk.hub.service.FlipControlAccessibilityService
+import java.lang.ref.WeakReference
 
 enum class FlexScaleMode(val id: String, val label: String) {
     FIT_FLEX_FULL("fit_full", "Khớp Flex (720×748)"),
@@ -44,6 +46,36 @@ data class LaunchResult(
 )
 
 object CoverAppLauncher {
+
+    @Volatile
+    private var foregroundActivityRef: WeakReference<Activity>? = null
+
+    fun registerForegroundActivity(activity: Activity?) {
+        foregroundActivityRef = activity?.let { WeakReference(it) }
+    }
+
+    private fun resolveLaunchContext(fallback: Context): Context {
+        if (fallback is Activity && !fallback.isFinishing && !fallback.isDestroyed) return fallback
+        val live = foregroundActivityRef?.get()
+        if (live != null && !live.isFinishing && !live.isDestroyed) return live
+        return fallback
+    }
+
+    private fun buildDisplayOptions(displayId: Int, bounds: Rect? = null): ActivityOptions {
+        val opts = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            opts.launchDisplayId = displayId
+            if (bounds != null) opts.setLaunchBounds(bounds)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                opts.setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            }
+        }
+        return opts
+    }
 
     fun canStartActivityOnDisplay(context: Context, displayId: Int, intent: Intent): Boolean {
         if (displayId == Display.DEFAULT_DISPLAY) return true
@@ -200,8 +232,9 @@ object CoverAppLauncher {
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val targetDisplayId = targetDisp.displayId
+        val launcherCtx = resolveLaunchContext(context)
         val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
-        val launchIntent = resolveLaunchIntent(context, packageName, resolvedActivity) ?: return false
+        val launchIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity) ?: return false
         launchIntent.flags = if (isSensitive) {
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         } else {
@@ -210,36 +243,44 @@ object CoverAppLauncher {
                 Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
 
-        // KHÔNG chặn cứng theo isActivityStartAllowedOnDisplay() vì trên One UI 7/8/9 nhiều app vẫn chạy trực tiếp được bằng launchDisplayId / LauncherApps!
+        // Chống lỗi Android 14/15/16 chặn ngầm Background Activity Launch (BAL) từ Service:
+        // Ưu tiên LauncherApps + Foreground Activity Context và chỉ xác nhận thành công khi thực sự đủ điều kiện chạy đa màn hình!
+        val allowedBySystem = canStartActivityOnDisplay(launcherCtx, targetDisplayId, launchIntent)
+        val hasForegroundActivity = launcherCtx is Activity
+        if (!allowedBySystem && !hasForegroundActivity) return false
+
         val bounds = if (isSensitive) null else computeDesktopPlacementBounds(targetDisp, placement)
-        val opts = ActivityOptions.makeBasic().apply {
-            launchDisplayId = targetDisplayId
-            if (bounds != null) setLaunchBounds(bounds)
+        val cn = resolveLauncherComponent(launcherCtx, packageName, resolvedActivity)
+        if (cn != null) {
+            val launcherApps = launcherCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+            val opts = buildDisplayOptions(targetDisplayId, bounds)
+            if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), bounds, opts.toBundle()); true }.getOrDefault(false)) {
+                return true
+            }
+            if (bounds != null) {
+                val plainOpts = buildDisplayOptions(targetDisplayId, null)
+                if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, plainOpts.toBundle()); true }.getOrDefault(false)) {
+                    return true
+                }
+            }
         }
-        if (runCatching { context.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
+
+        val opts = buildDisplayOptions(targetDisplayId, bounds)
+        if (runCatching { launcherCtx.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
             return true
         }
         if (bounds != null) {
-            val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-            if (runCatching { context.startActivity(launchIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
+            val plainOpts = buildDisplayOptions(targetDisplayId, null)
+            if (runCatching { launcherCtx.startActivity(launchIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
                 return true
             }
         }
         if (!isSensitive) {
-            // Dự phòng cờ đơn nhiệm cho các app singleInstance (Zalo, Samsung, Game) khi MULTIPLE_TASK bị từ chối
-            val singleIntent = resolveLaunchIntent(context, packageName, resolvedActivity)?.apply {
+            val singleIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity)?.apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             }
-            val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-            if (singleIntent != null && runCatching { context.startActivity(singleIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
-                return true
-            }
-        }
-        val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
-        if (cn != null) {
-            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-            val plainOpts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-            if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), bounds, plainOpts.toBundle()); true }.getOrDefault(false)) {
+            val plainOpts = buildDisplayOptions(targetDisplayId, null)
+            if (singleIntent != null && runCatching { launcherCtx.startActivity(singleIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
                 return true
             }
         }
@@ -281,23 +322,37 @@ object CoverAppLauncher {
             val isOnCoverDisplay = currentDisplayId != Display.DEFAULT_DISPLAY
 
             // Khi đang ở Màn ngoài Flex Window (Z Flip 5 Display #1):
-            // Ưu tiên khởi chạy ĐÍCH DANH lên Cover Display bằng launchDisplayId (hoặc Wireless ADB sạch)
-            // -> Đảm bảo TẤT CẢ ứng dụng kể cả NGÂN HÀNG (VCB, TCB, MB, BIDV, MoMo...) mở ngay ngoài màn hình, KHÔNG bắt mở màn trong!
+            // Ưu tiên khởi chạy ĐÍCH DANH lên Cover Display bằng Wireless ADB hoặc launchDisplayId
+            // -> Đảm bảo 100% ứng dụng (Ngân hàng, Game, Mạng xã hội) mở NGAY MÀN NGOÀI, TUYỆT ĐỐI KHÔNG đề nghị mở màn hình trong!
             if (isOnCoverDisplay) {
-                if (WirelessAdbEngine.isConnected()) {
+                val preset = AppRepository.settingsFlow.value.coverAspectPreset
+                if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
+                    if (preset != com.flipafk.hub.model.CoverAspectPreset.NATIVE) {
+                        WirelessAdbEngine.applyCoverAspectPresetAsync(currentDisplayId, preset)
+                    }
                     WirelessAdbEngine.launchAppOnCoverDisplayAsync(
                         packageName = packageName,
                         activityName = resolvedActivity,
                         coverDisplayId = currentDisplayId
-                    )
+                    ) { adbOk ->
+                        if (!adbOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                            val coverOpts = buildDisplayOptions(currentDisplayId, null)
+                            val ok = runCatching { context.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)
+                            if (!ok) {
+                                val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
+                                if (cn != null) {
+                                    val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+                                    runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, coverOpts.toBundle()) }
+                                }
+                            }
+                        }
+                    }
                     return LaunchResult(true, true, currentDisplayId)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                    val coverOpts = ActivityOptions.makeBasic().apply { launchDisplayId = currentDisplayId }
-                    if (runCatching { context.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)) {
-                        return LaunchResult(true, true, currentDisplayId)
-                    }
+                    val coverOpts = buildDisplayOptions(currentDisplayId, null)
                     val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
                     if (cn != null) {
                         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
@@ -305,14 +360,9 @@ object CoverAppLauncher {
                             return LaunchResult(true, true, currentDisplayId)
                         }
                     }
-                }
-                if (WirelessAdbEngine.isPaired(context)) {
-                    WirelessAdbEngine.launchAppOnCoverDisplayAsync(
-                        packageName = packageName,
-                        activityName = resolvedActivity,
-                        coverDisplayId = currentDisplayId
-                    )
-                    return LaunchResult(true, true, currentDisplayId)
+                    if (runCatching { context.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)) {
+                        return LaunchResult(true, true, currentDisplayId)
+                    }
                 }
             }
 

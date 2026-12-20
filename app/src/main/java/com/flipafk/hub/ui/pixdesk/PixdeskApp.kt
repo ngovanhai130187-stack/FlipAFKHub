@@ -50,7 +50,6 @@ import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.DexWindowPlacement
-import com.flipafk.hub.data.GeminiAssistantController
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
@@ -450,9 +449,6 @@ fun PixdeskApp(
                                         CoverSessionStore.selectTab(CoverTab.APPS)
                                         onOpenCoverWorkspace()
                                     },
-                                    onLaunchGemini = {
-                                        GeminiAssistantController.launchGeminiVoice(context, displayProfile.displayId)
-                                    },
                                     onDoubleTapAvatar = {
                                         if (settings.doubleTapToSleepEnabled) {
                                             FlipControlAccessibilityService.performLockScreen()
@@ -531,10 +527,15 @@ fun PixdeskApp(
                                             onOpenAirMouse = {
                                                 if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                                             },
-                                            onLaunchGemini = {
-                                                GeminiAssistantController.launchGeminiVoice(context, displayProfile.displayId)
-                                            },
                                             onOpenDrivingMode = { showDrivingMode = true },
+                                            onDisableAccessibilityCompat = {
+                                                if (FlipControlAccessibilityService.disableServiceSelf()) {
+                                                    refreshTogglesAsync()
+                                                    Toast.makeText(context, "Đã tắt Pixdesk Quick Control — mở mọi App Ngân hàng & Game mượt!", Toast.LENGTH_LONG).show()
+                                                } else {
+                                                    quickActions.openAccessibilitySettings()
+                                                }
+                                            },
                                             onCancelCountdown = { mouseCountdownSeconds = null }
                                         )
                                     }

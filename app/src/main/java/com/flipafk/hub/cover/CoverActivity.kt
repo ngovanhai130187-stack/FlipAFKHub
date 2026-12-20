@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.QuickActionsController
@@ -173,6 +174,11 @@ class CoverActivity : ComponentActivity() {
     override fun onRestart() {
         super.onRestart()
         CoverSessionStore.selectTab(CoverTab.APPS)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CoverAppLauncher.registerForegroundActivity(this)
     }
 
     override fun onStart() {

@@ -40,6 +40,7 @@ import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.service.FlipControlAccessibilityService
 
 /**
  * Màn hình Chính Pixdesk v21 (One UI 9 DeX & Flex Window) — Đã bỏ chế độ Lối tắt & Treo máy AFK!
@@ -67,8 +68,8 @@ fun PixdeskHomeWorkspaceScreen(
     onLaunchDexDesktop: () -> Unit,
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
-    onLaunchGemini: () -> Unit = {},
     onOpenDrivingMode: () -> Unit = {},
+    onDisableAccessibilityCompat: () -> Unit = {},
     onCancelCountdown: () -> Unit
 ) {
     val isDark = settings.wallpaperPreset.isDark
@@ -102,8 +103,8 @@ fun PixdeskHomeWorkspaceScreen(
             onLaunchDexDesktop = onLaunchDexDesktop,
             onConnectTvMirror = onConnectTvMirror,
             onOpenAirMouse = onOpenAirMouse,
-            onLaunchGemini = onLaunchGemini,
             onOpenDrivingMode = onOpenDrivingMode,
+            onDisableAccessibilityCompat = onDisableAccessibilityCompat,
             onCancelCountdown = onCancelCountdown
         )
         return
@@ -350,44 +351,35 @@ fun PixdeskHomeWorkspaceScreen(
             }
         }
 
-        // 3.5. Thẻ One UI 9 AI & Lái xe (Trợ lý Google Gemini + Chế độ Lái xe Google Maps)
-        item(key = "home_gemini_driving_bar") {
+        // 3.5. Thẻ Hỗ trợ Lái xe (Biển báo · Đèn giao thông · Người đọc tiếng Việt) — đã bỏ trợ lý Gemini!
+        item(key = "home_driving_bar") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF0369A1))))
+                    .clickable(onClick = onOpenDrivingMode)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED))))
-                        .clickable(onClick = onLaunchGemini)
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(20.dp), tint = Color.White)
+                    Box(
+                        modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x33FFFFFF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(21.dp), tint = Color.White)
+                    }
                     Column {
-                        Text("Trợ lý Gemini", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                        Text("Hỏi AI bằng giọng nói", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                        Text("Hỗ trợ Lái xe One UI 9", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text("Biển báo VN · Đèn giao thông · Giọng đọc tiếng Việt", fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.88f), maxLines = 1)
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF059669), Color(0xFF0284C7))))
-                        .clickable(onClick = onOpenDrivingMode)
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(20.dp), tint = Color.White)
-                    Column {
-                        Text("Lái xe One UI 9", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                        Text("Gemini & Google Maps", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
-                    }
-                }
+                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Color.White)
             }
         }
 
@@ -612,8 +604,8 @@ private fun AppllamaHomeWorkspaceContent(
     onLaunchDexDesktop: () -> Unit,
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
-    onLaunchGemini: () -> Unit,
     onOpenDrivingMode: () -> Unit,
+    onDisableAccessibilityCompat: () -> Unit,
     onCancelCountdown: () -> Unit
 ) {
     val palette = AppllamaTheme.paletteFor(settings)
@@ -816,44 +808,56 @@ private fun AppllamaHomeWorkspaceContent(
                     )
                 }
 
-                // Hàng One UI 9 AI & Lái xe (Gemini Assistant + Chế độ Lái xe Google Maps)
+                // Thẻ Hỗ trợ Lái xe One UI 9 (Biển báo VN + Đèn giao thông + Người đọc tiếng Việt)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF0369A1))))
+                        .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp))
+                        .clickable(onClick = onOpenDrivingMode)
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED))))
-                            .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp))
-                            .clickable(onClick = onLaunchGemini)
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(19.dp), tint = Color.White)
+                        Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(21.dp), tint = Color.White)
                         Column {
-                            Text("Trợ lý Gemini", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                            Text("Hỏi AI giọng nói", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                            Text("Hỗ trợ Lái xe One UI 9", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Biển báo VN · Đèn giao thông · Người đọc tiếng Việt", fontSize = 10.sp, color = Color.White.copy(alpha = 0.88f), maxLines = 1)
                         }
                     }
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(19.dp), tint = Color.White)
+                }
+
+                // Nếu Trợ năng đang bật, hiện nút gọn 1 chạm Tắt Trợ năng cho App Ngân hàng & Game!
+                if (toggleState.accessibilityReady) {
                     Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF059669), Color(0xFF0284C7))))
-                            .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp))
-                            .clickable(onClick = onOpenDrivingMode)
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.lensCard)
+                            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(16.dp))
+                            .clickable(onClick = onDisableAccessibilityCompat)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(19.dp), tint = Color.White)
-                        Column {
-                            Text("Lái xe UI 9", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                            Text("Gemini & Maps", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(16.dp), tint = palette.success)
+                            Text(
+                                text = "Tạm tắt Pixdesk Quick Control (cho App Ngân hàng / Game)",
+                                fontSize = 11.sp,
+                                color = palette.labelPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+                        Text("Tắt ngay", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = palette.brandChampagne)
                     }
                 }
             }

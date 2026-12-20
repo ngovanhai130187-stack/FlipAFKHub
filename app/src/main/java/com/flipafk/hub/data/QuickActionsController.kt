@@ -344,8 +344,11 @@ class QuickActionsController(private val context: Context) {
     }
 
     // =========================================================================
-    // ĐỘNG CƠ BẬT/TẮT NGẦM 100% KHÔNG CHUYỂN HƯỚNG CÀI ĐẶT (0ms UI + ADB + TRỢ NĂNG QUICK TILE!)
+    // ĐỘNG CƠ BẬT/TẮT NGẦM 100% TUYỆT ĐỐI KHÔNG CHUYỂN HƯỚNG CÀI ĐẶT!
     // =========================================================================
+
+    private fun tryEnsureAdbSilent(): Boolean =
+        WirelessAdbEngine.isConnected() || WirelessAdbEngine.ensureConnectedFast(appCtx)
 
     private fun triggerAccessibilityTileSilent(
         keywords: List<String>,
@@ -360,20 +363,19 @@ class QuickActionsController(private val context: Context) {
                 friendlyName = friendlyName,
                 stateChangedVerifier = verifier,
                 onFinished = {
-                    // Đồng bộ lại 2 nhịp để phần cứng radio (BT/Hotspot/4G) kịp cập nhật trạng thái thực — KHÔNG nhảy sang Cài đặt!
                     mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 220L)
                     mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 900L)
                 }
             )
             if (triggered) return
         }
+        // TUYỆT ĐỐI KHÔNG mở trang Cài đặt hay hiện hộp thoại làm gián đoạn khi chạm nhanh!
         refreshNowAsync(onRefreshed)
         Toast.makeText(
             appCtx,
-            "Hãy bật Trợ năng 'Pixdesk Quick Control' hoặc Gỡ lỗi Wi-Fi để tự bật/tắt $friendlyName ngầm (giữ lâu để mở chi tiết)",
+            "Kết nối Gỡ lỗi Wi-Fi 1 lần để bật/tắt $friendlyName ngầm 1 chạm (nhấn giữ nếu muốn mở chi tiết)",
             Toast.LENGTH_SHORT
         ).show()
-        onNeedUnlockWizard()
     }
 
     @Suppress("DEPRECATION")
@@ -382,7 +384,7 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(wifiConnected = next) }
 
         toggleExecutor.execute {
-            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setWifiEnabledDirect(next)) {
+            if (tryEnsureAdbSilent() && WirelessAdbEngine.setWifiEnabledDirect(next)) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
@@ -415,7 +417,7 @@ class QuickActionsController(private val context: Context) {
 
         toggleExecutor.execute {
             // Tầng 1: Wireless ADB (cmd bluetooth_manager / svc bluetooth / cmd statusbar click-tile Bluetooth — NGẦM 100%!)
-            if (WirelessAdbEngine.isConnected()) {
+            if (tryEnsureAdbSilent()) {
                 val cmdOk = runCatching { WirelessAdbEngine.setBluetoothEnabledDirect(next) }.getOrDefault(false)
                 if (cmdOk) {
                     for (attempt in 0 until 5) {
@@ -426,7 +428,6 @@ class QuickActionsController(private val context: Context) {
                         }
                     }
                 }
-                // Thử thêm bấm trực tiếp Quick Tile Bluetooth qua StatusBarManagerService ngầm
                 if (WirelessAdbEngine.clickSystemQuickTileDirect(listOf("Bluetooth", "bt"))) {
                     for (attempt in 0 until 5) {
                         runCatching { Thread.sleep(170L) }
@@ -451,7 +452,6 @@ class QuickActionsController(private val context: Context) {
                     return@execute
                 }
             }
-            // Tầng 3: Trợ năng Quick Tile One UI ngầm — TUYỆT ĐỐI KHÔNG chuyển hướng về màn hình Cài đặt Bluetooth!
             mainHandler.post {
                 triggerAccessibilityTileSilent(
                     keywords = listOf("bluetooth"),
@@ -470,7 +470,7 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(mobileDataConnected = next) }
 
         toggleExecutor.execute {
-            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setMobileDataEnabledDirect(next)) {
+            if (tryEnsureAdbSilent() && WirelessAdbEngine.setMobileDataEnabledDirect(next)) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
@@ -492,10 +492,9 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(hotspotEnabled = next) }
 
         toggleExecutor.execute {
-            if (WirelessAdbEngine.isConnected()) {
+            if (tryEnsureAdbSilent()) {
                 val cmdOk = runCatching { WirelessAdbEngine.setHotspotEnabledDirect(next) }.getOrDefault(false)
                 if (cmdOk) {
-                    // Điểm truy cập cá nhân Samsung mất ~400-1200ms để khởi tạo SoftAP/swlan0
                     for (attempt in 0 until 6) {
                         runCatching { Thread.sleep(210L) }
                         if (isPersonalHotspotActive() == next) {
@@ -512,8 +511,6 @@ class QuickActionsController(private val context: Context) {
                     }
                 }
             }
-            // Tầng 2: Trợ năng Quick Tile One UI (tự bung Quick Panel + tìm Điểm truy cập di động + tự xác nhận tắt Wi-Fi nếu cần)
-            // TUYỆT ĐỐI KHÔNG chuyển hướng sang màn hình Cài đặt Điểm phát!
             mainHandler.post {
                 triggerAccessibilityTileSilent(
                     keywords = listOf("diem truy cap di dong", "diem truy cap", "mobile hotspot", "hotspot", "phat wifi", "chia se mang", "diem phat"),
@@ -532,7 +529,7 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(locationEnabled = next) }
 
         toggleExecutor.execute {
-            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setLocationEnabledDirect(next)) {
+            if (tryEnsureAdbSilent() && WirelessAdbEngine.setLocationEnabledDirect(next)) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
@@ -564,7 +561,7 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(powerSaveEnabled = next) }
 
         toggleExecutor.execute {
-            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setPowerSavingDirect(next)) {
+            if (tryEnsureAdbSilent() && WirelessAdbEngine.setPowerSavingDirect(next)) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
@@ -593,7 +590,7 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(nfcEnabled = next) }
 
         toggleExecutor.execute {
-            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setNfcEnabledDirect(next)) {
+            if (tryEnsureAdbSilent() && WirelessAdbEngine.setNfcEnabledDirect(next)) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
@@ -615,7 +612,7 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(airplaneModeOn = next) }
 
         toggleExecutor.execute {
-            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setAirplaneModeDirect(next)) {
+            if (tryEnsureAdbSilent() && WirelessAdbEngine.setAirplaneModeDirect(next)) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
@@ -637,7 +634,7 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(darkModeEnabled = next) }
 
         toggleExecutor.execute {
-            if (WirelessAdbEngine.isConnected() && WirelessAdbEngine.setDarkModeEnabledDirect(next)) {
+            if (tryEnsureAdbSilent() && WirelessAdbEngine.setDarkModeEnabledDirect(next)) {
                 scheduleFastStateVerify(onRefreshed)
                 return@execute
             }
@@ -674,7 +671,7 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleAutoBrightness(): Boolean {
         if (!Settings.System.canWrite(appCtx)) {
-            openWriteSettingsPermission()
+            Toast.makeText(appCtx, "Cấp quyền Sửa cài đặt hệ thống để bật/tắt Độ sáng tự động ngầm", Toast.LENGTH_SHORT).show()
             return false
         }
         val cur = Settings.System.getInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
@@ -745,22 +742,25 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleDnd(onNeedPermission: () -> Unit = {}): Boolean {
         if (!notificationManager.isNotificationPolicyAccessGranted) {
-            if (FlipControlAccessibilityService.isEnabled) {
-                val targetDnd = !lastKnownState.dndEnabled
-                patchOptimistic { it.copy(dndEnabled = targetDnd) }
-                triggerAccessibilityTileSilent(
-                    keywords = listOf("khong lam phien", "do not disturb"),
-                    friendlyName = "Không làm phiền",
-                    verifier = {
-                        (notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) == targetDnd
-                    },
-                    onRefreshed = {}
-                )
-                return targetDnd
+            val targetDnd = !lastKnownState.dndEnabled
+            patchOptimistic { it.copy(dndEnabled = targetDnd) }
+            toggleExecutor.execute {
+                if (tryEnsureAdbSilent() && WirelessAdbEngine.setDndEnabledDirect(targetDnd)) {
+                    scheduleFastStateVerify {}
+                    return@execute
+                }
+                mainHandler.post {
+                    triggerAccessibilityTileSilent(
+                        keywords = listOf("khong lam phien", "do not disturb"),
+                        friendlyName = "Không làm phiền",
+                        verifier = {
+                            (notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) == targetDnd
+                        },
+                        onRefreshed = {}
+                    )
+                }
             }
-            Toast.makeText(appCtx, "Bật Trợ năng hoặc cấp quyền Không làm phiền (giữ lâu để mở cài đặt)", Toast.LENGTH_SHORT).show()
-            onNeedPermission()
-            return false
+            return targetDnd
         }
         val isCurrentlyDnd = notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
         val next = !isCurrentlyDnd
@@ -780,40 +780,39 @@ class QuickActionsController(private val context: Context) {
             }
             return true
         }
-        if (WirelessAdbEngine.isConnected()) {
-            toggleExecutor.execute {
-                runCatching { WirelessAdbEngine.setAutoRotateEnabledDirect(enabled) }
+        toggleExecutor.execute {
+            if (tryEnsureAdbSilent() && WirelessAdbEngine.setAutoRotateEnabledDirect(enabled)) {
+                scheduleFastStateVerify {}
+                return@execute
             }
-            return true
-        }
-        if (FlipControlAccessibilityService.isEnabled) {
-            val currentlyOn = runCatching {
-                Settings.System.getInt(appCtx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
-            }.getOrDefault(false)
-            if (currentlyOn != enabled) {
-                FlipControlAccessibilityService.toggleOneUiQuickTile(
-                    keywords = listOf("tu dong xoay", "auto rotate", "chan dung", "portrait"),
-                    friendlyName = "Tự xoay",
-                    stateChangedVerifier = {
-                        runCatching {
-                            Settings.System.getInt(appCtx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
-                        }.getOrDefault(false) == enabled
-                    },
-                    onFinished = { refreshNowAsync() }
-                )
+            mainHandler.post {
+                if (FlipControlAccessibilityService.isEnabled) {
+                    val currentlyOn = runCatching {
+                        Settings.System.getInt(appCtx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+                    }.getOrDefault(false)
+                    if (currentlyOn != enabled) {
+                        FlipControlAccessibilityService.toggleOneUiQuickTile(
+                            keywords = listOf("tu dong xoay", "auto rotate", "chan dung", "portrait"),
+                            friendlyName = "Tự xoay",
+                            stateChangedVerifier = {
+                                runCatching {
+                                    Settings.System.getInt(appCtx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+                                }.getOrDefault(false) == enabled
+                            },
+                            onFinished = { refreshNowAsync() }
+                        )
+                    }
+                }
             }
-            return true
         }
-        return false
+        return true
     }
 
     fun toggleAutoRotate(onNeedPermission: () -> Unit = {}): Boolean {
         val current = Settings.System.getInt(appCtx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         val next = !current
-        if (setAutoRotateDirect(next, onNeedPermission)) return next
-        Toast.makeText(appCtx, "Cấp quyền Sửa cài đặt hệ thống để đồng bộ tự xoay", Toast.LENGTH_SHORT).show()
-        onNeedPermission()
-        return false
+        setAutoRotateDirect(next, onNeedPermission)
+        return next
     }
 
     fun toggleFlexEdgePill(): Boolean {
