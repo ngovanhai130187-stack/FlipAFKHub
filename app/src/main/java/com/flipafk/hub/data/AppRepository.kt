@@ -60,16 +60,15 @@ class AppRepository(private val context: Context) {
         var quickTools = parseToolIds(prefs.getString(KEY_QUICK_TOOLS, null), QuickToolId.defaultQuickSettingsIds)
         var coverTools = parseToolIds(prefs.getString(KEY_COVER_TOOLS, null), QuickToolId.defaultCoverIds)
         var dexTools = parseToolIds(prefs.getString(KEY_DEX_TOOLS, null), QuickToolId.defaultDexIds)
-        if (!prefs.getBoolean(KEY_V23_TOOLS_MIGRATED, false)) {
-            val v23Add = listOf(QuickToolId.GEMINI.id, QuickToolId.DRIVING_MODE.id)
-            quickTools = (quickTools + v23Add).distinct()
-            coverTools = (coverTools + v23Add).distinct()
-            dexTools = (dexTools + v23Add).distinct()
+        if (!prefs.getBoolean(KEY_V101_TOOLS_MIGRATED, false)) {
+            quickTools = QuickToolId.sanitizeList(quickTools + listOf(QuickToolId.DRIVING_MODE.id, QuickToolId.COVER_ASPECT.id), QuickToolId.defaultQuickSettingsIds)
+            coverTools = QuickToolId.sanitizeList(coverTools + listOf(QuickToolId.DRIVING_MODE.id, QuickToolId.COVER_ASPECT.id), QuickToolId.defaultCoverIds)
+            dexTools = QuickToolId.sanitizeList(dexTools, QuickToolId.defaultDexIds)
             prefs.edit()
                 .putString(KEY_QUICK_TOOLS, quickTools.joinToString(","))
                 .putString(KEY_COVER_TOOLS, coverTools.joinToString(","))
                 .putString(KEY_DEX_TOOLS, dexTools.joinToString(","))
-                .putBoolean(KEY_V23_TOOLS_MIGRATED, true)
+                .putBoolean(KEY_V101_TOOLS_MIGRATED, true)
                 .apply()
         }
         val loaded = PixdeskSettings(
@@ -118,10 +117,13 @@ class AppRepository(private val context: Context) {
             desktopLandscape = prefs.getBoolean(KEY_LANDSCAPE, true),
             autoFitDesktopScreen = prefs.getBoolean(KEY_AUTO_FIT, true),
             bankingSafeModeEnabled = prefs.getBoolean(KEY_BANKING_SAFE_MODE, true),
+            coverAspectPreset = CoverAspectPreset.fromId(prefs.getString(KEY_COVER_ASPECT_PRESET, null)),
             drivingHomeAddress = prefs.getString(KEY_DRIVING_HOME, "") ?: "",
             drivingWorkAddress = prefs.getString(KEY_DRIVING_WORK, "") ?: "",
             drivingNightMode = prefs.getBoolean(KEY_DRIVING_NIGHT, true),
-            drivingAutoDnd = prefs.getBoolean(KEY_DRIVING_AUTO_DND, true)
+            drivingAutoDnd = prefs.getBoolean(KEY_DRIVING_AUTO_DND, true),
+            drivingVoiceEnabled = prefs.getBoolean(KEY_DRIVING_VOICE, true),
+            drivingSpeedLimitKmh = prefs.getInt(KEY_DRIVING_SPEED_LIMIT, 60).coerceIn(30, 120)
         )
         if (_settingsFlow.value != loaded) {
             _settingsFlow.value = loaded
@@ -188,10 +190,13 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_LANDSCAPE, clamped.desktopLandscape)
             .putBoolean(KEY_AUTO_FIT, clamped.autoFitDesktopScreen)
             .putBoolean(KEY_BANKING_SAFE_MODE, clamped.bankingSafeModeEnabled)
+            .putString(KEY_COVER_ASPECT_PRESET, clamped.coverAspectPreset.id)
             .putString(KEY_DRIVING_HOME, clamped.drivingHomeAddress)
             .putString(KEY_DRIVING_WORK, clamped.drivingWorkAddress)
             .putBoolean(KEY_DRIVING_NIGHT, clamped.drivingNightMode)
             .putBoolean(KEY_DRIVING_AUTO_DND, clamped.drivingAutoDnd)
+            .putBoolean(KEY_DRIVING_VOICE, clamped.drivingVoiceEnabled)
+            .putInt(KEY_DRIVING_SPEED_LIMIT, clamped.drivingSpeedLimitKmh.coerceIn(30, 120))
             .apply()
     }
 
@@ -572,10 +577,13 @@ class AppRepository(private val context: Context) {
         private const val KEY_LANDSCAPE = "pix_landscape"
         private const val KEY_AUTO_FIT = "pix_auto_fit"
         private const val KEY_BANKING_SAFE_MODE = "pix_banking_safe_mode"
+        private const val KEY_COVER_ASPECT_PRESET = "pix_cover_aspect_preset"
         private const val KEY_DRIVING_HOME = "pix_driving_home"
         private const val KEY_DRIVING_WORK = "pix_driving_work"
         private const val KEY_DRIVING_NIGHT = "pix_driving_night"
         private const val KEY_DRIVING_AUTO_DND = "pix_driving_auto_dnd"
-        private const val KEY_V23_TOOLS_MIGRATED = "pix_v23_tools_migrated"
+        private const val KEY_DRIVING_VOICE = "pix_driving_voice"
+        private const val KEY_DRIVING_SPEED_LIMIT = "pix_driving_speed_limit"
+        private const val KEY_V101_TOOLS_MIGRATED = "pix_v101_tools_migrated"
     }
 }
