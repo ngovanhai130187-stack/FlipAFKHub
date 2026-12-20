@@ -212,9 +212,13 @@ fun CoverWorkspaceScreen(
     }
 
     fun updateSettings(next: PixdeskSettings) {
+        val rotChanged = next.coverAutoRotateEnabled != settings.coverAutoRotateEnabled ||
+            next.coverRotationDegrees != settings.coverRotationDegrees
         appRepository.savePixdeskSettings(next)
         FlipControlAccessibilityService.syncCoverConfig()
-        onCoverRotationChanged(next.coverAutoRotateEnabled, next.coverRotationDegrees)
+        if (rotChanged) {
+            onCoverRotationChanged(next.coverAutoRotateEnabled, next.coverRotationDegrees)
+        }
     }
 
     fun triggerDoubleTapSleep() {
@@ -233,7 +237,7 @@ fun CoverWorkspaceScreen(
             while (true) {
                 quickActions.readStateAsync()
                 nowMillis = System.currentTimeMillis()
-                delay(15_000L)
+                delay(30_000L)
             }
         }
     }
@@ -391,27 +395,95 @@ fun CoverWorkspaceScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Góc trên bên trái: Đồng hồ + Chế độ mạng (5G/4G/3G/Wi-Fi/Máy bay) + Pin + Biểu tượng nhỏ các chế độ đang bật!
                         Column(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(cardBg)
+                                .border(
+                                    width = 0.8.dp,
+                                    color = if (isDark) Color(0x2AFFFFFF) else Color(0x1E000000),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
                                 .pointerInput(settings.doubleTapToSleepEnabled) {
                                     detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
                                 }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(timeStr, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textMain)
-                                Text(dateStr, fontSize = 8.5.sp, color = textSub, maxLines = 1)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(timeStr, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                when {
+                                    toggleState.airplaneModeOn -> {
+                                        Icon(Icons.Outlined.AirplanemodeActive, null, Modifier.size(11.dp), tint = Color(0xFFFF9F0A))
+                                    }
+                                    toggleState.wifiConnected -> {
+                                        Icon(Icons.Outlined.Wifi, null, Modifier.size(11.dp), tint = Color(0xFF0A84FF))
+                                    }
+                                    toggleState.mobileDataConnected -> {
+                                        Text(
+                                            text = toggleState.mobileNetworkType.ifBlank { "4G" },
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF30D158),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "${toggleState.batteryPercent}%",
+                                    text = "${if (toggleState.isCharging) "⚡" else ""}${toggleState.batteryPercent}%",
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (toggleState.batteryPercent <= 15) Color(0xFFDC2626) else textMain
+                                    color = when {
+                                        toggleState.batteryPercent <= 15 -> Color(0xFFFF453A)
+                                        toggleState.isCharging -> Color(0xFF30D158)
+                                        else -> textMain
+                                    }
                                 )
-                                Text("${toggleState.batteryTempC.toInt()}°C", fontSize = 8.5.sp, color = textSub)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(dateStr, fontSize = 8.sp, color = textSub, maxLines = 1)
+                                if (!toggleState.airplaneModeOn && toggleState.wifiConnected && toggleState.mobileDataConnected) {
+                                    Text(
+                                        text = toggleState.mobileNetworkType.ifBlank { "4G" },
+                                        fontSize = 7.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF30D158),
+                                        maxLines = 1
+                                    )
+                                }
+                                if (toggleState.bluetoothEnabled) {
+                                    Icon(Icons.Outlined.Bluetooth, null, Modifier.size(9.5.dp), tint = Color(0xFF0A84FF))
+                                }
+                                if (toggleState.locationEnabled) {
+                                    Icon(Icons.Outlined.LocationOn, null, Modifier.size(9.5.dp), tint = Color(0xFF30D158))
+                                }
+                                if (toggleState.hotspotEnabled) {
+                                    Icon(Icons.Outlined.WifiTethering, null, Modifier.size(9.5.dp), tint = Color(0xFFFF9F0A))
+                                }
+                                if (toggleState.flashlightOn) {
+                                    Icon(Icons.Outlined.FlashlightOn, null, Modifier.size(9.5.dp), tint = Color(0xFFFFD60A))
+                                }
+                                if (toggleState.dndEnabled) {
+                                    Icon(Icons.Outlined.DoNotDisturbOn, null, Modifier.size(9.5.dp), tint = Color(0xFFBF5AF2))
+                                }
+                                if (toggleState.powerSaveEnabled) {
+                                    Icon(Icons.Outlined.BatterySaver, null, Modifier.size(9.5.dp), tint = Color(0xFF30D158))
+                                }
+                                if (toggleState.ringerMode == android.media.AudioManager.RINGER_MODE_VIBRATE) {
+                                    Icon(Icons.Outlined.Vibration, null, Modifier.size(9.5.dp), tint = Color(0xFFFF9F0A))
+                                } else if (toggleState.ringerMode == android.media.AudioManager.RINGER_MODE_SILENT) {
+                                    Icon(Icons.Outlined.VolumeOff, null, Modifier.size(9.5.dp), tint = Color(0xFFFF453A))
+                                }
+                                if (settings.coverAutoRotateEnabled) {
+                                    Icon(Icons.Outlined.ScreenRotation, null, Modifier.size(9.5.dp), tint = Color(0xFF64D2FF))
+                                }
                             }
                         }
 
@@ -469,11 +541,11 @@ fun CoverWorkspaceScreen(
                                     if (searchQuery.isBlank()) allowedCoverApps
                                     else allowedCoverApps.filter { it.label.contains(searchQuery, ignoreCase = true) }
                                 }
-                                val iconSize = (44f * (settings.iconScalePercent / 100f)).coerceIn(22f, 80f).dp
-                                val labelSp = (9.5f + (settings.iconScalePercent - 50) * 0.032f).coerceIn(9.5f, 13f).sp
+                                val iconSize = (40f * (settings.iconScalePercent / 100f)).coerceIn(24f, 68f).dp
+                                val labelSp = (9.2f + (settings.iconScalePercent - 50) * 0.025f).coerceIn(9f, 12f).sp
                                 val coverCols = settings.coverGridColumns.coerceIn(3, 5)
 
-                                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+                                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -591,29 +663,29 @@ fun CoverWorkspaceScreen(
                                         }
                                     }
 
-                                    Spacer(Modifier.height(6.dp))
+                                    Spacer(Modifier.height(4.dp))
 
                                     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                        val maxColsByWidth = ((maxWidth.value - 6f) / (iconSize.value + 16f)).toInt().coerceIn(2, 5)
+                                        val maxColsByWidth = ((maxWidth.value - 2f) / (iconSize.value + 6f)).toInt().coerceIn(3, 5)
                                         val effectiveCols = minOf(coverCols, maxColsByWidth)
                                         val rows = remember(filtered, effectiveCols) { filtered.chunked(effectiveCols) }
                                         LazyColumn(
                                             modifier = Modifier.fillMaxSize(),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            contentPadding = PaddingValues(bottom = 12.dp)
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            contentPadding = PaddingValues(bottom = 8.dp)
                                         ) {
                                             items(rows.size, key = { "covrow_${effectiveCols}_$it" }) { idx ->
                                                 val rowApps = rows[idx]
-                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                                     rowApps.forEach { app ->
                                                         val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
                                                         Column(
                                                             modifier = Modifier
                                                                 .weight(1f)
-                                                                .clip(RoundedCornerShape(15.dp))
+                                                                .clip(RoundedCornerShape(12.dp))
                                                                 .background(Color.Transparent)
                                                                 .clickable { launchOnFlex(app) }
-                                                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                                                                .padding(vertical = 2.dp, horizontal = 1.dp),
                                                             horizontalAlignment = Alignment.CenterHorizontally
                                                         ) {
                                                             cachedImg?.let {
@@ -624,7 +696,7 @@ fun CoverWorkspaceScreen(
                                                                     modifier = Modifier.size(iconSize)
                                                                 )
                                                             }
-                                                            Spacer(Modifier.height(4.dp))
+                                                            Spacer(Modifier.height(2.dp))
                                                             HighContrastIconLabel(text = app.label, fontSize = labelSp)
                                                         }
                                                     }
@@ -705,13 +777,13 @@ fun CoverWorkspaceScreen(
                                         { isCoverDrivingModeOpen = true }
                                     ),
                                     QuickToolId.COVER_ASPECT.id to CoverQuickTile(
-                                        Icons.Outlined.AspectRatio, settings.coverAspectPreset.shortLabel,
-                                        settings.coverAspectPreset != CoverAspectPreset.NATIVE,
+                                        Icons.Outlined.AspectRatio, "Khung Auto",
+                                        true,
                                         {
-                                            val nextPreset = settings.coverAspectPreset.next()
-                                            updateSettings(settings.copy(coverAspectPreset = nextPreset, coverUiScalePercent = nextPreset.uiScalePct))
-                                            activeCoverDispId?.let { cId -> WirelessAdbEngine.applyCoverAspectPresetAsync(cId, nextPreset) }
-                                            Toast.makeText(context, "Khung màn ngoài: ${nextPreset.label}", Toast.LENGTH_SHORT).show()
+                                            updateSettings(settings.copy(coverAspectPreset = CoverAspectPreset.NATIVE))
+                                            WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(activeCoverDispId) { _, msg ->
+                                                Toast.makeText(context, "Khung hình tự động Auto: $msg", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     ),
                                     QuickToolId.LOCATION.id to CoverQuickTile(
@@ -820,7 +892,7 @@ fun CoverWorkspaceScreen(
                                                         .padding(8.dp),
                                                     verticalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
-                                                    QuickToolId.entries.chunked(3).forEach { r ->
+                                                    QuickToolId.entries.filter { it != QuickToolId.COVER_ASPECT }.chunked(3).forEach { r ->
                                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                             r.forEach { t ->
                                                                 val en = t.id in settings.coverPanelToolIds
@@ -890,17 +962,45 @@ fun CoverWorkspaceScreen(
                                                 .padding(10.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            // 0. Chọn nhanh Tỉ lệ khung hình vừa khít cho App, Ngân hàng & Game trên màn ngoài!
-                                            Text("Tỉ lệ vừa khít App & Game màn ngoài", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = textSub)
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                CoverAspectPreset.entries.forEach { preset ->
-                                                    val sel = settings.coverAspectPreset == preset
-                                                    CoverPillBtn(preset.shortLabel, sel, btnBg, textMain, Modifier.weight(1f)) {
-                                                        updateSettings(settings.copy(coverAspectPreset = preset, coverUiScalePercent = preset.uiScalePct))
-                                                        activeCoverDispId?.let { cId ->
-                                                            WirelessAdbEngine.applyCoverAspectPresetAsync(cId, preset)
-                                                        }
-                                                        Toast.makeText(context, "Khung màn ngoài: ${preset.label}", Toast.LENGTH_SHORT).show()
+                                            // 0. Khung hình App & Game màn ngoài hoàn toàn Tự động Auto + Đổi hình nền nhanh 1 chạm!
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("Khung App & Game: Tự động Auto", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF30D158))
+                                                CoverPillBtn("Sửa gốc", false, btnBg, textMain) {
+                                                    updateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
+                                                    WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(activeCoverDispId) { _, msg ->
+                                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+
+                                            // Đổi hình nền nhanh ngay trên Màn ngoài Flex!
+                                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Text("Đổi hình nền (${settings.wallpaperPreset.title})", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = textSub)
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                    items(PixdeskWallpaperPreset.entries, key = { "cov_wp_${it.name}" }) { wp ->
+                                                        val sel = settings.customWallpaperUri == null && settings.wallpaperPreset == wp
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(28.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    Brush.linearGradient(
+                                                                        listOf(Color(wp.topLeftHex), Color(wp.bottomRightHex))
+                                                                    )
+                                                                )
+                                                                .border(
+                                                                    width = if (sel) 2.2.dp else 1.dp,
+                                                                    color = if (sel) Color(0xFF0A84FF) else Color(0x55FFFFFF),
+                                                                    shape = CircleShape
+                                                                )
+                                                                .clickable {
+                                                                    updateSettings(settings.copy(wallpaperPreset = wp, customWallpaperUri = null))
+                                                                }
+                                                        )
                                                     }
                                                 }
                                             }
