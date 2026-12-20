@@ -84,6 +84,7 @@ import com.flipafk.hub.model.WindowSessionCard
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
+import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import com.flipafk.hub.ui.TouchpadModeOverlay
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.HighContrastIconLabel
@@ -143,6 +144,7 @@ fun CoverWorkspaceScreen(
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isCoverDexTouchpadOpen by remember { mutableStateOf(false) }
     var isCoverMusicPlayerOpen by remember { mutableStateOf(false) }
+    var isCoverDrivingModeOpen by remember { mutableStateOf(false) }
     var editingCoverTools by remember { mutableStateOf(false) }
 
     val sharedState by CoverSessionStore.state.collectAsState()
@@ -415,10 +417,11 @@ fun CoverWorkspaceScreen(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
+                                .height(34.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(PixdeskColors.ActiveGlowBrush)
                                 .clickable { onExpandToInnerScreen() }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -434,35 +437,12 @@ fun CoverWorkspaceScreen(
                             )
                         }
 
-                        // Nút mở nhanh Trình phát nhạc nền toàn màn hình ngoài
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (mediaSnapshot.isPlaying) Color(mediaSnapshot.accentColorHex)
-                                    else cardBg
-                                )
-                                .clickable {
-                                    PixdeskNotificationListenerService.refreshNow()
-                                    isCoverMusicPlayerOpen = true
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MusicNote,
-                                contentDescription = "Phát nhạc nền",
-                                modifier = Modifier.size(16.dp),
-                                tint = if (mediaSnapshot.isPlaying) Color.White else textMain
-                            )
-                        }
-
-                        // 4 nút tab gọn khớp 100% với HorizontalPager vuốt ngang
+                        // 4 nút tab gọn khớp 100% với HorizontalPager vuốt ngang (không chèn icon nhạc đè lên thanh trên!)
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(cardBg)
-                                .padding(horizontal = 3.dp, vertical = 3.dp),
+                                .padding(horizontal = 4.dp, vertical = 3.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0, isDark) { smoothGoToCoverPage(0) }
@@ -608,20 +588,6 @@ fun CoverWorkspaceScreen(
                                             }
                                         }
                                     }
-
-                                    // Thanh phát nhạc nền live gọn đẹp ở đáy trang Ứng dụng (chạm mở toàn màn hình trình phát nhạc!)
-                                    if (mediaSnapshot.hasActiveSession || mediaSnapshot.isPlaying) {
-                                        Spacer(Modifier.height(4.dp))
-                                        CoverNowPlayingMiniBar(
-                                            media = mediaSnapshot,
-                                            onExpand = {
-                                                PixdeskNotificationListenerService.refreshNow()
-                                                isCoverMusicPlayerOpen = true
-                                            },
-                                            onPlayPause = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
-                                            onNext = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_NEXT) }
-                                        )
-                                    }
                                 }
                             }
 
@@ -688,6 +654,16 @@ fun CoverWorkspaceScreen(
                                         Icons.Outlined.DoNotDisturbOn, "K.làm phiền", toggleState.dndEnabled,
                                         { quickActions.toggleDnd(); refreshTogglesAsync() },
                                         { quickActions.openDndPolicySettings() }
+                                    ),
+                                    QuickToolId.GEMINI.id to CoverQuickTile(
+                                        Icons.Outlined.AutoAwesome, "Gemini AI", true,
+                                        { GeminiAssistantController.launchGeminiVoice(context, targetCoverDisplayId) },
+                                        { GeminiAssistantController.launchGeminiApp(context, targetCoverDisplayId) }
+                                    ),
+                                    QuickToolId.DRIVING_MODE.id to CoverQuickTile(
+                                        Icons.Outlined.DirectionsCar, "Lái xe", isCoverDrivingModeOpen,
+                                        { isCoverDrivingModeOpen = true },
+                                        { GeminiAssistantController.launchGoogleMapsApp(context, targetCoverDisplayId) }
                                     ),
                                     QuickToolId.LOCATION.id to CoverQuickTile(
                                         Icons.Outlined.LocationOn, "Vị trí", toggleState.locationEnabled,
@@ -924,13 +900,17 @@ fun CoverWorkspaceScreen(
                                                 modifier = Modifier.fillMaxWidth().height(24.dp)
                                             )
 
-                                            // 2. Chọn Khung hình & Style giao diện màn ngoài (Tràn Flex / Tránh Camera / Chuẩn One UI / Đổi Style)
+                                            // 2. Chọn Khung hình, Chuẩn Ngân hàng 250dpi & Style giao diện màn ngoài
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 CoverPillBtn("Tràn Flex", settings.coverLayoutMode == "fit_full", btnBg, textMain, Modifier.weight(1f)) {
                                                     updateSettings(settings.copy(coverLayoutMode = "fit_full"))
                                                 }
-                                                CoverPillBtn("Tránh Cam", settings.coverLayoutMode == "safe_4_3", btnBg, textMain, Modifier.weight(1f)) {
-                                                    updateSettings(settings.copy(coverLayoutMode = "safe_4_3"))
+                                                CoverPillBtn("Ngân hàng", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                    updateSettings(settings.copy(coverUiScalePercent = 82, bankingSafeModeEnabled = true))
+                                                    activeCoverDispId?.let { cId ->
+                                                        WirelessAdbEngine.applyDisplayDensityAsync(cId, BankingAppCompat.RECOMMENDED_COVER_DPI)
+                                                    }
+                                                    Toast.makeText(context, "Đã tối ưu hiển thị 250dpi & Chế độ An toàn Ngân hàng", Toast.LENGTH_SHORT).show()
                                                 }
                                                 CoverPillBtn("Đổi Style", false, btnBg, textMain, Modifier.weight(1f)) {
                                                     val nextStyle = settings.uiStyle.next()
@@ -1221,6 +1201,9 @@ fun CoverWorkspaceScreen(
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        CoverSwitchLine("An toàn app Ngân hàng màn ngoài", settings.bankingSafeModeEnabled, textMain) {
+                                            updateSettings(settings.copy(bankingSafeModeEnabled = it))
+                                        }
                                         CoverSwitchLine("Thay mặc định Good Lock", settings.replaceSamsungCoverHome, textMain) {
                                             updateSettings(settings.copy(replaceSamsungCoverHome = it))
                                         }
@@ -1298,7 +1281,23 @@ fun CoverWorkspaceScreen(
                     }
                 }
 
-                // TRÌNH PHÁT NHẠC NỀN TOÀN MÀN HÌNH NGOÀI ONE UI 9 (AMBIENT ALBUM ART + TUA NHẠC LIVE + ÂM LƯỢNG!)
+                // CHẾ ĐỘ LÁI XE ONE UI 9 + GEMINI AI TRỰC TIẾP TRÊN MÀN HÌNH NGOÀI FLEX WINDOW
+                AnimatedVisibility(
+                    visible = isCoverDrivingModeOpen,
+                    enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
+                    exit = slideOutVertically(tween(170), targetOffsetY = { it / 2 }) + fadeOut(tween(150))
+                ) {
+                    OneUi9DrivingModeScreen(
+                        settings = settings,
+                        quickActions = quickActions,
+                        targetDisplayId = targetCoverDisplayId,
+                        isCompactCover = true,
+                        onUpdateSettings = { updateSettings(it) },
+                        onClose = { isCoverDrivingModeOpen = false }
+                    )
+                }
+
+                // TRÌNH PHÁT NHẠC NỀN TOÀN MÀN HÌNH NGOÀI ONE UI 9 (CHỈ MỞ TỪ BẢNG ĐIỀU KHIỂN, KHÔNG ĐÈ LÊN ỨNG DỤNG!)
                 AnimatedVisibility(
                     visible = isCoverMusicPlayerOpen,
                     enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
@@ -1365,109 +1364,6 @@ private fun formatCoverMediaTime(ms: Long): String {
     val m = totalSec / 60
     val s = totalSec % 60
     return "%02d:%02d".format(m, s)
-}
-
-@Composable
-private fun CoverNowPlayingMiniBar(
-    media: MediaPlaybackSnapshot,
-    onExpand: () -> Unit,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit
-) {
-    val accent = Color(media.accentColorHex)
-    val livePos = rememberLiveMediaPositionMs(media)
-    val progress = if (media.durationMs > 0L) (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val artBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        accent.copy(alpha = 0.42f),
-                        Color(0xEB0B1120)
-                    )
-                )
-            )
-            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
-            .clickable(onClick = onExpand)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(accent.copy(alpha = 0.32f)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (artBitmap != null) {
-                    Image(bitmap = artBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp), tint = Color.White)
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = media.title,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${media.artist} · ${media.outputLabel}",
-                    fontSize = 9.sp,
-                    color = Color(0xFFD1D5DB),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .clickable(onClick = onPlayPause),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    "Phát / Tạm dừng",
-                    Modifier.size(18.dp),
-                    tint = Color(0xFF0B1120)
-                )
-            }
-            IconButton(onClick = onNext, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Outlined.SkipNext, "Bài tiếp", Modifier.size(18.dp), tint = Color.White)
-            }
-        }
-        if (media.durationMs > 0L) {
-            Spacer(Modifier.height(5.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x38FFFFFF))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(Color.White)
-                )
-            }
-        }
-    }
 }
 
 @Composable
