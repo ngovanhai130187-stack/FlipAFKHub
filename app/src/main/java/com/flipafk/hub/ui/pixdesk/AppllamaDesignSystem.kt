@@ -385,7 +385,6 @@ fun AppllamaMobileTopBar(
     onSearchBarClick: () -> Unit,
     onQuickStyleCycle: () -> Unit,
     onOpenCoverWorkspace: () -> Unit = {},
-    onLaunchGemini: () -> Unit = {},
     onDoubleTapAvatar: () -> Unit
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -407,15 +406,15 @@ fun AppllamaMobileTopBar(
             .fillMaxWidth()
             .background(if (palette.isDark) Color(0xB8141414) else Color(0xC2FFFFFF))
     ) {
-        // Hàng 1: Avatar squircle + Pill Search Bar + Nút Gemini AI + Nút Màn ngoài + Thông báo (cân đối gọn đẹp trên 360dp!)
+        // Hàng 1: Avatar squircle + Pill Search Bar + Nút Màn ngoài + Thông báo (cân đối, gọn gàng tuyệt đối trên 360dp!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Avatar squircle giống logo góc trái trên của appllama.io (chạm -> Home, nhấp đúp -> tắt màn)
+            // Avatar squircle (chạm -> Home, nhấp đúp -> tắt màn)
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -447,13 +446,13 @@ fun AppllamaMobileTopBar(
                     .background(palette.field)
                     .border(1.dp, palette.hairlineStrong, CircleShape)
                     .clickable(onClick = onSearchBarClick)
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(15.dp), tint = palette.labelTertiary)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "$timeStr · ${toggleState.batteryPercent}%",
+                    text = "Tìm app · $timeStr · ${toggleState.batteryPercent}%",
                     fontSize = 11.5.sp,
                     color = palette.labelSecondary,
                     maxLines = 1,
@@ -471,26 +470,6 @@ fun AppllamaMobileTopBar(
                 )
             }
 
-            // Nút Trợ lý ảo Google Gemini ngay trên thanh công cụ
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF8B5CF6)))
-                    )
-                    .border(1.dp, Color(0x55FFFFFF), CircleShape)
-                    .clickable(onClick = onLaunchGemini),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
-                    contentDescription = "Trợ lý Gemini",
-                    modifier = Modifier.size(17.dp),
-                    tint = Color.White
-                )
-            }
-
             // Nút chuyển thẳng sang Màn hình ngoài Flex rõ ràng, không chèn ép thanh công cụ
             Row(
                 modifier = Modifier
@@ -499,9 +478,9 @@ fun AppllamaMobileTopBar(
                     .background(palette.accent)
                     .border(1.dp, palette.hairlineStrong, CircleShape)
                     .clickable(onClick = onOpenCoverWorkspace)
-                    .padding(horizontal = 9.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(Icons.Outlined.Smartphone, null, Modifier.size(13.dp), tint = palette.accentInk)
                 Text(
