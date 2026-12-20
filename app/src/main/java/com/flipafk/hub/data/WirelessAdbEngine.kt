@@ -727,6 +727,8 @@ object WirelessAdbEngine {
                 .apply()
             _state.update { it.copy(desktopFlagsEnabled = true) }
         }
+        // Tự động khôi phục khung màn hình ngoài gốc (720×748) nếu từng bị kẹt override kích thước (wm size) từ bản cũ!
+        repairAllBuiltInCoverDisplaysSync(context)
     }
 
     fun execShellOk(command: String): Boolean {
@@ -893,11 +895,105 @@ object WirelessAdbEngine {
             execShellOk("settings put global zen_mode ${if (enabled) "1" else "0"}")
 
     /**
+     * Thực thi khôi phục `wm size` gốc trên màn hình phụ [displayId] bằng CẢ 2 cú pháp Android/One UI
+     * (`wm size -d <id> reset` và `wm size reset -d <id>`), kèm xác minh `Override size` đã biến mất hoàn toàn!
+     */
+    private fun resetSingleCoverDisplaySync(displayId: Int, resetDensityToo: Boolean): Pair<Boolean, String> {
+        if (displayId <= 0) return false to "Không có màn hình ngoài"
+        execShell("wm size -d $displayId reset")
+        execShell("wm size reset -d $displayId")
+
+        var sizeOut = execShell("wm size -d $displayId").orEmpty()
+        if (sizeOut.contains("Override size", ignoreCase = true)) {
+            val phys = Regex("Physical size:\\s*(\\d+x\\d+)").find(sizeOut)?.groupValues?.getOrNull(1)
+            if (!phys.isNullOrBlank()) {
+                execShell("wm size -d $displayId $phys")
+                execShell("wm size $phys -d $displayId")
+                execShell("wm size -d $displayId reset")
+                execShell("wm size reset -d $displayId")
+                sizeOut = execShell("wm size -d $displayId").orEmpty()
+            }
+        }
+
+        if (resetDensityToo) {
+            execShell("wm density -d $displayId reset")
+            execShell("wm density reset -d $displayId")
+        } else {
+            val densOut = execShell("wm density -d $displayId").orEmpty()
+            val overrideDpi = Regex("Override density:\\s*(\\d+)").find(densOut)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (overrideDpi != null && overrideDpi < 252) {
+                execShell("wm density -d $displayId reset")
+                execShell("wm density reset -d $displayId")
+            }
+        }
+
+        val physLabel = Regex("Physical size:\\s*(\\d+x\\d+)").find(sizeOut)?.groupValues?.getOrNull(1) ?: "720×748"
+        val clean = !sizeOut.contains("Override size", ignoreCase = true)
+        return clean to if (clean) {
+            "Đã khôi phục màn hình ngoài về khung gốc $physLabel ✅"
+        } else {
+            "Đã gửi lệnh reset khung màn ngoài ($physLabel)"
+        }
+    }
+
+    private fun collectBuiltInCoverDisplayIds(context: Context, explicitCoverId: Int? = null): List<Int> {
+        val ids = LinkedHashSet<Int>()
+        if (explicitCoverId != null && explicitCoverId > 0) ids.add(explicitCoverId)
+        runCatching {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            dm.displays.forEach { disp ->
+                if (com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(disp)) {
+                    ids.add(disp.displayId)
+                }
+            }
+            // Trên Galaxy Z Flip 5, Display #1 luôn là màn hình ngoài Flex Window trừ khi là màn rời HDMI/TV
+            val d1 = dm.getDisplay(1)
+            if (d1 != null && !d1.name.lowercase().let { n -> n.contains("hdmi") || n.contains("tv") || n.contains("smart") || n.contains("wifi") || n.contains("wfd") }) {
+                ids.add(1)
+            }
+        }
+        if (ids.isEmpty()) ids.add(1)
+        return ids.toList()
+    }
+
+    private fun repairAllBuiltInCoverDisplaysSync(context: Context) {
+        val ids = collectBuiltInCoverDisplayIds(context)
+        ids.forEach { id ->
+            runCatching { resetSingleCoverDisplaySync(id, resetDensityToo = false) }
+        }
+    }
+
+    /**
+     * Nút 1 chạm khôi phục khẩn cấp toàn bộ khung hình & mật độ màn hình ngoài về gốc 720×748 của Samsung One UI!
+     */
+    fun forceResetCoverDisplayToFactoryAsync(
+        coverDisplayId: Int? = null,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        ioScope.launch {
+            if (!ensureConnectedFast()) {
+                mainHandler.post {
+                    onDone(false, "Hãy bật Gỡ lỗi Wi-Fi 1 chạm trong Pixdesk để khôi phục khung màn ngoài về gốc 720×748!")
+                }
+                return@launch
+            }
+            val ctx = appContext
+            val ids = if (ctx != null) collectBuiltInCoverDisplayIds(ctx, coverDisplayId) else listOfNotNull(coverDisplayId ?: 1)
+            var lastMsg = "Đã khôi phục khung màn hình ngoài về gốc 720×748 ✅"
+            var anyOk = false
+            ids.forEach { id ->
+                val (ok, msg) = resetSingleCoverDisplaySync(id, resetDensityToo = true)
+                if (ok) anyOk = true
+                lastMsg = msg
+            }
+            mainHandler.post { onDone(anyOk, lastMsg) }
+        }
+    }
+
+    /**
      * Cân chỉnh mật độ hiển thị (`wm density`) AN TOÀN riêng cho Màn hình ngoài Flex Window (`720×748`):
-     * - TUYỆT ĐỐI LUÔN chạy `wm size reset -d <coverId>` (KHÔNG BAO GIỜ ghi đè `wm size` lệch tỉ lệ vuông trên Z Flip 5
-     *   vì Samsung SubDisplay sẽ bị chia màn hình / lệch khung hình!).
-     * - Giới hạn DPI tối thiểu `252 dpi` (luôn nhỏ hơn ngưỡng `sw500dp` của chế độ chia 2 cột máy tính bảng)
-     *   -> Mọi ứng dụng Ngân hàng & Trò chơi hiển thị toàn khung 100% vừa khít, KHÔNG BAO GIỜ bị chia đôi màn hình!
+     * - TUYỆT ĐỐI LUÔN chạy `wm size -d <id> reset` & `wm size reset -d <id>` (KHÔNG ghi đè `wm size` lệch tỉ lệ vuông!).
+     * - Giới hạn DPI tối thiểu `252 dpi` -> Mọi ứng dụng Ngân hàng & Game hiển thị toàn khung 100%, không bị chia/cắt màn!
      */
     fun applyCoverAspectPresetAsync(
         coverDisplayId: Int,
@@ -913,33 +1009,31 @@ object WirelessAdbEngine {
                 onDone?.let { mainHandler.post { it(false) } }
                 return@launch
             }
-            // Luôn reset wm size về gốc 720×748 để sửa dứt điểm lỗi chia/cắt màn hình ngoài!
-            val ok1 = execShellOk("wm size reset -d $coverDisplayId")
-            val dpiCmd = if (preset.dpi != null) {
-                "wm density ${preset.dpi.coerceIn(252, 340)} -d $coverDisplayId"
+            val (ok1, _) = resetSingleCoverDisplaySync(coverDisplayId, resetDensityToo = preset.dpi == null)
+            val ok2 = if (preset.dpi != null) {
+                val safeDpi = preset.dpi.coerceIn(252, 340)
+                execShellOk("wm density -d $coverDisplayId $safeDpi") ||
+                    execShellOk("wm density $safeDpi -d $coverDisplayId")
             } else {
-                "wm density reset -d $coverDisplayId"
+                true
             }
-            val ok2 = execShellOk(dpiCmd)
             onDone?.let { cb -> mainHandler.post { cb(ok1 || ok2) } }
         }
     }
 
     /**
      * Tự động khôi phục hình học gốc của Màn hình ngoài Flex Window (`wm size reset`)
-     * và sửa DPI nếu từng bị hạ quá thấp (< 252 dpi) gây lỗi chia đôi màn hình ngoài ở bản cũ!
+     * và sửa DPI nếu từng bị hạ quá thấp (< 252 dpi) gây lỗi chia/cắt màn hình ngoài!
      */
     fun resetCoverDisplayGeometrySafeAsync(coverDisplayId: Int, desiredDpi: Int? = null) {
         if (coverDisplayId == android.view.Display.DEFAULT_DISPLAY) return
         ioScope.launch {
             if (!ensureConnectedFast()) return@launch
-            execShellOk("wm size reset -d $coverDisplayId")
-            val sizeOut = execShell("wm density -d $coverDisplayId").orEmpty()
-            val overrideDpi = Regex("Override density:\\s*(\\d+)").find(sizeOut)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            resetSingleCoverDisplaySync(coverDisplayId, resetDensityToo = false)
             if (desiredDpi != null) {
-                execShellOk("wm density ${desiredDpi.coerceIn(252, 340)} -d $coverDisplayId")
-            } else if (overrideDpi != null && overrideDpi < 252) {
-                execShellOk("wm density reset -d $coverDisplayId")
+                val safeDpi = desiredDpi.coerceIn(252, 340)
+                execShell("wm density -d $coverDisplayId $safeDpi")
+                execShell("wm density $safeDpi -d $coverDisplayId")
             }
         }
     }
@@ -1061,16 +1155,16 @@ object WirelessAdbEngine {
         }
         ioScope.launch {
             if (isCoverDisplay) {
-                execShellOk("wm size reset -d $displayId")
+                resetSingleCoverDisplaySync(displayId, resetDensityToo = dpi == null || dpi <= 0)
             }
             val minDpi = if (isCoverDisplay) 252 else 160
             val maxDpi = if (isCoverDisplay) 340 else 480
-            val cmd = if (dpi == null || dpi <= 0) {
-                "wm density reset -d $displayId"
+            val ok = if (dpi == null || dpi <= 0) {
+                execShellOk("wm density -d $displayId reset") || execShellOk("wm density reset -d $displayId")
             } else {
-                "wm density ${dpi.coerceIn(minDpi, maxDpi)} -d $displayId"
+                val safe = dpi.coerceIn(minDpi, maxDpi)
+                execShellOk("wm density -d $displayId $safe") || execShellOk("wm density $safe -d $displayId")
             }
-            val ok = execShellOk(cmd)
             onDone?.let { cb -> mainHandler.post { cb(ok) } }
         }
     }
@@ -1261,8 +1355,70 @@ object WirelessAdbEngine {
         val outCmd = execShellWithFastRetry(
             "cmd activity start-activity --user 0 --display $displayId -f $singleTaskFlags -n \"$resolvedComponent\""
         )
-        // TUYỆT ĐỐI KHÔNG dùng `monkey -p` vì monkey luôn mở app trên Display 0 (điện thoại)!
-        return isAmStartSuccessful(outCmd)
+        if (isAmStartSuccessful(outCmd)) return true
+
+        val outPkg = execShellWithFastRetry(
+            "am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags \"$packageName\""
+        )
+        return isAmStartSuccessful(outPkg)
+    }
+
+    /**
+     * Chế độ chiếu trực tiếp cho Smart View / Phản chiếu TV (VD: Display #71 chỉ hỗ trợ Presentation Mirror):
+     * Khởi chạy app sạch lên Display 0 (đang phản chiếu 1:1 lên TV) để 100% ứng dụng chạy mượt ngay trên TV
+     * thay vì đứng im báo lỗi #71!
+     */
+    fun launchAppForSmartViewMirrorAsync(
+        packageName: String,
+        activityName: String?,
+        freeform: Boolean = false,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        ioScope.launch {
+            val ok = if (ensureConnectedFast()) {
+                val resolvedComponent = if (!activityName.isNullOrBlank()) {
+                    "$packageName/$activityName"
+                } else {
+                    execShellWithFastRetry("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $packageName")
+                        ?.lines()
+                        ?.lastOrNull { it.contains('/') }
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                }
+                val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
+                var launched = false
+                if (resolvedComponent != null) {
+                    if (freeform && !isSensitive) {
+                        launched = isAmStartSuccessful(
+                            execShellWithFastRetry(
+                                "am start --user 0 --display 0 --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
+                            )
+                        )
+                    }
+                    if (!launched) {
+                        launched = isAmStartSuccessful(
+                            execShellWithFastRetry(
+                                "am start --user 0 --display 0 --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
+                            )
+                        )
+                    }
+                    if (!launched) {
+                        launched = isAmStartSuccessful(
+                            execShellWithFastRetry(
+                                "am start --user 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
+                            )
+                        )
+                    }
+                }
+                if (!launched) {
+                    launched = execShellOk("monkey -p $packageName -c android.intent.category.LAUNCHER 1")
+                }
+                launched
+            } else {
+                false
+            }
+            mainHandler.post { onResult(ok) }
+        }
     }
 
     private fun isAmStartSuccessful(output: String?): Boolean {
