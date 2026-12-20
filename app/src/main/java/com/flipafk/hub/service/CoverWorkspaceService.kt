@@ -65,6 +65,7 @@ class CoverWorkspaceService : Service() {
 
     private var dexPresentation: DexDesktopHost? = null
     private var attachedDexDisplayId: Int? = null
+    private var dexSuppressedForDisplayId: Int? = null
     private var overlayCursorView: OverlayPcCursorView? = null
     private var overlayCursorWm: WindowManager? = null
     private var overlayCursorDisplayId: Int = Display.DEFAULT_DISPLAY
@@ -150,10 +151,12 @@ class CoverWorkspaceService : Service() {
                 routeToCoverDisplay(preferActivity = false)
             }
             ACTION_SHOW_DEX_PRESENTATION -> {
+                dexSuppressedForDisplayId = null
                 startForeground(NOTIFICATION_ID, buildNotification("Pixdesk DeX đang chạy trên màn hình rời"))
                 showDexPresentationOnExternal()
             }
             ACTION_HIDE_DEX_PRESENTATION -> {
+                dexSuppressedForDisplayId = attachedDexDisplayId ?: findActiveExternalDexDisplay()?.displayId
                 dismissDexPresentation()
             }
             else -> {
@@ -236,11 +239,17 @@ class CoverWorkspaceService : Service() {
 
         val ext = findActiveExternalDexDisplay()
         if (ext == null) {
+            dexSuppressedForDisplayId = null
             dismissDexPresentation()
             hideOverlayMouseCursorSync()
             hideOverlayReturnBarSync()
         } else {
-            if (settings.pixdeskEnabled && settings.autoStartDesktopOnPlug && attachedDexDisplayId != ext.displayId && Settings.canDrawOverlays(this)) {
+            if (settings.pixdeskEnabled &&
+                settings.autoStartDesktopOnPlug &&
+                attachedDexDisplayId != ext.displayId &&
+                dexSuppressedForDisplayId != ext.displayId &&
+                Settings.canDrawOverlays(this)
+            ) {
                 showDexPresentationOnExternal()
             }
         }
@@ -391,8 +400,12 @@ class CoverWorkspaceService : Service() {
                 appRepository = appRepository,
                 quickActions = quickActions,
                 useOverlayWindowType = true,
-                onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext) },
-                onExitDesktop = { dismissDexPresentation(); hideOverlayReturnBarSync() }
+                onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext, mirroredOnDefault = false) },
+                onExitDesktop = {
+                    dexSuppressedForDisplayId = ext.displayId
+                    dismissDexPresentation()
+                    hideOverlayReturnBarSync()
+                }
             )
             pres.show()
             pres
@@ -411,8 +424,12 @@ class CoverWorkspaceService : Service() {
                 externalDisplay = ext,
                 appRepository = appRepository,
                 quickActions = quickActions,
-                onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext) },
-                onExitDesktop = { dismissDexPresentation(); hideOverlayReturnBarSync() }
+                onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext, mirroredOnDefault = false) },
+                onExitDesktop = {
+                    dexSuppressedForDisplayId = ext.displayId
+                    dismissDexPresentation()
+                    hideOverlayReturnBarSync()
+                }
             )
             overlayHost.show()
             overlayHost
@@ -436,6 +453,7 @@ class CoverWorkspaceService : Service() {
     }
 
     private fun attachDexHost(host: DexDesktopHost, displayId: Int) {
+        dexSuppressedForDisplayId = null
         hideOverlayReturnBarSync()
         dexPresentation = host
         attachedDexDisplayId = displayId
@@ -445,6 +463,8 @@ class CoverWorkspaceService : Service() {
     }
 
     private fun hideDexForLaunchedApp(extDisplay: Display, mirroredOnDefault: Boolean = false) {
+        // CHỐNG LỖI ĐÈ LẠI DeX: Đánh dấu màn hình đang chạy app để syncDisplaysOnChange KHÔNG tự bật lại DeX đè lên app!
+        dexSuppressedForDisplayId = extDisplay.displayId
         mainHandler.postDelayed({
             dismissDexPresentation()
             // Hiện thanh điều hướng DeX nổi gọn nhẹ (◁ ▢ DeX) ngay trên màn hình đang chạy app
@@ -457,7 +477,7 @@ class CoverWorkspaceService : Service() {
                 }
                 showOverlayReturnBarSync(barDisplay)
             }
-        }, 120L)
+        }, 90L)
     }
 
     @Suppress("DEPRECATION")
@@ -566,7 +586,10 @@ class CoverWorkspaceService : Service() {
                 WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_APP_SWITCH)
             }
         })
-        pill.addView(btn("DeX", highlight = true) { showDexPresentationOnExternal() })
+        pill.addView(btn("DeX", highlight = true) {
+            dexSuppressedForDisplayId = null
+            showDexPresentationOnExternal()
+        })
 
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -741,6 +764,16 @@ class CoverWorkspaceService : Service() {
         fun notifyDexAppLaunched(extDisplay: Display, mirroredOnDefault: Boolean) {
             val svc = serviceInstanceRef?.get() ?: return
             svc.mainHandler.post { svc.hideDexForLaunchedApp(extDisplay, mirroredOnDefault) }
+        }
+
+        fun notifyDexAppLaunchedById(extDisplayId: Int, mirroredOnDefault: Boolean) {
+            val svc = serviceInstanceRef?.get() ?: return
+            svc.mainHandler.post {
+                val disp = svc.displayManager.getDisplay(extDisplayId)
+                    ?: svc.findActiveExternalDexDisplay()
+                    ?: return@post
+                svc.hideDexForLaunchedApp(disp, mirroredOnDefault)
+            }
         }
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -109,6 +110,7 @@ object WirelessAdbEngine {
     @Volatile private var initialized = false
 
     private var nsdManager: NsdManager? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var pairingDiscoveryListener: NsdManager.DiscoveryListener? = null
     private var connectDiscoveryListener: NsdManager.DiscoveryListener? = null
     private val activeServiceCallbacks = Collections.synchronizedList(mutableListOf<Any>())
@@ -216,6 +218,19 @@ object WirelessAdbEngine {
         nsdManager = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager
         val nsd = nsdManager ?: return
 
+        // Giữ MulticastLock giúp nhận gói mDNS (_adb-tls-pairing._tcp) siêu nhanh ngay cả khi chuyển sang Cài đặt One UI!
+        runCatching {
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (multicastLock == null && wm != null) {
+                multicastLock = wm.createMulticastLock("pixdesk_adb_mdns").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (multicastLock?.isHeld == false) {
+                multicastLock?.acquire()
+            }
+        }
+
         val localIp = detectLocalIpv4Address()
         if (!localIp.isNullOrBlank()) {
             _state.update { cur ->
@@ -289,6 +304,9 @@ object WirelessAdbEngine {
     }
 
     fun stopPortDiscovery() {
+        runCatching {
+            if (multicastLock?.isHeld == true) multicastLock?.release()
+        }
         val nsd = nsdManager ?: return
         pairingDiscoveryListener?.let { runCatching { nsd.stopServiceDiscovery(it) } }
         connectDiscoveryListener?.let { runCatching { nsd.stopServiceDiscovery(it) } }
@@ -389,12 +407,13 @@ object WirelessAdbEngine {
         }
 
         val localAddresses = getAllLocalDeviceIpStrings()
-        // Chỉ chấp nhận dịch vụ thuộc CHÍNH chiếc điện thoại này (tránh bắt nhầm máy khác cùng mạng Wi-Fi!)
         val matchedLocalAddr = candidateAddrs.firstOrNull { addr ->
             val raw = stripIpv6Scope(addr.hostAddress)
             addr.isLoopbackAddress || raw in localAddresses
         }
-        if (localAddresses.isNotEmpty() && candidateAddrs.isNotEmpty() && matchedLocalAddr == null) {
+        // Không bỏ rơi dịch vụ nếu chỉ lệch IPv6/IPv4 — xác minh trực tiếp cổng mở trên chính 127.0.0.1!
+        val isLocalLoopbackOpen = matchedLocalAddr != null || isTcpPortReachable("127.0.0.1", port, 320)
+        if (!isLocalLoopbackOpen && localAddresses.isNotEmpty() && candidateAddrs.isNotEmpty()) {
             return
         }
 
@@ -468,7 +487,8 @@ object WirelessAdbEngine {
         _state.update { it.copy(isBusy = true, statusMessage = "Đang tìm & ghép nối cổng $pairPort...") }
 
         val pairHosts = buildCandidateHosts(preferredHost)
-        val reachablePairHost = pairHosts.firstOrNull { isTcpPortReachable(it, pairPort, 1200) } ?: preferredHost
+        val reachablePairHost = pairHosts.firstOrNull { isTcpPortReachable(it, pairPort, 1200) }
+            ?: if (isTcpPortReachable("127.0.0.1", pairPort, 1000)) "127.0.0.1" else preferredHost
 
         val mgr = runCatching { getOrCreateManager(ctx) }.getOrElse { ex ->
             _state.update {

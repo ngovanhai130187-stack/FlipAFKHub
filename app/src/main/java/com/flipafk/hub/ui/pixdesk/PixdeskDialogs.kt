@@ -437,7 +437,7 @@ fun PixdeskWirelessAdbDialog(
                 }
 
                 Text(
-                    text = "Cách ghép nối siêu nhanh (KHÔNG cần chia đôi màn hình):\n1. Bấm nút vàng 'Bật thông báo nhập mã & Mở Cài đặt' bên dưới.\n2. Bật 'Gỡ lỗi không dây' → chọn 'Ghép nối thiết bị bằng mã ghép nối'.\n3. Thông báo Pixdesk tự bật ngay trên màn hình mã → kéo nhẹ xuống nhập thẳng mã 6 số rồi bấm Gửi!",
+                    text = "Cách ghép nối siêu nhanh (KHÔNG cần chia đôi màn hình):\n1. Bấm nút vàng 'Bật thông báo nhập mã & Mở Cài đặt' bên dưới.\n2. Bật 'Gỡ lỗi không dây' → chọn 'Ghép nối thiết bị bằng mã ghép nối'.\n3. Kéo thanh thông báo xuống → chạm 'Nhập mã 6 số':\n   • Nếu đã tự dò cổng: chỉ cần gõ 6 số rồi Gửi.\n   • Nếu chưa thấy cổng: gõ 'CỔNG MÃ' (VD: 41235 123456) rồi Gửi!",
                     fontSize = 12.sp,
                     color = Color(0xFFE5E7EB),
                     lineHeight = 17.sp
