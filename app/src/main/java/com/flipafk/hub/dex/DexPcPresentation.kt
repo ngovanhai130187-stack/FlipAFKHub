@@ -2512,15 +2512,15 @@ private class DexDesktopSurface(
                 runningApps.removeAll { it.packageName == app.packageName }
                 runningApps.add(0, app)
                 renderTaskbarApps(pickTaskbarPinnedApps())
+                // Luôn ẩn cả Desktop ở MainActivity lẫn CoverWorkspaceService và đánh dấu không tự bật đè lại!
+                onAppLaunchedHide()
+                CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = res.mirroredOnExternal)
                 if (res.mirroredOnExternal) {
-                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = true)
                     Toast.makeText(
                         hostContext,
                         "Đang mở ${app.label} trên màn chiếu — chạm nút DeX trên thanh nổi để quay lại Desktop",
                         Toast.LENGTH_SHORT
                     ).show()
-                } else {
-                    onAppLaunchedHide()
                 }
             } else {
                 Toast.makeText(
