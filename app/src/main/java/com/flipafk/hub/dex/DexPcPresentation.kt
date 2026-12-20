@@ -1067,12 +1067,12 @@ private class DexDesktopSurface(
         }
         fun volStepBtn(label: String, delta: Float): TextView = TextView(uiContext).apply {
             text = label
-            textSize = 14f
+            textSize = 15f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = pillBg("#3A3F49", 13)
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(26)).apply { marginStart = dp(6) }
+            background = pillBg("#3A3F49", 15)
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(30)).apply { marginStart = dp(16) }
             setOnClickListener {
                 val nextFrac = (currentToggleState.mediaVolumeFraction + delta).coerceIn(0f, 1f)
                 quickActions.setMediaVolumeFraction(nextFrac)
@@ -1098,34 +1098,45 @@ private class DexDesktopSurface(
         }
         fun stepBtn(t: String, onTap: () -> Unit): TextView = TextView(uiContext).apply {
             text = t
-            textSize = 12f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = pillBg("#3A3F49", 11)
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { setMargins(dp(2), 0, dp(2), 0) }
+            background = pillBg("#3A3F49", 14)
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(28)).apply { setMargins(dp(8), 0, dp(8), 0) }
             setOnClickListener { onTap() }
         }
         qsDpiLabel = TextView(uiContext).apply {
             text = "DPI ${currentSettings.desktopDpi}"
-            textSize = 10f
+            textSize = 10.5f
             setTextColor(Color.parseColor("#CBD5E1"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        qsTaskLabel = TextView(uiContext).apply {
-            text = "Bar ${currentSettings.taskScalePercent}%"
-            textSize = 10f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            gravity = Gravity.END
-            setPadding(dp(6), 0, dp(4), 0)
         }
         tuneRow.addView(qsDpiLabel)
         tuneRow.addView(stepBtn("−") { adjustDexDpi(-16) })
         tuneRow.addView(stepBtn("+") { adjustDexDpi(16) })
-        tuneRow.addView(qsTaskLabel)
-        tuneRow.addView(stepBtn("−") { adjustTaskScale(-8) })
-        tuneRow.addView(stepBtn("+") { adjustTaskScale(8) })
         quickPanelOverlay.addView(tuneRow)
+
+        val taskTuneRow = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = pillBg("#26292E", 20)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        qsTaskLabel = TextView(uiContext).apply {
+            text = "Cỡ Taskbar: ${currentSettings.taskScalePercent}%"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        taskTuneRow.addView(qsTaskLabel)
+        taskTuneRow.addView(stepBtn("−") { adjustTaskScale(-8) })
+        taskTuneRow.addView(stepBtn("+") { adjustTaskScale(8) })
+        quickPanelOverlay.addView(taskTuneRow)
 
         // HÀNG 4.5: Tăng/giảm kích thước Icon trong suốt trực tiếp trên DeX + đổi hình nền One UI 9!
         val iconTuneRow = LinearLayout(uiContext).apply {

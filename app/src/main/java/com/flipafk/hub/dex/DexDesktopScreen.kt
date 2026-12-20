@@ -739,32 +739,35 @@ fun DexDesktopScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Âm lượng: ${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.1f).coerceIn(0f, 1f)) }, contentAlignment = Alignment.Center) { Text("−", color = Color.White, fontWeight = FontWeight.Bold) }
-                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.1f).coerceIn(0f, 1f)) }, contentAlignment = Alignment.Center) { Text("+", color = Color.White, fontWeight = FontWeight.Bold) }
+                            Text("Âm lượng", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.1f).coerceIn(0f, 1f)) }, contentAlignment = Alignment.Center) { Text("−", fontSize = 17.sp, color = Color.White, fontWeight = FontWeight.Bold) }
+                                Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.widthIn(min = 40.dp), textAlign = TextAlign.Center)
+                                Box(Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.1f).coerceIn(0f, 1f)) }, contentAlignment = Alignment.Center) { Text("+", fontSize = 17.sp, color = Color.White, fontWeight = FontWeight.Bold) }
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("DPI màn rời: ${settings.desktopDpi}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable {
+                            Text("DPI màn rời", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable {
                                     val nextDpi = (settings.desktopDpi - 16).coerceIn(160, 360)
                                     updateSettings(settings.copy(desktopDpi = nextDpi))
                                     WirelessAdbEngine.applyDisplayDensityAsync(targetDisplayId, nextDpi)
-                                }, contentAlignment = Alignment.Center) { Text("−", color = Color.White, fontWeight = FontWeight.Bold) }
-                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable {
+                                }, contentAlignment = Alignment.Center) { Text("−", fontSize = 17.sp, color = Color.White, fontWeight = FontWeight.Bold) }
+                                Text("${settings.desktopDpi}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.widthIn(min = 40.dp), textAlign = TextAlign.Center)
+                                Box(Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable {
                                     val nextDpi = (settings.desktopDpi + 16).coerceIn(160, 360)
                                     updateSettings(settings.copy(desktopDpi = nextDpi))
                                     WirelessAdbEngine.applyDisplayDensityAsync(targetDisplayId, nextDpi)
-                                }, contentAlignment = Alignment.Center) { Text("+", color = Color.White, fontWeight = FontWeight.Bold) }
+                                }, contentAlignment = Alignment.Center) { Text("+", fontSize = 17.sp, color = Color.White, fontWeight = FontWeight.Bold) }
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Cỡ Icon: ${settings.iconScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160))) }, contentAlignment = Alignment.Center) { Text("−", color = Color.White, fontWeight = FontWeight.Bold) }
-                                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160))) }, contentAlignment = Alignment.Center) { Text("+", color = Color.White, fontWeight = FontWeight.Bold) }
+                            Text("Cỡ Icon", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5E7EB))
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160))) }, contentAlignment = Alignment.Center) { Text("−", fontSize = 17.sp, color = Color.White, fontWeight = FontWeight.Bold) }
+                                Text("${settings.iconScalePercent}%", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.widthIn(min = 40.dp), textAlign = TextAlign.Center)
+                                Box(Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF3A3F49)).clickable { updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160))) }, contentAlignment = Alignment.Center) { Text("+", fontSize = 17.sp, color = Color.White, fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
