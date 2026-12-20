@@ -1445,21 +1445,9 @@ fun OneUi9DrivingModeScreen(
                     borderCol = borderCol,
                     textMain = textMain,
                     textSub = textSub,
-                    onPrev = {
-                        if (!PixdeskNotificationListenerService.sendMediaAction("prev")) {
-                            quickActions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                        }
-                    },
-                    onPlayPause = {
-                        if (!PixdeskNotificationListenerService.sendMediaAction("play_pause")) {
-                            quickActions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                        }
-                    },
-                    onNext = {
-                        if (!PixdeskNotificationListenerService.sendMediaAction("next")) {
-                            quickActions.sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
-                        }
-                    }
+                    onPrev = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
+                    onPlayPause = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
+                    onNext = { PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_NEXT) }
                 )
             }
 
