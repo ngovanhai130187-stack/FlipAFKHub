@@ -40,7 +40,6 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -74,6 +73,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.R
 import com.flipafk.hub.data.*
 import com.flipafk.hub.model.AppItem
+import com.flipafk.hub.model.CoverAspectPreset
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
@@ -655,15 +655,19 @@ fun CoverWorkspaceScreen(
                                         { quickActions.toggleDnd(); refreshTogglesAsync() },
                                         { quickActions.openDndPolicySettings() }
                                     ),
-                                    QuickToolId.GEMINI.id to CoverQuickTile(
-                                        Icons.Outlined.AutoAwesome, "Gemini AI", true,
-                                        { GeminiAssistantController.launchGeminiVoice(context, targetCoverDisplayId) },
-                                        { GeminiAssistantController.launchGeminiApp(context, targetCoverDisplayId) }
-                                    ),
                                     QuickToolId.DRIVING_MODE.id to CoverQuickTile(
                                         Icons.Outlined.DirectionsCar, "Lái xe", isCoverDrivingModeOpen,
-                                        { isCoverDrivingModeOpen = true },
-                                        { GeminiAssistantController.launchGoogleMapsApp(context, targetCoverDisplayId) }
+                                        { isCoverDrivingModeOpen = true }
+                                    ),
+                                    QuickToolId.COVER_ASPECT.id to CoverQuickTile(
+                                        Icons.Outlined.AspectRatio, settings.coverAspectPreset.shortLabel,
+                                        settings.coverAspectPreset != CoverAspectPreset.NATIVE,
+                                        {
+                                            val nextPreset = settings.coverAspectPreset.next()
+                                            updateSettings(settings.copy(coverAspectPreset = nextPreset, coverUiScalePercent = nextPreset.uiScalePct))
+                                            activeCoverDispId?.let { cId -> WirelessAdbEngine.applyCoverAspectPresetAsync(cId, nextPreset) }
+                                            Toast.makeText(context, "Khung màn ngoài: ${nextPreset.label}", Toast.LENGTH_SHORT).show()
+                                        }
                                     ),
                                     QuickToolId.LOCATION.id to CoverQuickTile(
                                         Icons.Outlined.LocationOn, "Vị trí", toggleState.locationEnabled,
@@ -831,7 +835,7 @@ fun CoverWorkspaceScreen(
                                         }
                                     }
 
-                                    // Thanh thay đổi giao diện màn ngoài + kích cỡ bàn phím + tác vụ + độ nhạy chạm (hoạt động TỨC THÌ!)
+                                    // Bộ chỉnh Màn ngoài, Tỉ lệ App/Game, Bàn phím, Tác vụ, Chuột, Độ sáng & Âm lượng toàn bộ bằng nút (− / +) siêu gọn!
                                     item(key = "cover_quick_tune") {
                                         Column(
                                             modifier = Modifier
@@ -839,11 +843,26 @@ fun CoverWorkspaceScreen(
                                                 .clip(RoundedCornerShape(22.dp))
                                                 .background(cardBg)
                                                 .padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            // 1. Thanh kéo Thay đổi kích thước App & Giao diện màn ngoài (65% - 125%)
+                                            // 0. Chọn nhanh Tỉ lệ khung hình vừa khít cho App, Ngân hàng & Game trên màn ngoài!
+                                            Text("Tỉ lệ vừa khít App & Game màn ngoài", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = textSub)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                CoverAspectPreset.entries.forEach { preset ->
+                                                    val sel = settings.coverAspectPreset == preset
+                                                    CoverPillBtn(preset.shortLabel, sel, btnBg, textMain, Modifier.weight(1f)) {
+                                                        updateSettings(settings.copy(coverAspectPreset = preset, coverUiScalePercent = preset.uiScalePct))
+                                                        activeCoverDispId?.let { cId ->
+                                                            WirelessAdbEngine.applyCoverAspectPresetAsync(cId, preset)
+                                                        }
+                                                        Toast.makeText(context, "Khung màn ngoài: ${preset.label}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+
+                                            // 1. Cỡ giao diện & app màn ngoài (− / +)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Cỡ app & màn ngoài: ${settings.coverUiScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                                                Text("Cỡ màn ngoài: ${settings.coverUiScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     MiniStepCircle("−", btnBg, textMain) {
                                                         val v = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
@@ -860,143 +879,124 @@ fun CoverWorkspaceScreen(
                                                         }
                                                     }
                                                     CoverPillBtn("Gốc", false, btnBg, textMain) {
-                                                        updateSettings(settings.copy(coverUiScalePercent = 85, iconScalePercent = 100, coverGridColumns = 4))
-                                                        activeCoverDispId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, null) }
+                                                        updateSettings(settings.copy(coverUiScalePercent = 85, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
+                                                        activeCoverDispId?.let { cId -> WirelessAdbEngine.applyCoverAspectPresetAsync(cId, CoverAspectPreset.NATIVE) }
                                                     }
                                                 }
                                             }
-                                            Slider(
-                                                value = settings.coverUiScalePercent.toFloat(),
-                                                onValueChange = {
-                                                    val v = it.toInt().coerceIn(65, 125)
-                                                    updateSettings(settings.copy(coverUiScalePercent = v))
-                                                },
-                                                onValueChangeFinished = {
-                                                    activeCoverDispId?.let { cId ->
-                                                        WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * settings.coverUiScalePercent / 100))
-                                                    }
-                                                },
-                                                valueRange = 65f..125f,
-                                                modifier = Modifier.fillMaxWidth().height(24.dp)
-                                            )
 
-                                            // 1.5. Cỡ biểu tượng trong suốt (50% - 160%) + Số cột lưới app (3 / 4 / 5 cột)
+                                            // 2. Cỡ icon trong suốt (− / +) + Số cột lưới (3 / 4 / 5)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Cỡ icon trong suốt: ${settings.iconScalePercent}%", fontSize = 11.sp, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text("Icon: ${settings.iconScalePercent}%", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    MiniStepCircle("−", btnBg, textMain) {
+                                                        updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160)))
+                                                    }
+                                                    MiniStepCircle("+", btnBg, textMain) {
+                                                        updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160)))
+                                                    }
                                                     listOf(3, 4, 5).forEach { cols ->
-                                                        CoverPillBtn("${cols} cột", settings.coverGridColumns == cols, btnBg, textMain) {
+                                                        CoverPillBtn("${cols}c", settings.coverGridColumns == cols, btnBg, textMain) {
                                                             updateSettings(settings.copy(coverGridColumns = cols))
                                                         }
                                                     }
                                                 }
                                             }
-                                            Slider(
-                                                value = settings.iconScalePercent.toFloat(),
-                                                onValueChange = {
-                                                    updateSettings(settings.copy(iconScalePercent = it.toInt().coerceIn(50, 160)))
-                                                },
-                                                valueRange = 50f..160f,
-                                                modifier = Modifier.fillMaxWidth().height(24.dp)
-                                            )
 
-                                            // 2. Chọn Khung hình, Chuẩn Ngân hàng 250dpi & Style giao diện màn ngoài
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                CoverPillBtn("Tràn Flex", settings.coverLayoutMode == "fit_full", btnBg, textMain, Modifier.weight(1f)) {
-                                                    updateSettings(settings.copy(coverLayoutMode = "fit_full"))
-                                                }
-                                                CoverPillBtn("Ngân hàng", false, btnBg, textMain, Modifier.weight(1f)) {
-                                                    updateSettings(settings.copy(coverUiScalePercent = 82, bankingSafeModeEnabled = true))
-                                                    activeCoverDispId?.let { cId ->
-                                                        WirelessAdbEngine.applyDisplayDensityAsync(cId, BankingAppCompat.RECOMMENDED_COVER_DPI)
-                                                    }
-                                                    Toast.makeText(context, "Đã tối ưu hiển thị 250dpi & Chế độ An toàn Ngân hàng", Toast.LENGTH_SHORT).show()
-                                                }
-                                                CoverPillBtn("Đổi Style", false, btnBg, textMain, Modifier.weight(1f)) {
-                                                    val nextStyle = settings.uiStyle.next()
-                                                    val nextWp = when (nextStyle) {
-                                                        PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.S24_ULTRA_TITANIUM
-                                                        PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
-                                                        PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
-                                                    }
-                                                    updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
-                                                }
-                                            }
-
-                                            // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (18% - 62%) + chuyển ngôn ngữ EN/VI Telex + nút Mở Bàn phím ⌨
+                                            // 3. Cỡ bàn phím (− / +) + VI Telex/EN + Phím ảo
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                                 Text("Bàn phím: ${settings.keyboardHeightPercent}%", fontSize = 11.sp, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    MiniStepCircle("−", btnBg, textMain) {
+                                                        updateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 4).coerceIn(18, 62)))
+                                                    }
+                                                    MiniStepCircle("+", btnBg, textMain) {
+                                                        updateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 4).coerceIn(18, 62)))
+                                                    }
                                                     CoverPillBtn(
-                                                        if (settings.keyboardVietnameseTelex) "VI Telex" else "EN",
+                                                        if (settings.keyboardVietnameseTelex) "VI" else "EN",
                                                         settings.keyboardVietnameseTelex,
                                                         btnBg,
                                                         textMain
                                                     ) {
                                                         updateSettings(settings.copy(keyboardVietnameseTelex = !settings.keyboardVietnameseTelex))
                                                     }
-                                                    CoverPillBtn("Phím ⌨", isFloatingKbOn, btnBg, textMain) {
+                                                    CoverPillBtn("⌨", isFloatingKbOn, btnBg, textMain) {
                                                         if (!FlipControlAccessibilityService.toggleFloatingKeyboard(targetCoverDisplayId)) {
-                                                            Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để dùng Bàn phím ảo EN/VI Telex", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(context, "Cần bật Trợ năng nếu muốn dùng bàn phím nổi", Toast.LENGTH_SHORT).show()
                                                         }
                                                     }
                                                 }
                                             }
-                                            Slider(
-                                                value = settings.keyboardHeightPercent.toFloat(),
-                                                onValueChange = {
-                                                    updateSettings(settings.copy(keyboardHeightPercent = it.toInt().coerceIn(18, 62)))
-                                                },
-                                                valueRange = 18f..62f,
-                                                modifier = Modifier.fillMaxWidth().height(24.dp)
-                                            )
 
-                                            // 4. Thanh kéo Kích cỡ tác vụ & Thanh điều hướng (70% - 140%) + nút bật Thanh điều hướng
+                                            // 4. Cỡ tác vụ & điều hướng (− / +)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Cỡ tác vụ & điều hướng: ${settings.taskScalePercent}%", fontSize = 11.sp, color = textMain)
-                                                CoverPillBtn(if (settings.virtualNavBarEnabled) "Đ.hướng: BẬT" else "Đ.hướng: TẮT", settings.virtualNavBarEnabled, btnBg, textMain) {
-                                                    updateSettings(settings.copy(virtualNavBarEnabled = !settings.virtualNavBarEnabled))
+                                                Text("Tác vụ: ${settings.taskScalePercent}%", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    MiniStepCircle("−", btnBg, textMain) {
+                                                        updateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140)))
+                                                    }
+                                                    MiniStepCircle("+", btnBg, textMain) {
+                                                        updateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140)))
+                                                    }
+                                                    CoverPillBtn(if (settings.virtualNavBarEnabled) "Đ.hướng: BẬT" else "Đ.hướng", settings.virtualNavBarEnabled, btnBg, textMain) {
+                                                        updateSettings(settings.copy(virtualNavBarEnabled = !settings.virtualNavBarEnabled))
+                                                    }
                                                 }
                                             }
-                                            Slider(
-                                                value = settings.taskScalePercent.toFloat(),
-                                                onValueChange = {
-                                                    updateSettings(settings.copy(taskScalePercent = it.toInt().coerceIn(70, 140)))
-                                                },
-                                                valueRange = 70f..140f,
-                                                modifier = Modifier.fillMaxWidth().height(24.dp)
-                                            )
 
-                                            // 5. Thanh kéo Độ nhạy chạm / Chuột (0.6x - 3.0x)
-                                            Text("Độ nhạy chạm / chuột: ${"%.2f".format(settings.touchSensitivity)}x", fontSize = 11.sp, color = textMain)
-                                            Slider(
-                                                value = settings.touchSensitivity,
-                                                onValueChange = {
-                                                    updateSettings(settings.copy(touchSensitivity = it.coerceIn(0.6f, 3.0f)))
-                                                },
-                                                valueRange = 0.6f..3.0f,
-                                                modifier = Modifier.fillMaxWidth().height(24.dp)
-                                            )
-
-                                            // 6. Thanh chỉnh Độ sáng & Âm lượng Media
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Outlined.Brightness6, null, Modifier.size(16.dp), tint = textMain)
-                                                Slider(
-                                                    value = toggleState.systemBrightnessFraction,
-                                                    onValueChange = { quickActions.setSystemBrightnessFraction(it) },
-                                                    valueRange = 0.02f..1f,
-                                                    modifier = Modifier.weight(1f).height(24.dp).padding(horizontal = 6.dp)
-                                                )
-                                                Text("${(toggleState.systemBrightnessFraction * 100).toInt()}%", fontSize = 10.sp, color = textSub)
+                                            // 5. Độ nhạy chuột (− / +) & Phong cách giao diện
+                                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Chuột: ${"%.2f".format(settings.touchSensitivity)}x", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    MiniStepCircle("−", btnBg, textMain) {
+                                                        updateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f)))
+                                                    }
+                                                    MiniStepCircle("+", btnBg, textMain) {
+                                                        updateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f)))
+                                                    }
+                                                    CoverPillBtn("Style", false, btnBg, textMain) {
+                                                        val nextStyle = settings.uiStyle.next()
+                                                        val nextWp = when (nextStyle) {
+                                                            PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.S24_ULTRA_TITANIUM
+                                                            PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
+                                                            PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
+                                                        }
+                                                        updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
+                                                    }
+                                                }
                                             }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Outlined.VolumeUp, null, Modifier.size(16.dp), tint = textMain)
-                                                Slider(
-                                                    value = toggleState.mediaVolumeFraction,
-                                                    onValueChange = { quickActions.setMediaVolumeFraction(it) },
-                                                    modifier = Modifier.weight(1f).height(24.dp).padding(horizontal = 6.dp)
-                                                )
-                                                Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 10.sp, color = textSub)
+
+                                            // 6. Độ sáng & Âm lượng Media bằng nút Tăng/Giảm (− / +)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(
+                                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(btnBg.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Icon(Icons.Outlined.Brightness6, null, Modifier.size(14.dp), tint = textMain)
+                                                    MiniStepCircle("−", btnBg, textMain) {
+                                                        quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction - 0.12f).coerceIn(0.05f, 1f))
+                                                    }
+                                                    Text("${(toggleState.systemBrightnessFraction * 100).toInt()}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                                    MiniStepCircle("+", btnBg, textMain) {
+                                                        quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction + 0.12f).coerceIn(0.05f, 1f))
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(btnBg.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Icon(Icons.Outlined.VolumeUp, null, Modifier.size(14.dp), tint = textMain)
+                                                    MiniStepCircle("−", btnBg, textMain) {
+                                                        quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.12f).coerceIn(0f, 1f))
+                                                    }
+                                                    Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                                    MiniStepCircle("+", btnBg, textMain) {
+                                                        quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.12f).coerceIn(0f, 1f))
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1249,8 +1249,16 @@ fun CoverWorkspaceScreen(
                                             ) {
                                                 startCoverService(if (sharedState.isCoverServiceActive) CoverWorkspaceService.ACTION_STOP else CoverWorkspaceService.ACTION_START)
                                             }
-                                            CoverPillBtn("Trợ năng", false, btnBg, textMain, Modifier.weight(1f)) {
-                                                quickActions.openAccessibilitySettings()
+                                            CoverPillBtn(
+                                                if (toggleState.accessibilityReady) "Tắt Trợ năng" else "Trợ năng",
+                                                toggleState.accessibilityReady, btnBg, textMain, Modifier.weight(1f)
+                                            ) {
+                                                if (toggleState.accessibilityReady && FlipControlAccessibilityService.disableServiceSelf()) {
+                                                    refreshTogglesAsync()
+                                                    Toast.makeText(context, "Đã tắt nhanh Trợ năng cho App Ngân hàng / Game!", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    quickActions.openAccessibilitySettings()
+                                                }
                                             }
                                         }
                                     }
@@ -1281,7 +1289,7 @@ fun CoverWorkspaceScreen(
                     }
                 }
 
-                // CHẾ ĐỘ LÁI XE ONE UI 9 + GEMINI AI TRỰC TIẾP TRÊN MÀN HÌNH NGOÀI FLEX WINDOW
+                // CHẾ ĐỘ HỖ TRỢ LÁI XE ONE UI 9 (BIỂN BÁO · ĐÈN GIAO THÔNG · NGƯỜI ĐỌC TIẾNG VIỆT) TRÊN MÀN HÌNH NGOÀI FLEX WINDOW
                 AnimatedVisibility(
                     visible = isCoverDrivingModeOpen,
                     enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
@@ -1379,105 +1387,85 @@ private fun CoverUpgradedMediaCard(
     val progress = if (media.durationMs > 0L) (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val artBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
 
+    // Thẻ Phát nhạc nền SIÊU GỌN ĐẸP 1 hàng duy nhất trong tab Điều khiển (không đè lên giao diện app!)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(
-                Brush.linearGradient(
+                Brush.horizontalGradient(
                     listOf(
-                        accent.copy(alpha = 0.45f),
-                        Color(0xF00F172A)
+                        accent.copy(alpha = 0.42f),
+                        Color(0xEB0F172A)
                     )
                 )
             )
-            .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(24.dp))
+            .border(1.dp, Color(0x36FFFFFF), RoundedCornerShape(18.dp))
             .clickable(onClick = onExpand)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Color(0x33FFFFFF)),
                 contentAlignment = Alignment.Center
             ) {
                 if (artBitmap != null) {
                     Image(bitmap = artBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else {
-                    Icon(Icons.Outlined.MusicNote, null, Modifier.size(22.dp), tint = Color.White)
+                    Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp), tint = Color.White)
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (media.appName.isNotBlank()) {
-                        Text(
-                            text = media.appName,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF93C5FD),
-                            maxLines = 1
-                        )
-                        Text("·", fontSize = 9.sp, color = Color(0xFF94A3B8))
-                    }
-                    Text(media.outputLabel, fontSize = 9.sp, color = Color(0xFFCBD5E1), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(media.title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(media.artist, fontSize = 10.sp, color = Color(0xFFE2E8F0), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(media.title.ifBlank { "Nhạc nền" }, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = media.artist.ifBlank { media.outputLabel },
+                    fontSize = 9.sp,
+                    color = Color(0xFFCBD5E1),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Icon(Icons.Outlined.OpenInFull, "Mở trình phát nhạc", Modifier.size(16.dp), tint = Color(0xFFCBD5E1))
-        }
-
-        if (media.durationMs > 0L) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x33FFFFFF))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(Color.White)
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatCoverMediaTime(livePos), fontSize = 8.5.sp, color = Color(0xFFCBD5E1))
-                    Text(formatCoverMediaTime(media.durationMs), fontSize = 8.5.sp, color = Color(0xFFCBD5E1))
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Outlined.SkipPrevious, "Trước", Modifier.size(22.dp), tint = Color.White)
+            IconButton(onClick = onPrev, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Outlined.SkipPrevious, "Trước", Modifier.size(18.dp), tint = Color.White)
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
                     .background(Color.White)
                     .clickable(onClick = onPlayPause),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, Modifier.size(22.dp), tint = Color(0xFF0F172A))
+                Icon(if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, Modifier.size(18.dp), tint = Color(0xFF0F172A))
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(22.dp), tint = Color.White)
+            IconButton(onClick = onNext, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(18.dp), tint = Color.White)
+            }
+        }
+
+        if (media.durationMs > 0L) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x33FFFFFF))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(Color.White)
+                )
             }
         }
     }
@@ -1501,7 +1489,6 @@ private fun CoverFullScreenMusicPlayer(
     val accent = Color(media.accentColorHex)
     val artBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
     val livePos = rememberLiveMediaPositionMs(media)
-    var draggingFraction by remember { mutableStateOf<Float?>(null) }
 
     val pulseTransition = rememberInfiniteTransition(label = "cover_music_pulse")
     val artPulseScale by pulseTransition.animateFloat(
@@ -1511,16 +1498,8 @@ private fun CoverFullScreenMusicPlayer(
         label = "art_pulse"
     )
 
-    val displayPosMs = if (draggingFraction != null && media.durationMs > 0L) {
-        (draggingFraction!! * media.durationMs).toLong()
-    } else {
-        livePos
-    }
-    val sliderVal = when {
-        draggingFraction != null -> draggingFraction!!
-        media.durationMs > 0L -> (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f)
-        else -> 0f
-    }
+    val displayPosMs = livePos
+    val progressVal = if (media.durationMs > 0L) (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
     Box(
         modifier = Modifier
@@ -1684,29 +1663,52 @@ private fun CoverFullScreenMusicPlayer(
                 }
             }
 
-            // Thanh tua nhạc tương tác + Thời gian thực
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Slider(
-                    value = sliderVal,
-                    onValueChange = { draggingFraction = it },
-                    onValueChangeFinished = {
-                        val frac = draggingFraction
-                        draggingFraction = null
-                        if (frac != null && media.durationMs > 0L) {
-                            onSeekTo((frac * media.durationMs).toLong())
-                        }
-                    },
-                    enabled = media.durationMs > 0L,
-                    modifier = Modifier.fillMaxWidth().height(26.dp)
-                )
+            // Thanh tiến trình & nút tua nhanh -10s / +10s (thay thanh kéo bằng nút bấm chính xác!)
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x28FFFFFF))
+                            .clickable(enabled = media.durationMs > 0L) {
+                                onSeekTo((displayPosMs - 10_000L).coerceAtLeast(0L))
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("-10s", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                    LinearProgressIndicator(
+                        progress = { progressVal },
+                        modifier = Modifier.weight(1f).height(5.dp).clip(CircleShape),
+                        color = accent,
+                        trackColor = Color(0x33FFFFFF)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x28FFFFFF))
+                            .clickable(enabled = media.durationMs > 0L) {
+                                onSeekTo((displayPosMs + 10_000L).coerceAtMost(media.durationMs))
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+10s", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(formatCoverMediaTime(displayPosMs), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE2E8F0))
+                    Text(formatCoverMediaTime(displayPosMs), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE2E8F0))
                     Text(
                         if (media.durationMs > 0L) formatCoverMediaTime(media.durationMs) else "--:--",
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         color = Color(0xFF94A3B8)
                     )
                 }
@@ -1757,22 +1759,43 @@ private fun CoverFullScreenMusicPlayer(
                 }
             }
 
-            // Thanh âm lượng nhanh ngay trong trình phát nhạc
+            // Điều chỉnh âm lượng bằng nút tăng giảm (− / +) ngay trong trình phát nhạc
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(Color(0x24FFFFFF))
-                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Outlined.VolumeDown, null, Modifier.size(16.dp), tint = Color(0xFFE2E8F0))
-                Slider(
-                    value = volumeFraction.coerceIn(0f, 1f),
-                    onValueChange = onVolumeChange,
-                    modifier = Modifier.weight(1f).height(24.dp)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF))
+                        .clickable { onVolumeChange((volumeFraction - 0.10f).coerceIn(0f, 1f)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                LinearProgressIndicator(
+                    progress = { volumeFraction.coerceIn(0f, 1f) },
+                    modifier = Modifier.weight(1f).height(5.dp).clip(CircleShape),
+                    color = Color.White,
+                    trackColor = Color(0x33FFFFFF)
                 )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF))
+                        .clickable { onVolumeChange((volumeFraction + 0.10f).coerceIn(0f, 1f)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
                 Text("${(volumeFraction * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
         }
