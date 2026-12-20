@@ -862,9 +862,9 @@ object WirelessAdbEngine {
 
     fun setBluetoothEnabledDirect(enabled: Boolean): Boolean {
         val word = if (enabled) "enable" else "disable"
+        // KHÔNG gọi clickSystemQuickTileDirect bên trong đây (tránh bấm đúp 2 lần làm Bluetooth tự bật lại!)
         return execShellOk("cmd bluetooth_manager $word") ||
-            execShellOk("svc bluetooth $word") ||
-            clickSystemQuickTileDirect(listOf("Bluetooth", "bt"))
+            execShellOk("svc bluetooth $word")
     }
 
     fun setMobileDataEnabledDirect(enabled: Boolean): Boolean {
@@ -897,8 +897,14 @@ object WirelessAdbEngine {
     fun setAutoRotateEnabledDirect(enabled: Boolean): Boolean =
         execShellOk("settings put system accelerometer_rotation ${if (enabled) "1" else "0"}")
 
-    fun setLocationEnabledDirect(enabled: Boolean): Boolean =
-        execShellOk("cmd location set-location-enabled ${if (enabled) "true" else "false"}")
+    fun setLocationEnabledDirect(enabled: Boolean): Boolean {
+        val boolWord = if (enabled) "true" else "false"
+        val modeVal = if (enabled) "3" else "0"
+        // Samsung One UI Android 14/15 yêu cầu `--user 0` cho `cmd location set-location-enabled`!
+        return execShellOk("cmd location set-location-enabled $boolWord --user 0") ||
+            execShellOk("cmd location set-location-enabled $boolWord") ||
+            execShellOk("settings put secure location_mode $modeVal")
+    }
 
     fun setAirplaneModeDirect(enabled: Boolean): Boolean =
         execShellOk("cmd connectivity airplane-mode ${if (enabled) "enable" else "disable"}")
