@@ -50,12 +50,14 @@ import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.DexWindowPlacement
+import com.flipafk.hub.data.GeminiAssistantController
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.*
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
+import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import com.flipafk.hub.ui.TouchpadModeOverlay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,6 +110,7 @@ fun PixdeskApp(
     var mouseCountdownSeconds by remember { mutableStateOf<Int?>(null) }
 
     var showFullControlScreen by remember { mutableStateOf(false) }
+    var showDrivingMode by remember { mutableStateOf(false) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var showCoverAppsDialog by remember { mutableStateOf(false) }
@@ -325,15 +328,16 @@ fun PixdeskApp(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
             ) {
-                // Chuyển cảnh mượt 120Hz (slide + fade đồng bộ GPU giữa Trang chính / Cài đặt đầy đủ / Chuột DeX!)
+                // Chuyển cảnh mượt 120Hz (slide + fade đồng bộ GPU giữa Trang chính / Lái xe One UI 9 / Cài đặt đầy đủ / Chuột DeX!)
                 AnimatedContent(
                     targetState = when {
                         isMouseModeActive -> "MOUSE"
+                        showDrivingMode -> "DRIVING"
                         showFullControlScreen -> "FULL_SETTINGS"
                         else -> "MAIN_TABS"
                     },
                     transitionSpec = {
-                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE") {
+                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE" || targetState == "DRIVING") {
                             (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } +
                                 fadeIn(tween(200, easing = FastOutSlowInEasing))) togetherWith
                                 (fadeOut(tween(150, easing = FastOutSlowInEasing)))
@@ -346,6 +350,15 @@ fun PixdeskApp(
                     label = "pixdesk_root_mode"
                 ) { screenMode ->
                     when (screenMode) {
+                        "DRIVING" -> OneUi9DrivingModeScreen(
+                            settings = settings,
+                            quickActions = quickActions,
+                            targetDisplayId = displayProfile.displayId,
+                            isCompactCover = displayProfile.isCompactCover,
+                            onUpdateSettings = ::updateSettings,
+                            onClose = { showDrivingMode = false }
+                        )
+
                         "MOUSE" -> TouchpadModeOverlay(
                             connectedTargetName = connectedTargetName,
                             targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
@@ -437,6 +450,9 @@ fun PixdeskApp(
                                         CoverSessionStore.selectTab(CoverTab.APPS)
                                         onOpenCoverWorkspace()
                                     },
+                                    onLaunchGemini = {
+                                        GeminiAssistantController.launchGeminiVoice(context, displayProfile.displayId)
+                                    },
                                     onDoubleTapAvatar = {
                                         if (settings.doubleTapToSleepEnabled) {
                                             FlipControlAccessibilityService.performLockScreen()
@@ -515,6 +531,10 @@ fun PixdeskApp(
                                             onOpenAirMouse = {
                                                 if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                                             },
+                                            onLaunchGemini = {
+                                                GeminiAssistantController.launchGeminiVoice(context, displayProfile.displayId)
+                                            },
+                                            onOpenDrivingMode = { showDrivingMode = true },
                                             onCancelCountdown = { mouseCountdownSeconds = null }
                                         )
                                     }
@@ -571,7 +591,8 @@ fun PixdeskApp(
                                             onOpenHiddenAppsDialog = { showHiddenAppsDialog = true },
                                             onOpenFullPixdeskSettings = { showFullControlScreen = true },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
-                                            onOpenWirelessAdbDialog = { showWirelessAdbDialog = true }
+                                            onOpenWirelessAdbDialog = { showWirelessAdbDialog = true },
+                                            onOpenDrivingMode = { showDrivingMode = true }
                                         )
                                     }
 

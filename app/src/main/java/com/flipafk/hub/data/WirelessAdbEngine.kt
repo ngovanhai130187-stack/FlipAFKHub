@@ -968,6 +968,116 @@ object WirelessAdbEngine {
     }
 
     /**
+     * Phục hồi kết nối Wireless ADB siêu nhanh (tối đa ~1.4s trên IO thread) khi đã ghép nối trước đó
+     * nhưng socket vừa đứt ngầm sau khi tắt/mở màn hình hoặc chuyển sang màn rời DeX.
+     */
+    fun ensureConnectedFast(context: Context? = appContext): Boolean {
+        if (isConnected()) return true
+        val ctx = context?.applicationContext ?: appContext ?: return false
+        init(ctx)
+        if (!isPaired(ctx)) return false
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val host = prefs.getString(KEY_LAST_HOST, null)?.takeIf { it.isNotBlank() && !it.contains(':') }
+            ?: _state.value.discoveredHost.takeIf { it.isNotBlank() && !it.contains(':') }
+            ?: detectLocalIpv4Address()
+            ?: "127.0.0.1"
+        val port = _state.value.discoveredConnectPort.toIntOrNull()
+            ?: prefs.getInt(KEY_LAST_CONNECT_PORT, 0).takeIf { it > 0 }
+        if (port != null && port in 1..65535 && isTcpPortReachable(host, port, 650)) {
+            if (connectInternal(host, port)) return true
+        }
+        return autoConnectTlsInternal(ctx, 1600L)
+    }
+
+    /**
+     * Gửi chạm / vuốt trực tiếp lên đúng màn hình [displayId] qua `input -d <id>` (dự phòng mượt khi chuột DeX cần click/cuộn app ngoài).
+     */
+    fun dispatchTapOnDisplayAsync(displayId: Int, x: Float, y: Float, onDone: ((Boolean) -> Unit)? = null) {
+        if (!isConnected()) {
+            onDone?.let { mainHandler.post { it(false) } }
+            return
+        }
+        ioScope.launch {
+            val displayArg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && displayId >= 0) "-d $displayId " else ""
+            val ok = execShellOk("input ${displayArg}tap ${x.toInt()} ${y.toInt()}")
+            onDone?.let { cb -> mainHandler.post { cb(ok) } }
+        }
+    }
+
+    fun dispatchSwipeOnDisplayAsync(
+        displayId: Int,
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long = 120L,
+        onDone: ((Boolean) -> Unit)? = null
+    ) {
+        if (!isConnected()) {
+            onDone?.let { mainHandler.post { it(false) } }
+            return
+        }
+        ioScope.launch {
+            val displayArg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && displayId >= 0) "-d $displayId " else ""
+            val ok = execShellOk(
+                "input ${displayArg}swipe ${x1.toInt()} ${y1.toInt()} ${x2.toInt()} ${y2.toInt()} ${durationMs.coerceIn(40L, 600L)}"
+            )
+            onDone?.let { cb -> mainHandler.post { cb(ok) } }
+        }
+    }
+
+    /**
+     * Khởi chạy BẤT KỲ ứng dụng nào (đặc biệt là ỨNG DỤNG NGÂN HÀNG / VÍ ĐIỆN TỬ / VNeID) trực tiếp lên
+     * Màn hình ngoài Flex Window [coverDisplayId] KHÔNG cần mở màn hình trong:
+     * - Dùng cờ đơn nhiệm sạch `0x10200000` (NEW_TASK | RESET_TASK_IF_NEEDED), KHÔNG ép MULTIPLE_TASK hay freeform.
+     * - Tự động phục hồi kết nối ADB siêu nhanh nếu máy vừa thức giấc sau khi gập.
+     */
+    fun launchAppOnCoverDisplayAsync(
+        packageName: String,
+        activityName: String?,
+        coverDisplayId: Int,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        ioScope.launch {
+            val ok = if (ensureConnectedFast()) {
+                launchAppOnCoverDisplay(packageName, activityName, coverDisplayId)
+            } else {
+                false
+            }
+            mainHandler.post { onResult(ok) }
+        }
+    }
+
+    fun launchAppOnCoverDisplay(
+        packageName: String,
+        activityName: String?,
+        coverDisplayId: Int
+    ): Boolean {
+        if (!isConnected()) return false
+        val resolvedComponent = if (!activityName.isNullOrBlank()) {
+            "$packageName/$activityName"
+        } else {
+            val resolved = execShellWithFastRetry("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $packageName")
+                ?.lines()
+                ?.lastOrNull { it.contains('/') }
+                ?.trim()
+            resolved?.takeIf { it.isNotBlank() }
+        } ?: return false
+
+        // Cờ đơn nhiệm chuẩn (KHÔNG MULTIPLE_TASK, KHÔNG freeform) giúp 100% app Ngân hàng chạy ổn định trên màn ngoài!
+        val cleanCoverFlags = "0x10200000"
+        val outFull = execShellWithFastRetry(
+            "am start --display $coverDisplayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+        )
+        if (isAmStartSuccessful(outFull)) return true
+
+        val outCmd = execShellWithFastRetry(
+            "cmd activity start-activity --display $coverDisplayId -f $cleanCoverFlags -n \"$resolvedComponent\""
+        )
+        return isAmStartSuccessful(outCmd)
+    }
+
+    /**
      * Khởi chạy ứng dụng ĐỘC LẬP 100% LÊN MÀN HÌNH RỜI DeX [displayId] (KHÔNG BAO GIỜ chạy lên màn hình điện thoại!).
      */
     fun launchAppOnExternalDisplayAsync(
@@ -977,12 +1087,12 @@ object WirelessAdbEngine {
         freeform: Boolean = false,
         onResult: (Boolean) -> Unit = {}
     ) {
-        if (!isConnected()) {
-            mainHandler.post { onResult(false) }
-            return
-        }
         ioScope.launch {
-            val ok = launchAppOnExternalDisplay(packageName, activityName, displayId, freeform)
+            val ok = if (ensureConnectedFast()) {
+                launchAppOnExternalDisplay(packageName, activityName, displayId, freeform)
+            } else {
+                false
+            }
             mainHandler.post { onResult(ok) }
         }
     }
@@ -1007,26 +1117,36 @@ object WirelessAdbEngine {
         // FLAG_ACTIVITY_NEW_TASK (0x10000000) | FLAG_ACTIVITY_MULTIPLE_TASK (0x08000000) | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED (0x00200000)
         // Đảm bảo mở tiến trình/cửa sổ ĐỘC LẬP ngay trên displayId của DeX, KHÔNG kéo sang màn hình điện thoại!
         val multiFlags = "0x18200000"
+        val singleTaskFlags = "0x10200000"
+        val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
 
-        if (freeform) {
+        if (freeform && !isSensitive) {
             val outFreeform = execShellWithFastRetry(
                 "am start --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
             )
             if (isAmStartSuccessful(outFreeform)) return true
         }
 
-        val outFullMode = execShellWithFastRetry(
-            "am start --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
-        )
-        if (isAmStartSuccessful(outFullMode)) return true
+        if (!isSensitive) {
+            val outFullMode = execShellWithFastRetry(
+                "am start --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+            )
+            if (isAmStartSuccessful(outFullMode)) return true
 
-        val outPlain = execShellWithFastRetry(
-            "am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+            val outPlain = execShellWithFastRetry(
+                "am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+            )
+            if (isAmStartSuccessful(outPlain)) return true
+        }
+
+        // Dự phòng cờ đơn nhiệm (singleInstance / app Samsung / app Ngân hàng từ chối MULTIPLE_TASK vẫn mở độc lập trên DeX!)
+        val outSingle = execShellWithFastRetry(
+            "am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
         )
-        if (isAmStartSuccessful(outPlain)) return true
+        if (isAmStartSuccessful(outSingle)) return true
 
         val outCmd = execShellWithFastRetry(
-            "cmd activity start-activity --display $displayId -f $multiFlags -n \"$resolvedComponent\""
+            "cmd activity start-activity --display $displayId -f $singleTaskFlags -n \"$resolvedComponent\""
         )
         // TUYỆT ĐỐI KHÔNG dùng `monkey -p` vì monkey luôn mở app trên Display 0 (điện thoại)!
         return isAmStartSuccessful(outCmd)

@@ -38,6 +38,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.DexWindowPlacement
+import com.flipafk.hub.data.GeminiAssistantController
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
@@ -690,9 +691,17 @@ private class DexDesktopSurface(
             ).apply { marginEnd = dp(6) }
             setOnClickListener { onTap() }
         }
-        chipRow1.addView(topicChip("✦ Chế độ tối/sáng") { toggleDexDarkMode() })
+        chipRow1.addView(topicChip("✦ Trợ lý Gemini AI") {
+            hideAllPopups()
+            onAppLaunchedHide()
+            GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
+        })
+        chipRow1.addView(topicChip("🚗 Lái xe Google Maps") {
+            hideAllPopups()
+            onAppLaunchedHide()
+            GeminiAssistantController.launchGoogleMapsApp(hostContext, externalDisplay.displayId)
+        })
         chipRow1.addView(topicChip("⚙ DPI & Bố cục") { toggleQuickPanel() })
-        chipRow1.addView(topicChip("🖱 Chuột / Phím BT") { quickActions.openBluetoothDetail() })
         chipRow1.addView(topicChip("🖼 Đổi hình nền") { cycleDexWallpaper() })
         topicsCard.addView(chipRow1)
         searchPopupOverlay.addView(topicsCard)
@@ -1476,6 +1485,23 @@ private class DexDesktopSurface(
         }
         centerCluster.addView(taskbarSearchBtn)
         centerCluster.addView(taskbarAppsBtn)
+        val taskbarGeminiBtn = TextView(uiContext).apply {
+            text = "✦"
+            textSize = 14f * taskScaleFactor()
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#7C3AED"))
+            ).apply { cornerRadius = taskDp(14).toFloat() }
+            layoutParams = LinearLayout.LayoutParams(taskDp(28), taskDp(28)).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                hideAllPopups()
+                onAppLaunchedHide()
+                GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
+            }
+        }
+        centerCluster.addView(taskbarGeminiBtn)
 
         val appsScroll = HorizontalScrollView(uiContext).apply {
             isHorizontalScrollBarEnabled = false
@@ -1602,6 +1628,14 @@ private class DexDesktopSurface(
             }
         }
 
+        rightClickMenuOverlay.addView(menuItem("✦ Trợ lý Google Gemini (Alt+Space)") {
+            onAppLaunchedHide()
+            GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
+        })
+        rightClickMenuOverlay.addView(menuItem("🚗 Dẫn đường Google Maps (Lái xe)") {
+            onAppLaunchedHide()
+            GeminiAssistantController.launchGoogleMapsApp(hostContext, externalDisplay.displayId)
+        })
         rightClickMenuOverlay.addView(menuItem("🔍 Tìm kiếm nhanh (Win+S)") { toggleSearchPopup() })
         rightClickMenuOverlay.addView(menuItem("⋮⋮⋮ Tất cả ứng dụng (Win)") { toggleAppsDrawer() })
         rightClickMenuOverlay.addView(menuItem("⚙ Cài đặt nhanh One UI 9") { toggleQuickPanel() })
@@ -1750,6 +1784,17 @@ private class DexDesktopSurface(
                     if (nextVi) "Bàn phím DeX: Tiếng Việt (Telex)" else "Bàn phím DeX: English",
                     Toast.LENGTH_SHORT
                 ).show()
+            }
+            return true
+        }
+        // Alt + Space hoặc Win + G: Kích hoạt nhanh Trợ lý ảo Google Gemini ngay trên màn rời DeX!
+        if ((keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed) ||
+            (keyCode == KeyEvent.KEYCODE_G && event.isMetaPressed)
+        ) {
+            mainHandler.post {
+                hideAllPopups()
+                onAppLaunchedHide()
+                GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
             }
             return true
         }
@@ -2207,6 +2252,16 @@ private class DexDesktopSurface(
                 }
                 QuickToolId.DND.id -> DexTileSpec("⊘", "K.làm phiền", st.dndEnabled) {
                     quickActions.toggleDnd(); refreshStatusAsync()
+                }
+                QuickToolId.GEMINI.id -> DexTileSpec("✦", "Gemini AI", true) {
+                    hideAllPopups()
+                    onAppLaunchedHide()
+                    GeminiAssistantController.launchGeminiVoice(hostContext, externalDisplay.displayId)
+                }
+                QuickToolId.DRIVING_MODE.id -> DexTileSpec("🚗", "Lái xe", false) {
+                    hideAllPopups()
+                    onAppLaunchedHide()
+                    GeminiAssistantController.launchGoogleMapsApp(hostContext, externalDisplay.displayId)
                 }
                 QuickToolId.LOCATION.id -> DexTileSpec("⌖", "Vị trí", st.locationEnabled) {
                     quickActions.toggleLocationDirect(onRefreshed = { refreshStatusAsync() })

@@ -385,6 +385,7 @@ fun AppllamaMobileTopBar(
     onSearchBarClick: () -> Unit,
     onQuickStyleCycle: () -> Unit,
     onOpenCoverWorkspace: () -> Unit = {},
+    onLaunchGemini: () -> Unit = {},
     onDoubleTapAvatar: () -> Unit
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -406,21 +407,21 @@ fun AppllamaMobileTopBar(
             .fillMaxWidth()
             .background(if (palette.isDark) Color(0xB8141414) else Color(0xC2FFFFFF))
     ) {
-        // Hàng 1: Avatar squircle + Pill Search Bar + Nút đổi giao diện / thông báo
+        // Hàng 1: Avatar squircle + Pill Search Bar + Nút Gemini AI + Nút Màn ngoài + Thông báo (cân đối gọn đẹp trên 360dp!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // Avatar squircle giống logo góc trái trên của appllama.io (chạm -> Home, nhấp đúp -> tắt màn)
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.brandChampagne)
-                    .border(1.dp, palette.hairlineStrong, RoundedCornerShape(11.dp))
+                    .border(1.dp, palette.hairlineStrong, RoundedCornerShape(10.dp))
                     .pointerInput(onSelectTab, onDoubleTapAvatar) {
                         detectTapGestures(
                             onTap = { onSelectTab(PixdeskTab.HOME) },
@@ -433,58 +434,78 @@ fun AppllamaMobileTopBar(
                     painter = painterResource(id = R.drawable.app_avatar),
                     contentDescription = "Pixdesk",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp))
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
                 )
             }
 
-            // Thanh tìm kiếm viên thuốc chuẩn appllama.io + hiển thị nhanh giờ/pin
+            // Thanh tìm kiếm viên thuốc gọn gàng + hiển thị nhanh giờ/pin
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(40.dp)
+                    .height(36.dp)
                     .clip(CircleShape)
                     .background(palette.field)
                     .border(1.dp, palette.hairlineStrong, CircleShape)
                     .clickable(onClick = onSearchBarClick)
-                    .padding(horizontal = 13.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), tint = palette.labelTertiary)
-                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Outlined.Search, null, Modifier.size(15.dp), tint = palette.labelTertiary)
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "Tìm app · $timeStr · ${toggleState.batteryPercent}%",
-                    fontSize = 12.sp,
+                    text = "$timeStr · ${toggleState.batteryPercent}%",
+                    fontSize = 11.5.sp,
                     color = palette.labelSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
+                    imageVector = Icons.Outlined.Palette,
                     contentDescription = "Đổi phong cách",
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(17.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onQuickStyleCycle),
-                    tint = palette.brandChampagne
+                    tint = palette.labelSecondary
                 )
             }
 
-            // Nút chuyển thẳng sang Màn hình ngoài Flex luôn hiển thị rõ ràng ở mọi tab!
+            // Nút Trợ lý ảo Google Gemini ngay trên thanh công cụ
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF8B5CF6)))
+                    )
+                    .border(1.dp, Color(0x55FFFFFF), CircleShape)
+                    .clickable(onClick = onLaunchGemini),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = "Trợ lý Gemini",
+                    modifier = Modifier.size(17.dp),
+                    tint = Color.White
+                )
+            }
+
+            // Nút chuyển thẳng sang Màn hình ngoài Flex rõ ràng, không chèn ép thanh công cụ
             Row(
                 modifier = Modifier
-                    .height(38.dp)
+                    .height(36.dp)
                     .clip(CircleShape)
                     .background(palette.accent)
                     .border(1.dp, palette.hairlineStrong, CircleShape)
                     .clickable(onClick = onOpenCoverWorkspace)
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Icon(Icons.Outlined.Smartphone, null, Modifier.size(14.dp), tint = palette.accentInk)
+                Icon(Icons.Outlined.Smartphone, null, Modifier.size(13.dp), tint = palette.accentInk)
                 Text(
-                    text = "Màn ngoài",
+                    text = "Ngoài",
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.accentInk,
@@ -492,10 +513,10 @@ fun AppllamaMobileTopBar(
                 )
             }
 
-            // Vòng tròn Thông báo / Trạng thái góc phải giống Avatar tròn trên appllama.io
+            // Vòng tròn Thông báo góc phải
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(if (activeTab == PixdeskTab.NOTIFICATIONS) palette.accent else palette.surfaceRaised)
                     .border(1.dp, palette.hairlineStrong, CircleShape)
@@ -505,7 +526,7 @@ fun AppllamaMobileTopBar(
                 Icon(
                     Icons.Outlined.Notifications,
                     contentDescription = "Thông báo",
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(17.dp),
                     tint = if (activeTab == PixdeskTab.NOTIFICATIONS) palette.accentInk else palette.labelPrimary
                 )
                 if (settings.showNotificationBadge && notificationCount > 0) {
@@ -513,7 +534,7 @@ fun AppllamaMobileTopBar(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = 2.dp, y = (-2).dp)
-                            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                            .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
                             .clip(CircleShape)
                             .background(palette.critical)
                             .padding(horizontal = 3.dp),

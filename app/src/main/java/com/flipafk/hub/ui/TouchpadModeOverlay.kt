@@ -104,6 +104,7 @@ fun TouchpadModeOverlay(
     var cursorXNorm by remember { mutableFloatStateOf(0.5f) }
     var cursorYNorm by remember { mutableFloatStateOf(0.5f) }
     var subtleStatusText by remember { mutableStateOf("") }
+    var lastSingleTapTimeMs by remember { mutableLongStateOf(0L) }
 
     val applyRelativeDelta: (Float, Float) -> Unit = remember(rotatePad90) {
         { rawDx, rawDy ->
@@ -121,10 +122,27 @@ fun TouchpadModeOverlay(
         }
     }
 
+    val performDragHold: (Boolean) -> Unit = remember {
+        { active ->
+            val handledByDex = onCursorDragHold(active)
+            if (!handledByDex || !active) {
+                FlipControlAccessibilityService.setSystemDragHold(active)
+            }
+        }
+    }
+
     val performLeftClick: () -> Unit = remember {
         {
-            val dexClicked = onCursorClick()
-            if (!dexClicked) FlipControlAccessibilityService.clickAtSystemCursor()
+            val now = System.currentTimeMillis()
+            val isDoubleTap = (now - lastSingleTapTimeMs) in 40L..260L
+            lastSingleTapTimeMs = if (isDoubleTap) 0L else now
+            if (isDoubleTap) {
+                val dexDbl = onCursorDoubleClick()
+                if (!dexDbl) FlipControlAccessibilityService.doubleClickAtSystemCursor()
+            } else {
+                val dexClicked = onCursorClick()
+                if (!dexClicked) FlipControlAccessibilityService.clickAtSystemCursor()
+            }
         }
     }
 
@@ -161,7 +179,7 @@ fun TouchpadModeOverlay(
         FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
         onCursorMove(cursorXNorm, cursorYNorm)
         onDispose {
-            if (isHoldingDrag) onCursorDragHold(false)
+            if (isHoldingDrag) performDragHold(false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 runCatching { captureHostView?.releasePointerCapture() }
             }
@@ -216,11 +234,14 @@ fun TouchpadModeOverlay(
                         val firstDown = awaitFirstDown(requireUnconsumed = false)
                         hasTouchedOnce = true
                         val downTime = System.currentTimeMillis()
+                        val quickTapDragCandidate = (downTime - lastSingleTapTimeMs) in 35L..260L
                         var maxPointers = 1
                         var totalTravel = 0f
                         var scrollAccumY = 0f
                         var scrollAccumX = 0f
                         var dragEngaged = false
+                        var smoothDx = 0f
+                        var smoothDy = 0f
                         var lastPositions = mutableMapOf(firstDown.id to firstDown.position)
 
                         while (true) {
@@ -236,17 +257,36 @@ fun TouchpadModeOverlay(
                                 val dist = hypot(delta.x, delta.y)
                                 totalTravel += dist
 
-                                // Nhấn giữ tại chỗ > 340ms rồi bắt đầu di chuyển = Kéo thả (Drag & Drop chuẩn S24 Ultra!)
-                                if (!dragEngaged && totalTravel < 14f && (System.currentTimeMillis() - downTime) > 340L && dist > 1.2f) {
+                                // Chạm đúp rồi giữ kéo (chuẩn Trackpad PC) HOẶC nhấn giữ > 300ms rồi rê = Kéo thả mượt xuyên app!
+                                val shouldStartDrag = !dragEngaged && dist > 1.2f && (
+                                    (quickTapDragCandidate && totalTravel > 4f) ||
+                                        (totalTravel < 15f && (System.currentTimeMillis() - downTime) > 300L)
+                                    )
+                                if (shouldStartDrag) {
                                     dragEngaged = true
                                     isHoldingDrag = true
-                                    onCursorDragHold(true)
+                                    performDragHold(true)
                                     subtleStatusText = "Đang kéo thả"
                                 }
 
-                                if (dist > 0.35f) {
-                                    val accel = (1f + (dist / 18f).pow(1.12f)).coerceAtMost(3.2f)
-                                    applyRelativeDelta(delta.x * sensitivity * accel, delta.y * sensitivity * accel)
+                                if (dist > 0.25f) {
+                                    // Lọc nhiễu vi mô khi rê chậm để căn pixel chính xác như chuột PC, phản hồi 1:1 tức thì khi vẩy nhanh!
+                                    val filteredDx = if (dist < 4.5f) {
+                                        smoothDx = smoothDx * 0.28f + delta.x * 0.72f
+                                        smoothDx
+                                    } else {
+                                        smoothDx = delta.x
+                                        delta.x
+                                    }
+                                    val filteredDy = if (dist < 4.5f) {
+                                        smoothDy = smoothDy * 0.28f + delta.y * 0.72f
+                                        smoothDy
+                                    } else {
+                                        smoothDy = delta.y
+                                        delta.y
+                                    }
+                                    val accel = (1f + (dist / 16f).pow(1.16f)).coerceAtMost(3.5f)
+                                    applyRelativeDelta(filteredDx * sensitivity * accel, filteredDy * sensitivity * accel)
                                 }
                                 c.consume()
                             } else if (activeChanges.size == 2) {
@@ -264,11 +304,12 @@ fun TouchpadModeOverlay(
                                 scrollAccumX += avgDx
                                 scrollAccumY += avgDy
 
-                                if (abs(scrollAccumY) > 48f) {
-                                    performScroll(0f, scrollAccumY * 2.5f)
+                                // Giảm ngưỡng cuộn 2 ngón xuống 24px -> cuộn dọc/ngang mượt liên tục như trackpad laptop!
+                                if (abs(scrollAccumY) > 24f) {
+                                    performScroll(0f, scrollAccumY * 2.8f)
                                     scrollAccumY = 0f
-                                } else if (abs(scrollAccumX) > 58f) {
-                                    performScroll(scrollAccumX * 2.5f, 0f)
+                                } else if (abs(scrollAccumX) > 32f) {
+                                    performScroll(scrollAccumX * 2.8f, 0f)
                                     scrollAccumX = 0f
                                 }
                             } else if (activeChanges.size >= 3) {
@@ -290,7 +331,7 @@ fun TouchpadModeOverlay(
 
                         if (dragEngaged) {
                             isHoldingDrag = false
-                            onCursorDragHold(false)
+                            performDragHold(false)
                             subtleStatusText = ""
                         } else {
                             val elapsed = System.currentTimeMillis() - downTime
@@ -370,10 +411,10 @@ fun TouchpadModeOverlay(
                                         if (dx != 0f || dy != 0f) {
                                             if (capturedPrimaryDown) {
                                                 capturedTravel += hypot(dx, dy)
-                                                if (!capturedDragActive && capturedTravel > 12f) {
+                                                if (!capturedDragActive && capturedTravel > 8f) {
                                                     capturedDragActive = true
                                                     isHoldingDrag = true
-                                                    onCursorDragHold(true)
+                                                    performDragHold(true)
                                                 }
                                             }
                                             applyRelativeDelta(dx, dy)
@@ -403,7 +444,7 @@ fun TouchpadModeOverlay(
                                             if (capturedDragActive) {
                                                 capturedDragActive = false
                                                 isHoldingDrag = false
-                                                onCursorDragHold(false)
+                                                performDragHold(false)
                                             } else if (capturedPrimaryDown) {
                                                 performLeftClick()
                                             }
@@ -428,7 +469,7 @@ fun TouchpadModeOverlay(
                                             if (capturedDragActive) {
                                                 capturedDragActive = false
                                                 isHoldingDrag = false
-                                                onCursorDragHold(false)
+                                                performDragHold(false)
                                             } else {
                                                 performLeftClick()
                                             }

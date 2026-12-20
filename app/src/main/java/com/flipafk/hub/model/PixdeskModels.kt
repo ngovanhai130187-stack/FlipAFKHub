@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 
 /**
- * Danh mục 20 công cụ điều khiển nhanh có thể TÙY CHỈNH THÊM / BỚT trong thanh tác vụ & bảng điều khiển
+ * Danh mục 22 công cụ điều khiển nhanh có thể TÙY CHỈNH THÊM / BỚT trong thanh tác vụ & bảng điều khiển
  * (đồng bộ xuyên suốt Màn trong, Màn ngoài Flex Window và One UI 9 DeX — hoạt động ngầm không chuyển hướng Cài đặt!).
  */
 enum class QuickToolId(
@@ -23,6 +23,8 @@ enum class QuickToolId(
     AUTO_ROTATE("auto_rotate", "Tự xoay", "Tự xoay", true, true, false),
     SOUND("sound", "Âm thanh", "Âm thanh", true, true, true),
     DND("dnd", "Không làm phiền", "K.làm phiền", true, true, false),
+    GEMINI("gemini", "Trợ lý Gemini", "Gemini AI", true, true, true),
+    DRIVING_MODE("driving_mode", "Chế độ Lái xe", "Lái xe", true, true, true),
     LOCATION("location", "Vị trí", "Vị trí", true, false, false),
     AIRPLANE("airplane", "Chế độ máy bay", "Máy bay", true, false, false),
     POWER_SAVE("power_save", "Tiết kiệm pin", "T.kiệm pin", true, false, false),
@@ -208,7 +210,14 @@ data class PixdeskSettings(
     val splitLayout: SplitLayoutPreset = SplitLayoutPreset.TWO,
     val boost120Hz: Boolean = true,                  // Ép xung 120 Hz khi màn rời hỗ trợ
     val desktopLandscape: Boolean = true,            // Hướng màn hình Ngang / Dọc
-    val autoFitDesktopScreen: Boolean = true         // Tự động vừa màn hình
+    val autoFitDesktopScreen: Boolean = true,        // Tự động vừa màn hình
+
+    // Chế độ An toàn Ngân hàng trên Màn ngoài & Chế độ Lái xe One UI 9 + Gemini AI (v23)
+    val bankingSafeModeEnabled: Boolean = true,      // Tự ẩn lớp phủ Pixdesk khi mở app ngân hàng trên màn ngoài
+    val drivingHomeAddress: String = "",             // Địa chỉ "Về nhà" cho Chế độ Lái xe One UI 9
+    val drivingWorkAddress: String = "",             // Địa chỉ "Công ty" cho Chế độ Lái xe One UI 9
+    val drivingNightMode: Boolean = true,            // Giao diện tối AMOLED chống chói khi lái xe
+    val drivingAutoDnd: Boolean = true               // Tự bật Không làm phiền khi vào Chế độ Lái xe
 )
 
 @Immutable

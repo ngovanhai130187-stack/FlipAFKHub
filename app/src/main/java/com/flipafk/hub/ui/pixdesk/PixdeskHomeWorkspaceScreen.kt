@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -66,6 +67,8 @@ fun PixdeskHomeWorkspaceScreen(
     onLaunchDexDesktop: () -> Unit,
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
+    onLaunchGemini: () -> Unit = {},
+    onOpenDrivingMode: () -> Unit = {},
     onCancelCountdown: () -> Unit
 ) {
     val isDark = settings.wallpaperPreset.isDark
@@ -99,6 +102,8 @@ fun PixdeskHomeWorkspaceScreen(
             onLaunchDexDesktop = onLaunchDexDesktop,
             onConnectTvMirror = onConnectTvMirror,
             onOpenAirMouse = onOpenAirMouse,
+            onLaunchGemini = onLaunchGemini,
+            onOpenDrivingMode = onOpenDrivingMode,
             onCancelCountdown = onCancelCountdown
         )
         return
@@ -345,6 +350,47 @@ fun PixdeskHomeWorkspaceScreen(
             }
         }
 
+        // 3.5. Thẻ One UI 9 AI & Lái xe (Trợ lý Google Gemini + Chế độ Lái xe Google Maps)
+        item(key = "home_gemini_driving_bar") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED))))
+                        .clickable(onClick = onLaunchGemini)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(20.dp), tint = Color.White)
+                    Column {
+                        Text("Trợ lý Gemini", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text("Hỏi AI bằng giọng nói", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF059669), Color(0xFF0284C7))))
+                        .clickable(onClick = onOpenDrivingMode)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(20.dp), tint = Color.White)
+                    Column {
+                        Text("Lái xe One UI 9", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text("Gemini & Google Maps", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                    }
+                }
+            }
+        }
+
         // 4. Kích hoạt thực thi Màn hình ngoài & Chiếu TV gọn trong 1 thẻ sạch đẹp
         item(key = "home_cover_switches") {
             Column(
@@ -354,6 +400,15 @@ fun PixdeskHomeWorkspaceScreen(
                     .background(cardBg)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
+                CompactToggleRow(
+                    title = "An toàn app Ngân hàng màn ngoài",
+                    subtitle = "Tự ẩn lớp phủ Pixdesk để dùng VCB, TCB, MB, MoMo không cần mở máy",
+                    checked = settings.bankingSafeModeEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(bankingSafeModeEnabled = it)) }
+                )
+                HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
                 CompactToggleRow(
                     title = "Thay mặc định Good Lock khi gập",
                     subtitle = "Nhấn Home ở màn ngoài luôn quay về Pixdesk",
@@ -557,6 +612,8 @@ private fun AppllamaHomeWorkspaceContent(
     onLaunchDexDesktop: () -> Unit,
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
+    onLaunchGemini: () -> Unit,
+    onOpenDrivingMode: () -> Unit,
     onCancelCountdown: () -> Unit
 ) {
     val palette = AppllamaTheme.paletteFor(settings)
@@ -758,6 +815,47 @@ private fun AppllamaHomeWorkspaceContent(
                         onClick = onOpenCoverAppsPicker
                     )
                 }
+
+                // Hàng One UI 9 AI & Lái xe (Gemini Assistant + Chế độ Lái xe Google Maps)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED))))
+                            .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp))
+                            .clickable(onClick = onLaunchGemini)
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(19.dp), tint = Color.White)
+                        Column {
+                            Text("Trợ lý Gemini", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Hỏi AI giọng nói", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFF059669), Color(0xFF0284C7))))
+                            .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp))
+                            .clickable(onClick = onOpenDrivingMode)
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(19.dp), tint = Color.White)
+                        Column {
+                            Text("Lái xe UI 9", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Gemini & Maps", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                        }
+                    }
+                }
             }
         }
 
@@ -846,6 +944,15 @@ private fun AppllamaHomeWorkspaceContent(
                 HorizontalDivider(color = palette.hairline, thickness = 1.dp)
                 Spacer(Modifier.height(6.dp))
 
+                CompactToggleRow(
+                    title = "An toàn app Ngân hàng màn ngoài",
+                    subtitle = "Tự ẩn lớp phủ để dùng app ngân hàng mượt không cần mở máy",
+                    checked = settings.bankingSafeModeEnabled,
+                    textMain = palette.labelPrimary,
+                    textSub = palette.labelTertiary,
+                    onCheckedChange = { onUpdateSettings(settings.copy(bankingSafeModeEnabled = it)) }
+                )
+                HorizontalDivider(color = palette.hairline, thickness = 0.8.dp)
                 CompactToggleRow(
                     title = "Thay mặc định Good Lock khi gập",
                     subtitle = "Nhấn Home ở màn ngoài luôn quay về Pixdesk",

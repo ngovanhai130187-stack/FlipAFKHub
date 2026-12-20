@@ -57,6 +57,21 @@ class AppRepository(private val context: Context) {
         val hidden = prefs.getStringSet(KEY_HIDDEN_APPS, emptySet())?.toSet() ?: emptySet()
         val coverAllowed = prefs.getStringSet(KEY_COVER_ALLOWED, emptySet())?.toSet() ?: emptySet()
         val folders = parseFolders(prefs.getString(KEY_FOLDERS_RAW, "").orEmpty())
+        var quickTools = parseToolIds(prefs.getString(KEY_QUICK_TOOLS, null), QuickToolId.defaultQuickSettingsIds)
+        var coverTools = parseToolIds(prefs.getString(KEY_COVER_TOOLS, null), QuickToolId.defaultCoverIds)
+        var dexTools = parseToolIds(prefs.getString(KEY_DEX_TOOLS, null), QuickToolId.defaultDexIds)
+        if (!prefs.getBoolean(KEY_V23_TOOLS_MIGRATED, false)) {
+            val v23Add = listOf(QuickToolId.GEMINI.id, QuickToolId.DRIVING_MODE.id)
+            quickTools = (quickTools + v23Add).distinct()
+            coverTools = (coverTools + v23Add).distinct()
+            dexTools = (dexTools + v23Add).distinct()
+            prefs.edit()
+                .putString(KEY_QUICK_TOOLS, quickTools.joinToString(","))
+                .putString(KEY_COVER_TOOLS, coverTools.joinToString(","))
+                .putString(KEY_DEX_TOOLS, dexTools.joinToString(","))
+                .putBoolean(KEY_V23_TOOLS_MIGRATED, true)
+                .apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -69,9 +84,9 @@ class AppRepository(private val context: Context) {
             keyboardVietnameseTelex = prefs.getBoolean(KEY_KB_VI_TELEX, true),
             taskScalePercent = prefs.getInt(KEY_TASK_SCALE, 100).coerceIn(70, 140),
             touchSensitivity = prefs.getFloat(KEY_TOUCH_SENSITIVITY, 1.35f).coerceIn(0.6f, 3.0f),
-            quickPanelToolIds = parseToolIds(prefs.getString(KEY_QUICK_TOOLS, null), QuickToolId.defaultQuickSettingsIds),
-            coverPanelToolIds = parseToolIds(prefs.getString(KEY_COVER_TOOLS, null), QuickToolId.defaultCoverIds),
-            dexPanelToolIds = parseToolIds(prefs.getString(KEY_DEX_TOOLS, null), QuickToolId.defaultDexIds),
+            quickPanelToolIds = quickTools,
+            coverPanelToolIds = coverTools,
+            dexPanelToolIds = dexTools,
             showNotificationBadge = prefs.getBoolean(KEY_NOTIF_BADGE, true),
             dockPinMode = DockPinMode.fromId(prefs.getString(KEY_DOCK_PIN, null)),
             uiStyle = PixdeskUiStyle.fromId(prefs.getString(KEY_UI_STYLE, null)),
@@ -101,7 +116,12 @@ class AppRepository(private val context: Context) {
             splitLayout = SplitLayoutPreset.fromId(prefs.getString(KEY_SPLIT_LAYOUT, null)),
             boost120Hz = prefs.getBoolean(KEY_BOOST_120, true),
             desktopLandscape = prefs.getBoolean(KEY_LANDSCAPE, true),
-            autoFitDesktopScreen = prefs.getBoolean(KEY_AUTO_FIT, true)
+            autoFitDesktopScreen = prefs.getBoolean(KEY_AUTO_FIT, true),
+            bankingSafeModeEnabled = prefs.getBoolean(KEY_BANKING_SAFE_MODE, true),
+            drivingHomeAddress = prefs.getString(KEY_DRIVING_HOME, "") ?: "",
+            drivingWorkAddress = prefs.getString(KEY_DRIVING_WORK, "") ?: "",
+            drivingNightMode = prefs.getBoolean(KEY_DRIVING_NIGHT, true),
+            drivingAutoDnd = prefs.getBoolean(KEY_DRIVING_AUTO_DND, true)
         )
         if (_settingsFlow.value != loaded) {
             _settingsFlow.value = loaded
@@ -167,6 +187,11 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_BOOST_120, clamped.boost120Hz)
             .putBoolean(KEY_LANDSCAPE, clamped.desktopLandscape)
             .putBoolean(KEY_AUTO_FIT, clamped.autoFitDesktopScreen)
+            .putBoolean(KEY_BANKING_SAFE_MODE, clamped.bankingSafeModeEnabled)
+            .putString(KEY_DRIVING_HOME, clamped.drivingHomeAddress)
+            .putString(KEY_DRIVING_WORK, clamped.drivingWorkAddress)
+            .putBoolean(KEY_DRIVING_NIGHT, clamped.drivingNightMode)
+            .putBoolean(KEY_DRIVING_AUTO_DND, clamped.drivingAutoDnd)
             .apply()
     }
 
@@ -546,5 +571,11 @@ class AppRepository(private val context: Context) {
         private const val KEY_BOOST_120 = "pix_boost_120"
         private const val KEY_LANDSCAPE = "pix_landscape"
         private const val KEY_AUTO_FIT = "pix_auto_fit"
+        private const val KEY_BANKING_SAFE_MODE = "pix_banking_safe_mode"
+        private const val KEY_DRIVING_HOME = "pix_driving_home"
+        private const val KEY_DRIVING_WORK = "pix_driving_work"
+        private const val KEY_DRIVING_NIGHT = "pix_driving_night"
+        private const val KEY_DRIVING_AUTO_DND = "pix_driving_auto_dnd"
+        private const val KEY_V23_TOOLS_MIGRATED = "pix_v23_tools_migrated"
     }
 }
