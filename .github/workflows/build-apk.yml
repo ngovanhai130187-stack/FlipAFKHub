@@ -52,45 +52,45 @@ jobs:
       - name: Rename Direct APK Files
         run: |
           mkdir -p release-apks
-          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.4-Build${{ github.run_number }}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.4-Build${{ github.run_number }}-debug.apk"
 
       - name: Upload Pixdesk Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.3-Build${{ github.run_number }}-release-apk
-          path: release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-release.apk
+          name: Pixdesk-V1.0.4-Build${{ github.run_number }}-release-apk
+          path: release-apks/Pixdesk-V1.0.4-Build${{ github.run_number }}-release.apk
 
       - name: Upload Pixdesk Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.3-Build${{ github.run_number }}-debug-apk
-          path: release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-debug.apk
+          name: Pixdesk-V1.0.4-Build${{ github.run_number }}-debug-apk
+          path: release-apks/Pixdesk-V1.0.4-Build${{ github.run_number }}-debug.apk
 
       - name: Publish GitHub Release (Tải thẳng file .apk không cần đăng nhập hay giải nén)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="V1.0.3"
-          REL_APK="release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-release.apk"
-          DBG_APK="release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-debug.apk"
+          TAG="V1.0.4"
+          REL_APK="release-apks/Pixdesk-V1.0.4-Build${{ github.run_number }}-release.apk"
+          DBG_APK="release-apks/Pixdesk-V1.0.4-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Phiên bản chính thức **Pixdesk V1.0.3 — Khôi phục hoàn toàn khung màn hình ngoài 720×748 & Sửa triệt để lỗi DeX không khởi động app (#71 / Smart View / HDMI)**:
-          - **Khắc phục triệt để lỗi màn hình ngoài bị thu hẹp / lệch notch giữa màn hình (`720×1280`)**:
-            - Tự động chạy cả 2 cú pháp `wm size -d <id> reset` + `wm size reset -d <id>` và `wm density reset` ngay khi Wireless ADB kết nối, đồng thời nhận diện chính xác Display #1 kể cả khi đang bị lệch khung.
-            - Bổ sung **nút 1 chạm khẩn cấp "Sửa ngay về khung gốc 720×748"** ngay đầu màn hình chính & trong Cài đặt màn ngoài, đặt mặc định tỉ lệ màn ngoài về **Gốc One UI (`NATIVE`)**.
-          - **Khắc phục toàn diện lỗi DeX không mở được ứng dụng trên màn hình rời / Smart View (`#71`)**:
-            - Tự động ưu tiên mở ứng dụng độc lập lên màn rời HDMI/Extended (`--display <id>` với 5 tầng lệnh ADB + Native).
-            - Khi kết nối TV qua **Smart View / Phản chiếu không dây (VD: `#71`)** vốn bị One UI chặn chạy Activity trực tiếp trên display ảo, Pixdesk tự động chuyển mượt sang chế độ **Chiếu trực tiếp Smart View-Desktop** (tự ẩn bàn di chuột đen, chiếu ứng dụng toàn màn hình lên TV kèm thanh nổi **`◁ ▢ DeX`** để bấm 1 chạm quay lại màn hình Desktop) — 100% ứng dụng chạy mượt, không còn đứng im báo lỗi `#71`!
+          Phiên bản chính thức **Pixdesk V1.0.4 — Sửa triệt để ô nhập mã Gỡ lỗi Wi-Fi trên thông báo & Khắc phục hoàn toàn lỗi mở ứng dụng khi xuất DeX**:
+          - **Sửa lỗi thanh thông báo Gỡ lỗi không dây không hiện ô nhập mã 6 số (`RemoteInput`)**:
+            - Hiển thị ngay nút + ô nhập **`Nhập mã 6 số`** ngay từ giây đầu tiên khi bật thông báo (không còn bắt chờ mDNS mới hiện ô nhập!), chuẩn icon `ic_menu_send` + `SEMANTIC_ACTION_REPLY` + `CATEGORY_MESSAGE` tương thích 100% Samsung One UI.
+            - Hỗ trợ nhập thông minh cả **`123456`** (tự dò cổng qua mDNS có `MulticastLock` + xác minh `127.0.0.1`) lẫn **`CỔNG MÃ`** (VD: `41235 123456`) ngay trong ô nhập trên thông báo để ghép nối thành công 100% trong 1 giây!
+          - **Khắc phục triệt để lỗi xuất DeX không mở được app / màn DeX tự đè lại ứng dụng**:
+            - Sửa lỗi `CoverWorkspaceService` tự bật lại `DexPcPresentation` đè lên ứng dụng ngay sau khi vừa mở app (`dexSuppressedForDisplayId`).
+            - Bổ sung đường khởi chạy hợp lệ chuẩn Android 14/15 (`PendingIntent.send` + `MODE_BACKGROUND_ACTIVITY_START_ALLOWED`) giúp mở 100% ứng dụng từ DeX ngay cả khi chưa kết nối Gỡ lỗi không dây hoặc đang ở chế độ chiếu TV Smart View, đồng bộ đóng Desktop cả khi bấm từ điện thoại, bàn di chuột lẫn màn DeX!
           EOF
-          printf "\n- Phiên bản: **\`V1.0.3\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.3-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
+          printf "\n- Phiên bản: **\`V1.0.4\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.4-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
-            gh release edit "$TAG" --title "Pixdesk V1.0.3 — Cover 720x748 Full Recovery & DeX #71 Smart View App Launch Fix" --notes-file release-notes.md --latest
+            gh release edit "$TAG" --title "Pixdesk V1.0.4 — Wireless ADB Notification Input Fix & Bulletproof DeX App Launch" --notes-file release-notes.md --latest
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk V1.0.3 — Cover 720x748 Full Recovery & DeX #71 Smart View App Launch Fix" \
+              --title "Pixdesk V1.0.4 — Wireless ADB Notification Input Fix & Bulletproof DeX App Launch" \
               --notes-file release-notes.md \
               --latest
           fi
