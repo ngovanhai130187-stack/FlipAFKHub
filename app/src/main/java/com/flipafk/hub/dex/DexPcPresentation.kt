@@ -2508,15 +2508,24 @@ private class DexDesktopSurface(
             placement = currentPlacement,
             activityName = app.activityName
         ) { res ->
-            if (res.launched && res.landedOnTargetDisplay) {
+            if (res.launched) {
                 runningApps.removeAll { it.packageName == app.packageName }
                 runningApps.add(0, app)
                 renderTaskbarApps(pickTaskbarPinnedApps())
-                onAppLaunchedHide()
+                if (res.mirroredOnExternal) {
+                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = true)
+                    Toast.makeText(
+                        hostContext,
+                        "Đang mở ${app.label} trên màn chiếu — chạm nút DeX trên thanh nổi để quay lại Desktop",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    onAppLaunchedHide()
+                }
             } else {
                 Toast.makeText(
                     hostContext,
-                    res.message ?: "One UI chặn mở app độc lập trên màn rời. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để chạy MỌI app độc lập trên DeX!",
+                    res.message ?: "Không thể mở '${app.label}' lúc này.",
                     Toast.LENGTH_LONG
                 ).show()
             }
