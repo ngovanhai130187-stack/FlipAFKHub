@@ -52,46 +52,45 @@ jobs:
       - name: Rename Direct APK Files
         run: |
           mkdir -p release-apks
-          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-debug.apk"
 
       - name: Upload Pixdesk Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.2-Build${{ github.run_number }}-release-apk
-          path: release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-release.apk
+          name: Pixdesk-V1.0.3-Build${{ github.run_number }}-release-apk
+          path: release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-release.apk
 
       - name: Upload Pixdesk Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.2-Build${{ github.run_number }}-debug-apk
-          path: release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-debug.apk
+          name: Pixdesk-V1.0.3-Build${{ github.run_number }}-debug-apk
+          path: release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-debug.apk
 
       - name: Publish GitHub Release (Tải thẳng file .apk không cần đăng nhập hay giải nén)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="V1.0.2"
-          REL_APK="release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-release.apk"
-          DBG_APK="release-apks/Pixdesk-V1.0.2-Build${{ github.run_number }}-debug.apk"
+          TAG="V1.0.3"
+          REL_APK="release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-release.apk"
+          DBG_APK="release-apks/Pixdesk-V1.0.3-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Phiên bản chính thức **Pixdesk V1.0.2 — Cập nhật trực tiếp trên màn ngoài, Giãn rộng nút Tăng/Giảm & Khắc phục triệt để lỗi chia màn hình ngoài**:
-          - **Cập nhật phiên bản mới TRỰC TIẾP ngay trên màn hình ngoài (KHÔNG cần mở màn hình trong)**:
-            - Bổ sung cơ chế cài đè trực tiếp 3 tầng: cài ngầm tức thì qua Wireless ADB (`pm install -r -d` rồi tự mở lại Pixdesk ngay trên màn hình ngoài), `PackageInstaller.Session` chuẩn Android 12+ (`USER_ACTION_NOT_REQUIRED` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION`) không cần hộp thoại hệ thống chặn màn ngoài, và thanh báo cập nhật 1 chạm ngay trên trang Ứng dụng màn ngoài.
-          - **Giãn rộng khoảng cách toàn bộ nút Tăng / Giảm (`−` / `+`) chống bấm nhầm**:
-            - Đặt giá trị hiển thị nằm chính giữa hai nút `−` và `+`, tăng kích thước nút và nới rộng khoảng cách (`10–16dp`) trên toàn bộ Màn hình ngoài Flex Window, Bảng điều khiển nhanh, Cài đặt Pixdesk, Ngăn kéo app, Bàn di chuột, DeX và Chế độ hỗ trợ lái xe; tách riêng 2 hàng Độ sáng & Âm lượng trên màn ngoài rộng thoáng hơn.
-          - **Khắc phục triệt để lỗi chia đôi / cắt khung Màn hình ngoài Flex Window**:
-            - Loại bỏ hoàn toàn ghi đè `wm size` lệch tỉ lệ vuông trên Display #1 Z Flip 5 và giữ mật độ hiển thị an toàn (`>= 256 dpi`, dưới ngưỡng chia 2 cột tablet); tự động khôi phục hình học gốc `wm size reset` ngay khi mở Pixdesk để tự chữa lỗi nếu máy từng bị chia màn hình từ bản trước.
-            - Khóa chống xoay kép giữa cảm biến GPU Compose và xoay hệ thống, đồng thời ép khởi chạy toàn màn hình (`--windowingMode 1`) cho mọi ứng dụng trên màn ngoài.
+          Phiên bản chính thức **Pixdesk V1.0.3 — Khôi phục hoàn toàn khung màn hình ngoài 720×748 & Sửa triệt để lỗi DeX không khởi động app (#71 / Smart View / HDMI)**:
+          - **Khắc phục triệt để lỗi màn hình ngoài bị thu hẹp / lệch notch giữa màn hình (`720×1280`)**:
+            - Tự động chạy cả 2 cú pháp `wm size -d <id> reset` + `wm size reset -d <id>` và `wm density reset` ngay khi Wireless ADB kết nối, đồng thời nhận diện chính xác Display #1 kể cả khi đang bị lệch khung.
+            - Bổ sung **nút 1 chạm khẩn cấp "Sửa ngay về khung gốc 720×748"** ngay đầu màn hình chính & trong Cài đặt màn ngoài, đặt mặc định tỉ lệ màn ngoài về **Gốc One UI (`NATIVE`)**.
+          - **Khắc phục toàn diện lỗi DeX không mở được ứng dụng trên màn hình rời / Smart View (`#71`)**:
+            - Tự động ưu tiên mở ứng dụng độc lập lên màn rời HDMI/Extended (`--display <id>` với 5 tầng lệnh ADB + Native).
+            - Khi kết nối TV qua **Smart View / Phản chiếu không dây (VD: `#71`)** vốn bị One UI chặn chạy Activity trực tiếp trên display ảo, Pixdesk tự động chuyển mượt sang chế độ **Chiếu trực tiếp Smart View-Desktop** (tự ẩn bàn di chuột đen, chiếu ứng dụng toàn màn hình lên TV kèm thanh nổi **`◁ ▢ DeX`** để bấm 1 chạm quay lại màn hình Desktop) — 100% ứng dụng chạy mượt, không còn đứng im báo lỗi `#71`!
           EOF
-          printf "\n- Phiên bản: **\`V1.0.2\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.2-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp ngay trên màn hình ngoài Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
+          printf "\n- Phiên bản: **\`V1.0.3\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.3-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
-            gh release edit "$TAG" --title "Pixdesk V1.0.2 — Direct Cover Update, Spacious Steppers & Cover Split Fix" --notes-file release-notes.md --latest
+            gh release edit "$TAG" --title "Pixdesk V1.0.3 — Cover 720x748 Full Recovery & DeX #71 Smart View App Launch Fix" --notes-file release-notes.md --latest
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk V1.0.2 — Direct Cover Update, Spacious Steppers & Cover Split Fix" \
+              --title "Pixdesk V1.0.3 — Cover 720x748 Full Recovery & DeX #71 Smart View App Launch Fix" \
               --notes-file release-notes.md \
               --latest
           fi

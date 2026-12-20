@@ -154,6 +154,14 @@ fun PixdeskApp(
     val appsByPackage = remember(allApps) { allApps.associateBy { it.packageName } }
     val pinnedApps = remember(allApps) { allApps.filter { it.isPinned } }
 
+    // Nếu ứng dụng DeX vừa mở qua chế độ Smart View Mirror (#71 -> chiếu từ màn chính #0),
+    // tự đóng màn đen Bàn di chuột để TV hiển thị ứng dụng ngay lập tức!
+    LaunchedEffect(coverSharedState.mirrorLaunchNonce) {
+        if (coverSharedState.mirrorLaunchNonce > 0L && isMouseModeActive) {
+            isMouseModeActive = false
+        }
+    }
+
     fun updateSettings(next: PixdeskSettings) {
         appRepository.savePixdeskSettings(next)
         // Đồng bộ TỨC THÌ xuống Trợ năng & bộ xoay màn hình ngoài!
@@ -534,6 +542,20 @@ fun PixdeskApp(
                                                     Toast.makeText(context, "Đã tắt Pixdesk Quick Control — mở mọi App Ngân hàng & Game mượt!", Toast.LENGTH_LONG).show()
                                                 } else {
                                                     quickActions.openAccessibilitySettings()
+                                                }
+                                            },
+                                            onRepairCoverGeometry = {
+                                                updateSettings(
+                                                    settings.copy(
+                                                        coverUiScalePercent = 88,
+                                                        coverAspectPreset = com.flipafk.hub.model.CoverAspectPreset.NATIVE
+                                                    )
+                                                )
+                                                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { ok, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                    if (!ok) {
+                                                        showWirelessAdbDialog = true
+                                                    }
                                                 }
                                             },
                                             onCancelCountdown = { mouseCountdownSeconds = null }

@@ -895,7 +895,9 @@ fun PixdeskQuickSettingsScreen(
                             .background(btnBg)
                             .clickable {
                                 onUpdateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
-                                displayProfile.coverDisplayId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, null, isCoverDisplay = true) }
+                                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
                             }
                             .padding(vertical = 7.dp, horizontal = 10.dp),
                         contentAlignment = Alignment.Center

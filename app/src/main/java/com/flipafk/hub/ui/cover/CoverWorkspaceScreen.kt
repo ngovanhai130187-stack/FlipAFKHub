@@ -926,7 +926,9 @@ fun CoverWorkspaceScreen(
                                                     }
                                                     CoverPillBtn("Gốc", false, btnBg, textMain) {
                                                         updateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
-                                                        activeCoverDispId?.let { cId -> WirelessAdbEngine.applyCoverAspectPresetAsync(cId, CoverAspectPreset.NATIVE) }
+                                                        WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(activeCoverDispId) { _, msg ->
+                                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                        }
                                                     }
                                                 }
                                             }

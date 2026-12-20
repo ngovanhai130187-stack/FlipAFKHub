@@ -444,12 +444,18 @@ class CoverWorkspaceService : Service() {
         FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
     }
 
-    private fun hideDexForLaunchedApp(extDisplay: Display) {
+    private fun hideDexForLaunchedApp(extDisplay: Display, mirroredOnDefault: Boolean = false) {
         mainHandler.postDelayed({
             dismissDexPresentation()
-            // Nếu Trợ năng đang tắt (để chạy app Ngân hàng / Game), tự hiện thanh điều hướng DeX gọn nhẹ bằng Overlay!
-            if (!FlipControlAccessibilityService.isEnabled && Settings.canDrawOverlays(this)) {
-                showOverlayReturnBarSync(extDisplay)
+            // Hiện thanh điều hướng DeX nổi gọn nhẹ (◁ ▢ DeX) ngay trên màn hình đang chạy app
+            // (trên màn chiếu phản chiếu #0 khi dùng Smart View #71, hoặc trên màn rời khi Trợ năng đang tắt)!
+            if ((mirroredOnDefault || !FlipControlAccessibilityService.isEnabled) && Settings.canDrawOverlays(this)) {
+                val barDisplay = if (mirroredOnDefault) {
+                    displayManager.getDisplay(Display.DEFAULT_DISPLAY) ?: extDisplay
+                } else {
+                    extDisplay
+                }
+                showOverlayReturnBarSync(barDisplay)
             }
         }, 120L)
     }
@@ -550,8 +556,16 @@ class CoverWorkspaceService : Service() {
             }
             setOnClickListener { onTap() }
         }
-        pill.addView(btn("◁") { WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_BACK) })
-        pill.addView(btn("▢") { WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_APP_SWITCH) })
+        pill.addView(btn("◁") {
+            if (!FlipControlAccessibilityService.performBack()) {
+                WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_BACK)
+            }
+        })
+        pill.addView(btn("▢") {
+            if (!FlipControlAccessibilityService.performRecents()) {
+                WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_APP_SWITCH)
+            }
+        })
         pill.addView(btn("DeX", highlight = true) { showDexPresentationOnExternal() })
 
         val lp = WindowManager.LayoutParams(
@@ -722,6 +736,11 @@ class CoverWorkspaceService : Service() {
         fun pulseOverlayCursorClick() {
             val svc = serviceInstanceRef?.get() ?: return
             svc.mainHandler.post { svc.overlayCursorView?.pulseClick() }
+        }
+
+        fun notifyDexAppLaunched(extDisplay: Display, mirroredOnDefault: Boolean) {
+            val svc = serviceInstanceRef?.get() ?: return
+            svc.mainHandler.post { svc.hideDexForLaunchedApp(extDisplay, mirroredOnDefault) }
         }
     }
 }

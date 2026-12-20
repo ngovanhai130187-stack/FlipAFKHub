@@ -245,7 +245,7 @@ data class PixdeskSettings(
 
     // Chế độ An toàn Ngân hàng / Tỉ lệ khung hình Game Màn ngoài & Chế độ Hỗ trợ Lái xe (Biển báo + Đèn + Giọng đọc TTS)
     val bankingSafeModeEnabled: Boolean = true,
-    val coverAspectPreset: CoverAspectPreset = CoverAspectPreset.AUTO_FIT,
+    val coverAspectPreset: CoverAspectPreset = CoverAspectPreset.NATIVE,
     val drivingHomeAddress: String = "",
     val drivingWorkAddress: String = "",
     val drivingNightMode: Boolean = true,

@@ -70,6 +70,7 @@ fun PixdeskHomeWorkspaceScreen(
     onOpenAirMouse: () -> Unit,
     onOpenDrivingMode: () -> Unit = {},
     onDisableAccessibilityCompat: () -> Unit = {},
+    onRepairCoverGeometry: () -> Unit = {},
     onCancelCountdown: () -> Unit
 ) {
     val isDark = settings.wallpaperPreset.isDark
@@ -105,6 +106,7 @@ fun PixdeskHomeWorkspaceScreen(
             onOpenAirMouse = onOpenAirMouse,
             onOpenDrivingMode = onOpenDrivingMode,
             onDisableAccessibilityCompat = onDisableAccessibilityCompat,
+            onRepairCoverGeometry = onRepairCoverGeometry,
             onCancelCountdown = onCancelCountdown
         )
         return
@@ -185,6 +187,45 @@ fun PixdeskHomeWorkspaceScreen(
                     if (updateState.downloading) {
                         LinearProgressIndicator(progress = { updateState.downloadProgress }, modifier = Modifier.fillMaxWidth())
                         Text("Đang tải ${(updateState.downloadProgress * 100).toInt()}%...", fontSize = 11.sp, color = Color(0xFF111827))
+                    }
+                }
+            }
+        }
+
+        // 0.25. Cảnh báo khẩn cấp sửa khung Màn hình ngoài nếu đang bị thu hẹp / chia khung (VD: 720×1280)
+        if (displayProfile.isCoverGeometryCorrupted) {
+            item(key = "home_repair_cover_geometry") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFFDC2626))
+                        .clickable(onClick = onRepairCoverGeometry)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Outlined.AspectRatio, null, Modifier.size(22.dp), tint = Color.White)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Phát hiện màn hình ngoài đang lệch / thu hẹp khung!",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Chạm ngay để khôi phục màn ngoài về chuẩn gốc 720×748",
+                            fontSize = 11.sp,
+                            color = Color(0xFFFEE2E2)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Sửa ngay", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB91C1C))
                     }
                 }
             }
@@ -606,6 +647,7 @@ private fun AppllamaHomeWorkspaceContent(
     onOpenAirMouse: () -> Unit,
     onOpenDrivingMode: () -> Unit,
     onDisableAccessibilityCompat: () -> Unit,
+    onRepairCoverGeometry: () -> Unit,
     onCancelCountdown: () -> Unit
 ) {
     val palette = AppllamaTheme.paletteFor(settings)
@@ -643,6 +685,45 @@ private fun AppllamaHomeWorkspaceContent(
                         color = Color(0xFFB91C1C),
                         modifier = Modifier.clickable(onClick = onCancelCountdown).padding(start = 8.dp)
                     )
+                }
+            }
+        }
+
+        // 0.3. Cảnh báo khẩn cấp sửa khung Màn hình ngoài nếu đang bị lệch/thu hẹp (VD: 720×1280)
+        if (displayProfile.isCoverGeometryCorrupted) {
+            item(key = "al_repair_cover_geometry") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFFDC2626))
+                        .clickable(onClick = onRepairCoverGeometry)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Outlined.AspectRatio, null, Modifier.size(22.dp), tint = Color.White)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Màn hình ngoài đang lệch / thu hẹp khung!",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Chạm ngay để đưa màn ngoài về chuẩn gốc 720×748",
+                            fontSize = 11.sp,
+                            color = Color(0xFFFEE2E2)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                    ) {
+                        Text("Sửa ngay", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB91C1C))
+                    }
                 }
             }
         }

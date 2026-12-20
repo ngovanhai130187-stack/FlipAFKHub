@@ -43,6 +43,16 @@ data class DisplayProfile(
     // Chỉ true khi THỰC SỰ cắm màn hình rời / TV DeX đang bật
     val hasExternalDexDisplay: Boolean get() = externalDisplayId != null
     val hasCoverDisplay: Boolean get() = coverDisplayId != null
+    val coverTargetInfo: DisplayTargetInfo? get() = availableDisplays.firstOrNull { it.isCover }
+    val isCoverGeometryCorrupted: Boolean
+        get() {
+            val c = coverTargetInfo ?: return false
+            val minPx = minOf(c.widthPx, c.heightPx)
+            val maxPx = maxOf(c.widthPx, c.heightPx)
+            if (minPx <= 0 || maxPx <= 0) return false
+            val ratio = maxPx.toFloat() / minPx.toFloat()
+            return maxPx > 920 || ratio > 1.35f
+        }
 
     companion object {
         @Suppress("DEPRECATION")
@@ -90,10 +100,11 @@ data class DisplayProfile(
                 nameLower.contains("overlay")
             if (looksExternalName) return false
 
-            // Flex Window Z Flip 5: ~720x748 (gần vuông), hoặc tên màn hình tích hợp/cover/sub (kể cả Display #1 bị override kích thước tạm!)
+            // Flex Window Z Flip 5: Display #1 mặc định là màn phụ tích hợp (kể cả nếu từng bị wm size 720x1280!)
             val looksSquareCover = maxPx in 360..960 && ratio <= 1.32f
-            val looksCoverName = isBuiltInPhoneDisplayName(disp.name) && (maxPx <= 1350 || disp.displayId == 1)
-            return looksSquareCover || looksCoverName
+            val looksCoverName = isBuiltInPhoneDisplayName(disp.name) && (maxPx <= 1400 || disp.displayId == 1)
+            val isPrimarySubDisplay = disp.displayId == 1 && !looksExternalName && minPx in 360..900
+            return looksSquareCover || looksCoverName || isPrimarySubDisplay
         }
 
         @Suppress("DEPRECATION")
