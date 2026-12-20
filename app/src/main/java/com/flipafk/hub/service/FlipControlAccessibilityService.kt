@@ -55,8 +55,11 @@ import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.keyboard.VietnameseTelexEngine
 import com.flipafk.hub.model.AppItem
+import com.flipafk.hub.dex.DexSystemTaskbar
+import com.flipafk.hub.dex.DexTaskbarActions
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.WindowSessionCard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -209,6 +212,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
         }
     }
+
+    @Volatile private var quickTileAllowRetap: Boolean = true
+    private var dexSystemTaskbar: DexSystemTaskbar? = null
 
     // --- Persistent Samsung DeX Taskbar Overlay on External Display (CHỈ hiện khi App full-screen che DexPcPresentation!) ---
     private var dexTaskbarView: View? = null
@@ -566,7 +572,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
             // 3. Đồng bộ Thanh Taskbar One UI 9 Samsung DeX cố định CHỈ KHI có màn rời HDMI/TV VÀ DexPcPresentation đang ẩn
             val activeExt = findActiveExternalDexDisplay()
-            if (settings.pixdeskEnabled && activeExt != null && !CoverWorkspaceService.isDexPresentationShowing) {
+            if (settings.pixdeskEnabled && activeExt != null && !CoverWorkspaceService.isDexPresentationShowing &&
+                !CoverWorkspaceService.isSystemTaskbarActive && !CoverWorkspaceService.isMirrorModeActive
+            ) {
                 if (dexTaskbarView == null ||
                     dexTaskbarDisplayId != activeExt.displayId ||
                     dexTaskbarAppliedScale != settings.taskScalePercent
@@ -669,8 +677,10 @@ class FlipControlAccessibilityService : AccessibilityService() {
         keywords: List<String>,
         friendlyName: String,
         stateChangedVerifier: (() -> Boolean)?,
+        allowRetap: Boolean,
         onFinished: (Boolean) -> Unit
     ) {
+        quickTileAllowRetap = allowRetap
         mainHandler.post {
             if (isRunningQuickTile) {
                 onFinished(false)
@@ -853,7 +863,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     return@postDelayed
                 }
                 // Chỉ chạm toạ độ icon trái 1 lần duy nhất nếu sau 680ms phần cứng vẫn hoàn toàn chưa đổi trạng thái
-                if (stateChangedVerifier != null && !stateChangedVerifier.invoke() && !clicked.tileBounds.isEmpty) {
+                // (TẮT với Bluetooth / Vị trí: chạm lần 2 khi trạng thái đang chuyển sẽ làm Bluetooth tự bật lại!)
+                if (quickTileAllowRetap && stateChangedVerifier != null && !stateChangedVerifier.invoke() && !clicked.tileBounds.isEmpty) {
                     tapTileIconCoordinate(clicked.tileBounds, clicked.tileDisplayId)
                     mainHandler.postDelayed({
                         clickRealAlertConfirmIfVisible(activeDisplayId)
@@ -2819,76 +2830,36 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
     private fun showDexTaskbarSync(extDisplay: Display, taskScalePct: Int) {
         hideDexTaskbarSync()
-        val targetCtx = createDisplayContext(extDisplay)
-        val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val scale = (taskScalePct / 100f).coerceIn(0.75f, 1.35f)
-        val density = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
-        fun sdp(v: Int): Int = (v * density * scale).toInt().coerceAtLeast(1)
+        // CoverWorkspaceService đang quản lý thanh tác vụ (hoặc đang phản chiếu lên TV) -> không vẽ trùng thanh thứ 2
+        if (CoverWorkspaceService.isSystemTaskbarActive || CoverWorkspaceService.isMirrorModeActive) return
 
-        val bar = FrameLayout(targetCtx).apply {
-            setPadding(sdp(14), sdp(3), sdp(14), sdp(3))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EB0F1420"))
-                setStroke(1, Color.parseColor("#38FFFFFF"))
+        fun showDexHome(after: ((com.flipafk.hub.dex.DexDesktopHost) -> Unit)? = null) {
+            if (android.provider.Settings.canDrawOverlays(this)) {
+                val showIntent = Intent(this, CoverWorkspaceService::class.java).setAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(showIntent) else startService(showIntent)
+                }
+                if (after != null) {
+                    mainHandler.postDelayed({ CoverWorkspaceService.activeDexPresentation?.let(after) }, 320L)
+                }
+            } else {
+                CoverAppLauncher.launchDexDesktopOnDisplay(this, extDisplay.displayId, allowFallbackToCurrent = false)
             }
         }
 
-        fun makeBarBtn(label: String, textSp: Float = 13.5f, onClick: () -> Unit): TextView = TextView(targetCtx).apply {
-            text = label
-            textSize = textSp * scale
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(sdp(9), sdp(4), sdp(9), sdp(4))
-            setOnClickListener { onClick() }
-        }
-
-        fun showDexHome() {
-            val showIntent = Intent(this, CoverWorkspaceService::class.java).setAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(showIntent) else startService(showIntent)
-            }
-            CoverAppLauncher.launchDexDesktopOnDisplay(this, extDisplay.displayId, allowFallbackToCurrent = false)
-        }
-
-        // BÊN TRÁI: Cụm điều hướng One UI 9 DeX ĐỘC LẬP trên extDisplay (không điều hướng nhầm sang điện thoại!)
-        val leftNav = LinearLayout(targetCtx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        leftNav.addView(makeBarBtn("III", 13f) { performRecents(extDisplay.displayId) })
-        leftNav.addView(makeBarBtn("○", 14f) { showDexHome() })
-        leftNav.addView(makeBarBtn("<", 15f) { performBack(extDisplay.displayId) })
-        bar.addView(
-            leftNav,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.START or Gravity.CENTER_VERTICAL
-            )
-        )
-
-        // CHÍNH GIỮA: [🔍] [⋮⋮⋮] + Các ứng dụng ghim One UI 9 (icon trong suốt, mở độc lập trên DeX!)
-        val centerDock = LinearLayout(targetCtx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        centerDock.addView(makeBarBtn("⌕", 17f) {
-            showDexHome()
-            mainHandler.postDelayed({ CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() }, 220L)
-        })
-        centerDock.addView(makeBarBtn("⋮⋮⋮", 15f) {
-            showDexHome()
-            mainHandler.postDelayed({ CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() }, 220L)
-        })
-
-        val iconPx = (sdp(28) * (cachedSettings.iconScalePercent / 100f)).toInt().coerceIn(sdp(20), sdp(38))
-        val quickApps = cachedAppsForOverlay.filter { it.isPinned }.ifEmpty { cachedAppsForOverlay }.take(7)
-        quickApps.forEach { app ->
-            val iv = ImageView(targetCtx).apply {
-                app.iconBitmap?.let { setImageBitmap(it) }
-                setBackgroundColor(Color.TRANSPARENT)
-                layoutParams = LinearLayout.LayoutParams(iconPx, iconPx).apply { setMargins(sdp(6), 0, sdp(6), 0) }
-                setOnClickListener {
+        val taskbar = DexSystemTaskbar(
+            hostContext = this,
+            display = extDisplay,
+            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            appRepository = appRepository,
+            taskScalePercent = taskScalePct,
+            actions = DexTaskbarActions(
+                onHome = { showDexHome() },
+                onSearch = { showDexHome { it.toggleSearchFromTouchpad() } },
+                onAppsDrawer = { showDexHome { it.toggleStartMenuFromTouchpad() } },
+                onBack = { performBack(extDisplay.displayId) },
+                onRecents = { performRecents(extDisplay.displayId) },
+                onLaunchApp = { app ->
                     val placement = if (cachedSettings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
                     CoverAppLauncher.launchAppIndependentOnDex(
                         context = this@FlipControlAccessibilityService,
@@ -2897,8 +2868,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         placement = placement,
                         activityName = app.activityName
                     ) { res ->
-                        if (res.launched && res.landedOnTargetDisplay) {
-                            CoverWorkspaceService.activeDexPresentation?.dismiss()
+                        if (res.launched) {
+                            CoverSessionStore.recordSession(
+                                WindowSessionCard(app.packageName, app.label, if (res.mirroredOnExternal) "Chiếu lên TV" else "Độc lập trên DeX")
+                            )
+                            CoverWorkspaceService.notifyDexAppLaunchedById(extDisplay.displayId, res.mirroredOnExternal)
+                            dexSystemTaskbar?.refresh()
                         } else {
                             Toast.makeText(
                                 this@FlipControlAccessibilityService,
@@ -2907,88 +2882,27 @@ class FlipControlAccessibilityService : AccessibilityService() {
                             ).show()
                         }
                     }
-                }
-            }
-            centerDock.addView(iv)
-        }
-        bar.addView(
-            centerDock,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
+                },
+                onQuickPanel = { showDexHome { it.toggleQuickPanelFromTouchpad() } },
+                onNotifications = { showDexHome { it.toggleNotificationsFromTouchpad() } },
+                onScreenshot = { performTakeScreenshot() },
+                onKeyboard = { toggleFloatingKeyboardInternal(extDisplay.displayId) }
             )
         )
-
-        // BÊN PHẢI: Chụp màn hình + Bàn phím ảo EN/VI Telex + Pin viên thuốc trắng + Đồng hồ
-        val rightTray = LinearLayout(targetCtx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        rightTray.addView(makeBarBtn("⊞", 13f) { performTakeScreenshot() })
-        rightTray.addView(makeBarBtn("⌨", 13f) { toggleFloatingKeyboardInternal(extDisplay.displayId) })
-
-        val battPill = TextView(targetCtx).apply {
-            text = "${QuickActionsController.lastKnownState.batteryPercent}"
-            textSize = 10f * scale
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#111827"))
-            setPadding(sdp(6), sdp(1), sdp(6), sdp(1))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F8FAFC"))
-                cornerRadius = sdp(10).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = sdp(4); marginEnd = sdp(6) }
-        }
-        rightTray.addView(battPill)
-
-        val clockTv = TextView(targetCtx).apply {
-            text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            textSize = 11.5f * scale
-            setTextColor(Color.WHITE)
-            setPadding(sdp(4), 0, sdp(2), 0)
-        }
-        dexTaskbarClockView = clockTv
-        rightTray.addView(clockTv)
-        bar.addView(
-            rightTray,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.END or Gravity.CENTER_VERTICAL
-            )
-        )
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            sdp(46),
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM
-            windowAnimations = 0
-        }
-
-        runCatching {
-            targetWm.addView(bar, params)
-            dexTaskbarView = bar
-            dexTaskbarWm = targetWm
+        if (taskbar.show()) {
+            dexSystemTaskbar = taskbar
+            dexTaskbarView = taskbar.rootView
+            dexTaskbarWm = null
             dexTaskbarDisplayId = extDisplay.displayId
             dexTaskbarAppliedScale = taskScalePct
-            mainHandler.removeCallbacks(dexTaskbarClockRunnable)
-            mainHandler.postDelayed(dexTaskbarClockRunnable, 30_000L)
         }
     }
 
     private fun hideDexTaskbarSync() {
         mainHandler.removeCallbacks(dexTaskbarClockRunnable)
         dexTaskbarClockView = null
+        dexSystemTaskbar?.dismiss()
+        dexSystemTaskbar = null
         val v = dexTaskbarView
         val wm = dexTaskbarWm
         if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
@@ -3147,10 +3061,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
             keywords: List<String>,
             friendlyName: String = "",
             stateChangedVerifier: (() -> Boolean)? = null,
+            allowRetap: Boolean = true,
             onFinished: (Boolean) -> Unit
         ): Boolean {
             val svc = instanceRef?.get() ?: return false
-            svc.toggleOneUiQuickTileInternal(keywords, friendlyName, stateChangedVerifier, onFinished)
+            svc.toggleOneUiQuickTileInternal(keywords, friendlyName, stateChangedVerifier, allowRetap, onFinished)
             return true
         }
 

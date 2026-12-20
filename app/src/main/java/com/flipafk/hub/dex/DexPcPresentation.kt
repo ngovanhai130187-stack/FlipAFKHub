@@ -80,6 +80,8 @@ interface DexDesktopHost {
     fun toggleStartMenuFromTouchpad()
     fun toggleSearchFromTouchpad()
     fun showDesktopFromTouchpad()
+    fun toggleQuickPanelFromTouchpad()
+    fun toggleNotificationsFromTouchpad()
     fun dismiss()
 }
 
@@ -190,6 +192,8 @@ class DexPcPresentation(
     override fun toggleStartMenuFromTouchpad() { surface?.toggleStartMenuFromTouchpad() }
     override fun toggleSearchFromTouchpad() { surface?.toggleSearchFromTouchpad() }
     override fun showDesktopFromTouchpad() { surface?.showDesktopFromTouchpad() }
+    override fun toggleQuickPanelFromTouchpad() { surface?.toggleQuickPanelFromTouchpad() }
+    override fun toggleNotificationsFromTouchpad() { surface?.toggleNotificationsFromTouchpad() }
 
     override fun dismiss() {
         surface?.dispose()
@@ -280,6 +284,8 @@ class DexWindowOverlayHost(
     override fun toggleStartMenuFromTouchpad() { surface?.toggleStartMenuFromTouchpad() }
     override fun toggleSearchFromTouchpad() { surface?.toggleSearchFromTouchpad() }
     override fun showDesktopFromTouchpad() { surface?.showDesktopFromTouchpad() }
+    override fun toggleQuickPanelFromTouchpad() { surface?.toggleQuickPanelFromTouchpad() }
+    override fun toggleNotificationsFromTouchpad() { surface?.toggleNotificationsFromTouchpad() }
 
     override fun dismiss() {
         val view = surface?.rootLayout
@@ -326,11 +332,13 @@ private class DexDesktopSurface(
     private lateinit var taskbarAppsRow: LinearLayout
     private lateinit var taskbarSearchBtn: SearchLensIconView
     private lateinit var taskbarAppsBtn: NineDotsIconView
-    private lateinit var taskbarKbBtn: TextView
+    private lateinit var taskbarKbBtn: DexGlyphView
     private lateinit var taskbarPeripheralIcon: TextView
+    private lateinit var taskbarNetGlyph: DexGlyphView
+    private lateinit var taskbarBtGlyph: DexGlyphView
     private lateinit var taskbarWifiText: TextView
     private lateinit var taskbarBatteryPill: TextView
-    private lateinit var taskbarNotifDot: TextView
+    private lateinit var taskbarNotifDot: DexGlyphView
     private lateinit var taskbarClockDate: TextView
 
     // Centered One UI 9 Search / Finder Popup
@@ -1386,8 +1394,7 @@ private class DexDesktopSurface(
     private fun renderNotificationsPanel(items: List<PixdeskNotificationItem>) {
         if (!::notifListContainer.isInitialized) return
         if (::taskbarNotifDot.isInitialized) {
-            taskbarNotifDot.text = if (items.isEmpty()) "💬" else "💬 ${items.size}"
-            taskbarNotifDot.setTextColor(if (items.isEmpty()) Color.WHITE else Color.parseColor("#60A5FA"))
+            taskbarNotifDot.badgeCount = items.size
         }
         notifListContainer.removeAllViews()
         if (items.isEmpty()) {
@@ -1439,19 +1446,21 @@ private class DexDesktopSurface(
 
     private fun buildOneUi8Taskbar(): FrameLayout {
         val bar = FrameLayout(uiContext).apply {
-            setPadding(dp(14), dp(3), dp(14), dp(3))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EB0E131F"))
-                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
-            }
+            setPadding(dp(8), 0, dp(10), 0)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#F2131417"), Color.parseColor("#F20C0D10"))
+            )
         }
+        bar.addView(View(uiContext).apply { setBackgroundColor(Color.parseColor("#1FFFFFFF")) },
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 1, Gravity.TOP))
 
-        fun tbBtn(label: String, textSp: Float = 13.5f, onClick: () -> Unit): TextView = TextView(uiContext).apply {
-            text = label
-            textSize = textSp * taskScaleFactor()
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(taskDp(9), taskDp(4), taskDp(9), taskDp(4))
+        // Nút biểu tượng vector sắc nét chuẩn One UI 9 DeX (thay toàn bộ ký tự chữ / emoji cũ)
+        fun glyphBtn(glyph: DexGlyph, label: String, onClick: () -> Unit): DexGlyphView = DexGlyphView(uiContext, glyph).apply {
+            layoutParams = LinearLayout.LayoutParams(taskDp(42), taskDp(40))
+            background = DexGlyphView.pressableBackground(taskDp(12).toFloat())
+            isClickable = true
+            contentDescription = label
             setOnClickListener { onClick() }
         }
 
@@ -1460,9 +1469,9 @@ private class DexDesktopSurface(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        leftCluster.addView(tbBtn("III", 13f) { FlipControlAccessibilityService.performRecents(externalDisplay.displayId) })
-        leftCluster.addView(tbBtn("○", 14.5f) { hideAllPopups() })
-        leftCluster.addView(tbBtn("<", 15f) {
+        leftCluster.addView(glyphBtn(DexGlyph.RECENTS, "Đa nhiệm") { FlipControlAccessibilityService.performRecents(externalDisplay.displayId) })
+        leftCluster.addView(glyphBtn(DexGlyph.HOME, "Màn hình chính") { hideAllPopups() })
+        leftCluster.addView(glyphBtn(DexGlyph.BACK, "Quay lại") {
             if (isAnyPopupOpen()) hideAllPopups() else FlipControlAccessibilityService.performBack(externalDisplay.displayId)
         })
         bar.addView(
@@ -1522,24 +1531,35 @@ private class DexDesktopSurface(
             }
         }
 
-        rightCluster.addView(tbBtn("⊞", 13.5f) {
+        rightCluster.addView(glyphBtn(DexGlyph.SCREENSHOT, "Chụp màn hình") {
             hideAllPopups()
             mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 160L)
         })
-        taskbarKbBtn = tbBtn("⌨", 13.5f) {
+        taskbarKbBtn = glyphBtn(DexGlyph.KEYBOARD, "Bàn phím ảo") {
             FlipControlAccessibilityService.toggleFloatingKeyboard(externalDisplay.displayId)
         }
         rightCluster.addView(taskbarKbBtn)
-        rightCluster.addView(tbBtn("🔊", 13f) { toggleQuickPanel() })
-        taskbarNotifDot = tbBtn("💬", 12.5f) { toggleNotificationPanel() }
+        rightCluster.addView(glyphBtn(DexGlyph.VOLUME, "Bảng điều khiển nhanh") { toggleQuickPanel() })
+        taskbarNotifDot = glyphBtn(DexGlyph.NOTIFICATIONS, "Thông báo") { toggleNotificationPanel() }
         rightCluster.addView(taskbarNotifDot)
         rightCluster.addView(vDivider())
 
         val statusBox = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            background = DexGlyphView.pressableBackground(taskDp(14).toFloat())
+            isClickable = true
             setOnClickListener { toggleQuickPanel() }
+        }
+        taskbarBtGlyph = DexGlyphView(uiContext, DexGlyph.BLUETOOTH).apply {
+            glyphScale = 0.6f
+            layoutParams = LinearLayout.LayoutParams(taskDp(18), taskDp(26))
+            visibility = View.GONE
+        }
+        taskbarNetGlyph = DexGlyphView(uiContext, DexGlyph.WIFI).apply {
+            glyphScale = 0.62f
+            layoutParams = LinearLayout.LayoutParams(taskDp(22), taskDp(26))
         }
         taskbarPeripheralIcon = TextView(uiContext).apply {
             text = ""
@@ -1549,10 +1569,11 @@ private class DexDesktopSurface(
             visibility = View.GONE
         }
         taskbarWifiText = TextView(uiContext).apply {
-            text = "Wi-Fi"
+            text = ""
             textSize = 10.5f * taskScaleFactor()
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(0, 0, dp(7), 0)
+            setPadding(dp(2), 0, dp(6), 0)
         }
         // Biểu tượng Pin viên thuốc trắng đặc trưng One UI 7/8 (exact match Images 1–4!)
         taskbarBatteryPill = TextView(uiContext).apply {
@@ -1564,6 +1585,8 @@ private class DexDesktopSurface(
             background = pillBg("#F8FAFC", 10)
         }
         statusBox.addView(taskbarPeripheralIcon)
+        statusBox.addView(taskbarBtGlyph)
+        statusBox.addView(taskbarNetGlyph)
         statusBox.addView(taskbarWifiText)
         statusBox.addView(taskbarBatteryPill)
         rightCluster.addView(statusBox)
@@ -1688,6 +1711,16 @@ private class DexDesktopSurface(
     fun showDesktopFromTouchpad() {
         if (!isShowingProvider()) return
         mainHandler.post { hideAllPopups() }
+    }
+
+    fun toggleQuickPanelFromTouchpad() {
+        if (!isShowingProvider()) return
+        mainHandler.post { toggleQuickPanel() }
+    }
+
+    fun toggleNotificationsFromTouchpad() {
+        if (!isShowingProvider()) return
+        mainHandler.post { toggleNotificationPanel() }
     }
 
     // =========================================================================
@@ -2095,13 +2128,18 @@ private class DexDesktopSurface(
 
     private fun applyStatusState(st: SystemToggleState) {
         currentToggleState = st
+        when {
+            st.airplaneModeOn -> taskbarNetGlyph.glyph = DexGlyph.AIRPLANE
+            st.wifiConnected -> taskbarNetGlyph.glyph = DexGlyph.WIFI
+            else -> {
+                taskbarNetGlyph.glyph = DexGlyph.SIGNAL
+                taskbarNetGlyph.signalLevel = if (st.mobileDataConnected) 4 else 0
+            }
+        }
+        taskbarBtGlyph.visibility = if (st.bluetoothEnabled) View.VISIBLE else View.GONE
         val netText = buildString {
-            if (st.wifiConnected) append("Wi-Fi")
-            else if (st.mobileDataConnected) append(st.mobileNetworkType.ifBlank { "4G" })
-            else if (st.airplaneModeOn) append("✈")
-            else append("Off")
-            if (st.bluetoothEnabled) append(" · BT")
-            if (st.hotspotEnabled) append(" · AP")
+            if (!st.airplaneModeOn && !st.wifiConnected && st.mobileDataConnected) append(st.mobileNetworkType.ifBlank { "4G" })
+            if (st.hotspotEnabled) append(if (isEmpty()) "AP" else " · AP")
         }
         taskbarWifiText.text = netText
         taskbarBatteryPill.text = if (st.isCharging) "⚡${st.batteryPercent}" else "${st.batteryPercent}"
@@ -2118,7 +2156,7 @@ private class DexDesktopSurface(
         }
         val kbOn = FlipControlAccessibilityService.isFloatingKeyboardActive
         if (::taskbarKbBtn.isInitialized) {
-            taskbarKbBtn.setTextColor(if (kbOn) Color.parseColor("#60A5FA") else Color.WHITE)
+            taskbarKbBtn.setTintColor(if (kbOn) Color.parseColor("#5EA2FF") else Color.WHITE)
         }
         if (::qsDynamicGridContainer.isInitialized) {
             renderDexQuickTilesGrid()
@@ -2526,8 +2564,8 @@ private class DexDesktopSurface(
                 if (res.mirroredOnExternal) {
                     Toast.makeText(
                         hostContext,
-                        "Đang mở ${app.label} trên màn chiếu — chạm nút DeX trên thanh nổi để quay lại Desktop",
-                        Toast.LENGTH_SHORT
+                        res.message ?: "Đang chiếu ${app.label} từ điện thoại — bấm nút ○ trên thanh tác vụ để quay lại Desktop",
+                        Toast.LENGTH_LONG
                     ).show()
                 }
             } else {

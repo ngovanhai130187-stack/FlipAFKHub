@@ -1,0 +1,382 @@
+package com.flipafk.hub.dex
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.Display
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.model.AppItem
+import com.flipafk.hub.service.FlipControlAccessibilityService
+import com.flipafk.hub.service.PixdeskNotificationListenerService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.util.Calendar
+
+/** Các thao tác của thanh tác vụ hệ thống DeX (do dịch vụ chủ quản cung cấp). */
+class DexTaskbarActions(
+    val onHome: () -> Unit,
+    val onSearch: () -> Unit,
+    val onAppsDrawer: () -> Unit,
+    val onBack: () -> Unit,
+    val onRecents: () -> Unit,
+    val onLaunchApp: (AppItem) -> Unit,
+    val onQuickPanel: () -> Unit,
+    val onNotifications: () -> Unit,
+    val onScreenshot: () -> Unit,
+    val onKeyboard: () -> Unit
+)
+
+/**
+ * Thanh tác vụ DeX cố định ở đáy màn hình rời / TV, LUÔN nằm trên các cửa sổ ứng dụng
+ * (giống hệt Samsung DeX trên Galaxy S24 Ultra One UI 9):
+ *  - Trái: Đa nhiệm · Trang chủ (về Desktop) · Quay lại
+ *  - Giữa: Tìm kiếm · Ngăn kéo ứng dụng · Ứng dụng ghim · Ứng dụng đang chạy (có chấm sáng)
+ *  - Phải: Chụp màn hình · Âm lượng · Thông báo | Wi-Fi / 5G / Bluetooth · Pin | Giờ + Ngày
+ * Biểu tượng vẽ vector sắc nét, nhẹ (cập nhật 20 giây/lần), không làm nóng máy.
+ */
+class DexSystemTaskbar(
+    hostContext: Context,
+    val display: Display,
+    private val windowType: Int,
+    private val appRepository: AppRepository,
+    private val taskScalePercent: Int,
+    private val actions: DexTaskbarActions
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val ctx: Context = run {
+        val dispCtx = hostContext.createDisplayContext(display)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        ) {
+            runCatching { dispCtx.createWindowContext(windowType, null) }.getOrDefault(dispCtx)
+        } else {
+            dispCtx
+        }
+    }
+    private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val density = ctx.resources.displayMetrics.density.coerceAtLeast(1f)
+    private val scale = (taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
+    private val widthDp = ctx.resources.displayMetrics.widthPixels / density
+    private val compact = widthDp < 720f
+
+    private var root: FrameLayout? = null
+    private lateinit var appsRow: LinearLayout
+    private lateinit var netGlyph: DexGlyphView
+    private lateinit var btGlyph: DexGlyphView
+    private lateinit var netText: TextView
+    private lateinit var batteryPill: TextView
+    private lateinit var clockText: TextView
+    private var notifGlyph: DexGlyphView? = null
+    private var kbGlyph: DexGlyphView? = null
+
+    private var allApps: List<AppItem> = emptyList()
+    private var lastAppsSignature = ""
+
+    val heightPx: Int get() = sdp(48)
+    val rootView: View? get() = root
+    val isShowing: Boolean get() = root?.isAttachedToWindow == true
+
+    private fun sdp(v: Int): Int = (v * density * scale).toInt().coerceAtLeast(1)
+    private fun dp(v: Int): Int = (v * density).toInt().coerceAtLeast(1)
+
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            refresh()
+            mainHandler.postDelayed(this, 20_000L)
+        }
+    }
+
+    fun show(): Boolean {
+        if (root != null) return true
+        val bar = FrameLayout(ctx).apply {
+            setPadding(sdp(8), 0, sdp(10), 0)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#F2131417"), Color.parseColor("#F20C0D10"))
+            )
+        }
+        // Vạch sáng mảnh cạnh trên giống One UI 9 DeX
+        bar.addView(View(ctx).apply { setBackgroundColor(Color.parseColor("#1FFFFFFF")) },
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 1, Gravity.TOP))
+
+        // 1. TRÁI: Đa nhiệm · Trang chủ · Quay lại
+        val left = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        left.addView(glyphButton(DexGlyph.RECENTS, "Đa nhiệm") { actions.onRecents() })
+        left.addView(glyphButton(DexGlyph.HOME, "Màn hình chính DeX") { actions.onHome() })
+        left.addView(glyphButton(DexGlyph.BACK, "Quay lại") { actions.onBack() })
+        bar.addView(left, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START or Gravity.CENTER_VERTICAL))
+
+        // 2. GIỮA: Tìm kiếm · Ứng dụng · App ghim + đang chạy
+        val center = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        center.addView(glyphButton(DexGlyph.SEARCH, "Tìm kiếm") { actions.onSearch() })
+        center.addView(glyphButton(DexGlyph.APPS, "Ứng dụng") { actions.onAppsDrawer() })
+        appsRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        center.addView(appsRow)
+        bar.addView(center, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+
+        // 3. PHẢI: Công cụ · Trạng thái · Đồng hồ
+        val right = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        if (!compact) {
+            right.addView(glyphButton(DexGlyph.SCREENSHOT, "Chụp màn hình") { actions.onScreenshot() })
+            if (FlipControlAccessibilityService.isEnabled) {
+                kbGlyph = glyphButton(DexGlyph.KEYBOARD, "Bàn phím ảo") { actions.onKeyboard() }
+                right.addView(kbGlyph)
+            }
+            right.addView(glyphButton(DexGlyph.VOLUME, "Bảng điều khiển nhanh") { actions.onQuickPanel() })
+            notifGlyph = glyphButton(DexGlyph.NOTIFICATIONS, "Thông báo") { actions.onNotifications() }
+            right.addView(notifGlyph)
+            right.addView(divider())
+        }
+
+        val status = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(sdp(6), 0, sdp(6), 0)
+            background = DexGlyphView.pressableBackground(sdp(14).toFloat())
+            isClickable = true
+            setOnClickListener { actions.onQuickPanel() }
+        }
+        btGlyph = DexGlyphView(ctx, DexGlyph.BLUETOOTH).apply {
+            glyphScale = 0.6f
+            layoutParams = LinearLayout.LayoutParams(sdp(18), sdp(26))
+            visibility = View.GONE
+        }
+        netGlyph = DexGlyphView(ctx, DexGlyph.WIFI).apply {
+            glyphScale = 0.62f
+            layoutParams = LinearLayout.LayoutParams(sdp(22), sdp(26))
+        }
+        netText = TextView(ctx).apply {
+            textSize = 10.5f * scale
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(sdp(2), 0, sdp(6), 0)
+        }
+        batteryPill = TextView(ctx).apply {
+            textSize = 10f * scale
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#111216"))
+            gravity = Gravity.CENTER
+            setPadding(sdp(7), sdp(1), sdp(7), sdp(1))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F5F6F8"))
+                cornerRadius = sdp(10).toFloat()
+            }
+        }
+        status.addView(btGlyph)
+        status.addView(netGlyph)
+        status.addView(netText)
+        status.addView(batteryPill)
+        right.addView(status)
+        right.addView(divider())
+
+        clockText = TextView(ctx).apply {
+            textSize = 10.5f * scale
+            setTextColor(Color.WHITE)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setLineSpacing(0f, 1.05f)
+            setPadding(sdp(4), 0, sdp(4), 0)
+            background = DexGlyphView.pressableBackground(sdp(12).toFloat())
+            isClickable = true
+            setOnClickListener { actions.onNotifications() }
+        }
+        right.addView(clockText)
+        bar.addView(right, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END or Gravity.CENTER_VERTICAL))
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            heightPx,
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM
+            windowAnimations = 0
+            title = "PixdeskDexTaskbar"
+        }
+
+        val added = runCatching { wm.addView(bar, lp); true }.getOrDefault(false)
+        if (!added) return false
+        root = bar
+        refresh()
+        mainHandler.removeCallbacks(refreshRunnable)
+        mainHandler.postDelayed(refreshRunnable, 20_000L)
+        scope.launch {
+            allApps = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
+            renderApps(force = true)
+        }
+        return true
+    }
+
+    fun dismiss() {
+        mainHandler.removeCallbacks(refreshRunnable)
+        scope.cancel()
+        val v = root ?: return
+        root = null
+        runCatching { wm.removeViewImmediate(v) }
+    }
+
+    /** Cập nhật đồng hồ, pin, mạng, thông báo và danh sách ứng dụng đang chạy. */
+    fun refresh() {
+        if (root == null) return
+        val st = QuickActionsController.lastKnownState
+        when {
+            st.airplaneModeOn -> {
+                netGlyph.glyph = DexGlyph.AIRPLANE
+                netText.text = ""
+            }
+            st.wifiConnected -> {
+                netGlyph.glyph = DexGlyph.WIFI
+                netText.text = ""
+            }
+            st.mobileDataConnected -> {
+                netGlyph.glyph = DexGlyph.SIGNAL
+                netText.text = st.mobileNetworkType.ifBlank { "4G" }
+            }
+            else -> {
+                netGlyph.glyph = DexGlyph.SIGNAL
+                netGlyph.signalLevel = 0
+                netText.text = ""
+            }
+        }
+        if (netGlyph.glyph == DexGlyph.SIGNAL && st.mobileDataConnected) netGlyph.signalLevel = 4
+        btGlyph.visibility = if (st.bluetoothEnabled) View.VISIBLE else View.GONE
+        batteryPill.text = if (st.isCharging) "⚡${st.batteryPercent}" else "${st.batteryPercent}"
+        batteryPill.setTextColor(if (st.batteryPercent <= 15 && !st.isCharging) Color.parseColor("#E5484D") else Color.parseColor("#111216"))
+
+        val notifCount = runCatching { PixdeskNotificationListenerService.notifications.value.size }.getOrDefault(0)
+        notifGlyph?.badgeCount = notifCount
+        kbGlyph?.setTintColor(if (FlipControlAccessibilityService.isFloatingKeyboardActive) Color.parseColor("#5EA2FF") else Color.WHITE)
+
+        val cal = Calendar.getInstance()
+        val time = String.format("%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+        val dow = when (cal.get(Calendar.DAY_OF_WEEK)) {
+            Calendar.SUNDAY -> "CN"
+            Calendar.MONDAY -> "T2"
+            Calendar.TUESDAY -> "T3"
+            Calendar.WEDNESDAY -> "T4"
+            Calendar.THURSDAY -> "T5"
+            Calendar.FRIDAY -> "T6"
+            else -> "T7"
+        }
+        clockText.text = if (compact) time else "$time\n$dow, ${cal.get(Calendar.DAY_OF_MONTH)}/${cal.get(Calendar.MONTH) + 1}"
+        renderApps(force = false)
+    }
+
+    private fun renderApps(force: Boolean) {
+        if (root == null || allApps.isEmpty()) return
+        val byPkg = allApps.associateBy { it.packageName }
+        val running = CoverSessionStore.state.value.sessions
+            .map { it.packageName }
+            .filter { it != ctx.packageName }
+            .mapNotNull { byPkg[it] }
+            .take(if (compact) 2 else 6)
+        val pinned = allApps.filter { it.isPinned }.ifEmpty { defaultPinned(byPkg) }
+            .filterNot { p -> running.any { it.packageName == p.packageName } }
+            .take(if (compact) 3 else 7)
+        val signature = pinned.joinToString(",") { it.packageName } + "|" + running.joinToString(",") { it.packageName }
+        if (!force && signature == lastAppsSignature) return
+        lastAppsSignature = signature
+
+        appsRow.removeAllViews()
+        if (pinned.isNotEmpty() || running.isNotEmpty()) appsRow.addView(divider())
+        pinned.forEach { appsRow.addView(appIcon(it, isRunning = false)) }
+        if (pinned.isNotEmpty() && running.isNotEmpty()) appsRow.addView(divider())
+        running.forEach { appsRow.addView(appIcon(it, isRunning = true)) }
+    }
+
+    private fun defaultPinned(byPkg: Map<String, AppItem>): List<AppItem> {
+        val preferred = listOf(
+            "com.samsung.android.dialer", "com.android.chrome", "com.sec.android.gallery3d",
+            "com.sec.android.app.myfiles", "com.samsung.android.messaging", "com.google.android.youtube",
+            "com.sec.android.app.camera", "com.android.settings"
+        )
+        val picked = preferred.mapNotNull { byPkg[it] }
+        return picked.ifEmpty { allApps.take(5) }
+    }
+
+    private fun appIcon(app: AppItem, isRunning: Boolean): View {
+        val cell = FrameLayout(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(sdp(42), sdp(46))
+            background = DexGlyphView.pressableBackground(sdp(12).toFloat())
+            isClickable = true
+            contentDescription = app.label
+            setOnClickListener { actions.onLaunchApp(app) }
+        }
+        val icon = ImageView(ctx).apply {
+            app.iconBitmap?.let { setImageBitmap(it) }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        cell.addView(icon, FrameLayout.LayoutParams(sdp(30), sdp(30), Gravity.CENTER))
+        if (isRunning) {
+            cell.addView(View(ctx).apply {
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#5EA2FF"))
+                    cornerRadius = sdp(2).toFloat()
+                }
+            }, FrameLayout.LayoutParams(sdp(14), sdp(3), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = sdp(2)
+            })
+        }
+        return cell
+    }
+
+    private fun glyphButton(glyph: DexGlyph, label: String, onClick: () -> Unit): DexGlyphView =
+        DexGlyphView(ctx, glyph).apply {
+            layoutParams = LinearLayout.LayoutParams(sdp(42), sdp(40))
+            background = DexGlyphView.pressableBackground(sdp(12).toFloat())
+            isClickable = true
+            contentDescription = label
+            setOnClickListener { onClick() }
+        }
+
+    private fun divider(): View = View(ctx).apply {
+        setBackgroundColor(Color.parseColor("#33FFFFFF"))
+        layoutParams = LinearLayout.LayoutParams(dp(1), sdp(20)).apply {
+            marginStart = sdp(6)
+            marginEnd = sdp(6)
+        }
+    }
+
+    @Suppress("unused")
+    private fun ellipsize(tv: TextView) {
+        tv.maxLines = 1
+        tv.ellipsize = TextUtils.TruncateAt.END
+    }
+}

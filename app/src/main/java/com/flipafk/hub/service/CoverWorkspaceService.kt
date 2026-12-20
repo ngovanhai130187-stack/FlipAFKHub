@@ -43,10 +43,15 @@ import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.dex.DexDesktopHost
 import com.flipafk.hub.dex.DexPcPresentation
+import com.flipafk.hub.dex.DexSystemTaskbar
+import com.flipafk.hub.dex.DexTaskbarActions
 import com.flipafk.hub.dex.DexWindowOverlayHost
+import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.WindowSessionCard
 
 /**
  * Foreground Service duy trì liên tục cả 2 chế độ màn phụ trên Galaxy Z Flip 5:
@@ -75,6 +80,7 @@ class CoverWorkspaceService : Service() {
     @Volatile private var overlayCursorY: Float = 540f
     private var overlayReturnBarView: View? = null
     private var overlayReturnBarWm: WindowManager? = null
+    private var systemTaskbar: DexSystemTaskbar? = null
     private var listenerRegistered = false
     private var wakeReceiverRegistered = false
     private var wasCoverAwakeInService = false
@@ -181,6 +187,8 @@ class CoverWorkspaceService : Service() {
         dismissDexPresentation()
         hideOverlayMouseCursorSync()
         hideOverlayReturnBarSync()
+        hideSystemTaskbarSync()
+        isMirrorModeActive = false
         serviceInstanceRef?.clear()
         serviceInstanceRef = null
         CoverSessionStore.setServiceStatus(running = false, coverDisplayId = null, presentationShowing = false)
@@ -196,6 +204,8 @@ class CoverWorkspaceService : Service() {
         dismissDexPresentation()
         hideOverlayMouseCursorSync()
         hideOverlayReturnBarSync()
+        hideSystemTaskbarSync()
+        isMirrorModeActive = false
         serviceInstanceRef?.clear()
         serviceInstanceRef = null
         CoverSessionStore.setServiceStatus(running = false, coverDisplayId = null, presentationShowing = false)
@@ -240,9 +250,11 @@ class CoverWorkspaceService : Service() {
         val ext = findActiveExternalDexDisplay()
         if (ext == null) {
             dexSuppressedForDisplayId = null
+            isMirrorModeActive = false
             dismissDexPresentation()
             hideOverlayMouseCursorSync()
             hideOverlayReturnBarSync()
+            hideSystemTaskbarSync()
         } else {
             if (settings.pixdeskEnabled &&
                 settings.autoStartDesktopOnPlug &&
@@ -457,7 +469,9 @@ class CoverWorkspaceService : Service() {
 
     private fun attachDexHost(host: DexDesktopHost, displayId: Int) {
         dexSuppressedForDisplayId = null
+        isMirrorModeActive = false
         hideOverlayReturnBarSync()
+        hideSystemTaskbarSync()
         dexPresentation = host
         attachedDexDisplayId = displayId
         activeDexPresentation = host
@@ -468,19 +482,132 @@ class CoverWorkspaceService : Service() {
     private fun hideDexForLaunchedApp(extDisplay: Display, mirroredOnDefault: Boolean = false) {
         // CHỐNG LỖI ĐÈ LẠI DeX: Đánh dấu màn hình đang chạy app để syncDisplaysOnChange KHÔNG tự bật lại DeX đè lên app!
         dexSuppressedForDisplayId = extDisplay.displayId
-        mainHandler.postDelayed({
-            dismissDexPresentation()
-            // Hiện thanh điều hướng DeX nổi gọn nhẹ (◁ ▢ DeX) ngay trên màn hình đang chạy app
-            // (trên màn chiếu phản chiếu #0 khi dùng Smart View #71, hoặc trên màn rời khi Trợ năng đang tắt)!
-            if ((mirroredOnDefault || !FlipControlAccessibilityService.isEnabled) && Settings.canDrawOverlays(this)) {
-                val barDisplay = if (mirroredOnDefault) {
-                    displayManager.getDisplay(Display.DEFAULT_DISPLAY) ?: extDisplay
-                } else {
-                    extDisplay
-                }
-                showOverlayReturnBarSync(barDisplay)
+        isMirrorModeActive = mirroredOnDefault
+        mainHandler.removeCallbacks(pendingTaskbarRunnable)
+        pendingTaskbarExtId = extDisplay.displayId
+        pendingTaskbarMirrored = mirroredOnDefault
+        mainHandler.postDelayed(pendingTaskbarRunnable, 90L)
+    }
+
+    private var pendingTaskbarExtId: Int = Display.INVALID_DISPLAY
+    private var pendingTaskbarMirrored: Boolean = false
+    private val pendingTaskbarRunnable = Runnable {
+        val ext = displayManager.getDisplay(pendingTaskbarExtId) ?: findActiveExternalDexDisplay()
+        // Đánh dấu thanh tác vụ do dịch vụ quản lý TRƯỚC khi ẩn Desktop để Trợ năng không vẽ trùng thanh thứ 2
+        isSystemTaskbarActive = Settings.canDrawOverlays(this)
+        dismissDexPresentation()
+        hideOverlayReturnBarSync()
+        if (ext == null || !Settings.canDrawOverlays(this)) {
+            isSystemTaskbarActive = false
+            return@Runnable
+        }
+        // Thanh tác vụ DeX cố định LUÔN nằm trên ứng dụng (giống Samsung DeX thật):
+        // - Màn rời có dây (HDMI): hiện ngay trên màn rời, ứng dụng chạy độc lập phía trên Desktop.
+        // - Phản chiếu không dây: hiện trên màn điện thoại (đang được chiếu lên TV), không chặn hình phản chiếu.
+        val barDisplay = if (pendingTaskbarMirrored) {
+            displayManager.getDisplay(Display.DEFAULT_DISPLAY) ?: ext
+        } else {
+            ext
+        }
+        showSystemTaskbarSync(barDisplay, ext.displayId)
+        FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
+    }
+
+    private fun showSystemTaskbarSync(barDisplay: Display, extDisplayId: Int) {
+        if (systemTaskbar?.display?.displayId == barDisplay.displayId && systemTaskbar?.isShowing == true) {
+            systemTaskbar?.refresh()
+            isSystemTaskbarActive = true
+            return
+        }
+        hideSystemTaskbarSync()
+        fun showDesktopThen(after: ((DexDesktopHost) -> Unit)?) {
+            dexSuppressedForDisplayId = null
+            isMirrorModeActive = false
+            showDexPresentationOnExternal()
+            if (after != null) {
+                mainHandler.postDelayed({ activeDexPresentation?.let(after) }, 260L)
             }
-        }, 90L)
+        }
+        val taskbar = DexSystemTaskbar(
+            hostContext = this,
+            display = barDisplay,
+            windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            appRepository = appRepository,
+            taskScalePercent = AppRepository.settingsFlow.value.taskScalePercent,
+            actions = DexTaskbarActions(
+                onHome = { showDesktopThen(null) },
+                onSearch = { showDesktopThen { it.toggleSearchFromTouchpad() } },
+                onAppsDrawer = { showDesktopThen { it.toggleStartMenuFromTouchpad() } },
+                onBack = { sendNavKey(barDisplay.displayId, KeyEvent.KEYCODE_BACK) },
+                onRecents = { sendNavKey(barDisplay.displayId, KeyEvent.KEYCODE_APP_SWITCH) },
+                onLaunchApp = { app -> launchAppFromSystemTaskbar(app, extDisplayId) },
+                onQuickPanel = { showDesktopThen { it.toggleQuickPanelFromTouchpad() } },
+                onNotifications = { showDesktopThen { it.toggleNotificationsFromTouchpad() } },
+                onScreenshot = { FlipControlAccessibilityService.performTakeScreenshot() },
+                onKeyboard = { FlipControlAccessibilityService.toggleFloatingKeyboard(extDisplayId) }
+            )
+        )
+        if (taskbar.show()) {
+            systemTaskbar = taskbar
+            isSystemTaskbarActive = true
+            // Con trỏ chuột phải luôn nằm TRÊN thanh tác vụ -> gắn lại cửa sổ con trỏ lên trên cùng
+            val cursor = overlayCursorView
+            val cursorWm = overlayCursorWm
+            if (cursor != null && cursorWm != null && overlayCursorDisplayId == barDisplay.displayId) {
+                val lp = cursor.layoutParams
+                runCatching {
+                    cursorWm.removeViewImmediate(cursor)
+                    cursorWm.addView(cursor, lp)
+                }
+            }
+        } else {
+            isSystemTaskbarActive = false
+        }
+    }
+
+    private fun hideSystemTaskbarSync() {
+        mainHandler.removeCallbacks(pendingTaskbarRunnable)
+        systemTaskbar?.dismiss()
+        systemTaskbar = null
+        isSystemTaskbarActive = false
+    }
+
+    private fun sendNavKey(displayId: Int, keyCode: Int) {
+        if (WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.sendKeyEventOnDisplayAsync(displayId, keyCode)
+            return
+        }
+        val ok = if (keyCode == KeyEvent.KEYCODE_BACK) {
+            FlipControlAccessibilityService.performBack(displayId)
+        } else {
+            FlipControlAccessibilityService.performRecents(displayId)
+        }
+        if (!ok) {
+            Toast.makeText(this, "Bật Trợ năng Pixdesk hoặc Gỡ lỗi Wi-Fi để dùng nút điều hướng DeX", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun launchAppFromSystemTaskbar(app: AppItem, extDisplayId: Int) {
+        val settings = AppRepository.settingsFlow.value
+        val placement = if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
+        CoverAppLauncher.launchAppIndependentOnDex(
+            context = this,
+            packageName = app.packageName,
+            externalDisplayId = extDisplayId,
+            placement = placement,
+            activityName = app.activityName
+        ) { res ->
+            if (res.launched) {
+                CoverSessionStore.recordSession(
+                    WindowSessionCard(app.packageName, app.label, if (res.mirroredOnExternal) "Chiếu lên TV" else "Độc lập trên DeX")
+                )
+                val disp = displayManager.getDisplay(extDisplayId)
+                if (disp != null) hideDexForLaunchedApp(disp, res.mirroredOnExternal)
+                systemTaskbar?.refresh()
+            } else {
+                Toast.makeText(this, res.message ?: "Không thể mở ${app.label} trên DeX", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -710,6 +837,14 @@ class CoverWorkspaceService : Service() {
 
         @Volatile
         var isOverlayCursorActive: Boolean = false
+
+        /** Thanh tác vụ DeX cố định (trên ứng dụng) đang do CoverWorkspaceService hiển thị. */
+        @Volatile
+        var isSystemTaskbarActive: Boolean = false
+
+        /** Ứng dụng đang chạy ở chế độ phản chiếu (Smart View không cho ứng dụng chạy độc lập trên TV). */
+        @Volatile
+        var isMirrorModeActive: Boolean = false
 
         private var serviceInstanceRef: WeakReference<CoverWorkspaceService>? = null
 

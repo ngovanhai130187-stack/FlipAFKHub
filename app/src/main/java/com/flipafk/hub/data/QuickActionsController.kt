@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.telephony.TelephonyManager
@@ -293,23 +294,63 @@ class QuickActionsController(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun isBluetoothActive(): Boolean = runCatching {
+    /**
+     * Đọc trạng thái Bluetooth thật. Nếu BluetoothAdapter bị chặn quyền (chưa cấp BLUETOOTH_CONNECT) thì
+     * đọc Settings.Global.BLUETOOTH_ON (không cần quyền) — tránh việc luôn hiểu nhầm là "đang tắt" rồi bật ngược lại.
+     */
+    private fun readBluetoothAdapterState(): Int? = runCatching {
         val bm = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-        val adapter = bm.adapter ?: return@runCatching false
-        val st = adapter.state
-        st == BluetoothAdapter.STATE_ON || st == BluetoothAdapter.STATE_TURNING_ON
+        bm.adapter?.state
+    }.getOrNull()
+
+    private fun readBluetoothGlobalSetting(): Boolean = runCatching {
+        Settings.Global.getInt(appCtx.contentResolver, Settings.Global.BLUETOOTH_ON, 0) == 1
     }.getOrDefault(false)
 
-    private fun isBluetoothInTargetOrTransition(targetEnabled: Boolean): Boolean = runCatching {
-        val bm = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-        val adapter = bm.adapter ?: return@runCatching false
-        val st = adapter.state
-        if (targetEnabled) {
+    fun isBluetoothActive(): Boolean {
+        val st = readBluetoothAdapterState() ?: return readBluetoothGlobalSetting()
+        return st == BluetoothAdapter.STATE_ON || st == BluetoothAdapter.STATE_TURNING_ON
+    }
+
+    private fun isBluetoothInTargetOrTransition(targetEnabled: Boolean): Boolean {
+        val st = readBluetoothAdapterState() ?: return readBluetoothGlobalSetting() == targetEnabled
+        return if (targetEnabled) {
             st == BluetoothAdapter.STATE_ON || st == BluetoothAdapter.STATE_TURNING_ON
         } else {
             st == BluetoothAdapter.STATE_OFF || st == BluetoothAdapter.STATE_TURNING_OFF
         }
-    }.getOrDefault(false)
+    }
+
+    private fun waitBluetoothTarget(targetEnabled: Boolean, timeoutMs: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (isBluetoothInTargetOrTransition(targetEnabled)) return true
+            runCatching { Thread.sleep(150L) }
+        }
+        return isBluetoothInTargetOrTransition(targetEnabled)
+    }
+
+    /**
+     * Giữ ĐÚNG lựa chọn của người dùng trong 8 giây sau khi bấm: nếu Bluetooth bị bật/tắt ngược lại
+     * (do One UI tự kết nối lại hoặc thao tác trùng) thì áp lại lệnh ĐẶT trạng thái (không bao giờ dùng lệnh đảo).
+     */
+    private fun enforceBluetoothTarget(targetEnabled: Boolean, token: Long) {
+        var reapplied = 0
+        for (i in 0 until 8) {
+            runCatching { Thread.sleep(1000L) }
+            if (btTargetToken != token) return
+            val st = readBluetoothAdapterState()
+            val settled = when (st) {
+                null -> readBluetoothGlobalSetting() == targetEnabled
+                BluetoothAdapter.STATE_TURNING_ON, BluetoothAdapter.STATE_TURNING_OFF -> true
+                else -> (st == BluetoothAdapter.STATE_ON) == targetEnabled
+            }
+            if (!settled && reapplied < 2 && WirelessAdbEngine.isConnected()) {
+                reapplied++
+                runCatching { WirelessAdbEngine.setBluetoothEnabledDirect(targetEnabled) }
+            }
+        }
+    }
 
     @Suppress("DEPRECATION")
     private fun detectMobileNetworkTypeLabel(caps: NetworkCapabilities?): String {
@@ -397,13 +438,15 @@ class QuickActionsController(private val context: Context) {
         friendlyName: String,
         verifier: () -> Boolean,
         onRefreshed: () -> Unit,
-        onNeedUnlockWizard: () -> Unit = {}
+        onNeedUnlockWizard: () -> Unit = {},
+        allowRetap: Boolean = true
     ) {
         if (FlipControlAccessibilityService.isEnabled) {
             val triggered = FlipControlAccessibilityService.toggleOneUiQuickTile(
                 keywords = keywords,
                 friendlyName = friendlyName,
                 stateChangedVerifier = verifier,
+                allowRetap = allowRetap,
                 onFinished = {
                     mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 220L)
                     mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 900L)
@@ -453,35 +496,30 @@ class QuickActionsController(private val context: Context) {
 
     @Suppress("DEPRECATION")
     fun toggleBluetoothDirect(onRefreshed: () -> Unit = {}, onNeedUnlockWizard: () -> Unit = {}): Boolean {
+        // Chống bấm đúp / sự kiện trùng từ nhiều màn hình: mỗi 1,6 giây chỉ nhận 1 lần bật/tắt Bluetooth.
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastBluetoothToggleMs < 1600L) {
+            refreshNowAsync(onRefreshed)
+            return true
+        }
+        lastBluetoothToggleMs = nowMs
+
         val wasEnabled = isBluetoothActive()
         val next = !wasEnabled
+        val token = nowMs
+        btTargetToken = token
         patchOptimistic { it.copy(bluetoothEnabled = next) }
 
         toggleExecutor.execute {
-            // Tầng 1: Wireless ADB (cmd bluetooth_manager / svc bluetooth — CHỜ ĐỦ 2.2s cho STATE_TURNING_OFF để KHÔNG bấm đúp bật ngược lại!)
+            // Tầng 1: Wireless ADB — CHỈ dùng lệnh ĐẶT trạng thái (enable/disable), TUYỆT ĐỐI không bấm Quick Tile kiểu đảo
+            // (bấm đảo khi trạng thái đang chuyển là nguyên nhân Bluetooth tự bật lại sau khi tắt!).
             if (tryEnsureAdbSilent()) {
                 val cmdOk = runCatching { WirelessAdbEngine.setBluetoothEnabledDirect(next) }.getOrDefault(false)
                 if (cmdOk) {
-                    for (attempt in 0 until 10) {
-                        runCatching { Thread.sleep(200L) }
-                        if (isBluetoothInTargetOrTransition(next)) {
-                            mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 350L)
-                            return@execute
-                        }
-                    }
-                    // Nếu lệnh shell đã báo exit 0 -> KHÔNG bấm thêm Quick Tile nữa để tránh bật ngược lại!
-                    mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 500L)
-                    return@execute
-                }
-                if (WirelessAdbEngine.clickSystemQuickTileDirect(listOf("Bluetooth", "bt"))) {
-                    for (attempt in 0 until 8) {
-                        runCatching { Thread.sleep(200L) }
-                        if (isBluetoothInTargetOrTransition(next)) {
-                            mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 350L)
-                            return@execute
-                        }
-                    }
-                    mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 450L)
+                    waitBluetoothTarget(next, 2600L)
+                    mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 300L)
+                    enforceBluetoothTarget(next, token)
+                    mainHandler.post { refreshNowAsync(onRefreshed) }
                     return@execute
                 }
             }
@@ -509,7 +547,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "Bluetooth",
                     verifier = { isBluetoothInTargetOrTransition(next) },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    allowRetap = false
                 )
             }
         }
@@ -627,7 +666,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "Vị trí",
                     verifier = { isLocationActive() == next },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    allowRetap = false
                 )
             }
         }
@@ -1011,6 +1051,11 @@ class QuickActionsController(private val context: Context) {
         @Volatile
         var lastKnownState: SystemToggleState = SystemToggleState()
             private set
+
+        @Volatile
+        private var lastBluetoothToggleMs = 0L
+        @Volatile
+        private var btTargetToken = 0L
 
         @Volatile
         private var sharedTorchEnabled = false

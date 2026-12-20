@@ -169,6 +169,45 @@ object CoverAppLauncher {
         // Nếu là ứng dụng Ngân hàng / Ví điện tử -> kích hoạt chế độ an toàn ẩn mọi lớp phủ Pixdesk trước khi mở!
         prepareBankingSafeModeIfNeeded(packageName)
 
+        // MÀN RỜI CÓ DÂY (USB-C → HDMI / Hub): màn hình tin cậy -> mở ĐỘC LẬP như máy tính, cửa sổ chừa chỗ thanh tác vụ,
+        // TUYỆT ĐỐI không đẩy ứng dụng về màn điện thoại (không chạy song song với điện thoại).
+        if (!isWirelessOrMirrorDisplay(extDisp)) {
+            val nativeWired = tryStartStrictlyOnExternalDisplay(context, packageName, resolvedActivity, extDisp, placement)
+            if (nativeWired) {
+                onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
+                return
+            }
+            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
+                val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
+                WirelessAdbEngine.launchAppOnExternalDisplayAsync(
+                    packageName = packageName,
+                    activityName = resolvedActivity,
+                    displayId = externalDisplayId,
+                    freeform = useFreeform
+                ) { adbOk ->
+                    onResult(
+                        if (adbOk) LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false)
+                        else LaunchResult(
+                            launched = false,
+                            landedOnTargetDisplay = false,
+                            effectiveDisplayId = externalDisplayId,
+                            message = WIRED_BLOCKED_MESSAGE
+                        )
+                    )
+                }
+                return
+            }
+            onResult(
+                LaunchResult(
+                    launched = false,
+                    landedOnTargetDisplay = false,
+                    effectiveDisplayId = externalDisplayId,
+                    message = WIRED_BLOCKED_MESSAGE
+                )
+            )
+            return
+        }
+
         // Tầng 1: Wireless ADB (mở độc lập thực sự trên màn rời DeX HDMI / Extended Display)
         if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
             val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
@@ -230,7 +269,7 @@ object CoverAppLauncher {
                             launched = true,
                             landedOnTargetDisplay = true,
                             effectiveDisplayId = Display.DEFAULT_DISPLAY,
-                            message = "Đang chiếu trực tiếp lên màn rời #$externalDisplayId — bấm nút DeX trên thanh nổi để quay lại Desktop",
+                            message = MIRROR_MODE_MESSAGE,
                             mirroredOnExternal = true
                         )
                     )
@@ -300,7 +339,12 @@ object CoverAppLauncher {
         }
 
         // Luôn thử khởi chạy đa màn hình gốc (LauncherApps + ActivityOptions.launchDisplayId) ngay cả khi One UI báo false!
-        val bounds = if (isSensitive) null else computeDesktopPlacementBounds(targetDisp, placement)
+        // Ở chế độ Desktop (freeform), cửa sổ "Toàn màn" được phóng to vừa khít PHÍA TRÊN thanh tác vụ DeX như Samsung DeX thật.
+        val bounds = if (isSensitive) null else computeDesktopPlacementBounds(
+            targetDisp,
+            placement,
+            reserveTaskbar = isDesktopWindowingEnabled(launcherCtx)
+        )
         val cn = resolveLauncherComponent(launcherCtx, packageName, resolvedActivity)
         if (cn != null) {
             val launcherApps = launcherCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
@@ -615,18 +659,53 @@ object CoverAppLauncher {
         return null
     }
 
+    /** Màn chiếu không dây (Smart View / Miracast / màn ảo) — Android không cho ứng dụng khác chạy độc lập trên đó. */
+    fun isWirelessOrMirrorDisplay(display: Display): Boolean {
+        val type = runCatching {
+            Display::class.java.getMethod("getType").invoke(display) as Int
+        }.getOrNull()
+        // Display.TYPE_EXTERNAL = 2 (HDMI / USB-C DisplayPort), TYPE_WIFI = 3, TYPE_OVERLAY = 4, TYPE_VIRTUAL = 5
+        if (type != null) return type != 2
+        // Display.FLAG_TRUSTED (1 << 7): màn hình vật lý tin cậy -> cho phép ứng dụng chạy độc lập
+        if ((display.flags and (1 shl 7)) != 0) return false
+        val name = display.name.orEmpty().lowercase()
+        if (name.contains("hdmi") || name.contains("displayport") || name.contains("usb")) return false
+        // Không chắc chắn -> coi là màn chiếu không dây (giữ chế độ phản chiếu dự phòng an toàn)
+        return true
+    }
+
+    /** Đã bật chế độ cửa sổ Desktop (freeform) cho màn rời qua Gỡ lỗi Wi-Fi hay chưa. */
+    fun isDesktopWindowingEnabled(context: Context): Boolean = runCatching {
+        val cr = context.contentResolver
+        android.provider.Settings.Global.getInt(cr, "enable_freeform_support", 0) == 1 ||
+            android.provider.Settings.Global.getInt(cr, "force_desktop_mode_on_external_displays", 0) == 1
+    }.getOrDefault(false)
+
+    private const val WIRED_BLOCKED_MESSAGE =
+        "Màn hình rời chưa cho phép mở ứng dụng độc lập. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk (tự bật chế độ Desktop), sau đó khởi động lại điện thoại."
+
+    private const val MIRROR_MODE_MESSAGE =
+        "Phản chiếu không dây (Smart View) chỉ chiếu lại màn hình điện thoại. Để ứng dụng chạy độc lập như máy tính, hãy cắm cáp USB-C → HDMI."
+
     @Suppress("DEPRECATION")
-    private fun computeDesktopPlacementBounds(display: Display?, placement: DexWindowPlacement): Rect? {
-        if (display == null || placement == DexWindowPlacement.FULLSCREEN) return null
+    private fun computeDesktopPlacementBounds(
+        display: Display?,
+        placement: DexWindowPlacement,
+        reserveTaskbar: Boolean = false
+    ): Rect? {
+        if (display == null) return null
+        if (placement == DexWindowPlacement.FULLSCREEN && !reserveTaskbar) return null
         val dm = DisplayMetrics()
         runCatching { display.getRealMetrics(dm) }
         val w = dm.widthPixels
         val h = dm.heightPixels
         if (w <= 0 || h <= 0 || maxOf(w, h) <= 1150) return null
 
-        val usableH = (h - 84).coerceAtLeast(h / 2)
+        val taskScale = (AppRepository.settingsFlow.value.taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
+        val taskbarPx = (48f * dm.density.coerceAtLeast(1f) * taskScale).toInt()
+        val usableH = (h - taskbarPx).coerceAtLeast(h / 2)
         return when (placement) {
-            DexWindowPlacement.FULLSCREEN -> null
+            DexWindowPlacement.FULLSCREEN -> Rect(0, 0, w, usableH)
             DexWindowPlacement.FLOATING -> Rect((w * 0.12f).toInt(), (usableH * 0.06f).toInt(), (w * 0.88f).toInt(), (usableH * 0.94f).toInt())
             DexWindowPlacement.LEFT_HALF -> Rect(12, 12, (w / 2) - 6, usableH - 8)
             DexWindowPlacement.RIGHT_HALF -> Rect((w / 2) + 6, 12, w - 12, usableH - 8)

@@ -8,6 +8,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import android.provider.Settings
 import android.sun.security.x509.AlgorithmId
 import android.sun.security.x509.CertificateAlgorithmId
@@ -736,6 +737,8 @@ object WirelessAdbEngine {
             )
         }
         execShell("pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS")
+        val desktopFlagsWereOn = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_DESKTOP_FLAGS, false)
         val f1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
         val f2 = execShellOk("settings put global enable_freeform_support 1")
         val f3 = execShellOk("settings put global force_resizable_activities 1")
@@ -746,6 +749,16 @@ object WirelessAdbEngine {
                 .putBoolean(KEY_DESKTOP_FLAGS, true)
                 .apply()
             _state.update { it.copy(desktopFlagsEnabled = true) }
+            if (!desktopFlagsWereOn) {
+                // Lần đầu bật chế độ Desktop cho màn rời: Android cần khởi động lại 1 lần để ứng dụng chạy độc lập dạng cửa sổ.
+                mainHandler.post {
+                    Toast.makeText(
+                        context.applicationContext,
+                        "Đã bật chế độ Desktop cho màn hình rời. Hãy khởi động lại điện thoại 1 lần để DeX chạy ứng dụng độc lập dạng cửa sổ.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
         // Tự động khôi phục khung màn hình ngoài gốc (720×748) nếu từng bị kẹt override kích thước (wm size) từ bản cũ!
         repairAllBuiltInCoverDisplaysSync(context)
