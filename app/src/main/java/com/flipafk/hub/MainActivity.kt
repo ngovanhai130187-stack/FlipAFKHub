@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.cover.CoverActivity
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var coverPresentation: CoverComposePresentation? = null
     private var launchedDexDisplayId: Int? = null
     private var coverServiceStartedOnce = false
+    private var repairedCoverGeometryOnce = false
     private var lastDisplayTopologySig: String = ""
     private val debouncedRefreshRunnable = Runnable { refreshDisplayAndRouting(force = false) }
 
@@ -199,7 +201,7 @@ class MainActivity : ComponentActivity() {
                     val isQuarterTurn = deg == 90 || deg == 270
 
                     BoxWithConstraints(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().clipToBounds(),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
@@ -329,6 +331,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         CoverAppLauncher.registerForegroundActivity(this)
+        if (!repairedCoverGeometryOnce) {
+            val coverId = displayProfileState.value?.coverDisplayId
+            if (coverId != null && coverId != Display.DEFAULT_DISPLAY) {
+                repairedCoverGeometryOnce = true
+                WirelessAdbEngine.resetCoverDisplayGeometrySafeAsync(coverId)
+            }
+        }
     }
 
     override fun onStart() {
