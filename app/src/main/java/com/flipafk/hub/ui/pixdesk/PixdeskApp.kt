@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -35,8 +36,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -50,32 +54,26 @@ import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.*
-import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
-import com.flipafk.hub.ui.TouchLockOverlay
 import com.flipafk.hub.ui.TouchpadModeOverlay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * Root Pixdesk v8.0 tối ưu hiệu năng cao cho Z Flip 5 Flex Window:
- * - KHÔNG nhận afkState (nhảy mỗi 1 giây) ở tầng Root -> chặn 100% tình trạng recompose toàn màn hình gây nóng/lag máy!
- * - Đọc trạng thái hệ thống trên Dispatchers.IO mỗi 10s (thay vì chặn Main Thread mỗi 3s)
- * - Chuyển cảnh Flex Window 180ms GPU mượt 120Hz không giật khung hình
+ * Root Pixdesk v21 (One UI 9 DeX độc lập & Flex Window):
+ * - Đồng bộ tức thì 0ms qua QuickActionsController.stateFlow
+ * - Đã bỏ chế độ Lối tắt & Treo máy AFK
+ * - App mở trên màn rời DeX chạy độc lập 100% (không mở ngược lên điện thoại kết nối)
  */
 @Composable
 fun PixdeskApp(
     displayProfile: DisplayProfile,
     appRepository: AppRepository,
     quickActions: QuickActionsController,
-    onStartAfk: () -> Unit,
-    onTogglePauseAfk: () -> Unit,
-    onStopAfk: () -> Unit,
     onSetWindowBrightness: (Float) -> Unit,
     onLaunchDexDesktop: (Int) -> Unit,
-    onLaunchMirrorDex: () -> Unit = {},
     onOpenCoverWorkspace: () -> Unit,
     onShowCoverPresentation: () -> Unit,
     onCoverRotationChanged: (Boolean, Int) -> Unit = { _, _ -> },
@@ -100,8 +98,8 @@ fun PixdeskApp(
     var flexScaleMode by remember { mutableStateOf(appRepository.loadFlexScaleMode()) }
 
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
-    // Khởi tạo 0ms từ bộ nhớ đệm (KHÔNG đọc IPC hệ thống đồng bộ trên Main Thread gây giật khung hình đầu!)
-    var toggleState by remember { mutableStateOf(QuickActionsController.lastKnownState) }
+    // Đồng bộ tức thì 0ms qua StateFlow chung của QuickActionsController (phản hồi ngay khi bấm trên Điện thoại / Cover / DeX!)
+    val toggleState by QuickActionsController.stateFlow.collectAsState()
     val coverSharedState by CoverSessionStore.state.collectAsState()
     val sessions = coverSharedState.sessions
 
@@ -162,12 +160,7 @@ fun PixdeskApp(
     }
 
     fun refreshTogglesAsync() {
-        scope.launch {
-            toggleState = quickActions.readStateAsync()
-            // Đọc lại thêm 1 nhịp sau 900ms để cập nhật chuẩn trạng thái Wi-Fi/BT/4G sau khi One UI gạt xong
-            delay(900L)
-            toggleState = quickActions.readStateAsync()
-        }
+        quickActions.refreshNowAsync()
     }
 
     fun setInnerTouchLocked(enable: Boolean) {
@@ -216,7 +209,7 @@ fun PixdeskApp(
         }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                toggleState = quickActions.readStateAsync()
+                quickActions.readStateAsync()
                 delay(15_000L)
             }
         }
@@ -251,32 +244,48 @@ fun PixdeskApp(
         settings.floatingWindowsEnabled
     ) {
         { item ->
-            val targetingExternalDex = displayProfile.externalDisplayId != null &&
-                selectedTargetDisplayId == displayProfile.externalDisplayId
-            val usePopup = settings.floatingWindowsEnabled && targetingExternalDex
+            val extId = displayProfile.externalDisplayId
+            val targetingExternalDex = extId != null && selectedTargetDisplayId == extId
+            val placement = if (settings.floatingWindowsEnabled && targetingExternalDex) {
+                DexWindowPlacement.FLOATING
+            } else {
+                DexWindowPlacement.FULLSCREEN
+            }
 
-            val placement = if (usePopup) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
-            val res = CoverAppLauncher.launchAppDetailed(
-                context = context,
-                packageName = item.packageName,
-                targetDisplayId = selectedTargetDisplayId,
-                placement = placement,
-                activityName = item.activityName,
-                allowFallbackToPhone = !targetingExternalDex
-            )
-            if (res.launched && res.landedOnTargetDisplay) {
-                val locLabel = when {
-                    displayProfile.externalDisplayId != null && res.effectiveDisplayId == displayProfile.externalDisplayId -> "Ở màn rời DeX"
-                    displayProfile.coverDisplayId != null && res.effectiveDisplayId == displayProfile.coverDisplayId -> "Ở màn ngoài Flex"
-                    else -> "Ở màn trong"
+            if (targetingExternalDex && extId != null) {
+                CoverAppLauncher.launchAppIndependentOnDex(
+                    context = context,
+                    packageName = item.packageName,
+                    externalDisplayId = extId,
+                    placement = placement,
+                    activityName = item.activityName
+                ) { res ->
+                    if (res.launched && res.landedOnTargetDisplay) {
+                        CoverSessionStore.recordSession(WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX"))
+                    } else if (!res.message.isNullOrBlank()) {
+                        CoverSessionStore.setSystemBlockMessage(res.message)
+                        Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                        if (!WirelessAdbEngine.isConnected()) showWirelessAdbDialog = true
+                    }
                 }
-                val newCard = WindowSessionCard(item.packageName, item.label, locLabel)
-                CoverSessionStore.recordSession(newCard)
-            } else if (!res.message.isNullOrBlank()) {
-                CoverSessionStore.setSystemBlockMessage(res.message)
-                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
-                if (targetingExternalDex && !WirelessAdbEngine.isConnected()) {
-                    showWirelessAdbDialog = true
+            } else {
+                val res = CoverAppLauncher.launchAppDetailed(
+                    context = context,
+                    packageName = item.packageName,
+                    targetDisplayId = selectedTargetDisplayId,
+                    placement = placement,
+                    activityName = item.activityName,
+                    allowFallbackToPhone = true
+                )
+                if (res.launched && res.landedOnTargetDisplay) {
+                    val locLabel = when {
+                        displayProfile.coverDisplayId != null && res.effectiveDisplayId == displayProfile.coverDisplayId -> "Ở màn ngoài Flex"
+                        else -> "Ở màn trong"
+                    }
+                    CoverSessionStore.recordSession(WindowSessionCard(item.packageName, item.label, locLabel))
+                } else if (!res.message.isNullOrBlank()) {
+                    CoverSessionStore.setSystemBlockMessage(res.message)
+                    Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -361,24 +370,26 @@ fun PixdeskApp(
                             onLaunchAppExternal = { app ->
                                 val extId = displayProfile.externalDisplayId
                                 if (extId == null) {
-                                    Toast.makeText(context, "Chưa phát hiện màn hình rời DeX.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Chưa phát hiện màn hình rời One UI 9 DeX.", Toast.LENGTH_SHORT).show()
                                 } else {
                                     val placement = if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
-                                    val res = CoverAppLauncher.launchAppDetailed(
+                                    CoverAppLauncher.launchAppIndependentOnDex(
                                         context = context,
                                         packageName = app.packageName,
-                                        targetDisplayId = extId,
+                                        externalDisplayId = extId,
                                         placement = placement,
-                                        activityName = app.activityName,
-                                        allowFallbackToPhone = false
-                                    )
-                                    if (!res.launched || !res.landedOnTargetDisplay) {
-                                        Toast.makeText(
-                                            context,
-                                            res.message ?: "Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần để mở app trực tiếp trên màn rời DeX.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                        if (!WirelessAdbEngine.isConnected()) showWirelessAdbDialog = true
+                                        activityName = app.activityName
+                                    ) { res ->
+                                        if (res.launched && res.landedOnTargetDisplay) {
+                                            CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                res.message ?: "Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần để chạy app độc lập trên màn rời DeX.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            if (!WirelessAdbEngine.isConnected()) showWirelessAdbDialog = true
+                                        }
                                     }
                                 }
                             },
@@ -459,15 +470,12 @@ fun PixdeskApp(
                             ) { pageIndex ->
                                 when (mainTabs[pageIndex]) {
                                     PixdeskTab.HOME -> {
-                                        val afkState by AfkForegroundService.state.collectAsState()
                                         PixdeskHomeWorkspaceScreen(
                                             displayProfile = displayProfile,
                                             toggleState = toggleState,
-                                            afkState = afkState,
                                             settings = settings,
                                             updateState = updateState,
                                             totalInstalledApps = allApps.size,
-                                            pinnedApps = pinnedApps,
                                             mouseCountdownSeconds = mouseCountdownSeconds,
                                             connectedTargetName = connectedTargetName,
                                             isCoverServiceActive = coverSharedState.isCoverServiceActive,
@@ -494,9 +502,6 @@ fun PixdeskApp(
                                                     )
                                                 }
                                             },
-                                            onStartAfk = onStartAfk,
-                                            onTogglePauseAfk = onTogglePauseAfk,
-                                            onStopAfk = onStopAfk,
                                             onToggleInnerLock = ::setInnerTouchLocked,
                                             onLaunchDexDesktop = {
                                                 val extId = displayProfile.externalDisplayId
@@ -510,10 +515,7 @@ fun PixdeskApp(
                                             onOpenAirMouse = {
                                                 if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                                             },
-                                            onCancelCountdown = { mouseCountdownSeconds = null },
-                                            onLaunchApp = launchTargetApp,
-                                            onOpenFolder = { openFolder = it },
-                                            onOpenAppDrawer = { navigateToTab(PixdeskTab.APPS) }
+                                            onCancelCountdown = { mouseCountdownSeconds = null }
                                         )
                                     }
 
@@ -526,12 +528,11 @@ fun PixdeskApp(
                                             appRepository.togglePinned(pkg)
                                             allApps = allApps.map { if (it.packageName == pkg) it.copy(isPinned = !it.isPinned) else it }
                                         },
-                                        onToggleAfk = { pkg ->
-                                            appRepository.toggleAfkTag(pkg)
-                                            allApps = allApps.map { if (it.packageName == pkg) it.copy(isAfkTagged = !it.isAfkTagged) else it }
-                                        },
                                         onHideApp = { pkg ->
                                             updateSettings(settings.copy(hiddenPackages = settings.hiddenPackages + pkg))
+                                        },
+                                        onChangeIconScale = { nextScale ->
+                                            updateSettings(settings.copy(iconScalePercent = nextScale.coerceIn(50, 160)))
                                         },
                                         onOpenFolder = { openFolder = it },
                                         onCreateFolderClick = { showCreateFolderDialog = true }
@@ -554,17 +555,16 @@ fun PixdeskApp(
                                     )
 
                                     PixdeskTab.SETTINGS -> {
-                                        val afkState by AfkForegroundService.state.collectAsState()
                                         PixdeskQuickSettingsScreen(
                                             settings = settings,
                                             displayProfile = displayProfile,
                                             toggleState = toggleState,
-                                            afkState = afkState,
                                             mediaSnapshot = mediaSnapshot,
                                             quickActions = quickActions,
                                             widthDp = displayProfile.widthDp,
                                             onUpdateSettings = ::updateSettings,
                                             onRefreshToggles = ::refreshTogglesAsync,
+                                            onSetWindowBrightness = onSetWindowBrightness,
                                             onToggleInnerLock = ::setInnerTouchLocked,
                                             onToggleNavBarOverlay = { setVirtualNavBarEnabled(!settings.virtualNavBarEnabled) },
                                             onOpenWallpaperDialog = { showWallpaperDialog = true },
@@ -576,12 +576,10 @@ fun PixdeskApp(
                                     }
 
                                     PixdeskTab.NOTIFICATIONS -> {
-                                        val afkState by AfkForegroundService.state.collectAsState()
                                         PixdeskNotificationsScreen(
                                             notifications = realNotifications,
                                             isListenerConnected = isNotifListenerConnected,
                                             toggleState = toggleState,
-                                            afkState = afkState,
                                             appsByPackage = appsByPackage,
                                             isDark = effectiveIsDark,
                                             onDismissOne = { key -> PixdeskNotificationListenerService.dismissNotification(key) },
@@ -615,6 +613,7 @@ fun PixdeskApp(
                                     palette = appllamaPalette,
                                     pinnedApps = pinnedApps,
                                     taskScalePercent = settings.taskScalePercent,
+                                    iconScalePercent = settings.iconScalePercent,
                                     onHomeClick = { navigateToTab(PixdeskTab.HOME) },
                                     onDrawerClick = { navigateToTab(PixdeskTab.APPS) },
                                     onAirMouseClick = {
@@ -690,24 +689,18 @@ fun PixdeskApp(
                 if (showConnectDexDialog) {
                     AlertDialog(
                         onDismissRequest = { showConnectDexDialog = false },
-                        title = { Text("Kết nối Màn hình rời / TV DeX") },
+                        title = { Text("Kết nối Màn hình rời One UI 9 DeX") },
                         text = {
-                            Text("• Cắm cáp USB-C / Hub HDMI (gắn thêm chuột, phím có dây) hoặc bật Smart View để tự xuất One UI 8 DeX.\n• Nếu TV đang phản chiếu gương (Mirror) trực tiếp màn hình điện thoại, bấm 'Mở DeX chiếu TV' để chạy giao diện PC ngay lập tức!")
+                            Text("• Cắm cáp USB-C / Hub HDMI hoặc kết nối TV qua Smart View để tự động khởi chạy giao diện One UI 9 DeX độc lập.\n• Mọi ứng dụng mở trên DeX sẽ chạy hoàn toàn trên màn hình rời, KHÔNG chạy ngược lên điện thoại kết nối!")
                         },
                         confirmButton = {
                             TextButton(onClick = {
                                 showConnectDexDialog = false
-                                onLaunchMirrorDex()
-                            }) { Text("Mở DeX chiếu TV") }
+                                quickActions.openTvMirrorOrSmartView()
+                            }) { Text("Mở Smart View / Cast") }
                         },
                         dismissButton = {
-                            Row {
-                                TextButton(onClick = {
-                                    showConnectDexDialog = false
-                                    quickActions.openTvMirrorOrSmartView()
-                                }) { Text("Mở Smart View") }
-                                TextButton(onClick = { showConnectDexDialog = false }) { Text("Đóng") }
-                            }
+                            TextButton(onClick = { showConnectDexDialog = false }) { Text("Đóng") }
                         }
                     )
                 }
@@ -742,9 +735,7 @@ fun PixdeskApp(
                     enter = fadeIn(tween(180)),
                     exit = fadeOut(tween(150))
                 ) {
-                    val afkState by AfkForegroundService.state.collectAsState()
-                    TouchLockOverlay(
-                        afkState = afkState,
+                    InnerTouchLockOverlay(
                         onUnlock = {
                             localInnerLockOverlayVisible = false
                             updateSettings(settings.copy(innerTouchLocked = false))
@@ -757,12 +748,64 @@ fun PixdeskApp(
 }
 
 @Composable
+private fun InnerTouchLockOverlay(
+    onUnlock: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = { onUnlock() })
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(24.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.LockOpen,
+                contentDescription = "Mở khoá màn trong",
+                tint = Color(0xFF94A3B8),
+                modifier = Modifier.size(34.dp)
+            )
+            Text(
+                text = "Đang khoá cảm ứng màn hình trong",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFE2E8F0),
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Chạm đúp vào màn hình hoặc bấm nút bên dưới để mở khoá",
+                fontSize = 12.sp,
+                color = Color(0xFF64748B),
+                textAlign = TextAlign.Center
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF1E293B))
+                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(22.dp))
+                    .clickable(onClick = onUnlock)
+                    .padding(horizontal = 22.dp, vertical = 10.dp)
+            ) {
+                Text("Mở khoá ngay", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
 private fun PixdeskFloatingDock(
     isDark: Boolean,
     uiStyle: PixdeskUiStyle,
     palette: AppllamaPalette,
     pinnedApps: List<AppItem>,
     taskScalePercent: Int = 100,
+    iconScalePercent: Int = 100,
     onHomeClick: () -> Unit,
     onDrawerClick: () -> Unit,
     onAirMouseClick: () -> Unit,
@@ -772,6 +815,7 @@ private fun PixdeskFloatingDock(
     val cardBg = if (useAppllama) palette.lensCard.copy(alpha = 0.96f) else PixdeskColors.cardSurface(isDark)
     val textMain = if (useAppllama) palette.labelPrimary else PixdeskColors.primaryText(isDark)
     val scale = (taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
+    val iconScale = (iconScalePercent / 100f).coerceIn(0.65f, 1.35f)
 
     Row(
         modifier = Modifier
@@ -812,7 +856,10 @@ private fun PixdeskFloatingDock(
                     Image(
                         bitmap = it,
                         contentDescription = app.label,
-                        modifier = Modifier.size((32f * scale).dp).clip(RoundedCornerShape(10.dp)).clickable { onLaunchApp(app) }
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size((32f * scale * iconScale).coerceIn(22f, 44f).dp)
+                            .clickable { onLaunchApp(app) }
                     )
                 }
             }

@@ -190,6 +190,7 @@ object PixdeskAutoUpdater {
 
                 val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes.coerceAtLeast(1L)
                 var copied = 0L
+                var lastPct = -1
                 val buf = ByteArray(16 * 1024)
                 conn.inputStream.use { input ->
                     outFile.outputStream().use { output ->
@@ -199,7 +200,11 @@ object PixdeskAutoUpdater {
                             output.write(buf, 0, read)
                             copied += read
                             val prog = (copied.toFloat() / total.toFloat()).coerceIn(0.02f, 0.99f)
-                            _state.update { it.copy(downloadProgress = prog) }
+                            val pct = (prog * 100f).toInt()
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                _state.update { it.copy(downloadProgress = prog) }
+                            }
                         }
                     }
                 }

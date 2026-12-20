@@ -122,7 +122,8 @@ fun PixdeskWindowsScreen(
                                 Image(
                                     bitmap = cachedImg,
                                     contentDescription = session.label,
-                                    modifier = Modifier.size((54f * scale).dp).clip(RoundedCornerShape(16.dp))
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size((54f * scale).dp)
                                 )
                             }
 

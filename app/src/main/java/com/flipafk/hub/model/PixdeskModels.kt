@@ -118,8 +118,10 @@ data class PixdeskSettings(
     val coverUiScalePercent: Int = 85,               // Cỡ giao diện riêng cho màn hình ngoài Flex Window (65%–125%)
     val coverLayoutMode: String = "fit_full",        // Tỷ lệ khung hình màn ngoài: fit_full / safe_4_3 / natural
     val coverGridColumns: Int = 4,                   // Số cột ứng dụng trên màn hình ngoài (3 / 4 / 5 cột)
-    val iconScalePercent: Int = 90,
+    val iconScalePercent: Int = 100,                 // Tùy chỉnh tăng/giảm kích thước icon trong suốt (50%–160%)
+    val transparentIconsEnabled: Boolean = true,     // Chế độ icon trong suốt (bỏ nền trắng, chỉ hiện icon app)
     val keyboardHeightPercent: Int = 34,             // Kích cỡ bàn phím nổi & DeX (20%–55%)
+    val keyboardVietnameseTelex: Boolean = true,     // Ngôn ngữ bàn phím: true = Tiếng Việt (Telex), false = English
     val taskScalePercent: Int = 100,                 // Kích cỡ thanh tác vụ, điều hướng & thẻ đa nhiệm (70%–140%)
     val touchSensitivity: Float = 1.35f,             // Độ nhạy chạm & con trỏ bàn di chuột (0.6x–3.0x)
     val showNotificationBadge: Boolean = true,

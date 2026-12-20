@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -23,7 +25,9 @@ import com.flipafk.hub.cover.CoverComposePresentation
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexDesktopHost
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexWindowOverlayHost
@@ -47,9 +51,19 @@ class CoverWorkspaceService : Service() {
     private var dexPresentation: DexDesktopHost? = null
     private var attachedDexDisplayId: Int? = null
     private var listenerRegistered = false
+    private var wakeReceiverRegistered = false
     private var wasCoverAwakeInService = false
     private var lastDisplayTopologySig: String = ""
     private val debouncedDisplaySyncRunnable = Runnable { syncDisplaysOnChange(force = false) }
+
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                mainHandler.postDelayed({ launchCoverDefaultOnWakeIfNeeded() }, 150L)
+            }
+        }
+    }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = scheduleDisplaySync(force = true)
@@ -79,6 +93,20 @@ class CoverWorkspaceService : Service() {
         if (!listenerRegistered) {
             displayManager.registerDisplayListener(displayListener, mainHandler)
             listenerRegistered = true
+        }
+        if (!wakeReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(screenWakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    registerReceiver(screenWakeReceiver, filter)
+                }
+                wakeReceiverRegistered = true
+            }
         }
     }
 
@@ -116,6 +144,10 @@ class CoverWorkspaceService : Service() {
         if (listenerRegistered) {
             runCatching { displayManager.unregisterDisplayListener(displayListener) }
             listenerRegistered = false
+        }
+        if (wakeReceiverRegistered) {
+            runCatching { unregisterReceiver(screenWakeReceiver) }
+            wakeReceiverRegistered = false
         }
         dismissCoverPresentation()
         dismissDexPresentation()
@@ -165,24 +197,7 @@ class CoverWorkspaceService : Service() {
         if (!isNowFoldedAwake) {
             dismissCoverPresentation()
         } else if (!wasCoverAwakeInService && settings.pixdeskEnabled && (settings.replaceSamsungCoverHome || settings.autoMoveToCoverEnabled)) {
-            // Nếu chưa bật Trợ năng thì Service tự mở thẳng CoverActivity lên màn hình ngoài Flex (KHÔNG đè CoverComposePresentation gây khoá cảm ứng!)
-            if (!FlipControlAccessibilityService.isEnabled) {
-                val coverId = cover!!.displayId
-                mainHandler.postDelayed({
-                    val stillCover = findActiveCoverDisplay()
-                    if (stillCover != null && stillCover.displayId == coverId) {
-                        val intent = Intent(this, CoverActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            val opts = ActivityOptions.makeBasic().apply { launchDisplayId = coverId }
-                            runCatching { startActivity(intent, opts.toBundle()) }
-                        } else {
-                            runCatching { startActivity(intent) }
-                        }
-                    }
-                }, 420L)
-            }
+            launchCoverDefaultOnWakeIfNeeded()
         }
         wasCoverAwakeInService = isNowFoldedAwake
 
@@ -200,6 +215,42 @@ class CoverWorkspaceService : Service() {
             coverDisplayId = cover?.displayId,
             presentationShowing = coverPresentation?.isShowing == true
         )
+    }
+
+    private fun launchCoverDefaultOnWakeIfNeeded() {
+        val settings = AppRepository.settingsFlow.value
+        if (!settings.pixdeskEnabled) return
+        if (!settings.replaceSamsungCoverHome && !settings.autoMoveToCoverEnabled) return
+        // Nếu AccessibilityService đang bật, để AccessibilityService lo tránh chạy trùng 2 lần
+        if (FlipControlAccessibilityService.isEnabled) return
+
+        val cover = findActiveCoverDisplay() ?: return
+        val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        val isFolded = defaultDisp == null || defaultDisp.state != Display.STATE_ON
+        if (!isFolded) return
+
+        val coverId = cover.displayId
+        CoverSessionStore.selectTab(CoverTab.APPS)
+        mainHandler.postDelayed({
+            val stillCover = findActiveCoverDisplay()
+            if (stillCover != null && stillCover.displayId == coverId) {
+                val intent = Intent(this, CoverActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    putExtra(CoverActivity.EXTRA_RESET_DEFAULT, true)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val opts = ActivityOptions.makeBasic().apply { launchDisplayId = coverId }
+                    runCatching { startActivity(intent, opts.toBundle()) }
+                } else {
+                    runCatching { startActivity(intent) }
+                }
+                if (WirelessAdbEngine.isConnected()) {
+                    WirelessAdbEngine.launchCoverActivityOnDisplayAsync(coverId)
+                }
+            }
+        }, 160L)
     }
 
     private fun routeToCoverDisplay(preferActivity: Boolean) {

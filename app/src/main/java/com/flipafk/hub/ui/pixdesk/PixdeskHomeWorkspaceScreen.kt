@@ -6,8 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -15,7 +13,6 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -24,13 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,30 +37,19 @@ import com.flipafk.hub.R
 import com.flipafk.hub.data.AppUpdateInfo
 import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.SystemToggleState
-import com.flipafk.hub.model.AppFolder
-import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
-import com.flipafk.hub.service.AfkForegroundService
-import com.flipafk.hub.service.AfkSessionState
 
 /**
- * Màn hình Chính Pixdesk v11.0 — Gọn đẹp, tập trung kích hoạt Màn hình ngoài Flex Window & PC DeX ngay khi mở app:
- * 1. Thanh công tắc lớn màu Vàng Amber "Đang bật" kích hoạt toàn hệ thống Màn ngoài + DeX
- * 2. Thẻ Trạng thái Avatar gọn đẹp (Màn ngoài Flex / Màn rời DeX / Trạng thái quyền)
- * 3. Hàng 4 nút tròn lớn: Màn ngoài • PC DeX • Chuột DeX • Khoá trong
- * 4. 3 công tắc Màn hình ngoài chạy THẬT qua Trợ năng + nút chọn App màn ngoài
- * 5. Thanh treo máy AFK thu gọn & Lối tắt App ghim
+ * Màn hình Chính Pixdesk v21 (One UI 9 DeX & Flex Window) — Đã bỏ chế độ Lối tắt & Treo máy AFK!
  */
 @Composable
 fun PixdeskHomeWorkspaceScreen(
     displayProfile: DisplayProfile,
     toggleState: SystemToggleState,
-    afkState: AfkSessionState,
     settings: PixdeskSettings,
     updateState: AppUpdateUiState = AppUpdateUiState(),
     totalInstalledApps: Int,
-    pinnedApps: List<AppItem>,
     mouseCountdownSeconds: Int?,
     connectedTargetName: String,
     isCoverServiceActive: Boolean,
@@ -78,36 +62,27 @@ fun PixdeskHomeWorkspaceScreen(
     onCycleUiStyle: () -> Unit = {},
     onCheckAutoUpdate: () -> Unit = {},
     onInstallAutoUpdate: (AppUpdateInfo) -> Unit = {},
-    onStartAfk: () -> Unit,
-    onTogglePauseAfk: () -> Unit,
-    onStopAfk: () -> Unit,
     onToggleInnerLock: (Boolean) -> Unit,
     onLaunchDexDesktop: () -> Unit,
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
-    onCancelCountdown: () -> Unit,
-    onLaunchApp: (AppItem) -> Unit,
-    onOpenFolder: (AppFolder) -> Unit,
-    onOpenAppDrawer: () -> Unit
+    onCancelCountdown: () -> Unit
 ) {
     val isDark = settings.wallpaperPreset.isDark
     val cardBg = PixdeskColors.cardSurface(isDark)
     val btnBg = PixdeskColors.softButtonSurface(isDark)
     val textMain = PixdeskColors.primaryText(isDark)
     val textSub = PixdeskColors.secondaryText(isDark)
-    val iconDp = (42f * (settings.iconScalePercent / 100f)).dp
     val coverAppCount = if (settings.coverAllowedPackages.isEmpty()) totalInstalledApps else settings.coverAllowedPackages.size
 
     if (settings.uiStyle.isAppllama) {
         AppllamaHomeWorkspaceContent(
             displayProfile = displayProfile,
             toggleState = toggleState,
-            afkState = afkState,
             settings = settings,
             updateState = updateState,
             totalInstalledApps = totalInstalledApps,
             coverAppCount = coverAppCount,
-            pinnedApps = pinnedApps,
             mouseCountdownSeconds = mouseCountdownSeconds,
             connectedTargetName = connectedTargetName,
             isCoverServiceActive = isCoverServiceActive,
@@ -120,17 +95,11 @@ fun PixdeskHomeWorkspaceScreen(
             onCycleUiStyle = onCycleUiStyle,
             onCheckAutoUpdate = onCheckAutoUpdate,
             onInstallAutoUpdate = onInstallAutoUpdate,
-            onStartAfk = onStartAfk,
-            onTogglePauseAfk = onTogglePauseAfk,
-            onStopAfk = onStopAfk,
             onToggleInnerLock = onToggleInnerLock,
             onLaunchDexDesktop = onLaunchDexDesktop,
             onConnectTvMirror = onConnectTvMirror,
             onOpenAirMouse = onOpenAirMouse,
-            onCancelCountdown = onCancelCountdown,
-            onLaunchApp = onLaunchApp,
-            onOpenFolder = onOpenFolder,
-            onOpenAppDrawer = onOpenAppDrawer
+            onCancelCountdown = onCancelCountdown
         )
         return
     }
@@ -478,129 +447,6 @@ fun PixdeskHomeWorkspaceScreen(
                 }
             }
         }
-
-        // 5. Thanh Treo máy AFK gọn 1 dòng + Lối tắt App ghim
-        item(key = "home_afk_and_shortcuts") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(cardBg)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = if (afkState.isRunning) "AFK • ${AfkForegroundService.formatDuration(afkState.elapsedSeconds)}" else "Lối tắt & Treo máy AFK",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = if (afkState.isRunning) FontFamily.Monospace else FontFamily.Default,
-                            color = if (afkState.isRunning) Color(0xFF059669) else textMain
-                        )
-                        Text("Mở nhanh ứng dụng đã ghim", fontSize = 11.sp, color = textSub)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .then(
-                                    if (afkState.isRunning) Modifier.background(PixdeskColors.ToggleOnAmber)
-                                    else Modifier.background(PixdeskColors.ActiveGlowBrush)
-                                )
-                                .clickable { if (!afkState.isRunning) onStartAfk() else onTogglePauseAfk() }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    !afkState.isRunning -> "Bật AFK"
-                                    afkState.isPaused -> "Tiếp"
-                                    else -> "Tạm dừng"
-                                },
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF111827)
-                            )
-                        }
-                        if (afkState.isRunning) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFEE2E2))
-                                    .clickable(onClick = onStopAfk),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.Stop, "Dừng", Modifier.size(16.dp), tint = Color(0xFFDC2626))
-                            }
-                        }
-                        Text(
-                            text = "Tất cả ›",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF2563EB),
-                            modifier = Modifier.clickable(onClick = onOpenAppDrawer).padding(start = 4.dp)
-                        )
-                    }
-                }
-
-                if (afkState.isRunning) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Sáng ${(afkState.dimLevel * 100).toInt()}%", fontSize = 11.sp, color = textSub)
-                        Slider(
-                            value = afkState.dimLevel,
-                            onValueChange = { AfkForegroundService.updateUiFlags(dimLevel = it) },
-                            valueRange = 0.01f..0.40f,
-                            modifier = Modifier.weight(1f).height(24.dp).padding(start = 8.dp)
-                        )
-                    }
-                }
-
-                if (pinnedApps.isNotEmpty() || settings.folders.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(settings.folders, key = { "hf_${it.id}" }) { folder ->
-                            Column(
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onOpenFolder(folder) }
-                                    .padding(4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(iconDp).clip(RoundedCornerShape(14.dp)).background(btnBg),
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Outlined.Folder, null, tint = textMain) }
-                                Spacer(Modifier.height(4.dp))
-                                Text(folder.name, fontSize = 10.sp, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-
-                        items(pinnedApps, key = { "hp_${it.packageName}" }) { app ->
-                            Column(
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onLaunchApp(app) }
-                                    .padding(4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-                                cachedImg?.let {
-                                    Image(bitmap = it, contentDescription = app.label, modifier = Modifier.size(iconDp).clip(RoundedCornerShape(13.dp)))
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(app.label, fontSize = 10.sp, color = textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -691,12 +537,10 @@ private fun CompactToggleRow(
 private fun AppllamaHomeWorkspaceContent(
     displayProfile: DisplayProfile,
     toggleState: SystemToggleState,
-    afkState: AfkSessionState,
     settings: PixdeskSettings,
     updateState: AppUpdateUiState,
     totalInstalledApps: Int,
     coverAppCount: Int,
-    pinnedApps: List<AppItem>,
     mouseCountdownSeconds: Int?,
     connectedTargetName: String,
     isCoverServiceActive: Boolean,
@@ -709,20 +553,13 @@ private fun AppllamaHomeWorkspaceContent(
     onCycleUiStyle: () -> Unit,
     onCheckAutoUpdate: () -> Unit,
     onInstallAutoUpdate: (AppUpdateInfo) -> Unit,
-    onStartAfk: () -> Unit,
-    onTogglePauseAfk: () -> Unit,
-    onStopAfk: () -> Unit,
     onToggleInnerLock: (Boolean) -> Unit,
     onLaunchDexDesktop: () -> Unit,
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
-    onCancelCountdown: () -> Unit,
-    onLaunchApp: (AppItem) -> Unit,
-    onOpenFolder: (AppFolder) -> Unit,
-    onOpenAppDrawer: () -> Unit
+    onCancelCountdown: () -> Unit
 ) {
     val palette = AppllamaTheme.paletteFor(settings)
-    val iconDp = (44f * (settings.iconScalePercent / 100f)).dp
 
     LazyColumn(
         modifier = Modifier
@@ -997,9 +834,9 @@ private fun AppllamaHomeWorkspaceContent(
                         modifier = Modifier.weight(1f)
                     )
                     AppllamaMetricTile(
-                        value = if (afkState.isRunning) AfkForegroundService.formatDuration(afkState.elapsedSeconds) else "Sẵn",
-                        caption = if (afkState.isRunning) "Đang treo AFK" else "Chế độ AFK",
-                        highlight = afkState.isRunning,
+                        value = if (displayProfile.hasExternalDexDisplay) "DeX" else "One UI 9",
+                        caption = if (displayProfile.hasExternalDexDisplay) "Đang chạy độc lập" else "Sẵn sàng màn rời",
+                        highlight = displayProfile.hasExternalDexDisplay,
                         palette = palette,
                         modifier = Modifier.weight(1f)
                     )
@@ -1047,139 +884,7 @@ private fun AppllamaHomeWorkspaceContent(
             }
         }
 
-        // 3. THẺ LỐI TẮT ỨNG DỤNG GHIM (SQUIRCLE GLASS TILES) & TREO MÁY AFK
-        item(key = "al_shortcuts_afk") {
-            AppllamaLensCard(palette = palette) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = if (afkState.isRunning) "AFK · ${AfkForegroundService.formatDuration(afkState.elapsedSeconds)}" else "Lối tắt & Treo máy AFK",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.labelPrimary
-                        )
-                        Text("Mở nhanh ứng dụng yêu thích", fontSize = 11.sp, color = palette.labelTertiary)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (afkState.isRunning) palette.success else palette.accent)
-                                .clickable { if (!afkState.isRunning) onStartAfk() else onTogglePauseAfk() }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    !afkState.isRunning -> "Bật AFK"
-                                    afkState.isPaused -> "Tiếp"
-                                    else -> "Tạm dừng"
-                                },
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (afkState.isRunning) Color.White else palette.accentInk
-                            )
-                        }
-                        if (afkState.isRunning) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.critical.copy(alpha = 0.2f))
-                                    .clickable(onClick = onStopAfk),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.Stop, "Dừng", Modifier.size(15.dp), tint = palette.critical)
-                            }
-                        }
-                        Text(
-                            text = "Tất cả ›",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (palette.isDark) palette.brandChampagne else palette.labelPrimary,
-                            modifier = Modifier.clickable(onClick = onOpenAppDrawer).padding(start = 2.dp)
-                        )
-                    }
-                }
-
-                if (afkState.isRunning) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Sáng ${(afkState.dimLevel * 100).toInt()}%", fontSize = 11.sp, color = palette.labelSecondary)
-                        Slider(
-                            value = afkState.dimLevel,
-                            onValueChange = { AfkForegroundService.updateUiFlags(dimLevel = it) },
-                            valueRange = 0.01f..0.40f,
-                            modifier = Modifier.weight(1f).height(24.dp).padding(start = 8.dp)
-                        )
-                    }
-                }
-
-                if (pinnedApps.isNotEmpty() || settings.folders.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(settings.folders, key = { "al_fld_${it.id}" }) { folder ->
-                            Column(
-                                modifier = Modifier
-                                    .width(60.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onOpenFolder(folder) }
-                                    .padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(iconDp)
-                                        .clip(RoundedCornerShape(percent = 24))
-                                        .background(palette.surfaceRaised)
-                                        .border(1.dp, palette.hairlineStrong, RoundedCornerShape(percent = 24)),
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Outlined.Folder, null, tint = palette.brandChampagne) }
-                                Spacer(Modifier.height(5.dp))
-                                Text(folder.name, fontSize = 10.sp, color = palette.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-
-                        items(pinnedApps, key = { "al_pin_${it.packageName}" }) { app ->
-                            Column(
-                                modifier = Modifier
-                                    .width(60.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onLaunchApp(app) }
-                                    .padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(iconDp + 4.dp)
-                                        .clip(RoundedCornerShape(percent = 25))
-                                        .background(palette.surface)
-                                        .border(1.dp, palette.hairlineStrong, RoundedCornerShape(percent = 25))
-                                        .padding(2.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-                                    cachedImg?.let {
-                                        Image(
-                                            bitmap = it,
-                                            contentDescription = app.label,
-                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(percent = 23))
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(5.dp))
-                                Text(app.label, fontSize = 10.sp, color = palette.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. CHÂN TRANG CHAMPAGNE ẤM ÁP ĐẶC TRƯNG APPLLAMA.IO
+        // 3. CHÂN TRANG CHAMPAGNE ẤM ÁP ĐẶC TRƯNG APPLLAMA.IO
         item(key = "al_footer") {
             AppllamaWarmFooterBanner(
                 currentStyle = settings.uiStyle,

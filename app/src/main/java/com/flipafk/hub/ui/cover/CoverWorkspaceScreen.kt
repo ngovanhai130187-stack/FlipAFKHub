@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -121,8 +122,9 @@ fun CoverWorkspaceScreen(
     // Đồng bộ cài đặt thời gian thực xuyên suốt Màn trong ↔ Màn ngoài (nạp đồng bộ ngay khung hình đầu chống nháy)!
     remember(appRepository) { appRepository.loadPixdeskSettings() }
     val settings by AppRepository.settingsFlow.collectAsState()
+    val toggleState by QuickActionsController.stateFlow.collectAsState()
+    val isFloatingKbOn by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
-    var toggleState by remember { mutableStateOf(QuickActionsController.lastKnownState) }
     var searchQuery by remember { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isCoverDexTouchpadOpen by remember { mutableStateOf(false) }
@@ -186,11 +188,7 @@ fun CoverWorkspaceScreen(
     val textSub = if (isAppllama) alPalette.labelSecondary else PixdeskColors.secondaryText(isDark)
 
     fun refreshTogglesAsync() {
-        scope.launch {
-            toggleState = quickActions.readStateAsync()
-            delay(900L)
-            toggleState = quickActions.readStateAsync()
-        }
+        quickActions.refreshNowAsync()
     }
 
     fun updateSettings(next: PixdeskSettings) {
@@ -213,7 +211,7 @@ fun CoverWorkspaceScreen(
         launch { PixdeskAutoUpdater.checkForUpdates(force = false) }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                toggleState = quickActions.readStateAsync()
+                quickActions.readStateAsync()
                 nowMillis = System.currentTimeMillis()
                 delay(15_000L)
             }
@@ -443,15 +441,15 @@ fun CoverWorkspaceScreen(
                             .fillMaxWidth()
                     ) { page ->
                         when (coverTabs[page]) {
-                            // TRANG 0 (MẶC ĐỊNH KHI GẬP MÁY): LƯỚI ỨNG DỤNG MÀN NGOÀI SIÊU GỌN ĐẸP!
+                            // TRANG 0 (MẶC ĐỊNH KHI BẬT MÀN NGOÀI): LƯỚI ỨNG DỤNG ICON TRONG SUỐT + TÙY CHỈNH SIZE!
                             CoverTab.APPS -> {
                                 val filtered = remember(allowedCoverApps, searchQuery) {
                                     if (searchQuery.isBlank()) allowedCoverApps
                                     else allowedCoverApps.filter { it.label.contains(searchQuery, ignoreCase = true) }
                                 }
-                                val iconSize = (42f * (settings.iconScalePercent / 100f)).dp
+                                val iconSize = (42f * (settings.iconScalePercent / 100f)).coerceIn(22f, 70f).dp
                                 val coverCols = settings.coverGridColumns.coerceIn(3, 5)
-                                val activeCoverDispId = displayProfile.coverDisplayId ?: if (displayProfile.isCompactCover) displayProfile.displayId else null
+                                val labelShadow = if (isDark) Shadow(Color(0xD8000000), Offset(0f, 1.5f), 4f) else Shadow(Color(0x99FFFFFF), Offset(0f, 1f), 3f)
 
                                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
                                     Row(
@@ -488,7 +486,7 @@ fun CoverWorkspaceScreen(
                                             }
                                         }
 
-                                        // Nút thu nhỏ / phóng to cỡ app & đổi số cột trực tiếp ngay tại danh sách app màn ngoài!
+                                        // Nút tăng/giảm size icon trong suốt & đổi số cột trực tiếp ngay tại màn hình ứng dụng!
                                         Row(
                                             modifier = Modifier
                                                 .height(34.dp)
@@ -499,10 +497,8 @@ fun CoverWorkspaceScreen(
                                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
                                             MiniStepCircle("−", btnBg, textMain) {
-                                                val nextUi = (settings.coverUiScalePercent - 5).coerceIn(65, 125)
-                                                val nextIcon = (settings.iconScalePercent - 8).coerceIn(70, 130)
-                                                updateSettings(settings.copy(coverUiScalePercent = nextUi, iconScalePercent = nextIcon))
-                                                activeCoverDispId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * nextUi / 100)) }
+                                                val nextIcon = (settings.iconScalePercent - 10).coerceIn(50, 160)
+                                                updateSettings(settings.copy(iconScalePercent = nextIcon))
                                             }
                                             Box(
                                                 modifier = Modifier
@@ -518,10 +514,8 @@ fun CoverWorkspaceScreen(
                                                 Text("${coverCols}c", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
                                             }
                                             MiniStepCircle("+", btnBg, textMain) {
-                                                val nextUi = (settings.coverUiScalePercent + 5).coerceIn(65, 125)
-                                                val nextIcon = (settings.iconScalePercent + 8).coerceIn(70, 130)
-                                                updateSettings(settings.copy(coverUiScalePercent = nextUi, iconScalePercent = nextIcon))
-                                                activeCoverDispId?.let { cId -> WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * nextUi / 100)) }
+                                                val nextIcon = (settings.iconScalePercent + 10).coerceIn(50, 160)
+                                                updateSettings(settings.copy(iconScalePercent = nextIcon))
                                             }
                                         }
                                     }
@@ -543,26 +537,28 @@ fun CoverWorkspaceScreen(
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .clip(RoundedCornerShape(15.dp))
-                                                            .background(cardBg.copy(alpha = 0.72f))
+                                                            .background(Color.Transparent)
                                                             .clickable { launchOnFlex(app) }
-                                                            .padding(vertical = 5.dp, horizontal = 3.dp),
+                                                            .padding(vertical = 4.dp, horizontal = 2.dp),
                                                         horizontalAlignment = Alignment.CenterHorizontally
                                                     ) {
                                                         cachedImg?.let {
                                                             Image(
                                                                 bitmap = it,
                                                                 contentDescription = app.label,
-                                                                modifier = Modifier.size(iconSize).clip(RoundedCornerShape(13.dp))
+                                                                modifier = Modifier.size(iconSize)
                                                             )
                                                         }
                                                         Spacer(Modifier.height(3.dp))
                                                         Text(
                                                             text = app.label,
                                                             fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Medium,
                                                             color = textMain,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
-                                                            textAlign = TextAlign.Center
+                                                            textAlign = TextAlign.Center,
+                                                            style = TextStyle(shadow = labelShadow)
                                                         )
                                                     }
                                                 }
@@ -752,9 +748,9 @@ fun CoverWorkspaceScreen(
                                                 modifier = Modifier.fillMaxWidth().height(24.dp)
                                             )
 
-                                            // 1.5. Cỡ biểu tượng app màn ngoài (70% - 130%) + Số cột lưới app (3 / 4 / 5 cột)
+                                            // 1.5. Cỡ biểu tượng trong suốt (50% - 160%) + Số cột lưới app (3 / 4 / 5 cột)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Cỡ biểu tượng app: ${settings.iconScalePercent}%", fontSize = 11.sp, color = textMain)
+                                                Text("Cỡ icon trong suốt: ${settings.iconScalePercent}%", fontSize = 11.sp, color = textMain)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                     listOf(3, 4, 5).forEach { cols ->
                                                         CoverPillBtn("${cols} cột", settings.coverGridColumns == cols, btnBg, textMain) {
@@ -766,9 +762,9 @@ fun CoverWorkspaceScreen(
                                             Slider(
                                                 value = settings.iconScalePercent.toFloat(),
                                                 onValueChange = {
-                                                    updateSettings(settings.copy(iconScalePercent = it.toInt().coerceIn(70, 130)))
+                                                    updateSettings(settings.copy(iconScalePercent = it.toInt().coerceIn(50, 160)))
                                                 },
-                                                valueRange = 70f..130f,
+                                                valueRange = 50f..160f,
                                                 modifier = Modifier.fillMaxWidth().height(24.dp)
                                             )
 
@@ -791,12 +787,22 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
 
-                                            // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (20% - 55%) + nút Mở Bàn phím ⌨
+                                            // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (20% - 55%) + chuyển ngôn ngữ EN/VI Telex + nút Mở Bàn phím ⌨
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Cỡ bàn phím: ${settings.keyboardHeightPercent}%", fontSize = 11.sp, color = textMain)
-                                                CoverPillBtn("Mở phím ⌨", FlipControlAccessibilityService.isFloatingKeyboardActive, btnBg, textMain) {
-                                                    if (!FlipControlAccessibilityService.toggleFloatingKeyboard(targetCoverDisplayId)) {
-                                                        Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để dùng Bàn phím nổi đổi cỡ", Toast.LENGTH_SHORT).show()
+                                                Text("Bàn phím: ${settings.keyboardHeightPercent}%", fontSize = 11.sp, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    CoverPillBtn(
+                                                        if (settings.keyboardVietnameseTelex) "VI Telex" else "EN",
+                                                        settings.keyboardVietnameseTelex,
+                                                        btnBg,
+                                                        textMain
+                                                    ) {
+                                                        updateSettings(settings.copy(keyboardVietnameseTelex = !settings.keyboardVietnameseTelex))
+                                                    }
+                                                    CoverPillBtn("Phím ⌨", isFloatingKbOn, btnBg, textMain) {
+                                                        if (!FlipControlAccessibilityService.toggleFloatingKeyboard(targetCoverDisplayId)) {
+                                                            Toast.makeText(context, "Bật Trợ năng Pixdesk Quick Control để dùng Bàn phím ảo EN/VI Telex", Toast.LENGTH_SHORT).show()
+                                                        }
                                                     }
                                                 }
                                             }
@@ -836,15 +842,22 @@ fun CoverWorkspaceScreen(
                                                 modifier = Modifier.fillMaxWidth().height(24.dp)
                                             )
 
-                                            // 6. Thanh chỉnh Âm lượng Media
+                                            // 6. Thanh chỉnh Độ sáng & Âm lượng Media
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Outlined.Brightness6, null, Modifier.size(16.dp), tint = textMain)
+                                                Slider(
+                                                    value = toggleState.systemBrightnessFraction,
+                                                    onValueChange = { quickActions.setSystemBrightnessFraction(it) },
+                                                    valueRange = 0.02f..1f,
+                                                    modifier = Modifier.weight(1f).height(24.dp).padding(horizontal = 6.dp)
+                                                )
+                                                Text("${(toggleState.systemBrightnessFraction * 100).toInt()}%", fontSize = 10.sp, color = textSub)
+                                            }
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Icon(Icons.Outlined.VolumeUp, null, Modifier.size(16.dp), tint = textMain)
                                                 Slider(
                                                     value = toggleState.mediaVolumeFraction,
-                                                    onValueChange = {
-                                                        quickActions.setMediaVolumeFraction(it)
-                                                        toggleState = toggleState.copy(mediaVolumeFraction = it)
-                                                    },
+                                                    onValueChange = { quickActions.setMediaVolumeFraction(it) },
                                                     modifier = Modifier.weight(1f).height(24.dp).padding(horizontal = 6.dp)
                                                 )
                                                 Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 10.sp, color = textSub)

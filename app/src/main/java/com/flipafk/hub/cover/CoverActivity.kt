@@ -21,6 +21,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.service.CoverWorkspaceService
@@ -79,6 +81,8 @@ class CoverActivity : ComponentActivity() {
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        // Khi bật màn hình ngoài -> luôn chuyển thẳng về giao diện mặc định (tab Ứng dụng) của Pixdesk!
+        CoverSessionStore.selectTab(CoverTab.APPS)
         refreshProfile()
 
         val initialSettings = appRepository.loadPixdeskSettings()
@@ -157,6 +161,20 @@ class CoverActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_RESET_DEFAULT, true)) {
+            CoverSessionStore.selectTab(CoverTab.APPS)
+        }
+        refreshProfile(force = true)
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        CoverSessionStore.selectTab(CoverTab.APPS)
+    }
+
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, mainHandler)
@@ -228,9 +246,14 @@ class CoverActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && coverId != profile.displayId) {
             val intent = Intent(this, CoverActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_RESET_DEFAULT, true)
             }
             val opts = ActivityOptions.makeBasic().apply { launchDisplayId = coverId }
             runCatching { startActivity(intent, opts.toBundle()) }
         }
+    }
+
+    companion object {
+        const val EXTRA_RESET_DEFAULT = "extra_reset_default"
     }
 }

@@ -30,6 +30,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextStyle
@@ -43,12 +46,10 @@ import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
 
 /**
- * Ngăn kéo ứng dụng / App Drawer (khớp Ảnh 5):
- * - Ô tìm kiếm viên thuốc "Tìm app" ở trên cùng
- * - Hàng gợi ý / thư mục ngang ngay dưới thanh tìm kiếm
- * - Mục "Khác" với lưới icon ứng dụng (tự điều chỉnh theo "Cỡ biểu tượng" 70%-130%)
- * - Nhấn giữ icon mở menu nhanh: Ghim Dock / Ẩn app / Gắn thẻ AFK
- * - Nút viên thuốc "+ Thư mục" ở giữa phía dưới
+ * Ngăn kéo ứng dụng / App Drawer Pixdesk v21:
+ * - Icon ứng dụng TRONG SUỐT hoàn toàn (bỏ nền trắng/khung thẻ, chỉ hiện icon app sắc nét!)
+ * - Tùy chỉnh tăng/giảm kích thước icon trực tiếp (50%–160%) ngay thanh công cụ trên cùng
+ * - Đã bỏ chế độ Lối tắt và chế độ AFK gọn gàng, sạch sẽ!
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -58,15 +59,17 @@ fun PixdeskAppDrawerScreen(
     widthDp: Int,
     onLaunchApp: (AppItem) -> Unit,
     onTogglePin: (String) -> Unit,
-    onToggleAfk: (String) -> Unit,
     onHideApp: (String) -> Unit,
+    onChangeIconScale: (Int) -> Unit,
     onOpenFolder: (AppFolder) -> Unit,
     onCreateFolderClick: () -> Unit
 ) {
     val isDark = settings.wallpaperPreset.isDark
     val cardBg = PixdeskColors.cardSurface(isDark)
+    val btnBg = PixdeskColors.softButtonSurface(isDark)
     val textMain = PixdeskColors.primaryText(isDark)
     val textSub = PixdeskColors.secondaryText(isDark)
+    val labelShadow = if (isDark) Shadow(Color(0xD8000000), Offset(0f, 1.5f), 4f) else Shadow(Color(0x99FFFFFF), Offset(0f, 1f), 3f)
 
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("ALL") }
@@ -76,7 +79,6 @@ fun PixdeskAppDrawerScreen(
         allApps.filter { it.packageName !in settings.hiddenPackages }
     }
     val pinnedCount = remember(baseVisible) { baseVisible.count { it.isPinned } }
-    val afkCount = remember(baseVisible) { baseVisible.count { it.isAfkTagged } }
     val coverCount = remember(baseVisible, settings.coverAllowedPackages) {
         if (settings.coverAllowedPackages.isEmpty()) baseVisible.size
         else baseVisible.count { it.packageName in settings.coverAllowedPackages }
@@ -87,14 +89,13 @@ fun PixdeskAppDrawerScreen(
             val catOk = when (selectedCategory) {
                 "PINNED" -> app.isPinned
                 "COVER" -> settings.coverAllowedPackages.isEmpty() || app.packageName in settings.coverAllowedPackages
-                "AFK" -> app.isAfkTagged
                 else -> true
             }
             catOk && (query.isBlank() || app.label.contains(query, ignoreCase = true))
         }
     }
 
-    val iconDp = (46f * (settings.iconScalePercent / 100f)).dp
+    val iconDp = (46f * (settings.iconScalePercent / 100f)).coerceIn(24f, 78f).dp
     val columns = when {
         widthDp >= 640 -> 8
         widthDp >= 480 -> 6
@@ -105,6 +106,7 @@ fun PixdeskAppDrawerScreen(
 
     if (settings.uiStyle.isAppllama) {
         val palette = AppllamaTheme.paletteFor(settings)
+        val alShadow = if (palette.isDark) Shadow(Color(0xD8000000), Offset(0f, 1.5f), 4f) else Shadow(Color(0x99FFFFFF), Offset(0f, 1f), 3f)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -112,7 +114,7 @@ fun PixdeskAppDrawerScreen(
         ) {
             Spacer(Modifier.height(8.dp))
 
-            // 1. Thanh tìm kiếm viên thuốc chuẩn mobile appllama.io (#212020 + viền hairline)
+            // 1. Thanh tìm kiếm viên thuốc
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -147,7 +149,7 @@ fun PixdeskAppDrawerScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // 2. Hàng Chip danh mục chuẩn appllama.io ("Tất cả 128" trắng đặc + các chip phụ & thư mục)
+            // 2. Hàng Chip danh mục (không còn AFK!)
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -161,9 +163,6 @@ fun PixdeskAppDrawerScreen(
                 item(key = "cat_cov") {
                     AppllamaCategoryChip("Màn ngoài", coverCount, selectedCategory == "COVER", palette) { selectedCategory = "COVER" }
                 }
-                item(key = "cat_afk") {
-                    AppllamaCategoryChip("AFK", afkCount, selectedCategory == "AFK", palette) { selectedCategory = "AFK" }
-                }
                 items(settings.folders, key = { "al_dfld_${it.id}" }) { folder ->
                     AppllamaCategoryChip(folder.name, folder.packageNames.size, false, palette) { onOpenFolder(folder) }
                 }
@@ -173,32 +172,62 @@ fun PixdeskAppDrawerScreen(
             HorizontalDivider(color = palette.hairline, thickness = 1.dp)
             Spacer(Modifier.height(8.dp))
 
-            // 3. Thanh công cụ số lượng + nút tạo thư mục tròn + bộ chuyển Row/Grid viền Champagne chuẩn appllama.io!
+            // 3. Thanh công cụ: số lượng + bộ tăng/giảm size icon trong suốt + nút tạo thư mục + Row/Grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${visibleApps.size} ứng dụng",
+                    text = "${visibleApps.size} app",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = palette.labelTertiary
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    // Tăng/giảm kích thước icon trực tiếp (50%–160%)
+                    Row(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(palette.field)
+                            .border(1.dp, palette.hairlineStrong, CircleShape)
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(palette.surfaceRaised)
+                                .clickable { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) },
+                            contentAlignment = Alignment.Center
+                        ) { Text("−", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
+                        Text("${settings.iconScalePercent}%", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary)
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(palette.surfaceRaised)
+                                .clickable { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) },
+                            contentAlignment = Alignment.Center
+                        ) { Text("+", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
+                    }
+
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(palette.field)
                             .border(1.dp, palette.hairlineStrong, CircleShape)
                             .clickable(onClick = onCreateFolderClick),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Add, "Tạo thư mục", Modifier.size(18.dp), tint = palette.labelPrimary)
+                        Icon(Icons.Outlined.Add, "Tạo thư mục", Modifier.size(17.dp), tint = palette.labelPrimary)
                     }
                     AppllamaSegmentedViewToggle(
                         isGridView = isGridView,
@@ -210,7 +239,7 @@ fun PixdeskAppDrawerScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // 4. Danh sách ứng dụng dạng Lưới (Grid) hoặc Thẻ ngang (.AppLens Row)
+            // 4. Danh sách ứng dụng — chế độ ICON TRONG SUỐT (bỏ nền trắng/khung!)
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -234,23 +263,13 @@ fun PixdeskAppDrawerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(RoundedCornerShape(percent = 24))
-                                        .background(palette.surfaceRaised)
-                                        .border(1.dp, palette.hairlineStrong, RoundedCornerShape(percent = 24))
-                                        .padding(2.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-                                    cachedImg?.let {
-                                        Image(
-                                            bitmap = it,
-                                            contentDescription = app.label,
-                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(percent = 22))
-                                        )
-                                    }
+                                val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                                if (cachedImg != null) {
+                                    Image(
+                                        bitmap = cachedImg,
+                                        contentDescription = app.label,
+                                        modifier = Modifier.size(iconDp.coerceIn(32.dp, 58.dp))
+                                    )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -264,7 +283,6 @@ fun PixdeskAppDrawerScreen(
                                     Text(
                                         text = buildString {
                                             if (app.isPinned) append("Đã ghim · ")
-                                            if (app.isAfkTagged) append("AFK · ")
                                             append(app.packageName.substringAfterLast('.'))
                                         },
                                         fontSize = 11.sp,
@@ -297,7 +315,6 @@ fun PixdeskAppDrawerScreen(
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                 DropdownMenuItem(text = { Text("Mở ứng dụng") }, onClick = { menuExpanded = false; onLaunchApp(app) })
                                 DropdownMenuItem(text = { Text(if (app.isPinned) "Bỏ ghim Dock" else "Ghim lên Dock & DeX") }, onClick = { menuExpanded = false; onTogglePin(app.packageName) })
-                                DropdownMenuItem(text = { Text(if (app.isAfkTagged) "Bỏ thẻ AFK" else "Thêm vào App AFK") }, onClick = { menuExpanded = false; onToggleAfk(app.packageName) })
                                 DropdownMenuItem(text = { Text("Ẩn khỏi ngăn kéo") }, onClick = { menuExpanded = false; onHideApp(app.packageName) })
                             }
                         }
@@ -316,24 +333,20 @@ fun PixdeskAppDrawerScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(palette.lensCard)
-                                            .border(1.dp, palette.hairline, RoundedCornerShape(18.dp))
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(Color.Transparent)
                                             .combinedClickable(
                                                 onClick = { onLaunchApp(app) },
                                                 onLongClick = { menuExpanded = true }
                                             )
-                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                            .padding(vertical = 6.dp, horizontal = 3.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         cachedImg?.let {
                                             Image(
                                                 bitmap = it,
                                                 contentDescription = app.label,
-                                                modifier = Modifier
-                                                    .size(iconDp)
-                                                    .clip(RoundedCornerShape(percent = 24))
-                                                    .border(1.dp, palette.hairlineStrong, RoundedCornerShape(percent = 24))
+                                                modifier = Modifier.size(iconDp)
                                             )
                                         }
                                         Spacer(Modifier.height(5.dp))
@@ -344,13 +357,13 @@ fun PixdeskAppDrawerScreen(
                                             color = palette.labelPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
+                                            textAlign = TextAlign.Center,
+                                            style = TextStyle(shadow = alShadow)
                                         )
                                     }
                                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                         DropdownMenuItem(text = { Text("Mở ứng dụng") }, onClick = { menuExpanded = false; onLaunchApp(app) })
                                         DropdownMenuItem(text = { Text(if (app.isPinned) "Bỏ ghim Dock" else "Ghim lên Dock & DeX") }, onClick = { menuExpanded = false; onTogglePin(app.packageName) })
-                                        DropdownMenuItem(text = { Text(if (app.isAfkTagged) "Bỏ thẻ AFK" else "Thêm vào App AFK") }, onClick = { menuExpanded = false; onToggleAfk(app.packageName) })
                                         DropdownMenuItem(text = { Text("Ẩn khỏi ngăn kéo") }, onClick = { menuExpanded = false; onHideApp(app.packageName) })
                                     }
                                 }
@@ -369,35 +382,69 @@ fun PixdeskAppDrawerScreen(
             .fillMaxSize()
             .padding(horizontal = 10.dp)
     ) {
-        // 1. Thanh tìm kiếm "Tìm app" giống hệt Ảnh 5
+        // 1. Thanh tìm kiếm + tăng/giảm size icon trong suốt
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(cardBg)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = textSub)
-            Spacer(Modifier.width(8.dp))
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    Text("Tìm app", fontSize = 14.sp, color = textSub)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(cardBg)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = textSub)
+                Spacer(Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("Tìm app", fontSize = 14.sp, color = textSub)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = textMain, fontSize = 14.sp),
+                        cursorBrush = SolidColor(textMain),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = TextStyle(color = textMain, fontSize = 14.sp),
-                    cursorBrush = SolidColor(textMain),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Outlined.Close, "Xoá tìm kiếm", Modifier.size(15.dp), tint = textSub)
+                    }
+                }
             }
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { query = "" }, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.Outlined.Close, "Xoá tìm kiếm", Modifier.size(15.dp), tint = textSub)
-                }
+
+            Row(
+                modifier = Modifier
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(cardBg)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(btnBg)
+                        .clickable { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) },
+                    contentAlignment = Alignment.Center
+                ) { Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain) }
+                Text("${settings.iconScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(btnBg)
+                        .clickable { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) },
+                    contentAlignment = Alignment.Center
+                ) { Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain) }
             }
         }
 
@@ -408,10 +455,8 @@ fun PixdeskAppDrawerScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
-            // 2. Thanh gợi ý nhanh & Thư mục người dùng đã tạo (hàng ngang)
-            if (query.isBlank()) {
-                item(key = "quick_shortcuts_row") {
-                    val quickItems = remember(visibleApps) { visibleApps.take(8) }
+            if (query.isBlank() && settings.folders.isNotEmpty()) {
+                item(key = "folders_row") {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(horizontal = 2.dp)
@@ -430,38 +475,20 @@ fun PixdeskAppDrawerScreen(
                                 Text(folder.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textMain, maxLines = 1)
                             }
                         }
-
-                        items(quickItems, key = { "short_${it.packageName}" }) { app ->
-                            Text(
-                                text = app.label,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = textMain,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .widthIn(max = 84.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(cardBg)
-                                    .clickable { onLaunchApp(app) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
                     }
                 }
             }
 
-            // 3. Tiêu đề "Khác"
-            item(key = "section_other") {
+            item(key = "section_apps") {
                 Text(
-                    text = if (query.isBlank()) "Khác" else "Kết quả (${visibleApps.size})",
+                    text = if (query.isBlank()) "Tất cả ứng dụng (${visibleApps.size})" else "Kết quả (${visibleApps.size})",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = textSub
                 )
             }
 
-            // 4. Lưới biểu tượng ứng dụng mượt mà (dùng chunkedGridRows + ImageBitmap đệm để giữ 120fps!)
+            // Lưới biểu tượng trong suốt (KHÔNG nền trắng!)
             items(chunkedGridRows.size, key = { idx -> "row_$idx" }) { rowIndex ->
                 val rowApps = chunkedGridRows[rowIndex]
                 Row(
@@ -477,7 +504,7 @@ fun PixdeskAppDrawerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(cardBg.copy(alpha = 0.72f))
+                                    .background(Color.Transparent)
                                     .combinedClickable(
                                         onClick = { onLaunchApp(app) },
                                         onLongClick = { menuExpanded = true }
@@ -489,19 +516,19 @@ fun PixdeskAppDrawerScreen(
                                     Image(
                                         bitmap = cachedImg,
                                         contentDescription = app.label,
-                                        modifier = Modifier
-                                            .size(iconDp)
-                                            .clip(RoundedCornerShape(14.dp))
+                                        modifier = Modifier.size(iconDp)
                                     )
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = app.label,
                                     fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = textMain,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
+                                    textAlign = TextAlign.Center,
+                                    style = TextStyle(shadow = labelShadow)
                                 )
                             }
 
@@ -518,10 +545,6 @@ fun PixdeskAppDrawerScreen(
                                     onClick = { menuExpanded = false; onTogglePin(app.packageName) }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(if (app.isAfkTagged) "Bỏ thẻ AFK" else "Thêm vào App AFK") },
-                                    onClick = { menuExpanded = false; onToggleAfk(app.packageName) }
-                                )
-                                DropdownMenuItem(
                                     text = { Text("Ẩn khỏi ngăn kéo") },
                                     onClick = { menuExpanded = false; onHideApp(app.packageName) }
                                 )
@@ -534,7 +557,6 @@ fun PixdeskAppDrawerScreen(
                 }
             }
 
-            // 5. Nút "+ Thư mục" ở giữa phía dưới giống Ảnh 5
             item(key = "add_folder_btn") {
                 Box(
                     modifier = Modifier

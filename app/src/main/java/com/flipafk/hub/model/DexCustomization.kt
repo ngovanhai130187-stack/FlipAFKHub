@@ -22,8 +22,7 @@ data class DexCustomization(
     val showClockWidget: Boolean = true,
     val showBatteryTempWidget: Boolean = true,
     val showQuickTogglesWidget: Boolean = true,
-    val showAfkWidget: Boolean = true,
     val showStickyNoteWidget: Boolean = false,
-    val stickyNoteText: String = "FlipAFK Hub • One UI 9 DeX",
+    val stickyNoteText: String = "Pixdesk • One UI 9 DeX",
     val autoMouseAfter5s: Boolean = true
 )

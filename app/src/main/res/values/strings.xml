@@ -3,5 +3,6 @@
     <string name="app_name">Pixdesk</string>
     <string name="accessibility_label">Pixdesk Quick Control</string>
     <string name="notification_listener_label">Pixdesk Thông báo &amp; Media</string>
-    <string name="accessibility_desc">Hỗ trợ bật/tắt trực tiếp tác vụ nhanh One UI, Chuột Bay DeX và thanh điều hướng trên Galaxy Z Flip 5.</string>
+    <string name="ime_label">Bàn phím Pixdesk (EN / VI Telex)</string>
+    <string name="accessibility_desc">Hỗ trợ bật/tắt trực tiếp tác vụ nhanh One UI 9, bàn phím ảo EN/VI Telex, Chuột DeX và thanh điều hướng trên Galaxy Z Flip 5.</string>
 </resources>

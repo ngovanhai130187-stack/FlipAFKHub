@@ -45,23 +45,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.model.DisplayProfile
-import com.flipafk.hub.service.AfkForegroundService
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
 import com.flipafk.hub.ui.pixdesk.PixdeskApp
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -156,15 +154,6 @@ class MainActivity : ComponentActivity() {
         }
         applyMainCoverOrientation(initSettings.coverAutoRotateEnabled, 0)
 
-        lifecycleScope.launch {
-            AfkForegroundService.state.collect { state ->
-                applyWindowAfkFlags(
-                    keepScreenOn = state.isRunning && !state.isPaused && state.keepScreenOn,
-                    dimLevel = if (state.isRunning && !state.isPaused) state.dimLevel else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                )
-            }
-        }
-
         setContent {
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
             val forceInner = forceInnerUiState.value
@@ -228,14 +217,8 @@ class MainActivity : ComponentActivity() {
                             displayProfile = profile,
                             appRepository = appRepository,
                             quickActions = quickActions,
-                            onStartAfk = { sendServiceAction(AfkForegroundService.ACTION_START) },
-                            onTogglePauseAfk = { sendServiceAction(AfkForegroundService.ACTION_TOGGLE_PAUSE) },
-                            onStopAfk = { sendServiceAction(AfkForegroundService.ACTION_STOP) },
                             onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
                             onLaunchDexDesktop = { targetId -> launchDexUnified(targetId) },
-                            onLaunchMirrorDex = {
-                                CoverAppLauncher.launchDexDesktopOnDisplay(this@MainActivity, Display.DEFAULT_DISPLAY, allowFallbackToCurrent = true)
-                            },
                             onOpenCoverWorkspace = { launchCoverWorkspacePreferred(profile) },
                             onShowCoverPresentation = { showCoverPresentationFromActivity(profile) },
                             onCoverRotationChanged = { autoSensor, rDeg -> applyMainCoverOrientation(autoSensor, rDeg) },
@@ -501,8 +484,14 @@ class MainActivity : ComponentActivity() {
         lastDisplayTopologySig = topologySig
 
         val profile = DisplayProfile.from(this, resources.configuration)
+        val wasCompactCover = displayProfileState.value?.isCompactCover == true
         if (displayProfileState.value != profile) {
             displayProfileState.value = profile
+        }
+        // Khi chuyển sang màn hình ngoài Flex Window -> tự chuyển ngay về giao diện mặc định của app!
+        if (profile.isCompactCover && !wasCompactCover) {
+            forceInnerUiState.value = false
+            CoverSessionStore.selectTab(CoverTab.APPS)
         }
         syncOrientationSensorState()
 
@@ -530,11 +519,13 @@ class MainActivity : ComponentActivity() {
 
     private fun launchCoverWorkspacePreferred(profile: DisplayProfile) {
         sendCoverServiceAction(CoverWorkspaceService.ACTION_START)
+        CoverSessionStore.selectTab(CoverTab.APPS)
         val coverId = profile.coverDisplayId
 
         if (coverId != null && coverId != Display.DEFAULT_DISPLAY && profile.isCoverDisplayActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val intent = Intent(this, CoverActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(CoverActivity.EXTRA_RESET_DEFAULT, true)
             }
             if (CoverAppLauncher.canStartActivityOnDisplay(this, coverId, intent)) {
                 val opts = ActivityOptions.makeBasic().apply { launchDisplayId = coverId }
@@ -544,22 +535,27 @@ class MainActivity : ComponentActivity() {
                 }.getOrDefault(false)
                 if (launched) {
                     CoverSessionStore.setSystemBlockMessage(null)
-                    Toast.makeText(this, "Đã mở Pixdesk Cover Workspace trên màn ngoài (#$coverId)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Đã mở Pixdesk trên màn ngoài (#$coverId)", Toast.LENGTH_SHORT).show()
                     return
                 }
+            }
+            if (WirelessAdbEngine.isConnected()) {
+                WirelessAdbEngine.launchCoverActivityOnDisplayAsync(coverId)
+                return
             }
             CoverSessionStore.setSystemBlockMessage(
                 "One UI giới hạn đẩy trực tiếp Activity sang màn ngoài #$coverId. Hãy gập máy rồi chạm Widget 'Pixdesk Flex Launcher' hoặc mở Pixdesk từ Good Lock → MultiStar."
             )
         } else if (!profile.isCompactCover) {
             CoverSessionStore.setSystemBlockMessage(
-                "Màn ngoài Flex Window đang tắt vì máy đang mở màn trong. Đang mở giao diện Cover Workspace để bạn sử dụng/kiểm thử ngay; khi gập máy hãy mở bằng Widget màn ngoài hoặc MultiStar."
+                "Màn ngoài Flex Window đang tắt vì máy đang mở màn trong. Đang mở giao diện Cover Workspace mặc định của Pixdesk."
             )
         }
 
         runCatching {
             startActivity(Intent(this, CoverActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(CoverActivity.EXTRA_RESET_DEFAULT, true)
             })
         }
     }
@@ -644,34 +640,10 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun applyWindowAfkFlags(keepScreenOn: Boolean, dimLevel: Float) {
-        if (keepScreenOn) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        val lp = window.attributes
-        if (lp.screenBrightness != dimLevel) {
-            lp.screenBrightness = dimLevel
-            window.attributes = lp
-        }
-    }
-
     private fun setWindowBrightness(fraction: Float) {
         val lp = window.attributes
         lp.screenBrightness = fraction.coerceIn(0.02f, 1.0f)
         window.attributes = lp
-    }
-
-    private fun sendServiceAction(action: String) {
-        val intent = Intent(this, AfkForegroundService::class.java).setAction(action)
-        runCatching {
-            if (action == AfkForegroundService.ACTION_START && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(this, intent)
-            } else {
-                startService(intent)
-            }
-        }
     }
 
     private fun sendCoverServiceAction(action: String) {

@@ -30,20 +30,15 @@ import com.flipafk.hub.R
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskNotificationItem
-import com.flipafk.hub.service.AfkForegroundService
-import com.flipafk.hub.service.AfkSessionState
 
 /**
- * Màn hình Thông báo (khớp Ảnh 1):
- * - Nút viên thuốc "Xoá tất cả" ở góc phải trên
- * - Các thẻ thông báo trắng bo góc lớn, có icon app, tên app + thời gian tương đối, tiêu đề đậm, nội dung, nút hành động và nút X đóng từng thẻ
+ * Màn hình Thông báo
  */
 @Composable
 fun PixdeskNotificationsScreen(
     notifications: List<PixdeskNotificationItem>,
     isListenerConnected: Boolean,
     toggleState: SystemToggleState,
-    afkState: AfkSessionState,
     appsByPackage: Map<String, AppItem>,
     isDark: Boolean,
     onDismissOne: (String) -> Unit,
@@ -57,7 +52,7 @@ fun PixdeskNotificationsScreen(
     val textMain = PixdeskColors.primaryText(isDark)
     val textSub = PixdeskColors.secondaryText(isDark)
 
-    val displayItems = remember(notifications, isListenerConnected, toggleState.batteryPercent, afkState.isRunning) {
+    val displayItems = remember(notifications, isListenerConnected, toggleState.batteryPercent) {
         if (notifications.isNotEmpty()) {
             notifications
         } else {
@@ -82,11 +77,7 @@ fun PixdeskNotificationsScreen(
                         packageName = "android",
                         appName = "UI Hệ thống",
                         title = "Nguồn pin ${toggleState.batteryPercent}% • ${toggleState.batteryTempC.toInt()}°C",
-                        text = if (afkState.isRunning) {
-                            "Đang treo AFK (${AfkForegroundService.formatDuration(afkState.elapsedSeconds)}). Nhiệt độ máy đang được theo dõi."
-                        } else {
-                            "Thiết bị sẵn sàng cho chế độ Pixdesk Flex Window & Desktop."
-                        },
+                        text = "Thiết bị sẵn sàng cho chế độ Pixdesk Flex Window & One UI 9 DeX.",
                         postedAtMillis = System.currentTimeMillis(),
                         actionLabel = "Bật Tiết kiệm pin",
                         isSystemFallback = true

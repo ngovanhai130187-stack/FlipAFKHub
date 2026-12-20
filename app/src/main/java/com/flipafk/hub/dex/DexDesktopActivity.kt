@@ -40,11 +40,11 @@ class DexDesktopActivity : ComponentActivity() {
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
 
-        // Khi mở DeX trên màn hình điện thoại (chiếu TV / Smart View Mirror) -> tự xoay ngang 16:9 chuẩn PC!
+        // Bảo đảm One UI 9 DeX CHỈ chạy độc lập trên màn hình rời (không chạy ngược trên màn hình điện thoại kết nối!)
         val currentDisplayId = safeDisplayId()
-        val settings = appRepository.loadPixdeskSettings()
-        if (currentDisplayId == Display.DEFAULT_DISPLAY && settings.desktopLandscape) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (currentDisplayId == Display.DEFAULT_DISPLAY) {
+            finish()
+            return
         }
 
         enableEdgeToEdge()

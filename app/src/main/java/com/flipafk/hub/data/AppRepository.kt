@@ -7,10 +7,16 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.os.Process
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
@@ -25,9 +31,10 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Kho dữ liệu Pixdesk v8.0 tối ưu hiệu năng cao (chống giật lag & nóng máy):
- * - Dùng API chuẩn LauncherApps.getActivityList() lấy ĐẦY ĐỦ 100% ứng dụng trên Samsung Z Flip 5 (kèm ComponentName chính xác)
- * - Nén icon xuống 64x64 + LruCache để giữ RAM cực thấp
+ * Kho dữ liệu Pixdesk v21 (One UI 9 DeX):
+ * - Lấy ĐẦY ĐỦ 100% ứng dụng trên Samsung Z Flip 5 bằng LauncherApps API (fallback PackageManager)
+ * - Giải mã biểu tượng 128×128 sắc nét với chế độ TRONG SUỐT (tự loại bỏ lớp nền trắng trên AdaptiveIconDrawable,
+ *   chỉ hiển thị biểu tượng thực của ứng dụng, không bị khung nền trắng che!)
  * - Giải mã hình nền bất đồng bộ trên Dispatchers.IO kèm inSampleSize (giảm 95% RAM, chống treo UI)
  */
 class AppRepository(private val context: Context) {
@@ -38,9 +45,6 @@ class AppRepository(private val context: Context) {
 
     fun getPinnedPackages(): Set<String> =
         prefs.getStringSet(KEY_PINNED, emptySet())?.toSet() ?: emptySet()
-
-    fun getAfkPackages(): Set<String> =
-        prefs.getStringSet(KEY_AFK, emptySet())?.toSet() ?: emptySet()
 
     fun loadFlexScaleMode(): FlexScaleMode =
         FlexScaleMode.fromId(prefs.getString(KEY_FLEX_SCALE, null))
@@ -59,8 +63,10 @@ class AppRepository(private val context: Context) {
             coverUiScalePercent = prefs.getInt(KEY_COVER_UI_SCALE, prefs.getInt(KEY_UI_SCALE, 85)).coerceIn(65, 125),
             coverLayoutMode = prefs.getString(KEY_COVER_LAYOUT_MODE, "fit_full") ?: "fit_full",
             coverGridColumns = prefs.getInt(KEY_COVER_GRID_COLS, 4).coerceIn(3, 5),
-            iconScalePercent = prefs.getInt(KEY_ICON_SCALE, 90).coerceIn(70, 130),
+            iconScalePercent = prefs.getInt(KEY_ICON_SCALE, 100).coerceIn(50, 160),
+            transparentIconsEnabled = prefs.getBoolean(KEY_TRANSPARENT_ICONS, true),
             keyboardHeightPercent = prefs.getInt(KEY_KB_HEIGHT, 34).coerceIn(20, 55),
+            keyboardVietnameseTelex = prefs.getBoolean(KEY_KB_VI_TELEX, true),
             taskScalePercent = prefs.getInt(KEY_TASK_SCALE, 100).coerceIn(70, 140),
             touchSensitivity = prefs.getFloat(KEY_TOUCH_SENSITIVITY, 1.35f).coerceIn(0.6f, 3.0f),
             showNotificationBadge = prefs.getBoolean(KEY_NOTIF_BADGE, true),
@@ -82,7 +88,7 @@ class AppRepository(private val context: Context) {
             coverAutoRotateEnabled = prefs.getBoolean(KEY_COVER_AUTO_ROT, true),
             coverRotationDegrees = prefs.getInt(KEY_COVER_ROT_DEG, 0),
             autoStartDesktopOnPlug = prefs.getBoolean(KEY_AUTO_DEX, true),
-            floatingWindowsEnabled = prefs.getBoolean(KEY_FLOATING_WIN, false), // Mặc định mở toàn màn ổn định trên DeX
+            floatingWindowsEnabled = prefs.getBoolean(KEY_FLOATING_WIN, false),
             turnOffPhoneScreenOnDex = prefs.getBoolean(KEY_OFF_SCREEN_DEX, true),
             coverAsTouchpadOnDex = prefs.getBoolean(KEY_COVER_TOUCHPAD, true),
             wifiCastEnabled = prefs.getBoolean(KEY_WIFI_CAST, false),
@@ -101,47 +107,57 @@ class AppRepository(private val context: Context) {
     }
 
     fun savePixdeskSettings(s: PixdeskSettings) {
-        _settingsFlow.value = s
+        val clamped = s.copy(
+            iconScalePercent = s.iconScalePercent.coerceIn(50, 160),
+            keyboardHeightPercent = s.keyboardHeightPercent.coerceIn(20, 55),
+            taskScalePercent = s.taskScalePercent.coerceIn(70, 140),
+            uiScalePercent = s.uiScalePercent.coerceIn(70, 120),
+            coverUiScalePercent = s.coverUiScalePercent.coerceIn(65, 125),
+            desktopDpi = s.desktopDpi.coerceIn(160, 360)
+        )
+        _settingsFlow.value = clamped
         prefs.edit()
-            .putBoolean(KEY_ENABLED, s.pixdeskEnabled)
-            .putInt(KEY_UI_SCALE, s.uiScalePercent)
-            .putInt(KEY_COVER_UI_SCALE, s.coverUiScalePercent)
-            .putString(KEY_COVER_LAYOUT_MODE, s.coverLayoutMode)
-            .putInt(KEY_COVER_GRID_COLS, s.coverGridColumns)
-            .putInt(KEY_ICON_SCALE, s.iconScalePercent)
-            .putInt(KEY_KB_HEIGHT, s.keyboardHeightPercent)
-            .putInt(KEY_TASK_SCALE, s.taskScalePercent)
-            .putFloat(KEY_TOUCH_SENSITIVITY, s.touchSensitivity)
-            .putBoolean(KEY_NOTIF_BADGE, s.showNotificationBadge)
-            .putString(KEY_DOCK_PIN, s.dockPinMode.id)
-            .putString(KEY_UI_STYLE, s.uiStyle.id)
-            .putString(KEY_PIXDESK_WP, s.wallpaperPreset.id)
-            .putString(KEY_PIXDESK_CUSTOM_WP, s.customWallpaperUri)
-            .putStringSet(KEY_HIDDEN_APPS, s.hiddenPackages)
-            .putStringSet(KEY_COVER_ALLOWED, s.coverAllowedPackages)
-            .putString(KEY_FOLDERS_RAW, encodeFolders(s.folders))
-            .putBoolean(KEY_INNER_LOCK, s.innerTouchLocked)
-            .putBoolean(KEY_VIRTUAL_INNER, s.virtualInnerEnabled)
-            .putBoolean(KEY_AUTO_COVER, s.autoMoveToCoverEnabled)
-            .putBoolean(KEY_ADV_COVER, s.advancedCoverLauncher)
-            .putBoolean(KEY_REPLACE_HOME, s.replaceSamsungCoverHome)
-            .putBoolean(KEY_VIRTUAL_NAV, s.virtualNavBarEnabled)
-            .putBoolean(KEY_VIRTUAL_NAV_COVER_ONLY, s.virtualNavBarCoverOnly)
-            .putBoolean(KEY_DOUBLE_TAP_SLEEP, s.doubleTapToSleepEnabled)
-            .putBoolean(KEY_COVER_AUTO_ROT, s.coverAutoRotateEnabled)
-            .putInt(KEY_COVER_ROT_DEG, s.coverRotationDegrees)
-            .putBoolean(KEY_AUTO_DEX, s.autoStartDesktopOnPlug)
-            .putBoolean(KEY_FLOATING_WIN, s.floatingWindowsEnabled)
-            .putBoolean(KEY_OFF_SCREEN_DEX, s.turnOffPhoneScreenOnDex)
-            .putBoolean(KEY_COVER_TOUCHPAD, s.coverAsTouchpadOnDex)
-            .putBoolean(KEY_WIFI_CAST, s.wifiCastEnabled)
-            .putString(KEY_PIN_CODE, s.wirelessPinCode)
-            .putInt(KEY_DESKTOP_DPI, s.desktopDpi)
-            .putString(KEY_POINTER_SIZE, s.pointerSize.id)
-            .putString(KEY_SPLIT_LAYOUT, s.splitLayout.id)
-            .putBoolean(KEY_BOOST_120, s.boost120Hz)
-            .putBoolean(KEY_LANDSCAPE, s.desktopLandscape)
-            .putBoolean(KEY_AUTO_FIT, s.autoFitDesktopScreen)
+            .putBoolean(KEY_ENABLED, clamped.pixdeskEnabled)
+            .putInt(KEY_UI_SCALE, clamped.uiScalePercent)
+            .putInt(KEY_COVER_UI_SCALE, clamped.coverUiScalePercent)
+            .putString(KEY_COVER_LAYOUT_MODE, clamped.coverLayoutMode)
+            .putInt(KEY_COVER_GRID_COLS, clamped.coverGridColumns)
+            .putInt(KEY_ICON_SCALE, clamped.iconScalePercent)
+            .putBoolean(KEY_TRANSPARENT_ICONS, clamped.transparentIconsEnabled)
+            .putInt(KEY_KB_HEIGHT, clamped.keyboardHeightPercent)
+            .putBoolean(KEY_KB_VI_TELEX, clamped.keyboardVietnameseTelex)
+            .putInt(KEY_TASK_SCALE, clamped.taskScalePercent)
+            .putFloat(KEY_TOUCH_SENSITIVITY, clamped.touchSensitivity)
+            .putBoolean(KEY_NOTIF_BADGE, clamped.showNotificationBadge)
+            .putString(KEY_DOCK_PIN, clamped.dockPinMode.id)
+            .putString(KEY_UI_STYLE, clamped.uiStyle.id)
+            .putString(KEY_PIXDESK_WP, clamped.wallpaperPreset.id)
+            .putString(KEY_PIXDESK_CUSTOM_WP, clamped.customWallpaperUri)
+            .putStringSet(KEY_HIDDEN_APPS, clamped.hiddenPackages)
+            .putStringSet(KEY_COVER_ALLOWED, clamped.coverAllowedPackages)
+            .putString(KEY_FOLDERS_RAW, encodeFolders(clamped.folders))
+            .putBoolean(KEY_INNER_LOCK, clamped.innerTouchLocked)
+            .putBoolean(KEY_VIRTUAL_INNER, clamped.virtualInnerEnabled)
+            .putBoolean(KEY_AUTO_COVER, clamped.autoMoveToCoverEnabled)
+            .putBoolean(KEY_ADV_COVER, clamped.advancedCoverLauncher)
+            .putBoolean(KEY_REPLACE_HOME, clamped.replaceSamsungCoverHome)
+            .putBoolean(KEY_VIRTUAL_NAV, clamped.virtualNavBarEnabled)
+            .putBoolean(KEY_VIRTUAL_NAV_COVER_ONLY, clamped.virtualNavBarCoverOnly)
+            .putBoolean(KEY_DOUBLE_TAP_SLEEP, clamped.doubleTapToSleepEnabled)
+            .putBoolean(KEY_COVER_AUTO_ROT, clamped.coverAutoRotateEnabled)
+            .putInt(KEY_COVER_ROT_DEG, clamped.coverRotationDegrees)
+            .putBoolean(KEY_AUTO_DEX, clamped.autoStartDesktopOnPlug)
+            .putBoolean(KEY_FLOATING_WIN, clamped.floatingWindowsEnabled)
+            .putBoolean(KEY_OFF_SCREEN_DEX, clamped.turnOffPhoneScreenOnDex)
+            .putBoolean(KEY_COVER_TOUCHPAD, clamped.coverAsTouchpadOnDex)
+            .putBoolean(KEY_WIFI_CAST, clamped.wifiCastEnabled)
+            .putString(KEY_PIN_CODE, clamped.wirelessPinCode)
+            .putInt(KEY_DESKTOP_DPI, clamped.desktopDpi)
+            .putString(KEY_POINTER_SIZE, clamped.pointerSize.id)
+            .putString(KEY_SPLIT_LAYOUT, clamped.splitLayout.id)
+            .putBoolean(KEY_BOOST_120, clamped.boost120Hz)
+            .putBoolean(KEY_LANDSCAPE, clamped.desktopLandscape)
+            .putBoolean(KEY_AUTO_FIT, clamped.autoFitDesktopScreen)
             .apply()
     }
 
@@ -163,22 +179,14 @@ class AppRepository(private val context: Context) {
         val updated = getPinnedPackages().toMutableSet()
         if (!updated.add(packageName)) updated.remove(packageName)
         prefs.edit().putStringSet(KEY_PINNED, updated).apply()
-        updateCacheFlags(updated, getAfkPackages())
+        updateCacheFlags(updated)
         return updated
     }
 
-    fun toggleAfkTag(packageName: String): Set<String> {
-        val updated = getAfkPackages().toMutableSet()
-        if (!updated.add(packageName)) updated.remove(packageName)
-        prefs.edit().putStringSet(KEY_AFK, updated).apply()
-        updateCacheFlags(getPinnedPackages(), updated)
-        return updated
-    }
-
-    private fun updateCacheFlags(pinned: Set<String>, afk: Set<String>) {
+    private fun updateCacheFlags(pinned: Set<String>) {
         val updater: (List<AppItem>?) -> List<AppItem>? = { list ->
             list?.map {
-                it.copy(isPinned = it.packageName in pinned, isAfkTagged = it.packageName in afk)
+                it.copy(isPinned = it.packageName in pinned)
             }
         }
         cachedApps = updater(cachedApps)
@@ -187,7 +195,7 @@ class AppRepository(private val context: Context) {
 
     /**
      * Tải ĐẦY ĐỦ 100% ứng dụng cài trên Z Flip 5 bằng LauncherApps API (fallback PackageManager),
-     * chia sẻ Shared Cache toàn app (MainActivity, CoverActivity, DeX, Service dùng chung -> không quét lại gây nóng máy!).
+     * render icon 128×128 chế độ trong suốt bỏ nền trắng & chia sẻ Shared Cache toàn app.
      */
     suspend fun loadInstalledApps(forceRefresh: Boolean = false): List<AppItem> =
         withContext(Dispatchers.IO) {
@@ -199,7 +207,6 @@ class AppRepository(private val context: Context) {
             }
 
             val pinned = getPinnedPackages()
-            val afk = getAfkPackages()
             val collected = LinkedHashMap<String, AppItem>()
 
             // 1. Dùng LauncherApps (chuẩn Samsung One UI Home / Android Launcher) - lấy đủ mọi app!
@@ -213,7 +220,7 @@ class AppRepository(private val context: Context) {
                         if (pkg == context.packageName || collected.containsKey(pkg)) continue
                         val label = info.label?.toString()?.takeIf { it.isNotBlank() } ?: pkg
                         val icon = getOrCreateCachedIcon(pkg) {
-                            runCatching { drawableToSmallBitmap(info.getIcon(0), 64) }.getOrNull()
+                            runCatching { drawableToTransparentIconBitmap(info.getIcon(0), ICON_DECODE_PX) }.getOrNull()
                         }
                         val imgIcon = icon?.let { getOrCreateCachedImageBitmap(pkg, it) }
                         collected[pkg] = AppItem(
@@ -222,8 +229,7 @@ class AppRepository(private val context: Context) {
                             label = label,
                             iconBitmap = icon,
                             iconImageBitmap = imgIcon,
-                            isPinned = pkg in pinned,
-                            isAfkTagged = pkg in afk
+                            isPinned = pkg in pinned
                         )
                     }
                 }
@@ -238,7 +244,7 @@ class AppRepository(private val context: Context) {
                     if (pkg == context.packageName || collected.containsKey(pkg)) return@forEach
                     val label = info.loadLabel(pm).toString()
                     val icon = getOrCreateCachedIcon(pkg) {
-                        runCatching { drawableToSmallBitmap(info.loadIcon(pm), 64) }.getOrNull()
+                        runCatching { drawableToTransparentIconBitmap(info.loadIcon(pm), ICON_DECODE_PX) }.getOrNull()
                     }
                     val imgIcon = icon?.let { getOrCreateCachedImageBitmap(pkg, it) }
                     collected[pkg] = AppItem(
@@ -247,8 +253,7 @@ class AppRepository(private val context: Context) {
                         label = label,
                         iconBitmap = icon,
                         iconImageBitmap = imgIcon,
-                        isPinned = pkg in pinned,
-                        isAfkTagged = pkg in afk
+                        isPinned = pkg in pinned
                     )
                 }
             }
@@ -269,7 +274,6 @@ class AppRepository(private val context: Context) {
         runCatching {
             val decoded = decodeOrientedBitmap(uri, maxDimPx = 1920) ?: return@runCatching null
             val outFile = File(context.filesDir, "pixdesk_custom_wallpaper_${System.currentTimeMillis()}.jpg")
-            // Dọn ảnh nền cũ trong filesDir để không tốn bộ nhớ
             context.filesDir.listFiles()?.forEach { f ->
                 if (f.name.startsWith("pixdesk_custom_wallpaper_") && f.name != outFile.name) {
                     runCatching { f.delete() }
@@ -284,9 +288,6 @@ class AppRepository(private val context: Context) {
         }.getOrNull()
     }
 
-    /**
-     * Giải mã ảnh nền an toàn trên Dispatchers.IO với inSampleSize để không bao giờ gây treo máy hay tràn RAM.
-     */
     suspend fun loadSampledWallpaper(uriString: String?, maxDimPx: Int): Bitmap? =
         withContext(Dispatchers.IO) {
             if (uriString.isNullOrBlank()) return@withContext null
@@ -349,24 +350,126 @@ class AppRepository(private val context: Context) {
             context.contentResolver.openInputStream(uri)
         }
 
-    private fun drawableToSmallBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+    /**
+     * Render biểu tượng ứng dụng ở chế độ TRONG SUỐT (bỏ nền trắng):
+     * - Với AdaptiveIconDrawable có lớp background màu trắng thuần (Chrome, YouTube, Gmail, Maps, Play Store, Drive...)
+     *   và lớp foreground có hình vẽ có màu/tối rõ ràng -> CHỈ vẽ lớp foreground phóng chuẩn 1.34× lên nền trong suốt!
+     * - Với AdaptiveIconDrawable có nền màu đặc trưng (Facebook xanh, Zalo, Spotify, Điện thoại...) ->
+     *   cắt bo squircle trong suốt ở 4 góc để hiển thị gọn đẹp, không khung trắng!
+     * - Với biểu tượng không phải Adaptive -> vẽ thẳng lên canvas ARGB_8888 trong suốt.
+     */
+    private fun drawableToTransparentIconBitmap(drawable: Drawable, sizePx: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && drawable is AdaptiveIconDrawable) {
+            val fg = drawable.foreground
+            val bg = drawable.background
+            if (fg != null && (bg == null || isDrawablePredominantlyWhite(bg)) && foregroundHasVisibleColor(fg)) {
+                val oldBounds = Rect(fg.bounds)
+                val pad = (sizePx * 0.17f).toInt()
+                fg.setBounds(-pad, -pad, sizePx + pad, sizePx + pad)
+                fg.draw(canvas)
+                fg.bounds = oldBounds
+                return bmp
+            }
+            // Giữ nền màu gốc của app (Facebook/Zalo/Spotify...) nhưng bo góc squircle trong suốt
+            val clipPath = Path().apply {
+                val r = sizePx * 0.24f
+                addRoundRect(RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()), r, r, Path.Direction.CW)
+            }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            val oldBounds = Rect(drawable.bounds)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+            drawable.draw(canvas)
+            drawable.bounds = oldBounds
+            canvas.restore()
+            return bmp
+        }
+
+        val oldBounds = Rect(drawable.bounds)
         drawable.setBounds(0, 0, sizePx, sizePx)
         drawable.draw(canvas)
+        drawable.bounds = oldBounds
         return bmp
     }
 
+    private fun isDrawablePredominantlyWhite(drawable: Drawable): Boolean {
+        val s = 24
+        val sample = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        return try {
+            val c = Canvas(sample)
+            val old = Rect(drawable.bounds)
+            drawable.setBounds(0, 0, s, s)
+            drawable.draw(c)
+            drawable.bounds = old
+
+            var opaque = 0
+            var white = 0
+            for (y in 4 until s - 4) {
+                for (x in 4 until s - 4) {
+                    val px = sample.getPixel(x, y)
+                    val a = Color.alpha(px)
+                    if (a >= 220) {
+                        opaque++
+                        if (Color.red(px) >= 238 && Color.green(px) >= 238 && Color.blue(px) >= 238) {
+                            white++
+                        }
+                    }
+                }
+            }
+            opaque == 0 || (white.toFloat() / opaque.toFloat()) >= 0.88f
+        } catch (_: Throwable) {
+            false
+        } finally {
+            sample.recycle()
+        }
+    }
+
+    private fun foregroundHasVisibleColor(drawable: Drawable): Boolean {
+        val s = 24
+        val sample = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        return try {
+            val c = Canvas(sample)
+            val old = Rect(drawable.bounds)
+            drawable.setBounds(0, 0, s, s)
+            drawable.draw(c)
+            drawable.bounds = old
+
+            var visible = 0
+            var nonWhite = 0
+            for (y in 2 until s - 2) {
+                for (x in 2 until s - 2) {
+                    val px = sample.getPixel(x, y)
+                    val a = Color.alpha(px)
+                    if (a >= 64) {
+                        visible++
+                        if (Color.red(px) < 232 || Color.green(px) < 232 || Color.blue(px) < 232) {
+                            nonWhite++
+                        }
+                    }
+                }
+            }
+            visible > 0 && (nonWhite.toFloat() / visible.toFloat()) >= 0.12f
+        } catch (_: Throwable) {
+            false
+        } finally {
+            sample.recycle()
+        }
+    }
+
     companion object {
-        // Đồng bộ cài đặt thời gian thực xuyên suốt MainActivity, CoverActivity, DexPcPresentation và Service!
+        private const val ICON_DECODE_PX = 128
+
+        // Đồng bộ cài đặt thời gian thực xuyên suốt MainActivity, CoverActivity, DexPcPresentation, IME và Service!
         private val _settingsFlow = MutableStateFlow(PixdeskSettings())
         val settingsFlow: StateFlow<PixdeskSettings> = _settingsFlow.asStateFlow()
 
-        // Chia sẻ danh sách app, icon & wallpaper cache xuyên suốt MainActivity, CoverActivity, DeX & Service (chống load lại gây nóng máy!)
         @Volatile
         private var sharedAppsCache: List<AppItem>? = null
-        private val iconCache = object : LruCache<String, Bitmap>(220) {}
-        private val imageBitmapCache = object : LruCache<String, ImageBitmap>(220) {}
+        private val iconCache = object : LruCache<String, Bitmap>(240) {}
+        private val imageBitmapCache = object : LruCache<String, ImageBitmap>(240) {}
         private val wallpaperCache = object : LruCache<String, Bitmap>(3) {}
 
         private fun getOrCreateCachedIcon(pkg: String, creator: () -> Bitmap?): Bitmap? {
@@ -384,7 +487,6 @@ class AppRepository(private val context: Context) {
         }
 
         private const val KEY_PINNED = "pinned_packages"
-        private const val KEY_AFK = "afk_packages"
         private const val KEY_FLEX_SCALE = "flex_scale_mode"
         private const val KEY_ENABLED = "pix_enabled"
         private const val KEY_UI_SCALE = "pix_ui_scale"
@@ -392,7 +494,9 @@ class AppRepository(private val context: Context) {
         private const val KEY_COVER_LAYOUT_MODE = "pix_cover_layout_mode"
         private const val KEY_COVER_GRID_COLS = "pix_cover_grid_cols"
         private const val KEY_ICON_SCALE = "pix_icon_scale"
+        private const val KEY_TRANSPARENT_ICONS = "pix_transparent_icons"
         private const val KEY_KB_HEIGHT = "pix_kb_height"
+        private const val KEY_KB_VI_TELEX = "pix_kb_vi_telex"
         private const val KEY_TASK_SCALE = "pix_task_scale"
         private const val KEY_TOUCH_SENSITIVITY = "pix_touch_sensitivity"
         private const val KEY_NOTIF_BADGE = "pix_notif_badge"

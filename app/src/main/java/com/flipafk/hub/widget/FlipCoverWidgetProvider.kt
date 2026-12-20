@@ -31,6 +31,7 @@ class FlipCoverWidgetProvider : AppWidgetProvider() {
 
         val launchIntent = Intent(context, CoverActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(CoverActivity.EXTRA_RESET_DEFAULT, true)
         }
 
         val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && coverDisplay != null) {

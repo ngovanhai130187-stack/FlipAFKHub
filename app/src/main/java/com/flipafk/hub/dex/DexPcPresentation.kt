@@ -42,10 +42,12 @@ import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.keyboard.VietnameseTelexEngine
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskNotificationItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
+import com.flipafk.hub.service.DexVirtualKeyboardConsumer
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import kotlinx.coroutines.CoroutineScope
@@ -317,27 +319,27 @@ private class DexDesktopSurface(
 
     val rootLayout: FrameLayout
     private val wallpaperImage: ImageView
-    private val desktopShortcutsRow: LinearLayout
     private val peripheralBadgeTop: TextView
 
     private lateinit var taskbarContainer: FrameLayout
     private lateinit var taskbarAppsRow: LinearLayout
     private lateinit var taskbarSearchBtn: SearchLensIconView
     private lateinit var taskbarAppsBtn: NineDotsIconView
+    private lateinit var taskbarKbBtn: TextView
     private lateinit var taskbarPeripheralIcon: TextView
     private lateinit var taskbarWifiText: TextView
     private lateinit var taskbarBatteryPill: TextView
     private lateinit var taskbarNotifDot: TextView
     private lateinit var taskbarClockDate: TextView
 
-    // Centered One UI 8 Search / Finder Popup (Image 1)
+    // Centered One UI 9 Search / Finder Popup
     private lateinit var searchPopupOverlay: LinearLayout
     private lateinit var searchSuggestedRow: LinearLayout
     private lateinit var searchInputText: TextView
     private lateinit var searchClearBtn: TextView
     private lateinit var searchResultsLabel: TextView
 
-    // Centered One UI 8 Apps Drawer Popup (Images 2 & 5)
+    // Centered One UI 9 Apps Drawer Popup
     private lateinit var appsDrawerOverlay: LinearLayout
     private lateinit var appsDrawerGrid: LinearLayout
     private lateinit var drawerTabPersonal: TextView
@@ -345,7 +347,7 @@ private class DexDesktopSurface(
     private lateinit var drawerSearchDisplay: TextView
     private val placementChipMap = mutableMapOf<DexWindowPlacement, TextView>()
 
-    // Bottom-Right One UI 8 Quick Settings Popup (Image 4)
+    // Bottom-Right One UI 9 Quick Settings Popup
     private lateinit var quickPanelOverlay: LinearLayout
     private lateinit var qsWifiPill: LinearLayout
     private lateinit var qsWifiSub: TextView
@@ -358,11 +360,12 @@ private class DexDesktopSurface(
     private lateinit var qsShotTile: TextView
     private lateinit var qsHotspotTile: TextView
     private lateinit var qsKbTile: TextView
-    private lateinit var qsWpTile: TextView
+    private lateinit var qsKbLangTile: TextView
     private lateinit var qsVolLabel: TextView
     private lateinit var qsVolSeek: SeekBar
     private lateinit var qsDpiLabel: TextView
     private lateinit var qsTaskLabel: TextView
+    private lateinit var qsIconSizeLabel: TextView
     private lateinit var qsPeripheralsChip: TextView
     private lateinit var qsUpdateBtn: TextView
 
@@ -381,6 +384,51 @@ private class DexDesktopSurface(
     private var filterPinnedOnly: Boolean = false
     private var darkPanelMode: Boolean = true
     private var liveSearchQuery: String = ""
+    private var physicalComposingWord: String = ""
+
+    private val virtualKbConsumer = object : DexVirtualKeyboardConsumer {
+        override fun isAcceptingText(): Boolean =
+            isShowingProvider() && (searchPopupOverlay.visibility == View.VISIBLE || appsDrawerOverlay.visibility == View.VISIBLE)
+
+        override fun onVirtualTextCommitted(text: String) {
+            mainHandler.post {
+                liveSearchQuery += text
+                updateSearchQueryUi()
+            }
+        }
+
+        override fun onVirtualWordUpdated(previousLen: Int, newWord: String) {
+            mainHandler.post {
+                val base = if (previousLen > 0 && liveSearchQuery.length >= previousLen) {
+                    liveSearchQuery.dropLast(previousLen)
+                } else {
+                    liveSearchQuery
+                }
+                liveSearchQuery = base + newWord
+                updateSearchQueryUi()
+            }
+        }
+
+        override fun onVirtualBackspace() {
+            mainHandler.post {
+                if (liveSearchQuery.isNotEmpty()) {
+                    liveSearchQuery = liveSearchQuery.dropLast(1)
+                    updateSearchQueryUi()
+                }
+            }
+        }
+
+        override fun onVirtualEnter() {
+            mainHandler.post {
+                val first = getFilteredAppsForQuery().firstOrNull()
+                if (first != null) {
+                    liveSearchQuery = ""
+                    updateSearchQueryUi()
+                    launchAppFromDex(first)
+                }
+            }
+        }
+    }
 
     private var cursorNormX = 0.5f
     private var cursorNormY = 0.5f
@@ -439,29 +487,8 @@ private class DexDesktopSurface(
             }
         )
 
-        // 3. Hàng lối tắt ứng dụng ngang gọn phía trên thanh Taskbar (khớp ảnh mẫu số 4 One UI 8 DeX!)
-        val shortcutsScroll = HorizontalScrollView(uiContext).apply {
-            isHorizontalScrollBarEnabled = false
-        }
-        desktopShortcutsRow = LinearLayout(uiContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        shortcutsScroll.addView(desktopShortcutsRow)
-        rootLayout.addView(
-            shortcutsScroll,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                bottomMargin = taskDp(62)
-                leftMargin = dp(24)
-                rightMargin = dp(24)
-            }
-        )
-
-        // 4. Popup Tìm kiếm (One UI 8 Finder — khớp ảnh mẫu số 1!)
+        // 3. Bỏ hàng lối tắt dư thừa trên màn nền Desktop để giao diện One UI 9 DeX sạch đẹp, tập trung toàn diện vào Taskbar & Ngăn kéo!
+        // 4. Popup Tìm kiếm (One UI 9 Finder)
         buildSearchPopupOverlay()
         rootLayout.addView(
             searchPopupOverlay,
@@ -522,18 +549,18 @@ private class DexDesktopSurface(
             FrameLayout.LayoutParams(dp(236), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
         )
 
-        // 9. Thanh Taskbar One UI 8 Samsung DeX ở cạnh đáy (khớp 100% ảnh 1–5!)
+        // 9. Thanh Taskbar One UI 9 Samsung DeX ở cạnh đáy
         taskbarContainer = buildOneUi8Taskbar()
         rootLayout.addView(
             taskbarContainer,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                taskDp(46),
+                taskDp(48),
                 Gravity.BOTTOM
             )
         )
 
-        // 10. Lớp con trỏ Chuột PC chuẩn mũi tên đen viền trắng (khớp con trỏ trong ảnh mẫu 1–4!)
+        // 10. Lớp con trỏ Chuột PC chuẩn mũi tên đen viền trắng
         cursorOverlay = PcCursorView(uiContext).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -541,15 +568,16 @@ private class DexDesktopSurface(
             )
         }
         rootLayout.addView(cursorOverlay)
+        FlipControlAccessibilityService.setDexDirectTextConsumer(virtualKbConsumer)
     }
 
     private fun buildOneUi8DefaultWallpaper(): GradientDrawable = GradientDrawable(
         GradientDrawable.Orientation.TL_BR,
         intArrayOf(
-            Color.parseColor("#080A0F"),
-            Color.parseColor("#111927"),
-            Color.parseColor("#16212E"),
-            Color.parseColor("#0B0F17")
+            Color.parseColor("#060914"),
+            Color.parseColor("#0F1D3D"),
+            Color.parseColor("#0B253B"),
+            Color.parseColor("#171230")
         )
     )
 
@@ -1029,14 +1057,25 @@ private class DexDesktopSurface(
         }
         r2.addView(makeCircleTile("⊞", "Chụp màn", { qsShotTile = it }) {
             hideAllPopups()
-            mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 180L)
+            mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 160L)
         })
         r2.addView(makeCircleTile("◎", "Điểm phát", { qsHotspotTile = it }) { quickActions.toggleHotspotDirect(onRefreshed = { refreshStatusAsync() }) })
-        r2.addView(makeCircleTile("⌨", "Bàn phím", { qsKbTile = it }) {
-            hideAllPopups()
+        r2.addView(makeCircleTile("⌨", "Bàn phím ảo", { qsKbTile = it }) {
             FlipControlAccessibilityService.toggleFloatingKeyboard(externalDisplay.displayId)
         })
-        r2.addView(makeCircleTile("🖼", "Hình nền", { qsWpTile = it }) { cycleDexWallpaper() })
+        r2.addView(makeCircleTile("VI", "Telex / EN", { qsKbLangTile = it }) {
+            val nextVi = !currentSettings.keyboardVietnameseTelex
+            val updated = currentSettings.copy(keyboardVietnameseTelex = nextVi)
+            currentSettings = updated
+            appRepository.savePixdeskSettings(updated)
+            FlipControlAccessibilityService.syncCoverConfig()
+            applyStatusState(currentToggleState)
+            Toast.makeText(
+                hostContext,
+                if (nextVi) "Ngôn ngữ phím DeX: Tiếng Việt (Telex)" else "Ngôn ngữ phím DeX: English",
+                Toast.LENGTH_SHORT
+            ).show()
+        })
         gridBox.addView(r2)
         quickPanelOverlay.addView(gridBox)
 
@@ -1116,6 +1155,42 @@ private class DexDesktopSurface(
         tuneRow.addView(stepBtn("−") { adjustTaskScale(-8) })
         tuneRow.addView(stepBtn("+") { adjustTaskScale(8) })
         quickPanelOverlay.addView(tuneRow)
+
+        // HÀNG 4.5: Tăng/giảm kích thước Icon trong suốt trực tiếp trên DeX + đổi hình nền One UI 9!
+        val iconTuneRow = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = pillBg("#26292E", 20)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        qsIconSizeLabel = TextView(uiContext).apply {
+            text = "Cỡ Icon: ${currentSettings.iconScalePercent}%"
+            textSize = 10f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val wpChip = TextView(uiContext).apply {
+            text = "🖼 Hình nền"
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#93C5FD"))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = pillBg("#313744", 12)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6) }
+            setOnClickListener { cycleDexWallpaper() }
+        }
+        iconTuneRow.addView(qsIconSizeLabel)
+        iconTuneRow.addView(stepBtn("−") { adjustIconScale(-10) })
+        iconTuneRow.addView(stepBtn("+") { adjustIconScale(10) })
+        iconTuneRow.addView(wpChip)
+        quickPanelOverlay.addView(iconTuneRow)
 
         // HÀNG 5: Ngõ ra âm thanh (Media output — giống ảnh 4!) + Chuột/Phím USB & Bluetooth
         val bottomRow = LinearLayout(uiContext).apply {
@@ -1204,6 +1279,18 @@ private class DexDesktopSurface(
         currentSettings = next
         appRepository.savePixdeskSettings(next)
         qsTaskLabel.text = "Bar $nextTask%"
+        applyLiveScaleUpdates()
+        FlipControlAccessibilityService.syncCoverConfig()
+    }
+
+    private fun adjustIconScale(delta: Int) {
+        val nextIcon = (currentSettings.iconScalePercent + delta).coerceIn(50, 160)
+        val next = currentSettings.copy(iconScalePercent = nextIcon)
+        currentSettings = next
+        appRepository.savePixdeskSettings(next)
+        if (::qsIconSizeLabel.isInitialized) {
+            qsIconSizeLabel.text = "Cỡ Icon: $nextIcon%"
+        }
         applyLiveScaleUpdates()
         FlipControlAccessibilityService.syncCoverConfig()
     }
@@ -1372,8 +1459,8 @@ private class DexDesktopSurface(
         val bar = FrameLayout(uiContext).apply {
             setPadding(dp(14), dp(3), dp(14), dp(3))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F0141518"))
-                setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
+                setColor(Color.parseColor("#EB0E131F"))
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
             }
         }
 
@@ -1386,15 +1473,15 @@ private class DexDesktopSurface(
             setOnClickListener { onClick() }
         }
 
-        // 1. BÊN TRÁI: Cụm điều hướng Samsung (III  ○  <) — giống hệt ảnh 1, 2, 3, 4, 5!
+        // 1. BÊN TRÁI: Cụm điều hướng Samsung One UI 9 (III  ○  <) ĐỘC LẬP trên màn rời!
         val leftCluster = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        leftCluster.addView(tbBtn("III", 13f) { FlipControlAccessibilityService.performRecents() })
+        leftCluster.addView(tbBtn("III", 13f) { FlipControlAccessibilityService.performRecents(externalDisplay.displayId) })
         leftCluster.addView(tbBtn("○", 14.5f) { hideAllPopups() })
         leftCluster.addView(tbBtn("<", 15f) {
-            if (isAnyPopupOpen()) hideAllPopups() else FlipControlAccessibilityService.performBack()
+            if (isAnyPopupOpen()) hideAllPopups() else FlipControlAccessibilityService.performBack(externalDisplay.displayId)
         })
         bar.addView(
             leftCluster,
@@ -1457,6 +1544,10 @@ private class DexDesktopSurface(
             hideAllPopups()
             mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 160L)
         })
+        taskbarKbBtn = tbBtn("⌨", 13.5f) {
+            FlipControlAccessibilityService.toggleFloatingKeyboard(externalDisplay.displayId)
+        }
+        rightCluster.addView(taskbarKbBtn)
         rightCluster.addView(tbBtn("🔊", 13f) { toggleQuickPanel() })
         taskbarNotifDot = tbBtn("💬", 12.5f) { toggleNotificationPanel() }
         rightCluster.addView(taskbarNotifDot)
@@ -1544,12 +1635,12 @@ private class DexDesktopSurface(
 
         rightClickMenuOverlay.addView(menuItem("🔍 Tìm kiếm nhanh (Win+S)") { toggleSearchPopup() })
         rightClickMenuOverlay.addView(menuItem("⋮⋮⋮ Tất cả ứng dụng (Win)") { toggleAppsDrawer() })
-        rightClickMenuOverlay.addView(menuItem("⚙ Cài đặt nhanh One UI 8") { toggleQuickPanel() })
+        rightClickMenuOverlay.addView(menuItem("⚙ Cài đặt nhanh One UI 9") { toggleQuickPanel() })
         rightClickMenuOverlay.addView(menuItem("🖱 Ghép chuột / bàn phím Bluetooth") { quickActions.openBluetoothDetail() })
-        rightClickMenuOverlay.addView(menuItem("⌨ Mở Bàn phím nổi") {
+        rightClickMenuOverlay.addView(menuItem("⌨ Bật/tắt Bàn phím ảo (EN/VI Telex)") {
             FlipControlAccessibilityService.toggleFloatingKeyboard(externalDisplay.displayId)
         })
-        rightClickMenuOverlay.addView(menuItem("🖼 Đổi hình nền DeX") { cycleDexWallpaper() })
+        rightClickMenuOverlay.addView(menuItem("🖼 Đổi hình nền One UI 9 DeX") { cycleDexWallpaper() })
         rightClickMenuOverlay.addView(menuItem("✕ Thoát chế độ DeX", danger = true) { onExitDesktop() })
     }
 
@@ -1675,9 +1766,27 @@ private class DexDesktopSurface(
             mainHandler.post { hideAllPopups() }
             return true
         }
-        // Alt + Tab: Chuyển ứng dụng gần đây
+        // Ctrl+Space hoặc Shift+Space: Chuyển nhanh ngôn ngữ bàn phím Tiếng Việt (Telex) ↔ Tiếng Anh!
+        if (keyCode == KeyEvent.KEYCODE_SPACE && (event.isCtrlPressed || event.isShiftPressed)) {
+            physicalComposingWord = ""
+            val nextVi = !currentSettings.keyboardVietnameseTelex
+            val updated = currentSettings.copy(keyboardVietnameseTelex = nextVi)
+            currentSettings = updated
+            appRepository.savePixdeskSettings(updated)
+            FlipControlAccessibilityService.syncCoverConfig()
+            mainHandler.post {
+                applyStatusState(currentToggleState)
+                Toast.makeText(
+                    hostContext,
+                    if (nextVi) "Bàn phím DeX: Tiếng Việt (Telex)" else "Bàn phím DeX: English",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            return true
+        }
+        // Alt + Tab: Chuyển ứng dụng gần đây ĐỘC LẬP trên màn hình rời DeX
         if (keyCode == KeyEvent.KEYCODE_TAB && event.isAltPressed) {
-            FlipControlAccessibilityService.performRecents()
+            FlipControlAccessibilityService.performRecents(externalDisplay.displayId)
             return true
         }
         // PrintScreen: Chụp màn hình
@@ -1688,8 +1797,9 @@ private class DexDesktopSurface(
             }
             return true
         }
-        // Esc: Đóng popup hoặc Quay lại
+        // Esc: Đóng popup hoặc Quay lại trên màn hình rời DeX
         if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            physicalComposingWord = ""
             mainHandler.post {
                 if (liveSearchQuery.isNotEmpty()) {
                     liveSearchQuery = ""
@@ -1697,7 +1807,7 @@ private class DexDesktopSurface(
                 } else if (isAnyPopupOpen()) {
                     hideAllPopups()
                 } else {
-                    FlipControlAccessibilityService.performBack()
+                    FlipControlAccessibilityService.performBack(externalDisplay.displayId)
                 }
             }
             return true
@@ -1706,6 +1816,7 @@ private class DexDesktopSurface(
         if (keyCode == KeyEvent.KEYCODE_DEL && (searchPopupOverlay.visibility == View.VISIBLE || appsDrawerOverlay.visibility == View.VISIBLE)) {
             if (liveSearchQuery.isNotEmpty()) {
                 liveSearchQuery = liveSearchQuery.dropLast(1)
+                if (physicalComposingWord.isNotEmpty()) physicalComposingWord = physicalComposingWord.dropLast(1)
                 mainHandler.post { updateSearchQueryUi() }
                 return true
             }
@@ -1714,6 +1825,7 @@ private class DexDesktopSurface(
         if ((keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
             (searchPopupOverlay.visibility == View.VISIBLE || appsDrawerOverlay.visibility == View.VISIBLE)
         ) {
+            physicalComposingWord = ""
             val matches = getFilteredAppsForQuery()
             val first = matches.firstOrNull()
             if (first != null) {
@@ -1726,12 +1838,21 @@ private class DexDesktopSurface(
             }
         }
 
-        // Gõ ký tự chữ/số trực tiếp bằng Bàn phím USB hoặc Bluetooth -> tự lọc ứng dụng tức thì!
+        // Gõ ký tự chữ/số trực tiếp bằng Bàn phím USB hoặc Bluetooth (hỗ trợ chuẩn Tiếng Việt Telex ↔ English!)
         val unicode = event.unicodeChar
         if (unicode != 0 && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
             val ch = unicode.toChar()
             if (!ch.isISOControl()) {
-                liveSearchQuery += ch
+                if (currentSettings.keyboardVietnameseTelex && ch.isLetter()) {
+                    val prevLen = physicalComposingWord.length
+                    val nextWord = VietnameseTelexEngine.processChar(physicalComposingWord, ch, vietnameseTelex = true)
+                    val base = if (prevLen > 0 && liveSearchQuery.length >= prevLen) liveSearchQuery.dropLast(prevLen) else liveSearchQuery
+                    physicalComposingWord = nextWord
+                    liveSearchQuery = base + nextWord
+                } else {
+                    physicalComposingWord = ""
+                    liveSearchQuery += ch
+                }
                 mainHandler.post {
                     if (searchPopupOverlay.visibility != View.VISIBLE && appsDrawerOverlay.visibility != View.VISIBLE) {
                         hideAllPopups()
@@ -1894,15 +2015,33 @@ private class DexDesktopSurface(
                     }
                     if (prev.desktopDpi != latest.desktopDpi ||
                         prev.taskScalePercent != latest.taskScalePercent ||
-                        prev.iconScalePercent != latest.iconScalePercent
+                        prev.iconScalePercent != latest.iconScalePercent ||
+                        prev.keyboardVietnameseTelex != latest.keyboardVietnameseTelex
                     ) {
                         if (::qsDpiLabel.isInitialized) {
                             qsDpiLabel.text = "DPI ${latest.desktopDpi}"
                             qsTaskLabel.text = "Bar ${latest.taskScalePercent}%"
                         }
+                        if (::qsIconSizeLabel.isInitialized) {
+                            qsIconSizeLabel.text = "Cỡ Icon: ${latest.iconScalePercent}%"
+                        }
+                        applyStatusState(currentToggleState)
                         applyLiveScaleUpdates()
                     }
                 }
+            }
+        }
+
+        // Thu nhận trạng thái công cụ điều khiển TỨC THÌ 0ms (Wi-Fi, Bluetooth, 4G, Điểm phát, Âm thanh, Bàn phím ảo!)
+        scope.launch {
+            QuickActionsController.stateFlow.collect { st ->
+                withContext(Dispatchers.Main) { applyStatusState(st) }
+            }
+        }
+
+        scope.launch {
+            FlipControlAccessibilityService.floatingKeyboardActiveFlow.collect {
+                withContext(Dispatchers.Main) { applyStatusState(currentToggleState) }
             }
         }
 
@@ -1939,11 +2078,7 @@ private class DexDesktopSurface(
     }
 
     private fun refreshStatusAsync() {
-        scope.launch {
-            delay(850L)
-            val st = runCatching { quickActions.readState() }.getOrDefault(SystemToggleState())
-            withContext(Dispatchers.Main) { applyStatusState(st) }
-        }
+        quickActions.refreshNowAsync()
     }
 
     private fun loadWallpaperAsync() {
@@ -2000,7 +2135,15 @@ private class DexDesktopSurface(
             styleCircle(qsDexTile, true)
             styleCircle(qsDarkTile, darkPanelMode)
             styleCircle(qsHotspotTile, st.hotspotEnabled)
-            styleCircle(qsKbTile, FlipControlAccessibilityService.isFloatingKeyboardActive)
+            val kbOn = FlipControlAccessibilityService.isFloatingKeyboardActive
+            styleCircle(qsKbTile, kbOn)
+            if (::taskbarKbBtn.isInitialized) {
+                taskbarKbBtn.setTextColor(if (kbOn) Color.parseColor("#60A5FA") else Color.WHITE)
+            }
+            if (::qsKbLangTile.isInitialized) {
+                qsKbLangTile.text = if (currentSettings.keyboardVietnameseTelex) "VI" else "EN"
+                styleCircle(qsKbLangTile, currentSettings.keyboardVietnameseTelex)
+            }
         }
         if (::qsVolLabel.isInitialized) {
             val pct = (st.mediaVolumeFraction * 100).toInt().coerceIn(0, 100)
@@ -2028,15 +2171,10 @@ private class DexDesktopSurface(
     }
 
     private fun renderAppViews() {
-        // 1. Hàng lối tắt Desktop gọn gàng phía trên Taskbar (giống Ảnh 4: Gallery, Calendar, My Files, Settings, Notes, Chrome, Play Store!)
-        desktopShortcutsRow.removeAllViews()
-        val desktopQuick = pickDesktopShortcutApps()
-        desktopQuick.forEach { app -> desktopShortcutsRow.addView(buildDesktopShortcutIcon(app)) }
-
-        // 2. Hàng App căn giữa trên Taskbar One UI 8
+        // 1. Hàng App căn giữa trên Taskbar One UI 9 (icon trong suốt, không lối tắt thừa trên màn nền!)
         renderTaskbarApps(pickTaskbarPinnedApps())
 
-        // 3. Nội dung Popup Tìm kiếm & Ngăn kéo Ứng dụng
+        // 2. Nội dung Popup Tìm kiếm & Ngăn kéo Ứng dụng
         renderSearchSuggestedApps()
         renderAppsDrawerGrid()
     }
@@ -2046,21 +2184,24 @@ private class DexDesktopSurface(
         searchSuggestedRow.removeAllViews()
         val source = if (liveSearchQuery.isBlank()) pickTaskbarPinnedApps().take(8) else getFilteredAppsForQuery().take(8)
         val textColor = if (darkPanelMode) Color.WHITE else Color.parseColor("#111827")
-        val iconPx = dp(40)
+        val iconPx = dp((40 * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(26, 68))
         source.forEach { app ->
             val tile = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
+                setBackgroundColor(Color.TRANSPARENT)
                 setPadding(dp(7), dp(4), dp(7), dp(4))
-                layoutParams = LinearLayout.LayoutParams(dp(64), LinearLayout.LayoutParams.WRAP_CONTENT)
+                layoutParams = LinearLayout.LayoutParams(dp(68), LinearLayout.LayoutParams.WRAP_CONTENT)
                 setOnClickListener {
                     liveSearchQuery = ""
+                    physicalComposingWord = ""
                     updateSearchQueryUi()
                     launchAppFromDex(app)
                 }
             }
             tile.addView(ImageView(uiContext).apply {
                 app.iconBitmap?.let { setImageBitmap(it) }
+                setBackgroundColor(Color.TRANSPARENT)
                 layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
             })
             tile.addView(TextView(uiContext).apply {
@@ -2085,7 +2226,7 @@ private class DexDesktopSurface(
         val list = getFilteredAppsForQuery()
         val cols = 7
         val textColor = if (darkPanelMode) Color.WHITE else Color.parseColor("#111827")
-        val iconPx = dp((40 * dexScaleFactor() * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(30, 58))
+        val iconPx = dp((40 * dexScaleFactor() * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(24, 72))
         list.chunked(cols).forEach { rowApps ->
             val row = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2098,16 +2239,19 @@ private class DexDesktopSurface(
                 val cell = LinearLayout(uiContext).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
+                    setBackgroundColor(Color.TRANSPARENT)
                     setPadding(dp(3), dp(4), dp(3), dp(4))
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener {
                         liveSearchQuery = ""
+                        physicalComposingWord = ""
                         updateSearchQueryUi()
                         launchAppFromDex(app)
                     }
                 }
                 cell.addView(ImageView(uiContext).apply {
                     app.iconBitmap?.let { setImageBitmap(it) }
+                    setBackgroundColor(Color.TRANSPARENT)
                     layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
                 })
                 cell.addView(TextView(uiContext).apply {
@@ -2136,12 +2280,13 @@ private class DexDesktopSurface(
         val pinnedTop = pinnedList.take(5)
         val pinnedPkgs = pinnedTop.map { it.packageName }.toSet()
         val extraRunning = runningApps.filterNot { it.packageName in pinnedPkgs }.take(4)
-        val iconPx = taskDp(28)
+        val iconPx = (taskDp(28) * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(taskDp(20), taskDp(38))
 
         fun addTaskbarIcon(app: AppItem, isRunning: Boolean) {
             val wrap = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
+                setBackgroundColor(Color.TRANSPARENT)
                 setPadding(taskDp(5), taskDp(2), taskDp(5), taskDp(2))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -2149,13 +2294,14 @@ private class DexDesktopSurface(
                 ).apply { marginEnd = dp(2) }
                 setOnClickListener { launchAppFromDex(app) }
             }
-            // Vạch sáng mảnh PHÍA TRÊN icon đang chạy — nét đặc trưng 100% của One UI 8 DeX (Images 1–5!)
+            // Vạch sáng mảnh One UI 9 PHÍA TRÊN icon đang chạy
             wrap.addView(View(uiContext).apply {
-                layoutParams = LinearLayout.LayoutParams(taskDp(12), dp(2)).apply { bottomMargin = dp(2) }
-                background = pillBg(if (isRunning) "#E2E8F0" else "#00000000", 2)
+                layoutParams = LinearLayout.LayoutParams(taskDp(14), dp(2)).apply { bottomMargin = dp(2) }
+                background = pillBg(if (isRunning) "#60A5FA" else "#00000000", 2)
             })
             wrap.addView(ImageView(uiContext).apply {
                 app.iconBitmap?.let { setImageBitmap(it) }
+                setBackgroundColor(Color.TRANSPARENT)
                 layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
             })
             taskbarAppsRow.addView(wrap)
@@ -2166,7 +2312,6 @@ private class DexDesktopSurface(
         }
 
         if (extraRunning.isNotEmpty()) {
-            // Vạch ngăn cách mảnh giữa app ghim và app mới mở (khớp Ảnh mẫu 3!)
             taskbarAppsRow.addView(View(uiContext).apply {
                 setBackgroundColor(Color.parseColor("#33FFFFFF"))
                 layoutParams = LinearLayout.LayoutParams(dp(1), taskDp(18)).apply {
@@ -2190,67 +2335,27 @@ private class DexDesktopSurface(
         return (pinned + picked + allApps).distinctBy { it.packageName }.take(7)
     }
 
-    private fun pickDesktopShortcutApps(): List<AppItem> {
-        val kw = listOf("gallery", "bộ sưu tập", "calendar", "lịch", "myfiles", "files", "settings", "cài đặt", "notes", "chrome", "vending", "youtube")
-        val picked = allApps.filter { a ->
-            val p = a.packageName.lowercase()
-            val l = a.label.lowercase()
-            kw.any { p.contains(it) || l.contains(it) }
-        }
-        return (picked + allApps).distinctBy { it.packageName }.take(8)
-    }
-
-    private fun buildDesktopShortcutIcon(app: AppItem): LinearLayout {
-        val iconPx = dp((44 * dexScaleFactor() * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(32, 62))
-        return LinearLayout(uiContext).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(78), LinearLayout.LayoutParams.WRAP_CONTENT)
-            setOnClickListener { launchAppFromDex(app) }
-
-            addView(ImageView(uiContext).apply {
-                app.iconBitmap?.let { setImageBitmap(it) }
-                layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
-            })
-            addView(TextView(uiContext).apply {
-                text = app.label
-                textSize = 10.5f * dexScaleFactor()
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                setShadowLayer(5f, 0f, 2f, Color.parseColor("#E0000000"))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(4) }
-            })
-        }
-    }
-
     private fun launchAppFromDex(app: AppItem) {
         hideAllPopups()
-        val res = CoverAppLauncher.launchAppDetailed(
+        CoverAppLauncher.launchAppIndependentOnDex(
             context = hostContext,
             packageName = app.packageName,
-            targetDisplayId = externalDisplay.displayId,
+            externalDisplayId = externalDisplay.displayId,
             placement = currentPlacement,
-            activityName = app.activityName,
-            allowFallbackToPhone = false
-        )
-
-        if (res.launched && res.landedOnTargetDisplay) {
-            runningApps.removeAll { it.packageName == app.packageName }
-            runningApps.add(0, app)
-            renderTaskbarApps(pickTaskbarPinnedApps())
-            onAppLaunchedHide()
-        } else {
-            Toast.makeText(
-                hostContext,
-                res.message ?: "One UI chặn mở app trên màn rời. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để mở MỌI app trên DeX!",
-                Toast.LENGTH_LONG
-            ).show()
+            activityName = app.activityName
+        ) { res ->
+            if (res.launched && res.landedOnTargetDisplay) {
+                runningApps.removeAll { it.packageName == app.packageName }
+                runningApps.add(0, app)
+                renderTaskbarApps(pickTaskbarPinnedApps())
+                onAppLaunchedHide()
+            } else {
+                Toast.makeText(
+                    hostContext,
+                    res.message ?: "One UI chặn mở app độc lập trên màn rời. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để chạy MỌI app độc lập trên DeX!",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -2373,6 +2478,7 @@ private class DexDesktopSurface(
     private fun taskDp(v: Int): Int = (dp(v) * taskScaleFactor()).toInt().coerceAtLeast(1)
 
     fun dispose() {
+        FlipControlAccessibilityService.setDexDirectTextConsumer(null)
         refreshJob?.cancel()
         scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)

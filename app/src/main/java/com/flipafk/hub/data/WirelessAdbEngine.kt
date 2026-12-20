@@ -718,7 +718,8 @@ object WirelessAdbEngine {
         val f1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
         val f2 = execShellOk("settings put global enable_freeform_support 1")
         val f3 = execShellOk("settings put global force_resizable_activities 1")
-        if (f1 || f2 || f3) {
+        val f4 = execShellOk("settings put global enable_non_resizable_multi_window 1")
+        if (f1 || f2 || f3 || f4) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_DESKTOP_FLAGS, true)
                 .apply()
@@ -727,8 +728,30 @@ object WirelessAdbEngine {
     }
 
     fun execShellOk(command: String): Boolean {
-        val out = execShell("($command) >/dev/null 2>&1 && echo __OK__ || echo __ERR__") ?: return false
+        val out = execShellWithFastRetry("($command) >/dev/null 2>&1 && echo __OK__ || echo __ERR__") ?: return false
         return out.contains("__OK__") && !out.contains("__ERR__")
+    }
+
+    /**
+     * Thực thi shell có cơ chế phục hồi nhanh 1 nhịp nếu socket ADB cũ bị đứt ngầm khi tắt/mở màn hình.
+     */
+    private fun execShellWithFastRetry(command: String): String? {
+        val first = execShell(command)
+        if (first != null) return first
+        val ctx = appContext ?: return null
+        if (!isPaired(ctx)) return null
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val host = prefs.getString(KEY_LAST_HOST, null)?.takeIf { it.isNotBlank() && !it.contains(':') }
+            ?: detectLocalIpv4Address()
+            ?: "127.0.0.1"
+        val port = _state.value.discoveredConnectPort.toIntOrNull()
+            ?: prefs.getInt(KEY_LAST_CONNECT_PORT, 0).takeIf { it > 0 }
+        val reconnected = if (port != null && port in 1..65535 && isTcpPortReachable(host, port, 500)) {
+            connectInternal(host, port)
+        } else {
+            false
+        }
+        return if (reconnected) execShell(command) else null
     }
 
     fun execShell(command: String): String? {
@@ -768,28 +791,37 @@ object WirelessAdbEngine {
     }
 
     // =========================================================================
-    // ĐIỀU KHIỂN TRỰC TIẾP QUA GỠ LỖI WI-FI (KHÔNG ĐỤNG QUICK PANEL ONE UI!)
+    // ĐIỀU KHIỂN TRỰC TIẾP QUA GỠ LỖI WI-FI (TỐI ƯU ONE UI 7/8/9, KHÔNG ĐỘ TRỄ!)
     // =========================================================================
 
-    fun setWifiEnabledDirect(enabled: Boolean): Boolean =
-        execShellOk("svc wifi ${if (enabled) "enable" else "disable"}")
+    fun setWifiEnabledDirect(enabled: Boolean): Boolean {
+        val stateWord = if (enabled) "enabled" else "disabled"
+        val svcWord = if (enabled) "enable" else "disable"
+        return execShellOk("cmd wifi set-wifi-enabled $stateWord") ||
+            execShellOk("svc wifi $svcWord")
+    }
 
-    fun setBluetoothEnabledDirect(enabled: Boolean): Boolean =
-        execShellOk("svc bluetooth ${if (enabled) "enable" else "disable"}")
+    fun setBluetoothEnabledDirect(enabled: Boolean): Boolean {
+        val word = if (enabled) "enable" else "disable"
+        return execShellOk("cmd bluetooth_manager $word") ||
+            execShellOk("svc bluetooth $word")
+    }
 
-    fun setMobileDataEnabledDirect(enabled: Boolean): Boolean =
-        execShellOk("svc data ${if (enabled) "enable" else "disable"}")
+    fun setMobileDataEnabledDirect(enabled: Boolean): Boolean {
+        val word = if (enabled) "enable" else "disable"
+        return execShellOk("cmd phone data $word") ||
+            execShellOk("svc data $word")
+    }
 
     fun setHotspotEnabledDirect(enabled: Boolean): Boolean {
         if (!enabled) {
-            return execShellOk("cmd wifi stop-softap") ||
+            return execShellOk("cmd connectivity stop-tethering wifi") ||
                 execShellOk("cmd tethering stop wifi") ||
-                execShellOk("cmd connectivity stop-tethering wifi")
+                execShellOk("cmd wifi stop-softap")
         }
-        return execShellOk("cmd wifi start-softap Pixdesk_ZFlip5 wpa2 12345678") ||
+        return execShellOk("cmd connectivity start-tethering wifi") ||
             execShellOk("cmd tethering start wifi") ||
-            execShellOk("cmd connectivity start-tethering wifi") ||
-            execShellOk("cmd wifi start-softap Pixdesk_ZFlip5 open")
+            execShellOk("cmd wifi start-softap Pixdesk_ZFlip5 wpa2 12345678")
     }
 
     fun setAutoRotateEnabledDirect(enabled: Boolean): Boolean =
@@ -802,10 +834,72 @@ object WirelessAdbEngine {
         execShellOk("cmd connectivity airplane-mode ${if (enabled) "enable" else "disable"}")
 
     fun setPowerSavingDirect(enabled: Boolean): Boolean =
-        execShellOk("settings put global low_power ${if (enabled) "1" else "0"}")
+        execShellOk("cmd power set-mode ${if (enabled) "1" else "0"}") ||
+            execShellOk("settings put global low_power ${if (enabled) "1" else "0"}")
 
     fun setNfcEnabledDirect(enabled: Boolean): Boolean =
         execShellOk("svc nfc ${if (enabled) "enable" else "disable"}")
+
+    /**
+     * Gửi phím điều hướng / phím hệ thống ĐỘC LẬP lên đúng màn hình [displayId] (Android 10+: `input -d <id>`)
+     * -> bấm Back / Recents / Enter / Paste trên DeX KHÔNG BAO GIỜ tác động lên màn hình điện thoại!
+     */
+    fun sendKeyEventOnDisplayAsync(displayId: Int, keyCode: Int, onDone: ((Boolean) -> Unit)? = null) {
+        if (!isConnected()) {
+            onDone?.let { mainHandler.post { it(false) } }
+            return
+        }
+        ioScope.launch {
+            val displayArg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && displayId >= 0) "-d $displayId " else ""
+            val ok = execShellOk("input ${displayArg}keyevent $keyCode")
+            onDone?.let { cb -> mainHandler.post { cb(ok) } }
+        }
+    }
+
+    /**
+     * Gửi ký tự ASCII trực tiếp lên màn hình [displayId] (dùng cho tiếng Anh trên DeX khi ô nhập không hỗ trợ Accessibility).
+     */
+    fun sendAsciiTextOnDisplayAsync(displayId: Int, text: String) {
+        if (!isConnected() || text.isEmpty()) return
+        ioScope.launch {
+            val displayArg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && displayId >= 0) "-d $displayId " else ""
+            if (text == " ") {
+                execShellOk("input ${displayArg}keyevent 62")
+            } else {
+                val escaped = text
+                    .replace("\\", "\\\\")
+                    .replace("\"", "\\\"")
+                    .replace("'", "\\'")
+                    .replace(" ", "%s")
+                    .replace("&", "\\&")
+                    .replace("|", "\\|")
+                    .replace(";", "\\;")
+                    .replace("(", "\\(")
+                    .replace(")", "\\)")
+                    .replace("<", "\\<")
+                    .replace(">", "\\>")
+                    .replace("$", "\\$")
+                execShellOk("input ${displayArg}text \"$escaped\"")
+            }
+        }
+    }
+
+    /**
+     * Mở thẳng CoverActivity (giao diện mặc định Pixdesk màn ngoài) lên đúng màn hình ngoài [coverDisplayId].
+     */
+    fun launchCoverActivityOnDisplayAsync(coverDisplayId: Int, onDone: ((Boolean) -> Unit)? = null) {
+        if (!isConnected()) {
+            onDone?.let { mainHandler.post { it(false) } }
+            return
+        }
+        ioScope.launch {
+            val out = execShellWithFastRetry(
+                "am start --display $coverDisplayId -f 0x10200000 -n com.flipafk.hub/.cover.CoverActivity --ez extra_reset_default true"
+            )
+            val ok = out != null && !out.contains("Error", ignoreCase = true) && !out.contains("Exception", ignoreCase = true)
+            onDone?.let { cb -> mainHandler.post { cb(ok) } }
+        }
+    }
 
     /**
      * Thay đổi DPI / tỷ lệ hiển thị thực tế cho màn hình ngoài Flex Window hoặc màn hình rời DeX qua `wm density -d <displayId>`!
@@ -828,7 +922,7 @@ object WirelessAdbEngine {
     }
 
     /**
-     * Khởi chạy ứng dụng THẲNG LÊN MÀN HÌNH RỜI DeX bất đồng bộ (KHÔNG block Main Thread!).
+     * Khởi chạy ứng dụng ĐỘC LẬP 100% LÊN MÀN HÌNH RỜI DeX [displayId] (KHÔNG BAO GIỜ chạy lên màn hình điện thoại!).
      */
     fun launchAppOnExternalDisplayAsync(
         packageName: String,
@@ -857,39 +951,55 @@ object WirelessAdbEngine {
         val resolvedComponent = if (!activityName.isNullOrBlank()) {
             "$packageName/$activityName"
         } else {
-            val resolved = execShell("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $packageName")
+            val resolved = execShellWithFastRetry("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $packageName")
                 ?.lines()
                 ?.lastOrNull { it.contains('/') }
                 ?.trim()
             resolved?.takeIf { it.isNotBlank() }
+        } ?: return false
+
+        // FLAG_ACTIVITY_NEW_TASK (0x10000000) | FLAG_ACTIVITY_MULTIPLE_TASK (0x08000000) | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED (0x00200000)
+        // Đảm bảo mở tiến trình/cửa sổ ĐỘC LẬP ngay trên displayId của DeX, KHÔNG kéo sang màn hình điện thoại!
+        val multiFlags = "0x18200000"
+
+        if (freeform) {
+            val outFreeform = execShellWithFastRetry(
+                "am start --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+            )
+            if (isAmStartSuccessful(outFreeform)) return true
         }
 
-        if (!resolvedComponent.isNullOrBlank()) {
-            if (freeform) {
-                val outFreeform = execShell("am start --display $displayId --windowingMode 5 -f 0x10200000 -n \"$resolvedComponent\"")
-                if (outFreeform != null && !outFreeform.contains("Error", ignoreCase = true) && !outFreeform.contains("Exception", ignoreCase = true)) {
-                    return true
-                }
-            }
-            val outFull = execShell("am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\"")
-            if (outFull != null && !outFull.contains("Error", ignoreCase = true) && !outFull.contains("Exception", ignoreCase = true)) {
-                return true
-            }
-            val outCmd = execShell("cmd activity start-activity --display $displayId -n \"$resolvedComponent\"")
-            if (outCmd != null && !outCmd.contains("Error", ignoreCase = true) && !outCmd.contains("Exception", ignoreCase = true)) {
-                return true
-            }
-        }
+        val outFullMode = execShellWithFastRetry(
+            "am start --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+        )
+        if (isAmStartSuccessful(outFullMode)) return true
 
-        val outMonkey = execShell("monkey -p $packageName -c android.intent.category.LAUNCHER 1") ?: return false
-        return !outMonkey.contains("Error", ignoreCase = true) && !outMonkey.contains("Exception", ignoreCase = true)
+        val outPlain = execShellWithFastRetry(
+            "am start --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+        )
+        if (isAmStartSuccessful(outPlain)) return true
+
+        val outCmd = execShellWithFastRetry(
+            "cmd activity start-activity --display $displayId -f $multiFlags -n \"$resolvedComponent\""
+        )
+        // TUYỆT ĐỐI KHÔNG dùng `monkey -p` vì monkey luôn mở app trên Display 0 (điện thoại)!
+        return isAmStartSuccessful(outCmd)
+    }
+
+    private fun isAmStartSuccessful(output: String?): Boolean {
+        if (output == null) return false
+        return !output.contains("Error", ignoreCase = true) &&
+            !output.contains("Exception", ignoreCase = true) &&
+            !output.contains("SecurityException", ignoreCase = true) &&
+            !output.contains("does not exist", ignoreCase = true)
     }
 
     fun enableTrueDesktopFlagsNow(): Boolean {
         val ok1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
         val ok2 = execShellOk("settings put global enable_freeform_support 1")
         val ok3 = execShellOk("settings put global force_resizable_activities 1")
-        val anyOk = ok1 || ok2 || ok3
+        val ok4 = execShellOk("settings put global enable_non_resizable_multi_window 1")
+        val anyOk = ok1 || ok2 || ok3 || ok4
         if (anyOk) {
             appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()
                 ?.putBoolean(KEY_DESKTOP_FLAGS, true)?.apply()

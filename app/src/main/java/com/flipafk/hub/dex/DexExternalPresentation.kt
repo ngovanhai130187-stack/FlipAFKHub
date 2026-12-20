@@ -242,14 +242,16 @@ class DexExternalPresentation(
                 child.getLocationInWindow(loc)
                 if (px >= loc[0] && px <= loc[0] + child.width && py >= loc[1] && py <= loc[1] + child.height) {
                     val pkg = child.tag as? String ?: continue
-                    // Ẩn Presentation trước khi mở app để app hiện lên trên màn hình rời không bị che!
-                    runCatching { hide() }
-                    CoverAppLauncher.launchAppOnDesktop(
+                    CoverAppLauncher.launchAppIndependentOnDex(
                         context = hostContext,
                         packageName = pkg,
-                        targetDisplayId = externalDisplay.displayId,
+                        externalDisplayId = externalDisplay.displayId,
                         placement = DexWindowPlacement.FLOATING
-                    )
+                    ) { res ->
+                        if (res.launched && res.landedOnTargetDisplay) {
+                            runCatching { hide() }
+                        }
+                    }
                     return shownApps.firstOrNull { it.packageName == pkg }?.label
                 }
             }

@@ -47,6 +47,7 @@ import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.service.FlipControlAccessibilityService
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -242,12 +243,12 @@ fun PixdeskFullControlScreen(
                         )
                     }
                     Column {
-                        Text("Desktop", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Text("One UI 9 DeX", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                         Text(
                             text = if (displayProfile.hasExternalDexDisplay) {
-                                "Chạm để xuất DeX (${displayProfile.externalResolutionText}) ›"
+                                "Chạm để xuất One UI 9 DeX (${displayProfile.externalResolutionText}) ›"
                             } else {
-                                "Cắm màn hình rời hoặc chiếu TV là lên PC"
+                                "Cắm màn hình rời hoặc kết nối TV là lên One UI 9 DeX độc lập"
                             },
                             fontSize = 12.sp,
                             color = if (displayProfile.hasExternalDexDisplay) accentBlue else textSub,
@@ -499,6 +500,13 @@ fun PixdeskFullControlScreen(
                         valueRange = 65f..125f,
                         modifier = Modifier.fillMaxWidth().height(28.dp)
                     )
+                    Text("Cỡ biểu tượng trong suốt: ${settings.iconScalePercent}%", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textMain)
+                    Slider(
+                        value = settings.iconScalePercent.toFloat(),
+                        onValueChange = { onUpdateSettings(settings.copy(iconScalePercent = it.toInt().coerceIn(50, 160))) },
+                        valueRange = 50f..160f,
+                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    )
                     Text("Kích cỡ bàn phím: ${settings.keyboardHeightPercent}% · Tác vụ: ${settings.taskScalePercent}%", fontSize = 11.sp, color = textSub)
                     Slider(
                         value = settings.keyboardHeightPercent.toFloat(),
@@ -513,6 +521,55 @@ fun PixdeskFullControlScreen(
                         modifier = Modifier.fillMaxWidth().height(26.dp)
                     )
                 }
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.AutoAwesome,
+                    iconBg = accentAmber,
+                    iconTint = Color(0xFF111827),
+                    title = "Biểu tượng trong suốt (bỏ nền trắng)",
+                    subtitle = "Tự động lọc nền trắng icon ứng dụng, chỉ hiển thị biểu tượng trong suốt sắc nét",
+                    checked = settings.transparentIconsEnabled,
+                    textMain = textMain,
+                    textSub = textSub,
+                    onCheckedChange = { onUpdateSettings(settings.copy(transparentIconsEnabled = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsSwitchItem(
+                    icon = Icons.Outlined.Translate,
+                    iconBg = Color(0xFF2563EB),
+                    title = "Bàn phím Tiếng Việt (Telex) / English",
+                    subtitle = if (settings.keyboardVietnameseTelex) "Đang bật: Tiếng Việt kiểu gõ Telex (Nhập máy & Bàn phím ảo DeX)" else "Đang bật: English (US) · Chạm để đổi sang Tiếng Việt Telex",
+                    checked = settings.keyboardVietnameseTelex,
+                    textMain = textMain,
+                    textSub = accentBlue,
+                    onCheckedChange = { onUpdateSettings(settings.copy(keyboardVietnameseTelex = it)) }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.Keyboard,
+                    iconBg = Color(0xFF2563EB),
+                    title = "Bàn phím hệ thống Pixdesk (EN/VI Telex)",
+                    subtitle = "Bật bàn phím Pixdesk IME để gõ tiếng Việt Telex / English trực tiếp trên máy",
+                    textMain = textMain,
+                    textSub = textSub,
+                    onClick = { quickActions.openInputMethodSettings() }
+                )
+                SettingsDivider(isDark)
+                SettingsActionItem(
+                    icon = Icons.Outlined.KeyboardAlt,
+                    iconBg = Color(0xFF0EA5E9),
+                    title = "Bật / Tắt bàn phím ảo trên DeX",
+                    subtitle = "Hiển thị bàn phím ảo One UI 9 (có nút đổi VI Telex ↔ EN) ngay trên màn hình DeX",
+                    textMain = textMain,
+                    textSub = textSub,
+                    onClick = {
+                        val targetId = displayProfile.externalDisplayId ?: displayProfile.displayId
+                        if (!FlipControlAccessibilityService.toggleFloatingKeyboard(targetId)) {
+                            Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để mở Bàn phím ảo DeX", Toast.LENGTH_LONG).show()
+                            onOpenPermissionWizard()
+                        }
+                    }
+                )
                 SettingsDivider(isDark)
                 SettingsSwitchItem(
                     icon = Icons.Outlined.Home,
@@ -639,8 +696,8 @@ fun PixdeskFullControlScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Chỉnh DPI & Giao diện DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                            Text("Áp dụng tức thì cho giao diện DeX S24 Ultra & màn hình rời", fontSize = 11.sp, color = textSub)
+                            Text("Chỉnh DPI & Giao diện One UI 9 DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                            Text("Áp dụng tức thì cho giao diện One UI 9 DeX độc lập trên màn hình rời", fontSize = 11.sp, color = textSub)
                         }
                         Text(
                             text = "240 dpi",

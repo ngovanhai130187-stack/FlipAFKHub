@@ -128,17 +128,7 @@
                 android:resource="@xml/samsung_cover_widget_info" />
         </receiver>
 
-        <!-- Foreground Service giữ AFK ổn định khi gập máy -->
-        <service
-            android:name=".service.AfkForegroundService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keep device session awake and monitor AFK timer on foldable cover display" />
-        </service>
-
-        <!-- Foreground Service giữ phiên Cover Workspace ổn định trên Flex Window khi gập/mở Z Flip 5 -->
+        <!-- Foreground Service giữ phiên Cover Workspace & One UI 9 DeX ổn định khi gập/mở Z Flip 5 -->
         <service
             android:name=".service.CoverWorkspaceService"
             android:exported="false"
@@ -171,6 +161,20 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- Bàn phím hệ thống Pixdesk hỗ trợ chuyển ngôn ngữ Tiếng Anh & Tiếng Việt (Telex) -->
+        <service
+            android:name=".keyboard.PixdeskTelexImeService"
+            android:exported="true"
+            android:label="@string/ime_label"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/pixdesk_ime_method" />
         </service>
     </application>
 </manifest>

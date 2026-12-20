@@ -854,7 +854,7 @@ fun PixdeskCreateFolderDialog(
                 OutlinedTextField(
                     value = folderName,
                     onValueChange = { folderName = it },
-                    placeholder = { Text("Tên thư mục (VD: Công việc, Game AFK...)", fontSize = 12.sp) },
+                    placeholder = { Text("Tên thư mục (VD: Công việc, Giải trí...)", fontSize = 12.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -872,8 +872,9 @@ fun PixdeskCreateFolderDialog(
                                 .padding(horizontal = 6.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            app.iconBitmap?.let {
-                                Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)))
+                            val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                            cachedImg?.let {
+                                Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(28.dp))
                             }
                             Spacer(Modifier.width(8.dp))
                             Text(app.label, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1)
@@ -936,8 +937,9 @@ fun PixdeskFolderViewerDialog(
                                 .padding(4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            app.iconBitmap?.let {
-                                Image(bitmap = it.asImageBitmap(), contentDescription = app.label, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                            val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                            cachedImg?.let {
+                                Image(bitmap = it, contentDescription = app.label, contentScale = ContentScale.Fit, modifier = Modifier.size(44.dp))
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(app.label, fontSize = 11.sp, maxLines = 1)

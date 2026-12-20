@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.mouse.AirMouseGyroController
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -86,6 +87,9 @@ fun TouchpadModeOverlay(
 
     remember(context) { DexPeripheralManager.start(context) }
     val peripherals by DexPeripheralManager.state.collectAsState()
+    val appSettings by AppRepository.settingsFlow.collectAsState()
+    val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
+    val appRepo = remember(context) { AppRepository(context.applicationContext) }
 
     var sensitivity by remember(initialSensitivity) { mutableFloatStateOf(initialSensitivity.coerceIn(0.6f, 3.0f)) }
     var naturalScrolling by remember { mutableStateOf(true) }
@@ -298,8 +302,8 @@ fun TouchpadModeOverlay(
                                         subtleStatusText = "Menu chuột phải"
                                     }
                                     3 -> {
-                                        FlipControlAccessibilityService.performBack()
-                                        subtleStatusText = "Quay lại"
+                                        FlipControlAccessibilityService.performBack(targetMouseDisplayId)
+                                        subtleStatusText = "Quay lại (DeX)"
                                     }
                                     else -> {
                                         onToggleDexStartMenu()
@@ -308,14 +312,14 @@ fun TouchpadModeOverlay(
                                 }
                             } else if (maxPointers >= 3) {
                                 if (abs(scrollAccumX) > abs(scrollAccumY) && abs(scrollAccumX) > 65f) {
-                                    FlipControlAccessibilityService.performRecents()
-                                    subtleStatusText = "Chuyển cửa sổ"
+                                    FlipControlAccessibilityService.performRecents(targetMouseDisplayId)
+                                    subtleStatusText = "Chuyển cửa sổ (DeX)"
                                 } else if (scrollAccumY < -65f) {
-                                    FlipControlAccessibilityService.performRecents()
-                                    subtleStatusText = "Ứng dụng gần đây"
+                                    FlipControlAccessibilityService.performRecents(targetMouseDisplayId)
+                                    subtleStatusText = "Ứng dụng gần đây (DeX)"
                                 } else if (scrollAccumY > 65f) {
                                     onShowDesktopDex()
-                                    subtleStatusText = "Màn hình chính DeX"
+                                    subtleStatusText = "Màn hình chính One UI 9 DeX"
                                 }
                             }
                         }
@@ -390,7 +394,7 @@ fun TouchpadModeOverlay(
                                                 capturedTravel = 0f
                                             }
                                             MotionEvent.BUTTON_SECONDARY -> performRightClick()
-                                            MotionEvent.BUTTON_TERTIARY -> FlipControlAccessibilityService.performBack()
+                                            MotionEvent.BUTTON_TERTIARY -> FlipControlAccessibilityService.performBack(targetMouseDisplayId)
                                         }
                                         true
                                     }
@@ -443,7 +447,7 @@ fun TouchpadModeOverlay(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Hình mờ tối giản chuẩn One UI 8 DeX — tự mờ đi ngay khi chạm để màn đen hoàn toàn
+            // Hình mờ tối giản chuẩn One UI 9 DeX — tự mờ đi ngay khi chạm để màn đen hoàn toàn
             AnimatedVisibility(visible = !hasTouchedOnce, enter = fadeIn(), exit = fadeOut()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -460,7 +464,7 @@ fun TouchpadModeOverlay(
                         text = if (peripherals.hasAnyExternalInput) {
                             "Đã kết nối: ${peripherals.shortSummaryVi()}"
                         } else {
-                            "Bàn di chuột One UI 8 DeX"
+                            "Bàn di chuột One UI 9 DeX"
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -583,10 +587,30 @@ fun TouchpadModeOverlay(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (appSettings.keyboardVietnameseTelex) Color(0xFF1D4ED8) else Color(0xFF1E293B))
+                        .clickable {
+                            val nextVi = !appSettings.keyboardVietnameseTelex
+                            appRepo.savePixdeskSettings(appSettings.copy(keyboardVietnameseTelex = nextVi))
+                            subtleStatusText = if (nextVi) "Bàn phím DeX: Tiếng Việt (Telex)" else "DeX Keyboard: English"
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (appSettings.keyboardVietnameseTelex) "VI" else "EN",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
                 IconButton(
                     onClick = {
                         val toggled = FlipControlAccessibilityService.toggleFloatingKeyboard(targetMouseDisplayId)
-                        if (!toggled) {
+                        if (toggled) {
+                            subtleStatusText = if (!floatingKbActive) "Đã bật bàn phím ảo EN/VI trên DeX" else "Đã tắt bàn phím ảo DeX"
+                        } else {
                             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                             @Suppress("DEPRECATION")
                             imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
@@ -595,7 +619,12 @@ fun TouchpadModeOverlay(
                     },
                     modifier = Modifier.size(34.dp)
                 ) {
-                    Icon(Icons.Outlined.Keyboard, "Bàn phím ảo", tint = Color(0xFF94A3B8), modifier = Modifier.size(19.dp))
+                    Icon(
+                        Icons.Outlined.Keyboard,
+                        "Bàn phím ảo DeX (EN/VI Telex)",
+                        tint = if (floatingKbActive) Color(0xFF60A5FA) else Color(0xFF94A3B8),
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
                 IconButton(onClick = onExitMouseMode, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Outlined.Close, "Đóng bàn di chuột", tint = Color(0xFF94A3B8), modifier = Modifier.size(20.dp))

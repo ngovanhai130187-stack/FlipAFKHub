@@ -11,6 +11,5 @@ data class AppItem(
     val label: String,
     val iconBitmap: Bitmap?,
     val iconImageBitmap: ImageBitmap? = null,
-    val isPinned: Boolean = false,
-    val isAfkTagged: Boolean = false
+    val isPinned: Boolean = false
 )

@@ -19,6 +19,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,8 +40,6 @@ import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskUiStyle
 import com.flipafk.hub.model.PixdeskWallpaperPreset
-import com.flipafk.hub.service.AfkForegroundService
-import com.flipafk.hub.service.AfkSessionState
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 
@@ -52,11 +52,11 @@ private data class PixTile(
 )
 
 /**
- * Màn hình Cài đặt nhanh & Tuỳ chỉnh Pixdesk v6.0:
- * - Thẻ Media/Audio có sóng tiến trình
- * - Lưới 12 ô Quick Settings với Khoá màn trong bật/tắt độc lập dứt khoát
- * - Banner 1 chạm mở khoá "Cài đặt bị hạn chế" khi điện thoại chặn Trợ năng Quick Control
- * - Khu vực Tuỳ chỉnh đầy đủ 8 mục
+ * Màn hình Cài đặt nhanh & Tuỳ chỉnh Pixdesk v21 (One UI 9):
+ * - Phản hồi tức thì 0ms qua QuickActionsController.stateFlow + BroadcastReceiver
+ * - Thẻ Media/Audio + Thanh Độ sáng & Âm lượng trực tiếp
+ * - Lưới 16 ô Quick Settings đầy đủ (Wi-Fi, BT, 4G, Điểm phát, Đèn pin, Tự xoay, DND, Vị trí, Máy bay, Khoá màn trong, Gỡ lỗi Wi-Fi, Thanh điều hướng, Âm thanh, Tiết kiệm pin, Phím ảo DeX, VI Telex/EN)
+ * - Tuỳ chỉnh Bàn phím EN/VI Telex (cả nhập máy IME & phím ảo DeX), cỡ biểu tượng trong suốt 50%–160%, DPI One UI 9 DeX
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -64,12 +64,12 @@ fun PixdeskQuickSettingsScreen(
     settings: PixdeskSettings,
     displayProfile: DisplayProfile,
     toggleState: SystemToggleState,
-    afkState: AfkSessionState,
     mediaSnapshot: MediaPlaybackSnapshot,
     quickActions: QuickActionsController,
     widthDp: Int,
     onUpdateSettings: (PixdeskSettings) -> Unit,
     onRefreshToggles: () -> Unit,
+    onSetWindowBrightness: (Float) -> Unit = {},
     onToggleInnerLock: (Boolean) -> Unit,
     onToggleNavBarOverlay: () -> Unit,
     onOpenWallpaperDialog: () -> Unit,
@@ -79,6 +79,8 @@ fun PixdeskQuickSettingsScreen(
     onOpenWirelessAdbDialog: () -> Unit = onOpenPermissionWizard
 ) {
     val context = LocalContext.current
+    val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
+    val virtualNavActive by FlipControlAccessibilityService.virtualNavBarActiveFlow.collectAsState()
     val isAppllama = settings.uiStyle.isAppllama
     val palette = AppllamaTheme.paletteFor(settings)
     val isDark = if (isAppllama) palette.isDark else settings.wallpaperPreset.isDark
@@ -89,6 +91,7 @@ fun PixdeskQuickSettingsScreen(
     val cardBorderMod = if (isAppllama) Modifier.border(1.dp, palette.hairlineStrong, RoundedCornerShape(28.dp)) else Modifier
 
     val columns = if (widthDp < 270) 2 else 4
+    val preferredKbDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId
 
     val quickTiles = listOf(
         PixTile(
@@ -178,11 +181,60 @@ fun PixdeskQuickSettingsScreen(
         PixTile(
             icon = Icons.Outlined.Home,
             label = "Thanh điều hướng",
-            active = toggleState.virtualNavBarOn || settings.virtualNavBarEnabled,
+            active = virtualNavActive || toggleState.virtualNavBarOn || settings.virtualNavBarEnabled,
             onClick = onToggleNavBarOverlay,
             onLongClick = {
-                FlipControlAccessibilityService.toggleFloatingKeyboard(displayProfile.displayId)
+                FlipControlAccessibilityService.toggleFloatingKeyboard(preferredKbDisplayId)
             }
+        ),
+        PixTile(
+            icon = when (toggleState.ringerMode) {
+                android.media.AudioManager.RINGER_MODE_SILENT -> Icons.Outlined.VolumeOff
+                android.media.AudioManager.RINGER_MODE_VIBRATE -> Icons.Outlined.Vibration
+                else -> Icons.Outlined.VolumeUp
+            },
+            label = when (toggleState.ringerMode) {
+                android.media.AudioManager.RINGER_MODE_SILENT -> "Im lặng"
+                android.media.AudioManager.RINGER_MODE_VIBRATE -> "Rung"
+                else -> "Âm thanh"
+            },
+            active = toggleState.ringerMode != android.media.AudioManager.RINGER_MODE_SILENT,
+            onClick = { quickActions.cycleSoundMode(); onRefreshToggles() },
+            onLongClick = { quickActions.openSoundOutputSettings() }
+        ),
+        PixTile(
+            icon = Icons.Outlined.BatterySaver,
+            label = "Tiết kiệm pin",
+            active = toggleState.powerSaveEnabled,
+            onClick = { quickActions.togglePowerSavingDirect(onRefreshToggles, onOpenPermissionWizard) },
+            onLongClick = { quickActions.openBatterySaverDetail() }
+        ),
+        PixTile(
+            icon = Icons.Outlined.Keyboard,
+            label = if (floatingKbActive) "Phím ảo: BẬT" else "Phím ảo DeX",
+            active = floatingKbActive,
+            onClick = {
+                if (!FlipControlAccessibilityService.toggleFloatingKeyboard(preferredKbDisplayId)) {
+                    Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để mở Bàn phím ảo EN/VI trên DeX", Toast.LENGTH_LONG).show()
+                    onOpenPermissionWizard()
+                }
+            },
+            onLongClick = { quickActions.showInputMethodPicker() }
+        ),
+        PixTile(
+            icon = Icons.Outlined.Translate,
+            label = if (settings.keyboardVietnameseTelex) "VI · Telex" else "EN · English",
+            active = settings.keyboardVietnameseTelex,
+            onClick = {
+                val nextVi = !settings.keyboardVietnameseTelex
+                onUpdateSettings(settings.copy(keyboardVietnameseTelex = nextVi))
+                Toast.makeText(
+                    context,
+                    if (nextVi) "Bàn phím: Tiếng Việt (gõ Telex)" else "Keyboard: English (US)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onLongClick = { quickActions.openInputMethodSettings() }
         )
     )
 
@@ -247,18 +299,18 @@ fun PixdeskQuickSettingsScreen(
             }
         }
 
-        // 1. Thẻ Media / Audio
+        // 1. Thẻ Media / Audio + Độ sáng & Âm lượng trực tiếp
         item(key = "pixdesk_media_card") {
             val hasMediaDuration = mediaSnapshot.durationMs > 0L
             val progress = if (hasMediaDuration) {
                 (mediaSnapshot.positionMs.toFloat() / mediaSnapshot.durationMs.toFloat()).coerceIn(0f, 1f)
-            } else if (afkState.isRunning) {
-                ((afkState.elapsedSeconds % 3600L) / 3600f).coerceIn(0.05f, 1f)
+            } else if (mediaSnapshot.isPlaying) {
+                0.55f
             } else {
-                0.44f
+                0.28f
             }
-            val leftTime = if (hasMediaDuration) formatMs(mediaSnapshot.positionMs) else AfkForegroundService.formatDuration(afkState.elapsedSeconds)
-            val rightTime = if (hasMediaDuration) formatMs(mediaSnapshot.durationMs) else "AFK / Media"
+            val leftTime = if (hasMediaDuration) formatMs(mediaSnapshot.positionMs) else if (mediaSnapshot.isPlaying) "Đang phát" else "00:00"
+            val rightTime = if (hasMediaDuration) formatMs(mediaSnapshot.durationMs) else mediaSnapshot.title.ifBlank { "Media" }
 
             Column(
                 modifier = Modifier
@@ -325,6 +377,68 @@ fun PixdeskQuickSettingsScreen(
                             modifier = Modifier.size(36.dp)
                         ) { Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(22.dp), tint = textMain) }
                     }
+                }
+            }
+        }
+
+        // 1b. Thanh trượt Độ sáng & Âm lượng trực tiếp (phản hồi tức thì 0ms)
+        item(key = "pixdesk_brightness_volume_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(cardBg)
+                    .then(cardBorderMod)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Brightness6, "Độ sáng", tint = textMain, modifier = Modifier.size(18.dp))
+                    Slider(
+                        value = toggleState.systemBrightnessFraction.coerceIn(0.02f, 1f),
+                        onValueChange = { quickActions.setSystemBrightnessFraction(it, onSetWindowBrightness) },
+                        valueRange = 0.02f..1f,
+                        modifier = Modifier.weight(1f).height(26.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (toggleState.autoBrightnessEnabled) PixdeskColors.ToggleOnAmber else btnBg)
+                            .clickable { quickActions.toggleAutoBrightness() }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (toggleState.autoBrightnessEnabled) "Tự động" else "${(toggleState.systemBrightnessFraction * 100).toInt()}%",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (toggleState.autoBrightnessEnabled) Color(0xFF111827) else textMain
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.VolumeUp, "Âm lượng", tint = textMain, modifier = Modifier.size(18.dp))
+                    Slider(
+                        value = toggleState.mediaVolumeFraction.coerceIn(0f, 1f),
+                        onValueChange = { quickActions.setMediaVolumeFraction(it) },
+                        valueRange = 0f..1f,
+                        modifier = Modifier.weight(1f).height(26.dp)
+                    )
+                    Text(
+                        text = "${(toggleState.mediaVolumeFraction * 100).toInt()}%",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textSub,
+                        modifier = Modifier.widthIn(min = 34.dp),
+                        textAlign = TextAlign.End
+                    )
                 }
             }
         }
@@ -541,9 +655,9 @@ fun PixdeskQuickSettingsScreen(
                     }
                 }
 
-                // 2. Thanh kéo Thay đổi giao diện / DPI màn hình rời DeX S24 Ultra (160 - 360 dpi)
+                // 2. Thanh kéo Thay đổi giao diện / DPI màn hình rời One UI 9 DeX (160 - 360 dpi)
                 SliderStepperBlock(
-                    title = "Giao diện / DPI màn rời DeX",
+                    title = "Giao diện / DPI One UI 9 DeX",
                     valueText = "${settings.desktopDpi} dpi",
                     value = settings.desktopDpi.toFloat(),
                     valueRange = 160f..360f,
@@ -588,17 +702,62 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 ActionPillRow(
-                    title = "Bàn phím nổi đổi cỡ (Flex & DeX)",
-                    pillText = if (FlipControlAccessibilityService.isFloatingKeyboardActive) "Đang mở ⌨" else "Mở phím ⌨",
-                    highlightAmber = FlipControlAccessibilityService.isFloatingKeyboardActive,
+                    title = "Ngôn ngữ gõ (Nhập máy & DeX)",
+                    pillText = if (settings.keyboardVietnameseTelex) "Tiếng Việt (Telex)" else "English",
+                    highlightAmber = settings.keyboardVietnameseTelex,
                     isDark = isDark,
                     onClick = {
-                        if (!FlipControlAccessibilityService.toggleFloatingKeyboard(displayProfile.displayId)) {
-                            Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để mở Bàn phím nổi đổi cỡ", Toast.LENGTH_LONG).show()
+                        val nextVi = !settings.keyboardVietnameseTelex
+                        onUpdateSettings(settings.copy(keyboardVietnameseTelex = nextVi))
+                        Toast.makeText(
+                            context,
+                            if (nextVi) "Đã chuyển: Tiếng Việt (kiểu gõ Telex)" else "Switched to English",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+
+                ActionPillRow(
+                    title = "Bàn phím ảo EN/VI trên DeX",
+                    pillText = if (floatingKbActive) "Đang bật ⌨" else "Bật phím ảo ⌨",
+                    highlightAmber = floatingKbActive,
+                    isDark = isDark,
+                    onClick = {
+                        if (!FlipControlAccessibilityService.toggleFloatingKeyboard(preferredKbDisplayId)) {
+                            Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để mở Bàn phím ảo EN/VI trên DeX", Toast.LENGTH_LONG).show()
                             onOpenPermissionWizard()
                         }
                     }
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Bàn phím hệ thống (EN/VI Telex)",
+                        fontSize = 14.sp,
+                        color = textMain,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(btnBg)
+                                .clickable { quickActions.openInputMethodSettings() }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) { Text("Bật IME", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textMain) }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(PixdeskColors.ToggleOnAmber)
+                                .clickable { quickActions.showInputMethodPicker() }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) { Text("Chọn phím", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111827)) }
+                    }
+                }
 
                 // 4. Thanh kéo Tăng/Giảm Kích cỡ các tác vụ, thanh điều hướng & Taskbar (70% - 140%)
                 SliderStepperBlock(
@@ -643,16 +802,24 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 SliderStepperBlock(
-                    title = "Cỡ biểu tượng ứng dụng",
+                    title = "Cỡ biểu tượng trong suốt",
                     valueText = "${settings.iconScalePercent}%",
                     value = settings.iconScalePercent.toFloat(),
-                    valueRange = 70f..130f,
+                    valueRange = 50f..160f,
                     isDark = isDark,
                     onValueChange = { next ->
-                        onUpdateSettings(settings.copy(iconScalePercent = next.toInt().coerceIn(70, 130)))
+                        onUpdateSettings(settings.copy(iconScalePercent = next.toInt().coerceIn(50, 160)))
                     },
-                    onMinus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 5).coerceIn(70, 130))) },
-                    onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 5).coerceIn(70, 130))) }
+                    onMinus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 5).coerceIn(50, 160))) },
+                    onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 5).coerceIn(50, 160))) }
+                )
+
+                ActionPillRow(
+                    title = "Biểu tượng trong suốt (bỏ nền trắng)",
+                    pillText = if (settings.transparentIconsEnabled) "Đang bật" else "Tắt",
+                    highlightAmber = settings.transparentIconsEnabled,
+                    isDark = isDark,
+                    onClick = { onUpdateSettings(settings.copy(transparentIconsEnabled = !settings.transparentIconsEnabled)) }
                 )
 
                 ActionPillRow(
