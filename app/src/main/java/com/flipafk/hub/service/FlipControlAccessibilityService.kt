@@ -27,6 +27,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.DisplayMetrics
+import android.view.Choreographer
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
@@ -45,6 +46,7 @@ import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.BankingAppCompat
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
@@ -110,10 +112,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Volatile private var lastFoldAutoLaunchMs: Long = 0L
     @Volatile private var lastQuickTileActionMs: Long = 0L
     @Volatile private var isRunningQuickTile: Boolean = false
+    @Volatile private var activeBankingPackage: String? = null
+    @Volatile private var bankingSafeModeEnteredMs: Long = 0L
     private var lastOverlayTopologySig: String = ""
     private val debouncedOverlaySyncRunnable = Runnable { syncAllDisplayOverlays(force = false) }
 
-    // --- Multi-Display System Mouse Cursor Overlay (0,0 tip-aligned, coalesced updates) ---
+    // --- Multi-Display System Mouse Cursor Overlay (0,0 tip-aligned, Choreographer VSync 60/120Hz + Continuous System Drag) ---
     private var cursorView: DeXSystemCursorView? = null
     private var cursorParams: WindowManager.LayoutParams? = null
     private var cursorWindowManager: WindowManager? = null
@@ -125,11 +129,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private var pointerScale = 1.0f
     private var isMouseOverlayVisible = false
     private val cursorUpdateScheduled = AtomicBoolean(false)
+    @Volatile private var isSystemDragHolding = false
+    private var activeDragStroke: GestureDescription.StrokeDescription? = null
+    private var lastDragX = 0f
+    private var lastDragY = 0f
+    private var lastDragStepMs = 0L
 
-    private val cursorLayoutRunnable = Runnable {
+    private val cursorFrameCallback = Choreographer.FrameCallback {
         cursorUpdateScheduled.set(false)
-        val view = cursorView ?: return@Runnable
-        val lp = cursorParams ?: return@Runnable
+        val view = cursorView ?: return@FrameCallback
+        val lp = cursorParams ?: return@FrameCallback
         val wm = cursorWindowManager ?: defaultWindowManager
         val nx = cursorX.toInt()
         val ny = cursorY.toInt()
@@ -137,6 +146,23 @@ class FlipControlAccessibilityService : AccessibilityService() {
             lp.x = nx
             lp.y = ny
             runCatching { wm.updateViewLayout(view, lp) }
+        }
+        if (isSystemDragHolding) {
+            pumpSystemDragStrokeIfDue(finalRelease = false)
+        }
+    }
+
+    private val cursorScheduleVsyncRunnable = Runnable {
+        Choreographer.getInstance().postFrameCallback(cursorFrameCallback)
+    }
+
+    private fun scheduleCursorVsyncUpdate() {
+        if (cursorUpdateScheduled.compareAndSet(false, true)) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Choreographer.getInstance().postFrameCallback(cursorFrameCallback)
+            } else {
+                mainHandler.post(cursorScheduleVsyncRunnable)
+            }
         }
     }
 
@@ -271,6 +297,29 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         val pkg = event.packageName?.toString().orEmpty()
         val clsName = event.className?.toString().orEmpty()
+
+        // CHẾ ĐỘ AN TOÀN NGÂN HÀNG (v23):
+        // - Khi phát hiện bất kỳ ứng dụng Ngân hàng / Ví điện tử / VNeID / OTP -> ẨN NGAY toàn bộ lớp phủ Pixdesk
+        // - TUYỆT ĐỐI KHÔNG đọc event.source hay can thiệp hộp thoại OTP / Sinh trắc học / NFC!
+        if (settings.bankingSafeModeEnabled && BankingAppCompat.isBankingOrSensitiveApp(pkg)) {
+            enterBankingSafeModeInternal(pkg)
+            return
+        }
+        if (activeBankingPackage != null) {
+            val isNeutralSystemPkg = pkg.isBlank() ||
+                pkg == "com.android.systemui" ||
+                pkg == "com.samsung.android.biometrics.app.setting" ||
+                pkg == "com.android.packageinstaller" ||
+                pkg == "com.google.android.permissioncontroller" ||
+                pkg == "com.samsung.android.honeyboard" ||
+                pkg == "com.google.android.inputmethod.latin"
+            if (!isNeutralSystemPkg && (pkg == packageName || (now - bankingSafeModeEnteredMs) > 1200L)) {
+                exitBankingSafeModeInternal()
+            } else {
+                return
+            }
+        }
+
         if (pkg == packageName) return
 
         // Nếu đang mở Quick Panel / Bảng âm lượng / Thông báo trên màn ngoài thì giữ nguyên, không đè Pixdesk lên!
@@ -452,6 +501,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
             val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
             val isNowCoverAwakeFolded = activeCover != null && (defaultDisp == null || defaultDisp.state != Display.STATE_ON)
             cachedFoldedCoverId = if (isNowCoverAwakeFolded) activeCover?.displayId else null
+
+            // Nếu đang trong Chế độ An toàn Ngân hàng -> giữ toàn bộ lớp phủ Pixdesk ẩn sạch để app ngân hàng nhận chạm 100%!
+            if (activeBankingPackage != null && settings.bankingSafeModeEnabled) {
+                hideCoverDrawerSync()
+                hideFlexEdgePillSync()
+                hideVirtualNavBarSync()
+                hideFloatingKeyboardSync()
+                return@post
+            }
 
             // 1. Đồng bộ Thanh mép trái Flex Window
             if (settings.pixdeskEnabled && settings.advancedCoverLauncher && isNowCoverAwakeFolded) {
@@ -1366,8 +1424,33 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun enterBankingSafeModeInternal(pkg: String) {
+        activeBankingPackage = pkg
+        bankingSafeModeEnteredMs = System.currentTimeMillis()
+        _bankingSafeModeActiveFlow.value = true
+        val stripAction = Runnable {
+            mainHandler.removeCallbacks(pendingHideNavBarRunnable)
+            hideVirtualNavBarSync()
+            hideFlexEdgePillSync()
+            hideCoverDrawerSync()
+            hideFloatingKeyboardSync()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            stripAction.run()
+        } else {
+            mainHandler.postAtFrontOfQueue(stripAction)
+        }
+    }
+
+    private fun exitBankingSafeModeInternal() {
+        if (activeBankingPackage == null) return
+        activeBankingPackage = null
+        _bankingSafeModeActiveFlow.value = false
+        syncAllDisplayOverlays(force = true)
+    }
+
     // =========================================================================
-    // 3. CON TRỎ CHUỘT DeX ĐA MÀN HÌNH (ĐẦU MŨI TÊN CHÍNH XÁC 100% TẠI (0,0)!)
+    // 3. CON TRỎ CHUỘT DeX ĐA MÀN HÌNH (CHOREOGRAPHER VSYNC 60/120HZ + DRAG & DROP CHUẨN PC!)
     // =========================================================================
 
     private fun showMouseCursorInternal(scale: Float, targetDisplayId: Int) {
@@ -1410,12 +1493,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 x = cursorX.toInt()
                 y = cursorY.toInt()
+                windowAnimations = 0
             }
 
             runCatching {
@@ -1429,7 +1514,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun hideMouseCursorSync() {
-        mainHandler.removeCallbacks(cursorLayoutRunnable)
+        if (isSystemDragHolding) {
+            setSystemDragHoldInternal(false)
+        }
+        mainHandler.removeCallbacks(cursorScheduleVsyncRunnable)
+        runCatching { Choreographer.getInstance().removeFrameCallback(cursorFrameCallback) }
         cursorUpdateScheduled.set(false)
         val v = cursorView
         val wm = cursorWindowManager ?: defaultWindowManager
@@ -1447,10 +1536,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private fun moveCursorByInternal(dx: Float, dy: Float): Pair<Float, Float> {
         cursorX = (cursorX + dx).coerceIn(0f, (cursorScreenW - 4).toFloat())
         cursorY = (cursorY + dy).coerceIn(0f, (cursorScreenH - 4).toFloat())
-
-        if (cursorUpdateScheduled.compareAndSet(false, true)) {
-            mainHandler.post(cursorLayoutRunnable)
-        }
+        scheduleCursorVsyncUpdate()
         return (cursorX / cursorScreenW.coerceAtLeast(1)) to (cursorY / cursorScreenH.coerceAtLeast(1))
     }
 
@@ -1459,9 +1545,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val ny = yNorm.coerceIn(0f, 1f)
         cursorX = (nx * (cursorScreenW - 4).coerceAtLeast(1)).coerceIn(0f, (cursorScreenW - 4).toFloat())
         cursorY = (ny * (cursorScreenH - 4).coerceAtLeast(1)).coerceIn(0f, (cursorScreenH - 4).toFloat())
-        if (cursorUpdateScheduled.compareAndSet(false, true)) {
-            mainHandler.post(cursorLayoutRunnable)
-        }
+        scheduleCursorVsyncUpdate()
         return nx to ny
     }
 
@@ -1469,9 +1553,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         refreshCursorDisplayMetrics(cursorDisplayId)
         cursorX = cursorScreenW * 0.5f
         cursorY = cursorScreenH * 0.5f
-        if (cursorUpdateScheduled.compareAndSet(false, true)) {
-            mainHandler.post(cursorLayoutRunnable)
-        }
+        scheduleCursorVsyncUpdate()
         return 0.5f to 0.5f
     }
 
@@ -1484,19 +1566,69 @@ class FlipControlAccessibilityService : AccessibilityService() {
         return builder.build()
     }
 
-    private fun dispatchTapAtCursorInternal(durationMs: Long = 45L) {
+    private fun setSystemDragHoldInternal(active: Boolean) {
+        mainHandler.post {
+            if (active) {
+                if (isSystemDragHolding) return@post
+                isSystemDragHolding = true
+                lastDragX = cursorX
+                lastDragY = cursorY
+                lastDragStepMs = System.currentTimeMillis()
+                cursorView?.setDragging(true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val path = Path().apply { moveTo(lastDragX, lastDragY) }
+                    val stroke = GestureDescription.StrokeDescription(path, 0L, 44L, true)
+                    activeDragStroke = stroke
+                    runCatching { dispatchGesture(buildGestureForCursorDisplay(stroke), null, null) }
+                }
+            } else {
+                if (!isSystemDragHolding) return@post
+                isSystemDragHolding = false
+                cursorView?.setDragging(false)
+                pumpSystemDragStrokeIfDue(finalRelease = true)
+                activeDragStroke = null
+            }
+        }
+    }
+
+    private fun pumpSystemDragStrokeIfDue(finalRelease: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val prevStroke = activeDragStroke ?: return
+        val now = System.currentTimeMillis()
+        if (!finalRelease && (now - lastDragStepMs) < 44L) return
+        val nx = cursorX.coerceIn(0f, (cursorScreenW - 4).toFloat())
+        val ny = cursorY.coerceIn(0f, (cursorScreenH - 4).toFloat())
+        val path = Path().apply {
+            moveTo(lastDragX, lastDragY)
+            lineTo(nx, ny)
+        }
+        val duration = if (finalRelease) 26L else 44L
+        val nextStroke = runCatching {
+            prevStroke.continueStroke(path, 0L, duration, !finalRelease)
+        }.getOrNull() ?: return
+        lastDragX = nx
+        lastDragY = ny
+        lastDragStepMs = now
+        activeDragStroke = if (finalRelease) null else nextStroke
+        runCatching { dispatchGesture(buildGestureForCursorDisplay(nextStroke), null, null) }
+    }
+
+    private fun dispatchTapAtCursorInternal(durationMs: Long = 40L) {
         val x = cursorX
         val y = cursorY
         mainHandler.post { cursorView?.triggerClickPulse() }
 
         val path = Path().apply { moveTo(x, y) }
         val gesture = buildGestureForCursorDisplay(GestureDescription.StrokeDescription(path, 0L, durationMs))
-        runCatching { dispatchGesture(gesture, null, null) }
+        val dispatched = runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+        if (!dispatched && WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.dispatchTapOnDisplayAsync(cursorDisplayId, x, y)
+        }
     }
 
     private fun dispatchDoubleClickAtCursorInternal() {
-        dispatchTapAtCursorInternal(38L)
-        mainHandler.postDelayed({ dispatchTapAtCursorInternal(38L) }, 95L)
+        dispatchTapAtCursorInternal(34L)
+        mainHandler.postDelayed({ dispatchTapAtCursorInternal(34L) }, 85L)
     }
 
     private fun dispatchScrollAtCursorInternal(deltaX: Float, deltaY: Float) {
@@ -1509,8 +1641,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
             moveTo(startX, startY)
             lineTo(endX, endY)
         }
-        val gesture = buildGestureForCursorDisplay(GestureDescription.StrokeDescription(path, 0L, 180L))
-        runCatching { dispatchGesture(gesture, null, null) }
+        val gesture = buildGestureForCursorDisplay(GestureDescription.StrokeDescription(path, 0L, 95L))
+        val dispatched = runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+        if (!dispatched && WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.dispatchSwipeOnDisplayAsync(cursorDisplayId, startX, startY, endX, endY, 100L)
+        }
     }
 
     // =========================================================================
@@ -2878,6 +3013,17 @@ class FlipControlAccessibilityService : AccessibilityService() {
         private val _flexEdgePillActiveFlow = MutableStateFlow(false)
         val flexEdgePillActiveFlow: StateFlow<Boolean> = _flexEdgePillActiveFlow.asStateFlow()
 
+        private val _bankingSafeModeActiveFlow = MutableStateFlow(false)
+        val bankingSafeModeActiveFlow: StateFlow<Boolean> = _bankingSafeModeActiveFlow.asStateFlow()
+
+        fun enterBankingSafeMode(packageName: String) {
+            instanceRef?.get()?.enterBankingSafeModeInternal(packageName)
+        }
+
+        fun exitBankingSafeMode() {
+            instanceRef?.get()?.exitBankingSafeModeInternal()
+        }
+
         val isEnabled: Boolean get() = instanceRef?.get() != null
         val isFlexEdgePillActive: Boolean get() = instanceRef?.get()?.edgePillView != null
         val isVirtualNavBarActive: Boolean get() = instanceRef?.get()?.virtualNavBarView != null
@@ -3048,6 +3194,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return true
         }
 
+        fun setSystemDragHold(active: Boolean): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            svc.setSystemDragHoldInternal(active)
+            return true
+        }
+
         fun setFlexEdgePillVisible(visible: Boolean): Boolean {
             val svc = instanceRef?.get() ?: return false
             svc.mainHandler.post {
@@ -3067,6 +3219,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
 private class DeXSystemCursorView(context: Context) : View(context) {
     private var pulseAlpha = 0
     private var scaleFactor = 1.0f
+    private var dragging = false
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -3098,6 +3251,13 @@ private class DeXSystemCursorView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun setDragging(active: Boolean) {
+        if (dragging != active) {
+            dragging = active
+            invalidate()
+        }
+    }
+
     fun triggerClickPulse() {
         pulseAlpha = 220
         invalidate()
@@ -3111,7 +3271,10 @@ private class DeXSystemCursorView(context: Context) : View(context) {
         super.onDraw(canvas)
         canvas.save()
         canvas.scale(scaleFactor, scaleFactor)
-        if (pulseAlpha > 0) {
+        if (dragging) {
+            ripplePaint.alpha = 180
+            canvas.drawCircle(4f, 4f, 11f, ripplePaint)
+        } else if (pulseAlpha > 0) {
             ripplePaint.alpha = pulseAlpha
             canvas.drawCircle(6f, 6f, 14f, ripplePaint)
         }
