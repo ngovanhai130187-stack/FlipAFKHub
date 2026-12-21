@@ -169,46 +169,11 @@ object CoverAppLauncher {
         // Nếu là ứng dụng Ngân hàng / Ví điện tử -> kích hoạt chế độ an toàn ẩn mọi lớp phủ Pixdesk trước khi mở!
         prepareBankingSafeModeIfNeeded(packageName)
 
-        // MÀN RỜI CÓ DÂY (USB-C → HDMI / Hub): màn hình tin cậy -> mở ĐỘC LẬP như máy tính, cửa sổ chừa chỗ thanh tác vụ,
-        // TUYỆT ĐỐI không đẩy ứng dụng về màn điện thoại (không chạy song song với điện thoại).
-        if (!isWirelessOrMirrorDisplay(extDisp)) {
-            val nativeWired = tryStartStrictlyOnExternalDisplay(context, packageName, resolvedActivity, extDisp, placement)
-            if (nativeWired) {
-                onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
-                return
-            }
-            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
-                val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
-                WirelessAdbEngine.launchAppOnExternalDisplayAsync(
-                    packageName = packageName,
-                    activityName = resolvedActivity,
-                    displayId = externalDisplayId,
-                    freeform = useFreeform
-                ) { adbOk ->
-                    onResult(
-                        if (adbOk) LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false)
-                        else LaunchResult(
-                            launched = false,
-                            landedOnTargetDisplay = false,
-                            effectiveDisplayId = externalDisplayId,
-                            message = WIRED_BLOCKED_MESSAGE
-                        )
-                    )
-                }
-                return
-            }
-            onResult(
-                LaunchResult(
-                    launched = false,
-                    landedOnTargetDisplay = false,
-                    effectiveDisplayId = externalDisplayId,
-                    message = WIRED_BLOCKED_MESSAGE
-                )
-            )
-            return
-        }
+        val isWired = !isWirelessOrMirrorDisplay(extDisp)
 
-        // Tầng 1: Wireless ADB (mở độc lập thực sự trên màn rời DeX HDMI / Extended Display)
+        // Tầng 1 (Ưu tiên cao nhất cho CẢ màn rời có dây HDMI lẫn không dây):
+        // Wireless ADB (am start --user 0 --display <id> với FLAG_ACTIVITY_MULTIPLE_TASK) —
+        // kiểm tra trực tiếp kết quả hệ thống (isAmStartSuccessful), không bị false-positive trên One UI!
         if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
             val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
             WirelessAdbEngine.launchAppOnExternalDisplayAsync(
@@ -220,14 +185,29 @@ object CoverAppLauncher {
                 if (adbOk) {
                     onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                 } else {
-                    // Dự phòng tầng Native trên ĐÚNG màn rời
-                    val nativeOk = tryStartStrictlyOnExternalDisplay(context, packageName, resolvedActivity, extDisp, placement)
+                    // Dự phòng tầng Native trên ĐÚNG màn rời (chỉ tin kết quả khi hệ thống cho phép với màn rời có dây)
+                    val nativeOk = tryStartStrictlyOnExternalDisplay(
+                        context = context,
+                        packageName = packageName,
+                        resolvedActivity = resolvedActivity,
+                        targetDisp = extDisp,
+                        placement = placement,
+                        requireDisplayAllowed = isWired
+                    )
                     if (nativeOk) {
                         onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
+                    } else if (isWired) {
+                        // Màn rời có dây (USB-C → HDMI): TUYỆT ĐỐI không đẩy ứng dụng về màn điện thoại!
+                        onResult(
+                            LaunchResult(
+                                launched = false,
+                                landedOnTargetDisplay = false,
+                                effectiveDisplayId = externalDisplayId,
+                                message = WIRED_BLOCKED_MESSAGE
+                            )
+                        )
                     } else {
-                        // Tầng 3 (Khắc phục triệt để lỗi #71 trên Smart View / Phản chiếu TV):
-                        // Khi màn rời #71 chỉ hỗ trợ Presentation Mirror (không cho chạy Activity trực tiếp trên #71),
-                        // tự động mở ứng dụng sạch lên màn chiếu phản chiếu + thanh nổi DeX quay về Desktop!
+                        // Tầng 3 (Smart View / Phản chiếu TV): mở ứng dụng sạch lên màn chiếu + thanh nổi DeX quay về Desktop!
                         launchSmartViewMirrorFallback(context, packageName, resolvedActivity, externalDisplayId, placement, onResult)
                     }
                 }
@@ -236,12 +216,29 @@ object CoverAppLauncher {
         }
 
         // Tầng 2: Native Multi-Display (ActivityOptions.launchDisplayId + LauncherApps)
-        val nativeOk = tryStartStrictlyOnExternalDisplay(context, packageName, resolvedActivity, extDisp, placement)
+        val nativeOk = tryStartStrictlyOnExternalDisplay(
+            context = context,
+            packageName = packageName,
+            resolvedActivity = resolvedActivity,
+            targetDisp = extDisp,
+            placement = placement,
+            requireDisplayAllowed = isWired
+        )
         if (nativeOk) {
             onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
+        } else if (isWired) {
+            // Màn rời có dây: TUYỆT ĐỐI không đẩy ứng dụng về màn điện thoại!
+            onResult(
+                LaunchResult(
+                    launched = false,
+                    landedOnTargetDisplay = false,
+                    effectiveDisplayId = externalDisplayId,
+                    message = WIRED_BLOCKED_MESSAGE
+                )
+            )
         } else {
-            // Tầng 3: Khi chưa bật Gỡ lỗi Wi-Fi hoặc màn Smart View #71 chặn Activity độc lập ->
-            // mở ngay chế độ Chiếu trực tiếp lên TV/Màn rời để 100% ứng dụng hoạt động trơn tru không bị chết lỗi #71!
+            // Tầng 3: Khi chưa bật Gỡ lỗi Wi-Fi hoặc màn Smart View chặn Activity độc lập ->
+            // mở chế độ Chiếu trực tiếp lên TV/Màn rời để ứng dụng vẫn chạy mượt.
             launchSmartViewMirrorFallback(context, packageName, resolvedActivity, externalDisplayId, placement, onResult)
         }
     }
@@ -323,7 +320,8 @@ object CoverAppLauncher {
         packageName: String,
         resolvedActivity: String?,
         targetDisp: Display,
-        placement: DexWindowPlacement
+        placement: DexWindowPlacement,
+        requireDisplayAllowed: Boolean = false
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val targetDisplayId = targetDisp.displayId
@@ -338,9 +336,13 @@ object CoverAppLauncher {
                 Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
 
-        // Luôn thử khởi chạy đa màn hình gốc (LauncherApps + ActivityOptions.launchDisplayId) ngay cả khi One UI báo false!
-        // Ở chế độ Desktop (freeform), cửa sổ "Toàn màn" được phóng to vừa khít PHÍA TRÊN thanh tác vụ DeX như Samsung DeX thật.
-        val bounds = if (isSensitive) null else computeDesktopPlacementBounds(
+        // Tránh báo thành công giả trên màn rời có dây khi One UI chặn khởi chạy đa màn hình từ tiến trình app.
+        if (requireDisplayAllowed && !canStartActivityOnDisplay(launcherCtx, targetDisplayId, launchIntent)) {
+            return false
+        }
+
+        // Không ép launchBounds khi placement == FULLSCREEN để tránh lỗi từ chối khởi chạy trên One UI / trước khi khởi động lại.
+        val bounds = if (isSensitive || placement == DexWindowPlacement.FULLSCREEN) null else computeDesktopPlacementBounds(
             targetDisp,
             placement,
             reserveTaskbar = isDesktopWindowingEnabled(launcherCtx)

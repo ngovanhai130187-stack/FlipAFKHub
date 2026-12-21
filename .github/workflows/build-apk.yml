@@ -52,49 +52,45 @@ jobs:
       - name: Rename Direct APK Files
         run: |
           mkdir -p release-apks
-          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.6-Build${{ github.run_number }}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.6-Build${{ github.run_number }}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-debug.apk"
 
       - name: Upload Pixdesk Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.6-Build${{ github.run_number }}-release-apk
-          path: release-apks/Pixdesk-V1.0.6-Build${{ github.run_number }}-release.apk
+          name: Pixdesk-V1.0.7-Build${{ github.run_number }}-release-apk
+          path: release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-release.apk
 
       - name: Upload Pixdesk Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.6-Build${{ github.run_number }}-debug-apk
-          path: release-apks/Pixdesk-V1.0.6-Build${{ github.run_number }}-debug.apk
+          name: Pixdesk-V1.0.7-Build${{ github.run_number }}-debug-apk
+          path: release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-debug.apk
 
       - name: Publish GitHub Release (Tải thẳng file .apk không cần đăng nhập hay giải nén)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="V1.0.6"
-          REL_APK="release-apks/Pixdesk-V1.0.6-Build${{ github.run_number }}-release.apk"
-          DBG_APK="release-apks/Pixdesk-V1.0.6-Build${{ github.run_number }}-debug.apk"
+          TAG="V1.0.7"
+          REL_APK="release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-release.apk"
+          DBG_APK="release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Phiên bản chính thức **Pixdesk V1.0.6 — Sửa dứt điểm lỗi Bluetooth tự bật lại & Thanh tác vụ DeX cố định chuẩn Samsung DeX**:
-          - **Sửa dứt điểm lỗi Bluetooth tự bật lại sau khi tắt**:
-            - Bỏ hoàn toàn thao tác bấm Quick Tile kiểu đảo (nguyên nhân bật ngược lại khi trạng thái đang chuyển), chỉ dùng lệnh ĐẶT trạng thái bật/tắt.
-            - Đọc trạng thái Bluetooth chính xác cả khi chưa cấp quyền Thiết bị lân cận; chống bấm đúp 1,6 giây; giữ đúng lựa chọn của bạn trong 8 giây sau khi bấm.
-            - Vị trí cũng chỉ chạm 1 lần, không còn tự đảo ngược.
-          - **DeX hoạt động như máy tính thật**:
-            - Thanh tác vụ DeX cố định LUÔN nằm trên các ứng dụng (Đa nhiệm · Trang chủ · Quay lại | Tìm kiếm · Ứng dụng · App ghim · App đang chạy | Chụp màn · Bảng nhanh · Thông báo · Wi-Fi/5G/BT · Pin · Giờ & Ngày) — không còn mất thanh khi mở ứng dụng.
-            - Biểu tượng vẽ vector sắc nét chuẩn One UI 9 DeX thay toàn bộ ký tự chữ / emoji cũ.
-            - Màn hình rời có dây (USB-C → HDMI): ứng dụng chạy độc lập dạng cửa sổ, cửa sổ toàn màn được phóng vừa khít phía trên thanh tác vụ, tuyệt đối không đẩy ứng dụng về điện thoại.
-            - Phản chiếu không dây (Smart View): thông báo rõ giới hạn của Android và giữ thanh tác vụ để quay lại Desktop.
-            - Lần đầu bật chế độ Desktop qua Gỡ lỗi Wi-Fi sẽ nhắc khởi động lại điện thoại 1 lần.
+          Phiên bản chính thức **Pixdesk V1.0.7 — Sửa lỗi DeX không mở được ứng dụng độc lập**:
+          - **Sửa lỗi DeX không mở được ứng dụng độc lập trên màn hình rời**:
+            - Đưa **Wireless ADB (`am start --user 0 --display <id>`)** lên tầng ưu tiên số 1 cho cả màn hình rời có dây (USB-C → HDMI) lẫn không dây, xác minh kết quả hệ thống thực tế (`isAmStartSuccessful`) trước khi ẩn Desktop.
+            - Khắc phục tình trạng V1.0.6 gọi Native trước khiến One UI báo thành công giả mà không gọi ADB mở app độc lập.
+            - Bỏ ép `launchBounds` khi mở ở chế độ `FULLSCREEN` để tránh One UI từ chối khởi chạy cửa sổ trước khi freeform có hiệu lực.
+            - Kiểm tra `canStartActivityOnDisplay(...)` ở nhánh Native dự phòng trên màn rời có dây để không ẩn DeX giả khi hệ thống chặn.
+            - Giữ nguyên nguyên tắc: màn hình rời có dây không đẩy ứng dụng về màn điện thoại; màn chiếu không dây (Smart View) chỉ dùng chế độ chiếu khi cả ADB và Native đều bị hạn chế.
           EOF
-          printf "\n- Phiên bản: **\`V1.0.6\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.6-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
+          printf "\n- Phiên bản: **\`V1.0.7\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.7-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
-            gh release edit "$TAG" --title "Pixdesk V1.0.6 — Bluetooth Fix & Persistent Samsung-style DeX Taskbar" --notes-file release-notes.md --latest
+            gh release edit "$TAG" --title "Pixdesk V1.0.7 — Fix DeX Independent App Launch" --notes-file release-notes.md --latest
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk V1.0.6 — Bluetooth Fix & Persistent Samsung-style DeX Taskbar" \
+              --title "Pixdesk V1.0.7 — Fix DeX Independent App Launch" \
               --notes-file release-notes.md \
               --latest
           fi
