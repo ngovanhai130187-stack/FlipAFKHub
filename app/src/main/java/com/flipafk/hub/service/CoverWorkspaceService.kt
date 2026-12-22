@@ -1023,6 +1023,7 @@ class CoverWorkspaceService : Service() {
 
         @Volatile
         var isCoverNavGuardPausedForBanking: Boolean = false
+            private set
 
         fun setCoverNavGuardPausedForBanking(paused: Boolean) {
             isCoverNavGuardPausedForBanking = paused
