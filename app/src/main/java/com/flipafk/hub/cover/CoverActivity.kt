@@ -11,6 +11,9 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.OrientationEventListener
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -82,6 +85,7 @@ class CoverActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         applySmoothFadeTransition(open = true)
         enableEdgeToEdge()
+        configureFullFrameSquareCoverWindow()
 
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
@@ -194,6 +198,7 @@ class CoverActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        configureFullFrameSquareCoverWindow()
         CoverAppLauncher.registerForegroundActivity(this)
         CoverSessionStore.markPixdeskCoverActive()
         AccessibilityGuardManager.restoreIfSuspended(this)
@@ -230,6 +235,29 @@ class CoverActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         displayProfileState.value = DisplayProfile.from(this, newConfig)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureFullFrameSquareCoverWindow() {
+        // Mở rộng 100% hết toàn khung hình vuông của màn hình ngoài Flex Window (tràn viền, không bị viền đen hay co khung!)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false)
+                window.insetsController?.let { controller ->
+                    controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            }
+        }
     }
 
     override fun finish() {

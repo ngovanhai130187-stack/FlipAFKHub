@@ -56,12 +56,56 @@ object PixdeskAutoUpdater {
 
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/ngovanhai130187-stack/FlipAFKHub/releases/latest"
     @Volatile private var checkedThisSession = false
+    @Volatile private var lastDownloadedApkFile: File? = null
+    @Volatile private var lastDownloadedTag: String? = null
 
     private val _state = MutableStateFlow(AppUpdateUiState())
     val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()
 
     fun onInstallStatus(message: String) {
         _state.update { it.copy(downloading = false, statusMessage = message) }
+    }
+
+    /**
+     * Mở thẳng file APK đã tải bằng FileProvider từ Foreground Activity đang hiển thị
+     * (dùng cả cho Tầng 3 lẫn dự phòng tức thì khi PackageInstaller bị BAL / hệ thống từ chối!).
+     */
+    fun launchCachedApkViaFileProvider(context: Context, targetDisplayId: Int): Boolean {
+        val apkFile = lastDownloadedApkFile?.takeIf { it.exists() && it.length() > 100_000L }
+            ?: File(context.cacheDir, "pixdesk_auto_update.apk").takeIf { it.exists() && it.length() > 100_000L }
+            ?: return false
+
+        val hostCtx: Context = CoverAppLauncher.getForegroundActivity() ?: context
+        return runCatching {
+            val apkUri = FileProvider.getUriForFile(hostCtx, "${context.packageName}.fileprovider", apkFile)
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (hostCtx !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            val started = startIntentOnDisplay(hostCtx, viewIntent, targetDisplayId)
+            if (started) {
+                onInstallStatus("Đã mở trình cài đặt cập nhật trực tiếp — bấm 'Cập nhật' để hoàn tất!")
+                return@runCatching true
+            }
+
+            @Suppress("DEPRECATION")
+            val installPkgIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = apkUri
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                if (hostCtx !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            val startedFallback = startIntentOnDisplay(hostCtx, installPkgIntent, targetDisplayId)
+            if (startedFallback) {
+                onInstallStatus("Đã mở trình cài đặt cập nhật trực tiếp — bấm 'Cập nhật' để hoàn tất!")
+            }
+            startedFallback
+        }.getOrDefault(false)
     }
 
     suspend fun checkForUpdates(force: Boolean = false) {
@@ -150,96 +194,128 @@ object PixdeskAutoUpdater {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display?.displayId else null
         }.getOrNull() ?: Display.DEFAULT_DISPLAY
 
-        val adbAvailable = WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)
+        // Kiểm tra kết nối Wireless ADB THỰC TẾ trước (không chỉ dựa vào isPaired cũ khiến bỏ qua quyền cài đặt!)
+        val adbConnectedNow = withContext(Dispatchers.IO) {
+            WirelessAdbEngine.isConnected() ||
+                (WirelessAdbEngine.isPaired(context) && WirelessAdbEngine.ensureConnectedFast(context))
+        }
 
-        // Nếu CHƯA có Wireless ADB và CHƯA cấp quyền cài nguồn lạ -> mới cần mở mục cấp quyền trên đúng màn hiện tại
-        if (!adbAvailable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        // Nếu chưa kết nối ADB thực sự VÀ chưa bật quyền 'Cài đặt ứng dụng không xác định' -> xin quyền trước ngay!
+        if (!adbConnectedNow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             withContext(Dispatchers.Main) {
                 Toast.makeText(
                     context,
-                    "Bật 'Cài đặt ứng dụng không xác định' cho Pixdesk (hoặc bật Gỡ lỗi Wi-Fi để cập nhật thẳng không cần mở màn trong)",
+                    "Hãy bật 'Cho phép từ nguồn này' cho Pixdesk rồi quay lại bấm Cập nhật!",
                     Toast.LENGTH_LONG
                 ).show()
+                val hostCtx = CoverAppLauncher.getForegroundActivity() ?: context
                 val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                     data = Uri.parse("package:${context.packageName}")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (hostCtx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                startIntentOnDisplay(context, permIntent, resolvedDisplayId)
+                startIntentOnDisplay(hostCtx, permIntent, resolvedDisplayId)
+            }
+            _state.update {
+                it.copy(
+                    downloading = false,
+                    statusMessage = "Bật quyền 'Cài ứng dụng không xác định' rồi bấm Cập nhật lại"
+                )
             }
             return false
         }
 
-        _state.update {
-            it.copy(
-                downloading = true,
-                downloadProgress = 0.02f,
-                statusMessage = "Đang tải ${info.assetName}..."
-            )
+        // Nếu file APK đúng phiên bản này đã tải sẵn hợp lệ -> cài ngay không cần tải lại!
+        val existingCached = lastDownloadedApkFile?.takeIf {
+            lastDownloadedTag == info.tagName && it.exists() && isValidApkFile(it)
         }
 
-        val downloadedFile = withContext(Dispatchers.IO) {
-            runCatching {
-                val outFile = File(context.cacheDir, "pixdesk_auto_update.apk")
-                if (outFile.exists()) outFile.delete()
+        val downloadedFile = existingCached ?: run {
+            _state.update {
+                it.copy(
+                    downloading = true,
+                    downloadProgress = 0.02f,
+                    statusMessage = "Đang tải ${info.assetName}..."
+                )
+            }
 
-                var currentUrl = info.downloadUrl
-                var redirects = 0
-                var conn: HttpURLConnection
-                while (true) {
-                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 15000
-                        readTimeout = 25000
-                        instanceFollowRedirects = false
-                        setRequestProperty("User-Agent", "Pixdesk-Android/${BuildConfig.VERSION_NAME}")
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val outFile = File(context.cacheDir, "pixdesk_auto_update.apk")
+                    if (outFile.exists()) outFile.delete()
+
+                    var currentUrl = info.downloadUrl
+                    var redirects = 0
+                    var conn: HttpURLConnection
+                    while (true) {
+                        conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 15000
+                            readTimeout = 30000
+                            instanceFollowRedirects = false
+                            setRequestProperty("User-Agent", "Pixdesk-Android/${BuildConfig.VERSION_NAME}")
+                        }
+                        val code = conn.responseCode
+                        if (code in 301..308 && redirects < 6) {
+                            val loc = conn.getHeaderField("Location") ?: break
+                            conn.disconnect()
+                            currentUrl = loc
+                            redirects++
+                        } else {
+                            break
+                        }
                     }
-                    val code = conn.responseCode
-                    if (code in 301..308 && redirects < 5) {
-                        val loc = conn.getHeaderField("Location") ?: break
+
+                    if (conn.responseCode !in 200..299) {
                         conn.disconnect()
-                        currentUrl = loc
-                        redirects++
-                    } else {
-                        break
+                        return@runCatching null
                     }
-                }
 
-                val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes.coerceAtLeast(1L)
-                var copied = 0L
-                var lastPct = -1
-                val buf = ByteArray(16 * 1024)
-                conn.inputStream.use { input ->
-                    outFile.outputStream().use { output ->
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            output.write(buf, 0, read)
-                            copied += read
-                            val prog = (copied.toFloat() / total.toFloat()).coerceIn(0.02f, 0.99f)
-                            val pct = (prog * 100f).toInt()
-                            if (pct != lastPct) {
-                                lastPct = pct
-                                _state.update { it.copy(downloadProgress = prog) }
+                    val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes.coerceAtLeast(1L)
+                    var copied = 0L
+                    var lastPct = -1
+                    val buf = ByteArray(16 * 1024)
+                    conn.inputStream.use { input ->
+                        outFile.outputStream().use { output ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                copied += read
+                                val prog = (copied.toFloat() / total.toFloat()).coerceIn(0.02f, 0.99f)
+                                val pct = (prog * 100f).toInt()
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    _state.update { it.copy(downloadProgress = prog) }
+                                }
                             }
                         }
                     }
-                }
-                conn.disconnect()
-                outFile
-            }.getOrNull()
+                    conn.disconnect()
+                    outFile
+                }.getOrNull()
+            }
         }
 
-        if (downloadedFile == null || !downloadedFile.exists() || downloadedFile.length() < 100_000L) {
-            _state.update { it.copy(downloading = false, downloadProgress = 0f, statusMessage = "Tải bản cập nhật thất bại — kiểm tra kết nối mạng") }
+        if (downloadedFile == null || !isValidApkFile(downloadedFile)) {
+            _state.update {
+                it.copy(
+                    downloading = false,
+                    downloadProgress = 0f,
+                    statusMessage = "Tải file APK không hợp lệ — kiểm tra mạng rồi thử lại"
+                )
+            }
             return false
         }
 
-        // TẦNG 1: Cài ngầm trực tiếp bằng Wireless ADB (`pm install -r -d`) — 100% NGAY TRÊN MÀN HÌNH NGOÀI, KHÔNG CẦN MỞ MÀN TRONG!
-        if (adbAvailable) {
+        lastDownloadedApkFile = downloadedFile
+        lastDownloadedTag = info.tagName
+
+        // TẦNG 1: Cài ngầm trực tiếp bằng Wireless ADB (`setsid` + kiểm tra log lỗi sớm) — 100% không cần bấm xác nhận!
+        if (adbConnectedNow) {
             _state.update {
                 it.copy(
                     downloading = true,
                     downloadProgress = 1f,
-                    statusMessage = "Đang cài đè trực tiếp ngay trên màn hình hiện tại (không cần mở màn trong)..."
+                    statusMessage = "Đang cài đặt trực tiếp ${info.tagName}..."
                 )
             }
             val silentInstalled = withContext(Dispatchers.IO) {
@@ -252,14 +328,15 @@ object PixdeskAutoUpdater {
                 WirelessAdbEngine.installApkSilentlyOverAdb(
                     candidatePaths = candidatePaths,
                     relaunchDisplayId = resolvedDisplayId,
-                    relaunchComponent = relaunchComp
+                    relaunchComponent = relaunchComp,
+                    expectedMinBytes = (downloadedFile.length() * 9 / 10).coerceAtLeast(100_000L)
                 )
             }
             if (silentInstalled) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(
                         context,
-                        "Đang cài đặt bản mới ${info.tagName} trực tiếp — ứng dụng sẽ tự mở lại sau vài giây!",
+                        "Đang cài đặt bản mới ${info.tagName} — ứng dụng sẽ tự mở lại sau vài giây!",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -267,65 +344,76 @@ object PixdeskAutoUpdater {
                     it.copy(
                         downloading = false,
                         downloadProgress = 1f,
-                        statusMessage = "Đang hoàn tất cài đặt ${info.tagName}... Pixdesk sẽ tự mở lại sau 3–5 giây!"
+                        statusMessage = "Đang hoàn tất cài đặt ${info.tagName}... Pixdesk sẽ tự mở lại!"
                     )
                 }
                 return true
             }
         }
 
-        // TẦNG 2: Official Android 12+ PackageInstaller Session (USER_ACTION_NOT_REQUIRED -> tự cài đè trực tiếp không yêu cầu mở màn trong!)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            context.packageManager.canRequestPackageInstalls()
-        ) {
+        // TẦNG 2: Mở thẳng bộ cài trực tiếp trên Foreground Activity (tránh bị Android 14/15 BAL chặn im lặng!),
+        // kèm ưu tiên PackageInstaller Session trên Android 12+ khi Pixdesk đã là trình cài đặt gốc!
+        val canDirectUpdateNoPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            context.packageManager.canRequestPackageInstalls() &&
+            runCatching {
+                val src = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+                } else null
+                src == context.packageName
+            }.getOrDefault(false)
+
+        if (canDirectUpdateNoPrompt) {
             _state.update {
                 it.copy(
                     downloading = false,
                     downloadProgress = 1f,
-                    statusMessage = "Đang cài đặt cập nhật trực tiếp trên màn hình hiện tại..."
+                    statusMessage = "Đang tự động cài đặt cập nhật ${info.tagName}..."
                 )
             }
             val sessionCommitted = withContext(Dispatchers.IO) {
                 commitPackageInstallerSession(context, downloadedFile, resolvedDisplayId)
             }
-            if (sessionCommitted) {
-                return true
-            }
+            if (sessionCommitted) return true
         }
 
-        // TẦNG 3: Dự phòng chuẩn FileProvider + ActivityOptions.setLaunchDisplayId + MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        // TẦNG 3 (Chắc chắn 100% bật hộp thoại 'Cập nhật' ngay trong app!):
+        // Gọi trực tiếp từ Foreground Activity bằng FileProvider (không bị BAL chặn như BroadcastReceiver!)
         _state.update {
             it.copy(
                 downloading = false,
                 downloadProgress = 1f,
-                statusMessage = "Đã tải xong — đang mở bộ cài trực tiếp..."
+                statusMessage = "Đã tải xong — đang mở trình cập nhật trực tiếp..."
             )
         }
 
-        return withContext(Dispatchers.Main) {
-            runCatching {
-                val apkUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", downloadedFile)
-                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(apkUri, "application/vnd.android.package-archive")
-                    addFlags(
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                            Intent.FLAG_ACTIVITY_NEW_TASK
-                    )
-                }
-                val landedOnTarget = startIntentOnDisplay(context, installIntent, resolvedDisplayId)
-                if (!landedOnTarget && resolvedDisplayId != Display.DEFAULT_DISPLAY) {
-                    Toast.makeText(
-                        context,
-                        "Bật Gỡ lỗi Wi-Fi để cập nhật tự động 100% trên màn ngoài không cần mở màn trong.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-                landedOnTarget
-            }.getOrElse {
-                Toast.makeText(context, "Không thể mở bộ cài APK cập nhật", Toast.LENGTH_SHORT).show()
-                false
-            }
+        val openedFileProvider = withContext(Dispatchers.Main) {
+            launchCachedApkViaFileProvider(context, resolvedDisplayId)
         }
+        if (openedFileProvider) return true
+
+        // Dự phòng cuối: thử PackageInstaller Session nếu FileProvider bị thiết bị chặn
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && context.packageManager.canRequestPackageInstalls()) {
+            val sessionOk = withContext(Dispatchers.IO) {
+                commitPackageInstallerSession(context, downloadedFile, resolvedDisplayId)
+            }
+            if (sessionOk) return true
+        }
+
+        withContext(Dispatchers.Main) {
+            Toast.makeText(context, "Không thể mở bộ cài APK cập nhật — kiểm tra quyền cài nguồn lạ", Toast.LENGTH_LONG).show()
+        }
+        return false
+    }
+
+    private fun isValidApkFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 100_000L) return false
+        return runCatching {
+            file.inputStream().use { inp ->
+                val header = ByteArray(4)
+                val read = inp.read(header)
+                read == 4 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+            }
+        }.getOrDefault(false)
     }
 
     /**
@@ -414,6 +502,7 @@ object PixdeskAutoUpdater {
     }.getOrDefault(false)
 
     private fun startIntentOnDisplay(context: Context, intent: Intent, targetDisplayId: Int): Boolean {
+        val hostCtx = if (context is android.app.Activity) context else (CoverAppLauncher.getForegroundActivity() ?: context)
         if (targetDisplayId != Display.DEFAULT_DISPLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val opts = ActivityOptions.makeBasic().apply {
                 launchDisplayId = targetDisplayId
@@ -426,14 +515,14 @@ object PixdeskAutoUpdater {
                 }
             }
             val ok = runCatching {
-                context.startActivity(intent, opts.toBundle())
+                hostCtx.startActivity(intent, opts.toBundle())
                 true
             }.getOrDefault(false)
             if (ok) return true
         }
         return runCatching {
-            context.startActivity(intent)
-            targetDisplayId == Display.DEFAULT_DISPLAY
+            hostCtx.startActivity(intent)
+            true
         }.getOrDefault(false)
     }
 

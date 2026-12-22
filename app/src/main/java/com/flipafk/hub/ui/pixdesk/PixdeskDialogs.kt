@@ -642,26 +642,25 @@ fun PixdeskWallpaperDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f),
-            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier.fillMaxWidth(0.92f),
+            shape = RoundedCornerShape(22.dp),
             color = if (settings.wallpaperPreset.isDark) Color(0xFF1A1A1A) else Color(0xFFFFFFFF),
             contentColor = if (settings.wallpaperPreset.isDark) Color(0xFFF7F7F7) else Color(0xFF111111)
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Đổi hình nền & Giao diện Pixdesk", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Đóng") }
+                    Text("Đổi hình nền & Giao diện", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) { Icon(Icons.Outlined.Close, "Đóng", Modifier.size(18.dp)) }
                 }
 
-                // Bộ chọn phong cách giao diện điện thoại (Appllama Đen / Appllama Sáng / Pastel Cổ điển)
-                Text("Phong cách giao diện", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF94A3B8))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // 3 phong cách giao diện gọn trong 1 hàng
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     PixdeskUiStyle.entries.forEach { st ->
                         val isSel = settings.uiStyle == st
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     when {
                                         isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFF141414)
@@ -671,9 +670,9 @@ fun PixdeskWallpaperDialog(
                                     }
                                 )
                                 .border(
-                                    width = if (isSel) 1.5.dp else 0.8.dp,
+                                    width = if (isSel) 1.4.dp else 0.7.dp,
                                     color = if (isSel) Color(0xFFF0DCC8) else Color.Gray.copy(alpha = 0.3f),
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                                 .clickable {
                                     val matchingWp = when (st) {
@@ -683,12 +682,12 @@ fun PixdeskWallpaperDialog(
                                     }
                                     onUpdate(settings.copy(uiStyle = st, wallpaperPreset = matchingWp))
                                 }
-                                .padding(vertical = 9.dp, horizontal = 4.dp),
+                                .padding(vertical = 7.dp, horizontal = 3.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = st.label,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = when {
                                     isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFFF0DCC8)
@@ -702,27 +701,25 @@ fun PixdeskWallpaperDialog(
                     }
                 }
 
-                // Lưới ngang toàn bộ 11 mẫu màu gradient (đổi hình nền trực tiếp tức thì!)
-                Text("Mẫu màu nền (${PixdeskWallpaperPreset.entries.size} kiểu)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF94A3B8))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Dải màu nền gọn đẹp 1 hàng ngang
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     items(PixdeskWallpaperPreset.entries, key = { it.id }) { wp ->
                         val selected = settings.customWallpaperUri == null && settings.wallpaperPreset == wp
                         Box(
                             modifier = Modifier
-                                .size(width = 112.dp, height = 72.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .size(width = 82.dp, height = 50.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     Brush.linearGradient(
                                         listOf(Color(wp.topLeftHex), Color(wp.topRightHex), Color(wp.bottomLeftHex), Color(wp.bottomRightHex))
                                     )
                                 )
                                 .border(
-                                    width = if (selected) 2.5.dp else 1.dp,
+                                    width = if (selected) 2.2.dp else 0.8.dp,
                                     color = if (selected) Color(0xFFF0DCC8) else Color.Gray.copy(alpha = 0.4f),
-                                    shape = RoundedCornerShape(16.dp)
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                                 .clickable {
-                                    // Tự đồng bộ style theo đúng nền sáng/tối để chữ luôn nổi rõ 100%!
                                     val syncedStyle = when {
                                         settings.uiStyle == PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskUiStyle.PASTEL_CLASSIC
                                         wp.isDark -> PixdeskUiStyle.APPLLAMA_DARK
@@ -730,12 +727,12 @@ fun PixdeskWallpaperDialog(
                                     }
                                     onUpdate(settings.copy(uiStyle = syncedStyle, wallpaperPreset = wp, customWallpaperUri = null))
                                 }
-                                .padding(8.dp),
+                                .padding(6.dp),
                             contentAlignment = Alignment.BottomStart
                         ) {
                             Text(
                                 text = wp.title,
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (wp.isDark) Color.White else Color(0xFF111827),
                                 maxLines = 1
@@ -744,41 +741,39 @@ fun PixdeskWallpaperDialog(
                     }
                 }
 
-                // Xem trước ảnh nền thư viện nếu đang dùng + nút Gỡ ảnh
-                if (customPreview != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0x22888888))
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                // Ảnh từ thư viện gọn trong 1 hàng cùng nút chọn ảnh
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (customPreview != null) {
                         Image(
                             bitmap = customPreview!!,
                             contentDescription = "Ảnh nền hiện tại",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
+                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
                         )
-                        Text("Đang dùng ảnh từ Thư viện", fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { onUpdate(settings.copy(customWallpaperUri = null)) }) {
-                            Text("Gỡ ảnh", color = Color(0xFFEF7759), fontSize = 12.sp)
+                        TextButton(
+                            onClick = { onUpdate(settings.copy(customWallpaperUri = null)) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("Gỡ ảnh", color = Color(0xFFEF7759), fontSize = 11.sp)
                         }
                     }
-                }
-
-                Button(
-                    onClick = { picker.launch("image/*") },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF0DCC8),
-                        contentColor = Color(0xFF2B2725)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Image, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Chọn ảnh nền từ Thư viện máy", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Button(
+                        onClick = { picker.launch("image/*") },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFF0DCC8),
+                            contentColor = Color(0xFF2B2725)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.weight(1f).height(38.dp)
+                    ) {
+                        Icon(Icons.Outlined.Image, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Chọn ảnh từ Thư viện", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
                 }
             }
         }

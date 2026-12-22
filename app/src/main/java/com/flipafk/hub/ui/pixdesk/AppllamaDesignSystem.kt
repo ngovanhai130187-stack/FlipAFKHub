@@ -444,7 +444,7 @@ fun AppllamaMobileTopBar(
                 )
             }
 
-            // Thanh tìm kiếm viên thuốc gọn gàng + hiển thị nhanh giờ/pin
+            // Thanh trạng thái giờ / mạng / pin + nút Đổi nền gọn gàng (đã bỏ thanh tìm kiếm!)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -456,8 +456,6 @@ fun AppllamaMobileTopBar(
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Search, null, Modifier.size(15.dp), tint = palette.labelTertiary)
-                Spacer(Modifier.width(6.dp))
                 val netBadge = when {
                     toggleState.airplaneModeOn -> "✈"
                     toggleState.wifiConnected -> "Wi-Fi"

@@ -1073,24 +1073,8 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 ActionPillRow(
-                    title = "Phong cách giao diện",
-                    pillText = settings.uiStyle.label,
-                    highlightAmber = settings.uiStyle.isAppllama,
-                    isDark = isDark,
-                    onClick = {
-                        val nextStyle = settings.uiStyle.next()
-                        val nextWp = when (nextStyle) {
-                            PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN
-                            PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
-                            PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
-                        }
-                        onUpdateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
-                    }
-                )
-
-                ActionPillRow(
-                    title = "Hình nền (${settings.wallpaperPreset.title})",
-                    pillText = "Đổi hình nền",
+                    title = "Hình nền & Giao diện (${settings.uiStyle.label})",
+                    pillText = "Đổi nền",
                     highlightAmber = true,
                     isDark = isDark,
                     onClick = onOpenWallpaperDialog

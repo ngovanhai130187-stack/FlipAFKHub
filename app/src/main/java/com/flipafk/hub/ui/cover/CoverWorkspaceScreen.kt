@@ -301,13 +301,13 @@ fun CoverWorkspaceScreen(
         Density(density = baseDensity.density * factor, fontScale = baseDensity.fontScale)
     }
     val coverExtraBottomPad = when (settings.coverLayoutMode) {
-        "safe_4_3" -> 42.dp
-        "natural" -> 12.dp
-        else -> 4.dp
+        "safe_4_3" -> 36.dp
+        "natural" -> 6.dp
+        else -> 0.dp
     }
     val coverExtraHorizPad = when (settings.coverLayoutMode) {
-        "safe_4_3" -> 10.dp
-        "natural" -> 4.dp
+        "safe_4_3" -> 8.dp
+        "natural" -> 2.dp
         else -> 0.dp
     }
 
@@ -383,7 +383,13 @@ fun CoverWorkspaceScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (normalizedRot == 0) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier.padding(6.dp))
+                        .then(
+                            when {
+                                settings.coverLayoutMode == "fit_full" -> Modifier.padding(top = 2.dp)
+                                normalizedRot == 0 -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                                else -> Modifier.padding(4.dp)
+                            }
+                        )
                         .padding(start = coverExtraHorizPad, end = coverExtraHorizPad, bottom = coverExtraBottomPad)
                 ) {
                     // 1. THANH TRẠNG THÁI + NÚT CHUYỂN MÀN TRONG RÕ RÀNG + 4 TAB ĐIỀU HƯỚNG (NHẤP 2 LẦN VÀO GIỜ ĐỂ TẮT MÀN!)
@@ -913,15 +919,22 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
 
-                                            // Đổi hình nền nhanh ngay trên Màn ngoài Flex!
-                                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                Text("Đổi hình nền (${settings.wallpaperPreset.title})", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = textSub)
-                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            // Gom gọn Đổi hình nền + Phong cách giao diện vào 1 hàng siêu gọn!
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text("Nền", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = textSub)
+                                                LazyRow(
+                                                    modifier = Modifier.weight(1f),
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
                                                     items(PixdeskWallpaperPreset.entries, key = { "cov_wp_${it.name}" }) { wp ->
                                                         val sel = settings.customWallpaperUri == null && settings.wallpaperPreset == wp
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(28.dp)
+                                                                .size(22.dp)
                                                                 .clip(CircleShape)
                                                                 .background(
                                                                     Brush.linearGradient(
@@ -929,15 +942,29 @@ fun CoverWorkspaceScreen(
                                                                     )
                                                                 )
                                                                 .border(
-                                                                    width = if (sel) 2.2.dp else 1.dp,
+                                                                    width = if (sel) 2.dp else 0.8.dp,
                                                                     color = if (sel) Color(0xFF0A84FF) else Color(0x55FFFFFF),
                                                                     shape = CircleShape
                                                                 )
                                                                 .clickable {
-                                                                    updateSettings(settings.copy(wallpaperPreset = wp, customWallpaperUri = null))
+                                                                    val syncedStyle = when {
+                                                                        settings.uiStyle == PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskUiStyle.PASTEL_CLASSIC
+                                                                        wp.isDark -> PixdeskUiStyle.APPLLAMA_DARK
+                                                                        else -> PixdeskUiStyle.APPLLAMA_LIGHT
+                                                                    }
+                                                                    updateSettings(settings.copy(uiStyle = syncedStyle, wallpaperPreset = wp, customWallpaperUri = null))
                                                                 }
                                                         )
                                                     }
+                                                }
+                                                CoverPillBtn("Style", false, btnBg, textMain) {
+                                                    val nextStyle = settings.uiStyle.next()
+                                                    val nextWp = when (nextStyle) {
+                                                        PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.S24_ULTRA_TITANIUM
+                                                        PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
+                                                        PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
+                                                    }
+                                                    updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
                                                 }
                                             }
 
@@ -1025,7 +1052,7 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
 
-                                            // 5. Độ nhạy chuột (− / giá trị / + cách rộng) & Phong cách giao diện
+                                            // 5. Độ nhạy chuột (− / giá trị / + cách rộng)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                                 Text("Chuột", fontSize = 11.sp, color = textMain)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1035,15 +1062,6 @@ fun CoverWorkspaceScreen(
                                                     Text("${"%.2f".format(settings.touchSensitivity)}x", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
                                                     MiniStepCircle("+", btnBg, textMain) {
                                                         updateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f)))
-                                                    }
-                                                    CoverPillBtn("Style", false, btnBg, textMain) {
-                                                        val nextStyle = settings.uiStyle.next()
-                                                        val nextWp = when (nextStyle) {
-                                                            PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.S24_ULTRA_TITANIUM
-                                                            PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
-                                                            PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
-                                                        }
-                                                        updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
                                                     }
                                                 }
                                             }

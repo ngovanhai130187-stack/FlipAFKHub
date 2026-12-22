@@ -50,6 +50,8 @@ data class DisplayProfile(
             val minPx = minOf(c.widthPx, c.heightPx)
             val maxPx = maxOf(c.widthPx, c.heightPx)
             if (minPx <= 0 || maxPx <= 0) return false
+            // Khi màn ngoài đang tắt (máy đang mở màn trong), One UI đôi khi trả kích thước màn trong (1080×2640) -> không báo lỗi giả!
+            if (!c.isActiveOn && minPx >= 960 && maxPx >= 1800) return false
             val ratio = maxPx.toFloat() / minPx.toFloat()
             return maxPx > 920 || ratio > 1.35f
         }

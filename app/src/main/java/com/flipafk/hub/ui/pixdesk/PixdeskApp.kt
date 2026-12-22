@@ -88,7 +88,8 @@ fun PixdeskApp(
     onExternalCursorDragHold: (Boolean) -> Boolean = { false },
     onToggleDexStartMenu: () -> Unit = {},
     onShowDexDesktopClean: () -> Unit = {},
-    onToggleCoverService: (Boolean) -> Unit = {}
+    onToggleCoverService: (Boolean) -> Unit = {},
+    onRefreshDisplayProfile: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -458,7 +459,7 @@ fun PixdeskApp(
                                     settings = settings,
                                     palette = appllamaPalette,
                                     onSelectTab = ::navigateToTab,
-                                    onSearchBarClick = { navigateToTab(PixdeskTab.APPS) },
+                                    onSearchBarClick = { navigateToTab(PixdeskTab.SETTINGS) },
                                     onQuickStyleCycle = ::cycleUiStyleQuick,
                                     onOpenWallpaper = { showWallpaperDialog = true },
                                     onOpenCoverWorkspace = {
@@ -557,11 +558,15 @@ fun PixdeskApp(
                                                 updateSettings(
                                                     settings.copy(
                                                         coverUiScalePercent = 88,
+                                                        coverLayoutMode = "fit_full",
+                                                        iconScalePercent = 100,
+                                                        coverGridColumns = 4,
                                                         coverAspectPreset = com.flipafk.hub.model.CoverAspectPreset.NATIVE
                                                     )
                                                 )
                                                 WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { ok, msg ->
                                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                    onRefreshDisplayProfile()
                                                     if (!ok) {
                                                         showWirelessAdbDialog = true
                                                     }

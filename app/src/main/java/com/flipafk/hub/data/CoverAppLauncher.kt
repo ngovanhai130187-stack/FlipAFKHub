@@ -56,6 +56,11 @@ object CoverAppLauncher {
         foregroundActivityRef = activity?.let { WeakReference(it) }
     }
 
+    fun getForegroundActivity(): Activity? {
+        val live = foregroundActivityRef?.get()
+        return if (live != null && !live.isFinishing && !live.isDestroyed) live else null
+    }
+
     private fun resolveLaunchContext(fallback: Context): Context {
         if (fallback is Activity && !fallback.isFinishing && !fallback.isDestroyed) return fallback
         val live = foregroundActivityRef?.get()

@@ -943,6 +943,7 @@ object WirelessAdbEngine {
         if (displayId <= 0) return false to "Không có màn hình ngoài"
         execShell("wm size -d $displayId reset")
         execShell("wm size reset -d $displayId")
+        execShell("settings delete global display_size_forced")
 
         var sizeOut = execShell("wm size -d $displayId").orEmpty()
         if (sizeOut.contains("Override size", ignoreCase = true)) {
@@ -1096,7 +1097,8 @@ object WirelessAdbEngine {
     fun installApkSilentlyOverAdb(
         candidatePaths: List<String>,
         relaunchDisplayId: Int,
-        relaunchComponent: String
+        relaunchComponent: String,
+        expectedMinBytes: Long = 100_000L
     ): Boolean {
         if (!ensureConnectedFast()) return false
         execShellOk("appops set com.flipafk.hub REQUEST_INSTALL_PACKAGES allow")
@@ -1106,7 +1108,7 @@ object WirelessAdbEngine {
             val safePath = rawPath.replace("\"", "").trim()
             if (safePath.isBlank()) continue
             val out = execShell(
-                "if [ -r \"$safePath\" ]; then cp \"$safePath\" /data/local/tmp/pixdesk_update.apk && [ -s /data/local/tmp/pixdesk_update.apk ] && echo COPY_OK; fi"
+                "if [ -r \"$safePath\" ]; then cp \"$safePath\" /data/local/tmp/pixdesk_update.apk && SZ=\$(wc -c < /data/local/tmp/pixdesk_update.apk 2>/dev/null) && [ \"\${SZ:-0}\" -ge $expectedMinBytes ] && echo COPY_OK; fi"
             ).orEmpty()
             if (out.contains("COPY_OK")) {
                 copiedOk = true
@@ -1117,13 +1119,30 @@ object WirelessAdbEngine {
 
         val safeComp = relaunchComponent.replace("\"", "").trim()
         val displayArg = if (relaunchDisplayId > 0) "--display $relaunchDisplayId " else ""
-        val installScript =
-            "nohup sh -c 'pm install -r -d /data/local/tmp/pixdesk_update.apk >/data/local/tmp/pixdesk_install.log 2>&1; " +
+        execShell("rm -f /data/local/tmp/pixdesk_install.log")
+        // Dùng setsid tách tiến trình hoàn toàn khỏi ADB stream để không bị SIGHUP hủy ngang khi đóng socket!
+        val innerCmd =
+            "pm install -r -d -g /data/local/tmp/pixdesk_update.apk >/data/local/tmp/pixdesk_install.log 2>&1 || " +
+                "pm install -r -d /data/local/tmp/pixdesk_update.apk >>/data/local/tmp/pixdesk_install.log 2>&1; " +
                 "rm -f /data/local/tmp/pixdesk_update.apk; " +
                 "sleep 1; " +
-                "am start --user 0 ${displayArg}--windowingMode 1 -f 0x10200000 -n \"$safeComp\" >/dev/null 2>&1' " +
-                ">/dev/null 2>&1 </dev/null &"
-        return execShellOk(installScript)
+                "am start --user 0 ${displayArg}--windowingMode 1 -f 0x10200000 -n \"$safeComp\" >/dev/null 2>&1"
+        val installScript =
+            "(setsid sh -c '$innerCmd' </dev/null >/dev/null 2>&1 &) || (nohup sh -c '$innerCmd' </dev/null >/dev/null 2>&1 &)"
+        val spawned = execShellOk(installScript)
+        if (!spawned) return false
+
+        // Đợi ngắn kiểm tra nếu pm install báo lỗi ngay lập tức (VD: chữ ký / phân tích gói) -> trả false để tự chuyển sang bộ cài trực tiếp!
+        try { Thread.sleep(1400L) } catch (_: InterruptedException) {}
+        val earlyLog = execShell("cat /data/local/tmp/pixdesk_install.log 2>/dev/null").orEmpty()
+        if (earlyLog.contains("Failure", ignoreCase = true) ||
+            earlyLog.contains("INSTALL_FAILED", ignoreCase = true) ||
+            earlyLog.contains("Exception", ignoreCase = true) ||
+            earlyLog.contains("Error", ignoreCase = true)
+        ) {
+            return false
+        }
+        return true
     }
 
     /**

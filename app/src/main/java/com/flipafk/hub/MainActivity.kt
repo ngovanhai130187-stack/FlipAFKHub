@@ -263,6 +263,9 @@ class MainActivity : ComponentActivity() {
                                 sendCoverServiceAction(
                                     if (enable) CoverWorkspaceService.ACTION_START else CoverWorkspaceService.ACTION_STOP
                                 )
+                            },
+                            onRefreshDisplayProfile = {
+                                mainHandler.postDelayed({ refreshDisplayAndRouting(force = true) }, 350L)
                             }
                         )
                         }

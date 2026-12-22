@@ -97,11 +97,19 @@ data class DrivingRouteStep(
     }
 }
 
+enum class DrivingMapStyle(val id: String, val label: String) {
+    GOOGLE_ROAD("g_road", "Đường phố"),
+    GOOGLE_HYBRID("g_hybrid", "Vệ tinh"),
+    DARK_NAV("dark", "Ban đêm")
+}
+
 data class DrivingNavigationSnapshot(
     val isCalculatingRoute: Boolean = false,
     val isRouteActive: Boolean = false,
     val isDemoSimulating: Boolean = false,
     val destinationLabel: String = "",
+    val destinationLat: Double = 0.0,
+    val destinationLon: Double = 0.0,
     val currentLat: Double = 21.0285,
     val currentLon: Double = 105.8542,
     val currentHeadingDeg: Float = 0f,
@@ -110,11 +118,14 @@ data class DrivingNavigationSnapshot(
     val totalDistanceMeters: Int = 0,
     val remainingDistanceMeters: Int = 0,
     val remainingDurationSec: Int = 0,
+    val tripDrivenMeters: Double = 0.0,
+    val tripMaxSpeedKmh: Int = 0,
     val routePolyline: List<RouteLatLng> = emptyList(),
     val steps: List<DrivingRouteStep> = emptyList(),
     val currentStepIndex: Int = 0,
     val distanceToNextManeuverMeters: Int = 0,
     val nextStep: DrivingRouteStep? = null,
+    val followingStep: DrivingRouteStep? = null,
     val latestVoiceCue: String = "",
     val voiceCueSeq: Long = 0L,
     val statusText: String = "Nhập điểm đến để dẫn đường giọng nói theo lộ trình"
@@ -137,16 +148,22 @@ object DrivingRouteEngine {
     @Volatile private var lastAnnouncedStepStage: String = ""
     @Volatile private var lastAnnouncedStreet: String = ""
     @Volatile private var lastStreetAnnounceMs: Long = 0L
+    @Volatile private var lastAutoRerouteMs: Long = 0L
 
     fun updateLiveGps(lat: Double, lon: Double, bearingDeg: Float?, speedKmh: Int) {
         if (lat == 0.0 && lon == 0.0) return
         val cur = _state.value
         if (cur.isDemoSimulating) return
 
+        val stepDist = if (cur.currentLat != 0.0) {
+            VietnamTrafficRadarEngine.haversineMeters(cur.currentLat, cur.currentLon, lat, lon)
+        } else 0.0
+        val addedTripM = if (stepDist in 2.0..180.0) stepDist else 0.0
+        val nextMaxSpd = maxOf(cur.tripMaxSpeedKmh, speedKmh)
+
         val computedHeading = when {
             bearingDeg != null && bearingDeg.isFinite() && speedKmh >= 4 -> ((bearingDeg % 360f) + 360f) % 360f
-            cur.currentLat != 0.0 && VietnamTrafficRadarEngine.haversineMeters(cur.currentLat, cur.currentLon, lat, lon) > 4.0 ->
-                VietnamTrafficRadarEngine.bearingDegrees(cur.currentLat, cur.currentLon, lat, lon)
+            stepDist > 4.0 -> VietnamTrafficRadarEngine.bearingDegrees(cur.currentLat, cur.currentLon, lat, lon)
             else -> cur.currentHeadingDeg
         }
 
@@ -169,6 +186,8 @@ object DrivingRouteEngine {
                     currentLon = lon,
                     currentHeadingDeg = computedHeading,
                     currentStreetName = nextStreet,
+                    tripDrivenMeters = it.tripDrivenMeters + addedTripM,
+                    tripMaxSpeedKmh = nextMaxSpd,
                     latestVoiceCue = cueText,
                     voiceCueSeq = cueSeq
                 )
@@ -176,7 +195,58 @@ object DrivingRouteEngine {
             return
         }
 
-        advanceProgressAlongRoute(lat, lon, computedHeading, nextStreet)
+        // Tự động tính lại lộ trình giống Google Maps nếu xe đi lệch tuyến > 75 mét!
+        val now = System.currentTimeMillis()
+        if (!cur.isCalculatingRoute &&
+            cur.destinationLat != 0.0 &&
+            cur.routePolyline.size >= 2 &&
+            (now - lastAutoRerouteMs) > 18_000L
+        ) {
+            val minOffRoute = cur.routePolyline.minOf {
+                VietnamTrafficRadarEngine.haversineMeters(lat, lon, it.lat, it.lon)
+            }
+            if (minOffRoute > 75.0) {
+                lastAutoRerouteMs = now
+                triggerAutoReroute(lat, lon, cur.destinationLat, cur.destinationLon, cur.destinationLabel)
+            }
+        }
+
+        advanceProgressAlongRoute(lat, lon, computedHeading, nextStreet, addedTripMeters = addedTripM, maxSpeedSample = nextMaxSpd)
+    }
+
+    private fun triggerAutoReroute(
+        originLat: Double,
+        originLon: Double,
+        destLat: Double,
+        destLon: Double,
+        destLabel: String
+    ) {
+        _state.update {
+            it.copy(
+                isCalculatingRoute = true,
+                latestVoiceCue = "Bạn đã đi lệch lộ trình, đang tính lại đường đi mới.",
+                voiceCueSeq = it.voiceCueSeq + 1L,
+                statusText = "Đang tự động tính lại lộ trình..."
+            )
+        }
+        scope.launch {
+            val route = fetchOsrmRoute(originLat, originLon, destLat, destLon, destLabel)
+            if (route != null) {
+                lastAnnouncedStepStage = ""
+                val firstStep = route.steps.getOrNull(1) ?: route.steps.firstOrNull()
+                _state.value = route.copy(
+                    currentLat = originLat,
+                    currentLon = originLon,
+                    tripDrivenMeters = _state.value.tripDrivenMeters,
+                    tripMaxSpeedKmh = _state.value.tripMaxSpeedKmh,
+                    latestVoiceCue = firstStep?.buildVietnameseInstruction(firstStep.distanceMeters)
+                        ?: "Đã cập nhật lộ trình mới.",
+                    voiceCueSeq = _state.value.voiceCueSeq + 1L
+                )
+            } else {
+                _state.update { it.copy(isCalculatingRoute = false) }
+            }
+        }
     }
 
     fun requestRouteToQuery(
@@ -304,6 +374,8 @@ object DrivingRouteEngine {
             isRouteActive = true,
             isDemoSimulating = true,
             destinationLabel = "Nhà hát Lớn Hà Nội (Chạy thử)",
+            destinationLat = demoPoly.last().lat,
+            destinationLon = demoPoly.last().lon,
             currentLat = demoPoly.first().lat,
             currentLon = demoPoly.first().lon,
             currentHeadingDeg = 178f,
@@ -317,6 +389,7 @@ object DrivingRouteEngine {
             currentStepIndex = 1,
             distanceToNextManeuverMeters = 390,
             nextStep = demoSteps[1],
+            followingStep = demoSteps.getOrNull(2),
             latestVoiceCue = "Bắt đầu chạy thử lộ trình trên đường Đinh Tiên Hoàng. Đi thẳng 390 mét rồi rẽ trái vào đường Tràng Tiền.",
             voiceCueSeq = _state.value.voiceCueSeq + 1L,
             statusText = "Đang chạy thử lộ trình · Giọng đọc dẫn đường hoạt động"
@@ -381,7 +454,9 @@ object DrivingRouteEngine {
         lon: Double,
         headingDeg: Float,
         streetName: String,
-        simSpeedOverride: Int? = null
+        simSpeedOverride: Int? = null,
+        addedTripMeters: Double = 0.0,
+        maxSpeedSample: Int = 0
     ) {
         val cur = _state.value
         val steps = cur.steps
@@ -432,6 +507,7 @@ object DrivingRouteEngine {
             cueSeq += 1
         }
 
+        val following = steps.getOrNull(stepIdx + 1)
         _state.update {
             it.copy(
                 currentLat = lat,
@@ -441,9 +517,12 @@ object DrivingRouteEngine {
                 currentStreetName = streetName.ifBlank { it.currentStreetName },
                 currentStepIndex = stepIdx,
                 nextStep = targetStep,
+                followingStep = following,
                 distanceToNextManeuverMeters = distToManeuver,
                 remainingDistanceMeters = remDist,
                 remainingDurationSec = remSec,
+                tripDrivenMeters = it.tripDrivenMeters + addedTripMeters,
+                tripMaxSpeedKmh = maxOf(it.tripMaxSpeedKmh, maxSpeedSample, simSpeedOverride ?: 0),
                 latestVoiceCue = cueText,
                 voiceCueSeq = cueSeq
             )
@@ -574,6 +653,8 @@ object DrivingRouteEngine {
                 isRouteActive = true,
                 isDemoSimulating = false,
                 destinationLabel = destLabel,
+                destinationLat = endLat,
+                destinationLon = endLon,
                 currentLat = startLat,
                 currentLon = startLon,
                 currentStreetName = parsedSteps.firstOrNull()?.roadName.orEmpty(),
@@ -585,6 +666,7 @@ object DrivingRouteEngine {
                 currentStepIndex = nextIdx,
                 distanceToNextManeuverMeters = distFirst,
                 nextStep = nextStep,
+                followingStep = parsedSteps.getOrNull(nextIdx + 1),
                 statusText = "Đang dẫn đường tới $destLabel (${formatDistanceShort(totalDist)})"
             )
         }.getOrNull()
@@ -637,28 +719,32 @@ object DrivingMapTileCache {
         return x to y
     }
 
-    fun getTileOrFetch(zoom: Int, x: Int, y: Int, isNight: Boolean): Bitmap? {
+    fun getTileOrFetch(zoom: Int, x: Int, y: Int, style: DrivingMapStyle): Bitmap? {
         val maxTile = 1 shl zoom
         if (y < 0 || y >= maxTile) return null
         val wrappedX = ((x % maxTile) + maxTile) % maxTile
-        val style = if (isNight) "dark" else "light"
-        val key = "${style}_${zoom}_${wrappedX}_$y"
+        val key = "${style.id}_${zoom}_${wrappedX}_$y"
         cache.get(key)?.let { return it }
 
         synchronized(inFlight) {
             if (!inFlight.add(key)) return null
         }
         scope.launch {
-            val urls = if (isNight) {
-                listOf(
-                    "https://a.basemaps.cartocdn.com/dark_all/$zoom/$wrappedX/$y.png",
-                    "https://b.basemaps.cartocdn.com/dark_all/$zoom/$wrappedX/$y.png",
-                    "https://tile.openstreetmap.org/$zoom/$wrappedX/$y.png"
-                )
-            } else {
-                listOf(
+            val server = ((wrappedX + y) and 3)
+            val urls = when (style) {
+                DrivingMapStyle.GOOGLE_ROAD -> listOf(
+                    "https://mt$server.google.com/vt/lyrs=m&hl=vi&x=$wrappedX&y=$y&z=$zoom",
                     "https://a.basemaps.cartocdn.com/rastertiles/voyager/$zoom/$wrappedX/$y.png",
                     "https://tile.openstreetmap.org/$zoom/$wrappedX/$y.png"
+                )
+                DrivingMapStyle.GOOGLE_HYBRID -> listOf(
+                    "https://mt$server.google.com/vt/lyrs=y&hl=vi&x=$wrappedX&y=$y&z=$zoom",
+                    "https://mt$server.google.com/vt/lyrs=m&hl=vi&x=$wrappedX&y=$y&z=$zoom"
+                )
+                DrivingMapStyle.DARK_NAV -> listOf(
+                    "https://a.basemaps.cartocdn.com/dark_all/$zoom/$wrappedX/$y.png",
+                    "https://b.basemaps.cartocdn.com/dark_all/$zoom/$wrappedX/$y.png",
+                    "https://mt$server.google.com/vt/lyrs=m&hl=vi&x=$wrappedX&y=$y&z=$zoom"
                 )
             }
             var bmp: Bitmap? = null
@@ -667,7 +753,7 @@ object DrivingMapTileCache {
                     val conn = (URL(u).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 5000
                         readTimeout = 6000
-                        setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.0.8")
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android 15; Mobile) PixdeskNav/1.0.8")
                     }
                     if (conn.responseCode == 200) {
                         val decoded = conn.inputStream.use { BitmapFactory.decodeStream(it) }

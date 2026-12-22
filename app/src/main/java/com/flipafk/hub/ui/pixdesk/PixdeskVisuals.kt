@@ -49,8 +49,8 @@ import kotlin.math.sin
 enum class PixdeskTab {
     HOME,
     APPS,
-    WINDOWS,
     SETTINGS,
+    WINDOWS,
     NOTIFICATIONS
 }
 
@@ -293,8 +293,8 @@ fun PixdeskTopBar(
         ) {
             TopNavIconBtn(Icons.Outlined.Home, activeTab == PixdeskTab.HOME, isDark) { onSelectTab(PixdeskTab.HOME) }
             TopNavIconBtn(Icons.Outlined.GridView, activeTab == PixdeskTab.APPS, isDark) { onSelectTab(PixdeskTab.APPS) }
-            TopNavIconBtn(Icons.Outlined.ViewCarousel, activeTab == PixdeskTab.WINDOWS, isDark) { onSelectTab(PixdeskTab.WINDOWS) }
             TopNavIconBtn(Icons.Outlined.Tune, activeTab == PixdeskTab.SETTINGS, isDark) { onSelectTab(PixdeskTab.SETTINGS) }
+            TopNavIconBtn(Icons.Outlined.ViewCarousel, activeTab == PixdeskTab.WINDOWS, isDark) { onSelectTab(PixdeskTab.WINDOWS) }
             TopNavIconBtn(
                 icon = Icons.Outlined.Notifications,
                 selected = activeTab == PixdeskTab.NOTIFICATIONS,

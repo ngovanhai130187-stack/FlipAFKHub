@@ -74,7 +74,6 @@ fun PixdeskAppDrawerScreen(
     val textSub = PixdeskColors.secondaryText(isDark)
     val labelShadow = if (isDark) Shadow(Color(0xD8000000), Offset(0f, 1.5f), 4f) else Shadow(Color(0x99FFFFFF), Offset(0f, 1f), 3f)
 
-    var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("ALL") }
     var isGridView by remember { mutableStateOf(true) }
 
@@ -88,15 +87,14 @@ fun PixdeskAppDrawerScreen(
         else baseVisible.count { it.packageName in settings.coverAllowedPackages }
     }
 
-    val visibleApps = remember(baseVisible, selectedCategory, settings.coverAllowedPackages, query) {
+    val visibleApps = remember(baseVisible, selectedCategory, settings.coverAllowedPackages) {
         baseVisible.filter { app ->
-            val catOk = when (selectedCategory) {
+            when (selectedCategory) {
                 "PINNED" -> app.isPinned
                 "BANKING" -> BankingAppCompat.isBankingOrSensitiveApp(app.packageName)
                 "COVER" -> settings.coverAllowedPackages.isEmpty() || app.packageName in settings.coverAllowedPackages
                 else -> true
             }
-            catOk && (query.isBlank() || app.label.contains(query, ignoreCase = true))
         }
     }
 
@@ -116,44 +114,9 @@ fun PixdeskAppDrawerScreen(
                 .fillMaxSize()
                 .padding(horizontal = 12.dp)
         ) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
-            // 1. Thanh tìm kiếm viên thuốc
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .background(palette.field)
-                    .border(1.dp, palette.hairlineStrong, CircleShape)
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Outlined.Search, null, Modifier.size(18.dp), tint = palette.labelTertiary)
-                Spacer(Modifier.width(10.dp))
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) {
-                        Text("Thử tìm “Zalo”, “YouTube”...", fontSize = 13.sp, color = palette.labelTertiary)
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = palette.labelPrimary, fontSize = 13.sp),
-                        cursorBrush = SolidColor(palette.brandChampagne),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Outlined.Close, "Xoá", Modifier.size(15.dp), tint = palette.labelSecondary)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // 2. Hàng Chip danh mục (không còn AFK!)
+            // 1. Hàng Chip danh mục (đã bỏ thanh tìm kiếm để hiển thị chi tiết tối đa ứng dụng!)
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -385,80 +348,56 @@ fun PixdeskAppDrawerScreen(
             .fillMaxSize()
             .padding(horizontal = 10.dp)
     ) {
-        // 1. Thanh tìm kiếm + tăng/giảm size icon trong suốt
+        // 1. Thanh công cụ gọn (đã bỏ thanh tìm kiếm để hiển thị chi tiết tối đa ứng dụng!)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cardBg)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = textSub)
-                Spacer(Modifier.width(8.dp))
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) {
-                        Text("Tìm app", fontSize = 14.sp, color = textSub)
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = textMain, fontSize = 14.sp),
-                        cursorBrush = SolidColor(textMain),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Outlined.Close, "Xoá tìm kiếm", Modifier.size(15.dp), tint = textSub)
-                    }
-                }
-            }
+            Text(
+                text = "Tất cả ứng dụng (${visibleApps.size})",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textSub
+            )
 
             Row(
                 modifier = Modifier
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(cardBg)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(btnBg)
                         .clickable { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) },
                     contentAlignment = Alignment.Center
-                ) { Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textMain) }
-                Text("${settings.iconScalePercent}%", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                ) { Text("−", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textMain) }
+                Text("${settings.iconScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(btnBg)
                         .clickable { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) },
                     contentAlignment = Alignment.Center
-                ) { Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textMain) }
+                ) { Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textMain) }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
-            if (query.isBlank() && settings.folders.isNotEmpty()) {
+            if (settings.folders.isNotEmpty()) {
                 item(key = "folders_row") {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -480,15 +419,6 @@ fun PixdeskAppDrawerScreen(
                         }
                     }
                 }
-            }
-
-            item(key = "section_apps") {
-                Text(
-                    text = if (query.isBlank()) "Tất cả ứng dụng (${visibleApps.size})" else "Kết quả (${visibleApps.size})",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textSub
-                )
             }
 
             // Lưới biểu tượng trong suốt (KHÔNG nền trắng!) — tự điều chỉnh cột theo cỡ icon
