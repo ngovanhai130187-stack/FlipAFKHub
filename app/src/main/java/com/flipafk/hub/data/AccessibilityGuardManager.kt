@@ -60,8 +60,21 @@ object AccessibilityGuardManager {
         val ctx = context.applicationContext
         appContext = ctx
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        // Tự động dọn sạch các gói hệ thống/Cài đặt nếu phiên bản cũ từng học nhầm (chống lỗi vừa bật Trợ năng đã tự tắt!)
+        val learned = prefs.getStringSet(KEY_LEARNED_SENSITIVE, null)
+        if (!learned.isNullOrEmpty()) {
+            val cleaned = learned.filterNot { BankingAppCompat.isSystemOrSettingsPackage(it) }.toSet()
+            if (cleaned.size != learned.size) {
+                prefs.edit().putStringSet(KEY_LEARNED_SENSITIVE, cleaned).apply()
+            }
+        }
         val suspended = prefs.getBoolean(KEY_SUSPENDED, false)
         val pkg = prefs.getString(KEY_SUSPENDED_PKG, null)
+        // Nếu cờ tạm ẩn bị kẹt bởi gói hệ thống -> xóa ngay!
+        if (suspended && BankingAppCompat.isSystemOrSettingsPackage(pkg)) {
+            clearSuspendedState(ctx)
+            return
+        }
         _state.value = AccessibilityGuardState(
             isTemporarilySuspended = suspended,
             suspendedForPackage = pkg,
@@ -72,6 +85,49 @@ object AccessibilityGuardManager {
                 ""
             }
         )
+    }
+
+    /**
+     * Gọi ngay khi người dùng bật Trợ năng 'Pixdesk Quick Control' thành công để xóa sạch mọi trạng thái tạm ẩn cũ.
+     */
+    fun onServiceConnectedClearSuspend(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        clearSuspendedState(ctx)
+    }
+
+    /**
+     * Bật trực tiếp dịch vụ Trợ năng 'Pixdesk Quick Control' trong 1 chạm nếu đã có WRITE_SECURE_SETTINGS hoặc Gỡ lỗi Wi-Fi
+     * (đồng thời tự động mở khoá 'Cài đặt bị hạn chế' ACCESS_RESTRICTED_SETTINGS qua ADB!).
+     */
+    fun enableAccessibilityDirectlyAsync(
+        context: Context,
+        onResult: (Boolean) -> Unit
+    ) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (FlipControlAccessibilityService.isServiceActive(ctx)) {
+            clearSuspendedState(ctx)
+            mainHandler.post { onResult(true) }
+            return
+        }
+        if (hasSecureSettingsPrivilege(ctx)) {
+            val ok = setPixdeskAccessibilityEnabledViaSecureSettings(ctx, enabled = true)
+            if (ok) clearSuspendedState(ctx)
+            mainHandler.post { onResult(ok) }
+            return
+        }
+        if (WirelessAdbEngine.isConnected()) {
+            ioScope.launch {
+                WirelessAdbEngine.execShell("appops set ${ctx.packageName} ACCESS_RESTRICTED_SETTINGS allow")
+                WirelessAdbEngine.execShell("pm grant ${ctx.packageName} android.permission.WRITE_SECURE_SETTINGS")
+                val ok = setPixdeskAccessibilityEnabledViaAdb(ctx, enabled = true)
+                if (ok) clearSuspendedState(ctx)
+                mainHandler.post { onResult(ok) }
+            }
+            return
+        }
+        mainHandler.post { onResult(false) }
     }
 
     fun hasSecureSettingsPrivilege(context: Context): Boolean {
@@ -93,6 +149,7 @@ object AccessibilityGuardManager {
 
     fun markLearnedSensitivePackage(context: Context, packageName: String) {
         if (packageName.isBlank() || packageName == context.packageName) return
+        if (BankingAppCompat.isSystemOrSettingsPackage(packageName)) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val cur = prefs.getStringSet(KEY_LEARNED_SENSITIVE, emptySet())?.toMutableSet() ?: mutableSetOf()
         if (cur.add(packageName)) {
@@ -102,6 +159,7 @@ object AccessibilityGuardManager {
 
     fun shouldProtectPackage(context: Context, packageName: String?): Boolean {
         if (packageName.isNullOrBlank() || packageName == context.packageName) return false
+        if (BankingAppCompat.isSystemOrSettingsPackage(packageName)) return false
         if (!AppRepository.settingsFlow.value.bankingSafeModeEnabled) return false
         return BankingAppCompat.isAccessibilitySensitiveApp(packageName) ||
             isLearnedSensitivePackage(context, packageName)
@@ -185,6 +243,7 @@ object AccessibilityGuardManager {
      * tự học gói app đó & tạm tắt sạch Trợ năng Pixdesk ngay lập tức (tự bật lại khi quay về Pixdesk)!
      */
     fun suspendImmediatelyForDetectedBlock(context: Context, packageName: String) {
+        if (BankingAppCompat.isSystemOrSettingsPackage(packageName)) return
         val ctx = context.applicationContext
         appContext = ctx
         markLearnedSensitivePackage(ctx, packageName)
@@ -204,10 +263,9 @@ object AccessibilityGuardManager {
             }
             return
         }
-        // Không có WRITE_SECURE_SETTINGS -> dùng API chính thức disableSelf() để giải phóng app ngay lập tức!
-        if (FlipControlAccessibilityService.disableServiceSelf()) {
-            recordSuspendedState(ctx, packageName)
-        }
+        // Không tự gọi disableSelf() khi chưa có quyền tự bật lại (WRITE_SECURE_SETTINGS / ADB),
+        // tránh việc tắt vĩnh viễn Trợ năng khiến người dùng tưởng không bật được Trợ năng!
+        // Giữ Banking Safe Mode (ẩn sạch 100% lớp phủ + thu gọn AccessibilityServiceInfo).
     }
 
     /**

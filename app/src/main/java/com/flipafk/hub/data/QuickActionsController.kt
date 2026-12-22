@@ -1034,10 +1034,15 @@ class QuickActionsController(private val context: Context) {
     }
 
     private fun startSettingsSafe(primary: Intent, fallbackAction: String? = null) {
-        primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val ok = runCatching { appCtx.startActivity(primary); true }.getOrDefault(false)
+        val fg = CoverAppLauncher.getForegroundActivity()
+        val hostCtx: Context = fg ?: appCtx
+        if (fg == null) primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val ok = runCatching { hostCtx.startActivity(primary); true }.getOrDefault(false)
         if (!ok && fallbackAction != null) {
-            runCatching { appCtx.startActivity(Intent(fallbackAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            val fb = Intent(fallbackAction).apply {
+                if (fg == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { hostCtx.startActivity(fb) }
         }
     }
 

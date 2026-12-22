@@ -153,7 +153,7 @@
         <!-- Accessibility Service cho bật/tắt Quick Tile trực tiếp, Chuột Bay & Thanh điều hướng -->
         <service
             android:name=".service.FlipControlAccessibilityService"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/accessibility_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

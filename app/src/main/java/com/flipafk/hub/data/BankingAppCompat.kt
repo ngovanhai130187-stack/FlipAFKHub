@@ -136,6 +136,21 @@ object BankingAppCompat {
     private val excludedNonBankingPrefixes: List<String> = listOf(
         "com.flipafk.hub",
         "com.android.systemui",
+        "com.android.settings",
+        "com.android.packageinstaller",
+        "com.android.permissioncontroller",
+        "com.google.android.packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.samsung.accessibility",
+        "com.samsung.android.settings",
+        "com.samsung.android.permissioncontroller",
+        "com.samsung.android.lool",
+        "com.samsung.android.app.sublauncher",
+        "com.samsung.android.app.aodservice",
+        "com.samsung.android.multistar",
+        "com.samsung.android.goodlock",
+        "com.samsung.android.honeyboard",
+        "com.google.android.inputmethod",
         "com.sec.android.app.launcher",
         "com.google.android.apps.maps",
         "com.google.android.apps.bard",
@@ -143,6 +158,34 @@ object BankingAppCompat {
         "com.facebook",
         "com.zing.zalo"
     )
+
+    /**
+     * Các gói hệ thống / Cài đặt / Trình cài đặt / Màn hình chính tuyệt đối KHÔNG BAO GIỜ bị coi là app chặn Trợ năng.
+     */
+    fun isSystemOrSettingsPackage(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return true
+        val lower = packageName.lowercase()
+        return lower == "android" ||
+            lower == "com.flipafk.hub" ||
+            lower.startsWith("com.android.settings") ||
+            lower.startsWith("com.android.systemui") ||
+            lower.startsWith("com.android.packageinstaller") ||
+            lower.startsWith("com.android.permissioncontroller") ||
+            lower.startsWith("com.google.android.packageinstaller") ||
+            lower.startsWith("com.google.android.permissioncontroller") ||
+            lower.startsWith("com.samsung.accessibility") ||
+            lower.startsWith("com.samsung.android.settings") ||
+            lower.startsWith("com.samsung.android.permissioncontroller") ||
+            lower.startsWith("com.samsung.android.lool") ||
+            lower.startsWith("com.samsung.android.biometrics") ||
+            lower.startsWith("com.samsung.android.app.sublauncher") ||
+            lower.startsWith("com.samsung.android.app.aodservice") ||
+            lower.startsWith("com.samsung.android.multistar") ||
+            lower.startsWith("com.samsung.android.goodlock") ||
+            lower.startsWith("com.samsung.android.honeyboard") ||
+            lower.startsWith("com.google.android.inputmethod") ||
+            lower.startsWith("com.sec.android.app.launcher")
+    }
 
     private val antiCheatGamePackages: Set<String> = setOf(
         "com.garena.game.kgvn",

@@ -118,6 +118,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Volatile private var isRunningQuickTile: Boolean = false
     @Volatile private var activeBankingPackage: String? = null
     @Volatile private var bankingSafeModeEnteredMs: Long = 0L
+    @Volatile private var serviceConnectedAtMs: Long = 0L
     private var lastOverlayTopologySig: String = ""
     private val debouncedOverlaySyncRunnable = Runnable { syncAllDisplayOverlays(force = false) }
 
@@ -260,7 +261,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
         cachedSettings = appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
         refreshCursorDisplayMetrics(Display.DEFAULT_DISPLAY)
+        serviceConnectedAtMs = System.currentTimeMillis()
         instanceRef = WeakReference(this)
+        AccessibilityGuardManager.onServiceConnectedClearSuspend(applicationContext)
 
         displayManager.registerDisplayListener(displayListener, mainHandler)
         if (!screenWakeReceiverRegistered) {
@@ -328,9 +331,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Tự động phát hiện BẤT KỲ app nào (kể cả app ngoài danh sách) đang bật thông báo chặn đòi tắt Trợ năng ->
-        // tự học gói app đó & tạm tắt sạch Trợ năng ngay để app chạy được 100%!
-        if (settings.bankingSafeModeEnabled && pkg.isNotBlank() && pkg != packageName && !isSystemUiOrLauncher(pkg)) {
+        // Tự động phát hiện BẤT KỲ app người dùng nào (tuyệt đối bỏ qua Cài đặt / hệ thống và 6 giây đầu sau khi vừa bật Trợ năng!)
+        // đang bật thông báo chặn đòi tắt Trợ năng -> tự học gói app đó & tạm ẩn Trợ năng an toàn!
+        if (settings.bankingSafeModeEnabled &&
+            (now - serviceConnectedAtMs) > 6_000L &&
+            pkg.isNotBlank() &&
+            pkg != packageName &&
+            !isSystemUiOrLauncher(pkg) &&
+            !BankingAppCompat.isSystemOrSettingsPackage(pkg)
+        ) {
             val eventTextJoined = event.text?.joinToString(" ").orEmpty()
             if (BankingAppCompat.looksLikeAccessibilityBlockWarning(eventTextJoined)) {
                 AccessibilityGuardManager.suspendImmediatelyForDetectedBlock(this, pkg)
@@ -513,7 +522,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun isSystemUiOrLauncher(pkg: String): Boolean {
-        return pkg == "com.android.systemui" ||
+        return BankingAppCompat.isSystemOrSettingsPackage(pkg) ||
+            pkg == "com.android.systemui" ||
             pkg == "com.sec.android.app.launcher" ||
             pkg == "com.samsung.android.app.sublauncher" ||
             pkg == "com.samsung.android.multistar" ||

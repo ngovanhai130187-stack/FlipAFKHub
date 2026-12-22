@@ -737,6 +737,9 @@ object WirelessAdbEngine {
             )
         }
         execShell("pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS")
+        // Tự động mở khoá 'Cài đặt bị hạn chế' (Restricted Settings trên Android 13–16 Samsung One UI) để bật Trợ năng mượt 100%!
+        execShell("appops set ${context.packageName} ACCESS_RESTRICTED_SETTINGS allow")
+        execShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow")
         val desktopFlagsWereOn = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_DESKTOP_FLAGS, false)
         val f1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")

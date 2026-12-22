@@ -1,5 +1,6 @@
 package com.flipafk.hub.ui.pixdesk
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
@@ -58,6 +60,7 @@ fun PixdeskPermissionWizardDialog(
     onOpenWirelessAdb: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val wizardCtx = LocalContext.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.fillMaxSize(0.94f),
@@ -115,7 +118,7 @@ fun PixdeskPermissionWizardDialog(
                                     color = Color(0xFF92400E)
                                 )
                                 Text(
-                                    "Samsung One UI mặc định khoá Trợ năng cho file APK cài ngoài. Hãy bấm nút bên dưới → nhìn góc trên bên phải bấm dấu 3 chấm (⋮) → chọn 'Cho phép cài đặt bị hạn chế'.",
+                                    "Samsung One UI (Android 14–16) mặc định khoá Trợ năng cho APK cài ngoài:\n1) Nếu nút bị mờ/báo 'Cài đặt bị hạn chế', hãy bấm Mở Trợ năng trước 1 lần.\n2) Sau đó bấm nút bên dưới → góc trên phải bấm dấu 3 chấm (⋮) → chọn 'Cho phép cài đặt bị hạn chế' (hoặc ghép Gỡ lỗi Wi-Fi ở trên để tự mở khoá 100%).",
                                     fontSize = 11.sp,
                                     color = Color(0xFF78350F),
                                     lineHeight = 15.sp
@@ -130,14 +133,40 @@ fun PixdeskPermissionWizardDialog(
                         }
                     }
 
-                    // Bước 2: Bật Pixdesk Quick Control trong Trợ năng
+                    // Bước 2: Bật Pixdesk Quick Control trong Trợ năng (tự bật 1 chạm nếu đã có quyền hệ thống/ADB!)
                     item(key = "step2_accessibility") {
+                        val canAutoEnable = toggleState.hasWriteSecureSettings || toggleState.wirelessAdbConnected
                         PermissionStepCard(
                             stepTitle = "BƯỚC 2: Bật Trợ năng 'Pixdesk Quick Control'",
-                            description = "Sau Bước 1, vào Ứng dụng đã cài đặt → Pixdesk Quick Control → Bật. Mở khoá: Bật/tắt Wi-Fi, 4G, Bluetooth, Hotspot trực tiếp + Chuột Bay + Thanh mép trái màn ngoài.",
+                            description = if (canAutoEnable) {
+                                "Đã có quyền hệ thống/ADB — bấm nút bên dưới để tự động mở khoá & bật Trợ năng 'Pixdesk Quick Control' ngay trong 1 chạm!"
+                            } else {
+                                "Sau Bước 1, vào Ứng dụng đã cài đặt → Pixdesk Quick Control → Bật. Mở khoá: Bật/tắt Wi-Fi, 4G, Bluetooth, Hotspot trực tiếp + Chuột Bay + Thanh mép trái màn ngoài."
+                            },
                             granted = toggleState.accessibilityReady,
-                            buttonText = "Mở Trợ năng (Bước 2)",
-                            onClick = { quickActions.openAccessibilitySettings() }
+                            buttonText = if (canAutoEnable && !toggleState.accessibilityReady) {
+                                "Bật Trợ năng ngay (1 chạm)"
+                            } else {
+                                "Mở Trợ năng (Bước 2)"
+                            },
+                            onClick = {
+                                if (canAutoEnable && !toggleState.accessibilityReady) {
+                                    AccessibilityGuardManager.enableAccessibilityDirectlyAsync(wizardCtx) { ok ->
+                                        quickActions.refreshNowAsync()
+                                        if (ok) {
+                                            Toast.makeText(
+                                                wizardCtx,
+                                                "Đã bật Trợ năng 'Pixdesk Quick Control' thành công! ✅",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } else {
+                                            quickActions.openAccessibilitySettings()
+                                        }
+                                    }
+                                } else {
+                                    quickActions.openAccessibilitySettings()
+                                }
+                            }
                         )
                     }
 
