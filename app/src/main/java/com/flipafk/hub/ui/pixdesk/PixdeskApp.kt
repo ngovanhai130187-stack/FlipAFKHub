@@ -730,15 +730,6 @@ fun PixdeskApp(
                                             },
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
-                                            onOpenTvCast = {
-                                                val extId = displayProfile.externalDisplayId
-                                                if (extId != null) {
-                                                    onLaunchDexDesktop(extId)
-                                                    isMouseModeActive = true
-                                                } else {
-                                                    showConnectDexDialog = true
-                                                }
-                                            },
                                             onDisableAccessibilityCompat = {
                                                 if (FlipControlAccessibilityService.disableServiceSelf()) {
                                                     refreshTogglesAsync()

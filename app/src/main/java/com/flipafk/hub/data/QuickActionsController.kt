@@ -1253,7 +1253,8 @@ class QuickActionsController(private val context: Context) {
             FlipControlAccessibilityService.toggleOneUiQuickTile(
                 keywords = listOf("smart view", "smartview", "phan chieu", "trinh chieu", "cast"),
                 friendlyName = "Smart View",
-                allowRetap = false
+                allowRetap = false,
+                onFinished = {}
             )
             return
         }
