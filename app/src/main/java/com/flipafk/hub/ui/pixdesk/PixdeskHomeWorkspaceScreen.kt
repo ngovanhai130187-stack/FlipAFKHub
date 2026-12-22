@@ -806,7 +806,7 @@ private fun AppllamaHomeWorkspaceContent(
                                 .background(if (settings.pixdeskEnabled) palette.success else palette.labelTertiary)
                         )
                         Text(
-                            text = if (settings.pixdeskEnabled) "Pixdesk V1.0.8 · Đang bật" else "Pixdesk đang tạm tắt",
+                            text = if (settings.pixdeskEnabled) "Pixdesk ${BuildConfig.VERSION_NAME} · Đang bật" else "Pixdesk đang tạm tắt",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.labelSecondary

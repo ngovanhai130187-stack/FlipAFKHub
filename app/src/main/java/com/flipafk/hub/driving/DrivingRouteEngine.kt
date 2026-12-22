@@ -554,7 +554,7 @@ object DrivingRouteEngine {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 7000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.0.8")
+                setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.0.9")
             }
             if (conn.responseCode != 200) {
                 conn.disconnect()
@@ -584,7 +584,7 @@ object DrivingRouteEngine {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 9000
-                setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.0.8")
+                setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.0.9")
             }
             if (conn.responseCode != 200) {
                 conn.disconnect()
@@ -753,7 +753,7 @@ object DrivingMapTileCache {
                     val conn = (URL(u).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 5000
                         readTimeout = 6000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android 15; Mobile) PixdeskNav/1.0.8")
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android 15; Mobile) PixdeskNav/1.0.9")
                     }
                     if (conn.responseCode == 200) {
                         val decoded = conn.inputStream.use { BitmapFactory.decodeStream(it) }

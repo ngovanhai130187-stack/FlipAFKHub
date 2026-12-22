@@ -245,7 +245,7 @@ object VietnamTrafficRadarEngine {
                     connectTimeout = 6500
                     readTimeout = 8000
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                    setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.0.8")
+                    setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.0.9")
                 }
                 conn.outputStream.use { it.write(encoded.toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode != 200) {
