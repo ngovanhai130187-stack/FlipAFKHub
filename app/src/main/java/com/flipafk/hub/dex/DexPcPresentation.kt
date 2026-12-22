@@ -55,6 +55,7 @@ import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.model.QuickToolId
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
+import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.DexVirtualKeyboardConsumer
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -140,6 +141,7 @@ class DexPcPresentation(
         super.onCreate(savedInstanceState)
         DexPeripheralManager.start(hostContext)
         SnapdragonThermalRamGovernor.start(hostContext)
+        QuickTileOrderStore.init(hostContext)
         val built = DexDesktopSurface(
             uiContext = context,
             hostContext = hostContext,
@@ -240,6 +242,7 @@ class DexWindowOverlayHost(
         if (showing) return
         DexPeripheralManager.start(hostContext)
         SnapdragonThermalRamGovernor.start(hostContext)
+        QuickTileOrderStore.init(hostContext)
         val displayCtx = hostContext.createDisplayContext(externalDisplay)
         val overlayCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
@@ -577,17 +580,56 @@ private class DexDesktopSurface(
             }
         )
 
-        // 6. Bảng Cài đặt nhanh One UI 8 góc dưới phải (khớp ảnh mẫu số 4!)
+        // 6. Bảng Cài đặt nhanh One UI 9 Liquid Glass TRƯỢT DỌC TỪ GÓC TRÊN BÊN PHẢI (V1.1.2 — đồng bộ Cover OS!)
         buildQuickPanelOverlay()
+        // Thanh kéo trạng thái mảnh góc trên phải DeX (kéo dọc hoặc bấm để trượt bảng One UI 9 xuống!)
+        val dexTopPullTrigger = TextView(uiContext).apply {
+            text = "▾ Điều khiển One UI 9"
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#B30F172A"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            }
+            var pullDownY = 0f
+            setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { pullDownY = ev.rawY; false }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (ev.rawY - pullDownY > dp(20) && quickPanelOverlay.visibility != View.VISIBLE) {
+                            toggleQuickPanel()
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+            setOnClickListener { toggleQuickPanel() }
+        }
+        rootLayout.addView(
+            dexTopPullTrigger,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = dp(8)
+                rightMargin = dp(14)
+            }
+        )
         rootLayout.addView(
             quickPanelOverlay,
             FrameLayout.LayoutParams(
-                dp(336),
+                dp(360),
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.END
+                Gravity.TOP or Gravity.END
             ).apply {
+                topMargin = dp(38)
                 rightMargin = dp(14)
-                bottomMargin = taskDp(56)
             }
         )
 
@@ -1865,7 +1907,16 @@ private class DexDesktopSurface(
     private fun toggleQuickPanel() {
         val opening = quickPanelOverlay.visibility != View.VISIBLE
         hideAllPopups()
-        if (opening) quickPanelOverlay.visibility = View.VISIBLE
+        if (opening) {
+            quickPanelOverlay.visibility = View.VISIBLE
+            quickPanelOverlay.alpha = 0f
+            quickPanelOverlay.translationY = -dp(90).toFloat()
+            quickPanelOverlay.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(200L)
+                .start()
+        }
     }
 
     private fun toggleNotificationPanel() {
@@ -2870,9 +2921,13 @@ private class DexDesktopSurface(
         qsDynamicGridContainer.removeAllViews()
         val st = currentToggleState
         val kbOn = FlipControlAccessibilityService.isFloatingKeyboardActive
-        val selectedIds = currentSettings.dexPanelToolIds.filter {
-            it != QuickToolId.WIFI.id && it != QuickToolId.BLUETOOTH.id
-        }
+        val qpOrder = QuickTileOrderStore.config.value
+        val selectedIds = currentSettings.dexPanelToolIds
+            .filter { it != QuickToolId.WIFI.id && it != QuickToolId.BLUETOOTH.id && it !in qpOrder.hiddenTileIds }
+            .sortedBy { id ->
+                val idx = qpOrder.orderedTileIds.indexOf(id)
+                if (idx >= 0) idx else Int.MAX_VALUE
+            }
 
         val tileList = mutableListOf<DexTileSpec>()
         selectedIds.forEach { id ->

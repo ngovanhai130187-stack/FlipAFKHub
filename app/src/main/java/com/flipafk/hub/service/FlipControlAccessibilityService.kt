@@ -62,6 +62,8 @@ import com.flipafk.hub.dex.DexTaskbarActions
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.WindowSessionCard
+import com.flipafk.hub.quickpanel.QuickTileOrderStore
+import com.flipafk.hub.quickpanel.TopPullDownOverlayHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -174,7 +176,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    // --- Flex Window Left-Edge Pill + Instant Floating Cover App Drawer Overlay + Virtual Nav Bar ---
+    // --- One UI 9 Top-Edge Pull-Down Overlay Host (V1.1.2 — thay thế thanh vuốt ngang mép trái!) ---
+    private var topPullDownHost: TopPullDownOverlayHost? = null
     private var edgePillView: View? = null
     private var edgePillWm: WindowManager? = null
     private var edgePillDisplayId: Int = Display.DEFAULT_DISPLAY
@@ -285,6 +288,25 @@ class FlipControlAccessibilityService : AccessibilityService() {
         appRepository = AppRepository(applicationContext)
         cachedSettings = appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
+        QuickTileOrderStore.init(applicationContext)
+        topPullDownHost = TopPullDownOverlayHost(
+            hostContext = this,
+            appRepository = appRepository,
+            quickActions = quickActions,
+            onRequestCoverHome = { cId -> launchCoverWorkspaceOnDisplay(cId, resetToDefault = true) },
+            onRequestAlilyVoice = { cId ->
+                CoverSessionStore.triggerEmergencyAlilyVoice()
+                launchCoverWorkspaceOnDisplay(cId, resetToDefault = false)
+            },
+            onRequestDexLaunch = {
+                val showIntent = Intent(this, CoverWorkspaceService::class.java)
+                    .setAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(showIntent)
+                    else startService(showIntent)
+                }
+            }
+        )
         refreshCursorDisplayMetrics(Display.DEFAULT_DISPLAY)
         serviceConnectedAtMs = System.currentTimeMillis()
         instanceRef = WeakReference(this)
@@ -329,6 +351,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         val pkg = event.packageName?.toString().orEmpty()
         val clsName = event.className?.toString().orEmpty()
+        // Tự ẩn ngay bảng Quick Panel khi có cuộc gọi đến toàn màn hình -> không bao giờ che nút Nghe / Từ chối!
+        if (pkg.contains("incallui", ignoreCase = true) ||
+            pkg.contains("telecom", ignoreCase = true) ||
+            clsName.contains("InCall", ignoreCase = true)
+        ) {
+            topPullDownHost?.collapseAll()
+            return
+        }
         val eventDisplayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { event.source?.window?.displayId }.getOrNull()
         } else {
@@ -803,8 +833,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
             val settings = AppRepository.settingsFlow.value
             cachedSettings = settings
 
+            val qpCfg = QuickTileOrderStore.config.value
             val topologySig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" } +
-                "#${settings.pixdeskEnabled}:${settings.advancedCoverLauncher}:${settings.virtualNavBarEnabled}:${settings.virtualNavBarCoverOnly}:${settings.taskScalePercent}:${settings.keyboardHeightPercent}:${settings.keyboardVietnameseTelex}:${settings.iconScalePercent}:${settings.deadInnerScreenLockEnabled}:${settings.emergencyHardwareKeysEnabled}:${CoverWorkspaceService.isDexPresentationShowing}"
+                "#${settings.pixdeskEnabled}:${settings.advancedCoverLauncher}:${settings.virtualNavBarEnabled}:${settings.virtualNavBarCoverOnly}:${settings.taskScalePercent}:${settings.keyboardHeightPercent}:${settings.keyboardVietnameseTelex}:${settings.iconScalePercent}:${settings.deadInnerScreenLockEnabled}:${settings.emergencyHardwareKeysEnabled}:${qpCfg.pullEnabled}:${qpCfg.pullMode.id}:${qpCfg.triggerHeightDp}:${qpCfg.triggerSpanMode.id}:${qpCfg.prioritizeAppPanel}:${qpCfg.showFallbackMiniDot}:${CoverWorkspaceService.isDexPresentationShowing}"
             if (!force && topologySig == lastOverlayTopologySig) return@post
             lastOverlayTopologySig = topologySig
 
@@ -822,13 +853,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 return@post
             }
 
-            // 1. Đồng bộ Thanh mép trái Flex Window
+            // 1. Đồng bộ vùng kéo từ cạnh trên xuống One UI 9 (thay thế thanh vuốt ngang mép trái cũ!)
             if (settings.pixdeskEnabled && settings.advancedCoverLauncher && isNowCoverAwakeFolded) {
-                val targetCoverId = activeCover!!.displayId
-                if (edgePillView == null || edgePillDisplayId != targetCoverId) {
-                    hideFlexEdgePillSync()
-                    showFlexEdgePillSync(activeCover)
-                }
+                showFlexEdgePillSync(activeCover)
             } else {
                 hideCoverDrawerSync()
                 hideFlexEdgePillSync()
@@ -2014,84 +2041,19 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // 4. THANH MÉP TRÁI MÀN NGOÀI + NGĂN KÉO APP NỔI TRỰC TIẾP TRÊN FLEX WINDOW!
+    // 4. VÙNG KÉO CẠNH TRÊN XUỐNG ONE UI 9 (V1.1.2 — THAY THẾ THANH VUỐT NGANG MÉP TRÁI!)
     // =========================================================================
 
     private fun showFlexEdgePillSync(explicitCover: Display? = findActiveCoverDisplay()) {
-        if (edgePillView != null) return
-
-        val targetCtx = if (explicitCover != null) createDisplayContext(explicitCover) else this
-        val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        edgePillDisplayId = explicitCover?.displayId ?: Display.DEFAULT_DISPLAY
-
-        val pill = View(targetCtx).apply {
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E6141414"))
-                cornerRadii = floatArrayOf(0f, 0f, 24f, 24f, 24f, 24f, 0f, 0f)
-                setStroke(3, Color.parseColor("#F0DCC8"))
-            }
-        }
-
-        val params = WindowManager.LayoutParams(
-            18,
-            108,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            // Đặt ở nửa trên mép trái khối vuông -> TUYỆT ĐỐI tránh xa góc trái camera & thanh điều hướng!
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            x = 0
-            y = -88
-            windowAnimations = 0
-        }
-
-        var startX = 0f
-        var startTime = 0L
-
-        pill.setOnTouchListener { _, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = ev.rawX
-                    startTime = System.currentTimeMillis()
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    val dx = ev.rawX - startX
-                    val elapsed = System.currentTimeMillis() - startTime
-                    when {
-                        dx > 55f -> performGlobalAction(GLOBAL_ACTION_RECENTS)
-                        elapsed >= 450L -> performGlobalAction(GLOBAL_ACTION_BACK)
-                        else -> toggleFloatingCoverDrawer(explicitCover)
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-
-        val added = runCatching {
-            targetWm.addView(pill, params)
-            edgePillView = pill
-            edgePillWm = targetWm
-            _flexEdgePillActiveFlow.value = true
-            true
-        }.getOrDefault(false)
-
-        if (!added && targetWm !== defaultWindowManager) {
-            runCatching {
-                defaultWindowManager.addView(pill, params)
-                edgePillView = pill
-                edgePillWm = defaultWindowManager
-                edgePillDisplayId = Display.DEFAULT_DISPLAY
-                _flexEdgePillActiveFlow.value = true
-            }
-        }
+        val targetCover = explicitCover ?: findActiveCoverDisplay() ?: return
+        val host = topPullDownHost ?: return
+        host.attach(targetCover)
+        edgePillDisplayId = targetCover.displayId
+        _flexEdgePillActiveFlow.value = QuickTileOrderStore.config.value.pullEnabled
     }
 
     private fun hideFlexEdgePillSync() {
+        topPullDownHost?.detach()
         val v = edgePillView
         val wm = edgePillWm
         if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
@@ -3342,7 +3304,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         val isEnabled: Boolean get() = instanceRef?.get() != null
-        val isFlexEdgePillActive: Boolean get() = instanceRef?.get()?.edgePillView != null
+        val isFlexEdgePillActive: Boolean get() = instanceRef?.get()?.topPullDownHost?.isAttached == true
         val isVirtualNavBarActive: Boolean get() = instanceRef?.get()?.virtualNavBarView != null
         val isFloatingKeyboardActive: Boolean get() = instanceRef?.get()?.floatingKeyboardView != null
         val isInnerTouchLockOverlayActive: Boolean get() = instanceRef?.get()?.innerLockView != null

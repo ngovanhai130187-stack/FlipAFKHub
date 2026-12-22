@@ -14,6 +14,7 @@ import android.view.Display
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.service.CoverWorkspaceService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,6 +104,8 @@ object AppDisplayProfileStore {
             })
         }
         root.put("perAppProfiles", arr)
+        QuickTileOrderStore.init(context)
+        root.put("quickPanelConfig", QuickTileOrderStore.toJsonObject())
         return root.toString(2)
     }
 
@@ -115,6 +118,7 @@ object AppDisplayProfileStore {
                 _profiles.value = restored
                 persist(context.applicationContext, restored)
             }
+            QuickTileOrderStore.importFromJsonObject(context, root.optJSONObject("quickPanelConfig"))
             val cur = AppRepository.settingsFlow.value
             repo.savePixdeskSettings(
                 cur.copy(

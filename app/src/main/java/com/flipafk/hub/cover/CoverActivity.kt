@@ -41,6 +41,7 @@ import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
+import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
@@ -105,6 +106,7 @@ class CoverActivity : ComponentActivity() {
         AccessibilityGuardManager.init(applicationContext)
         SnapdragonThermalRamGovernor.start(applicationContext)
         AppDisplayProfileStore.init(applicationContext)
+        QuickTileOrderStore.init(applicationContext)
         DexPeripheralManager.start(applicationContext)
         WirelessAdbEngine.init(applicationContext)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)

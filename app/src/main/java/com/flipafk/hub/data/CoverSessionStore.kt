@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.update
 
 enum class CoverTab(val label: String) {
     APPS("Ứng dụng"),
-    CONTROLS("Điều khiển"),
     SESSIONS("Đa nhiệm"),
     OVERVIEW("Trạng thái")
 }

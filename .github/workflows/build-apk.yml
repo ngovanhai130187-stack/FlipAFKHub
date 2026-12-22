@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Full Cover OS · One UI 9 DeX Blur · Alily AI" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — One UI 9 Top Pull-Down Panel · Full Cover OS · DeX" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Full Cover OS · One UI 9 DeX Blur · Alily AI" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — One UI 9 Top Pull-Down Panel · Full Cover OS · DeX" \
               --notes-file release-notes.md \
               --latest
           fi
