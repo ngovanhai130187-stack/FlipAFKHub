@@ -152,11 +152,11 @@ fun CoverWorkspaceScreen(
     val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
 
-    // Tự động chuyển màn ngoài sang Bàn di chuột S24 Ultra sau 5 giây CHỈ KHI đang kết nối màn rời/TV DeX!
+    // Tự động biến màn ngoài điện thoại thành Remote & Bàn di chuột ngay khi xuất Samsung DeX lên TV/Màn rời!
     LaunchedEffect(displayProfile.hasExternalDexDisplay, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
-        if (displayProfile.hasExternalDexDisplay && settings.turnOffPhoneScreenOnDex && settings.coverAsTouchpadOnDex) {
+        if (displayProfile.hasExternalDexDisplay && (settings.coverAsTouchpadOnDex || settings.turnOffPhoneScreenOnDex)) {
             if (!isCoverDexTouchpadOpen) {
-                delay(5000L)
+                delay(900L)
                 isCoverDexTouchpadOpen = true
             }
         } else if (!displayProfile.hasExternalDexDisplay && isCoverDexTouchpadOpen) {
@@ -350,9 +350,12 @@ fun CoverWorkspaceScreen(
                 TouchpadModeOverlay(
                     connectedTargetName = displayProfile.externalDisplayName ?: "Màn hình rời DeX",
                     targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
+                    pinnedApps = allowedCoverApps.take(6),
                     pointerScale = settings.pointerSize.scale,
                     initialSensitivity = settings.touchSensitivity,
                     onSensitivityChanged = { updateSettings(settings.copy(touchSensitivity = it)) },
+                    isWirelessAdbConnected = toggleState.wirelessAdbConnected,
+                    onOpenWirelessAdb = { onExpandToInnerScreen() },
                     onOpenPermissionWizard = { quickActions.openAccessibilitySettings() },
                     onCursorMove = { x, y -> CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y) },
                     onCursorClick = { CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true },
@@ -365,6 +368,23 @@ fun CoverWorkspaceScreen(
                         onLaunchExternalDex()
                     },
                     onToggleDexStartMenu = { CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() },
+                    onToggleDexSearch = { CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() },
+                    onToggleDexQuickPanel = { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() },
+                    onToggleDexNotifications = { CoverWorkspaceService.activeDexPresentation?.toggleNotificationsFromTouchpad() },
+                    onSendBackDex = {
+                        val handled = CoverWorkspaceService.activeDexPresentation?.handleBackFromRemote() == true
+                        if (!handled) {
+                            val extId = displayProfile.externalDisplayId
+                            if (extId != null) FlipControlAccessibilityService.performBack(extId)
+                        }
+                    },
+                    onSendRecentsDex = {
+                        val extId = displayProfile.externalDisplayId
+                        if (extId != null) FlipControlAccessibilityService.performRecents(extId)
+                    },
+                    onLaunchAppExternal = { app ->
+                        CoverWorkspaceService.activeDexPresentation?.launchAppFromRemote(app)
+                    },
                     onOpenBluetoothSettings = { quickActions.openBluetoothDetail() },
                     onExitMouseMode = { isCoverDexTouchpadOpen = false }
                 )
@@ -1366,7 +1386,12 @@ fun CoverWorkspaceScreen(
                                             CoverPillBtn(
                                                 if (displayProfile.hasExternalDexDisplay) "Mở DeX ✅" else "Chiếu TV DeX",
                                                 false, btnBg, textMain, Modifier.weight(1f)
-                                            ) { onLaunchExternalDex() }
+                                            ) {
+                                                onLaunchExternalDex()
+                                                if (displayProfile.hasExternalDexDisplay) {
+                                                    isCoverDexTouchpadOpen = true
+                                                }
+                                            }
                                         }
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             CoverPillBtn("Chạm 2 lần bật", false, btnBg, textMain, Modifier.weight(1f)) {

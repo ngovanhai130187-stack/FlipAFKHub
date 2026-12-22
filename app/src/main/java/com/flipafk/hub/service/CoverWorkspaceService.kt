@@ -639,15 +639,21 @@ class CoverWorkspaceService : Service() {
             placement = placement,
             activityName = app.activityName
         ) { res ->
-            if (res.launched) {
+            if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
                 CoverSessionStore.recordSession(
-                    WindowSessionCard(app.packageName, app.label, if (res.mirroredOnExternal) "Chiếu lên TV" else "Độc lập trên DeX")
+                    WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX")
                 )
                 val disp = displayManager.getDisplay(extDisplayId)
-                if (disp != null) hideDexForLaunchedApp(disp, res.mirroredOnExternal)
+                if (disp != null) hideDexForLaunchedApp(disp, false)
                 systemTaskbar?.refresh()
             } else {
-                Toast.makeText(this, res.message ?: "Không thể mở ${app.label} trên DeX", Toast.LENGTH_LONG).show()
+                // Không mở lên màn hình điện thoại — đưa về giao diện DeX TV và mở ngay trong Cửa sổ PC DeX!
+                dexSuppressedForDisplayId = null
+                isMirrorModeActive = false
+                showDexPresentationOnExternal()
+                mainHandler.postDelayed({
+                    activeDexPresentation?.launchAppFromRemote(app)
+                }, 280L)
             }
         }
     }

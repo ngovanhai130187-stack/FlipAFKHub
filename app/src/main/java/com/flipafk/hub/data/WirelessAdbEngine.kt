@@ -743,12 +743,15 @@ object WirelessAdbEngine {
         val desktopFlagsWereOn = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_DESKTOP_FLAGS, false)
         val f1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
+        val f1b = execShellOk("settings put global force_desktop_mode 1")
         val f2 = execShellOk("settings put global enable_freeform_support 1")
         val f3 = execShellOk("settings put global force_resizable_activities 1")
         val f4 = execShellOk("settings put global enable_non_resizable_multi_window 1")
+        execShellOk("settings put global development_settings_enabled 1")
+        execShellOk("settings put global force_allow_on_external 1")
         execShellOk("settings put system cover_screen_continue_apps 1")
         execShellOk("settings put system sub_display_continue_apps_on_cover 1")
-        if (f1 || f2 || f3 || f4) {
+        if (f1 || f1b || f2 || f3 || f4) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_DESKTOP_FLAGS, true)
                 .apply()
@@ -1304,12 +1307,13 @@ object WirelessAdbEngine {
     }
 
     /**
-     * Kiểm tra nhanh gói [packageName] có đang hiện diện / chạy ở tầng top trên màn hình [displayId] hay không.
+     * Kiểm tra CHÍNH XÁC gói [packageName] có thực sự đang hiển thị trên đúng màn hình [displayId] hay không
+     * (chống 100% lỗi báo thành công giả khi app bị đẩy nhầm về màn hình điện thoại Display #0 hoặc Cover Display #1!).
      */
     fun isPackageVisibleOnDisplay(packageName: String, displayId: Int): Boolean {
         if (!isConnected() || packageName.isBlank()) return false
         val out = execShellWithFastRetry(
-            "dumpsys activity containers | grep -E \"Display #$displayId|mResumedActivity|topResumedActivity|Task\\{\" | head -n 45"
+            "dumpsys activity containers | grep -E \"Display #|mResumedActivity|topResumedActivity|Task\\{\" | head -n 90"
         ).orEmpty()
         if (out.isNotBlank()) {
             var inTargetDisplay = false
@@ -1319,16 +1323,29 @@ object WirelessAdbEngine {
                     inTargetDisplay = trimmed.contains("Display #$displayId ") ||
                         trimmed.endsWith("Display #$displayId") ||
                         trimmed.contains("Display #$displayId:")
-                }
-                if (inTargetDisplay && trimmed.contains("$packageName/")) {
+                } else if (inTargetDisplay && trimmed.contains("$packageName/")) {
                     return true
                 }
             }
         }
         val winOut = execShellWithFastRetry(
-            "dumpsys window displays | grep -E \"displayId=$displayId|mCurrentFocus|mFocusedApp\""
+            "dumpsys window displays | grep -E \"Display: mDisplayId=|displayId=|mCurrentFocus|mFocusedApp\" | head -n 90"
         ).orEmpty()
-        return winOut.contains("$packageName/")
+        if (winOut.isNotBlank()) {
+            var inTargetWin = false
+            for (line in winOut.lines()) {
+                val trimmed = line.trim()
+                if (trimmed.contains("mDisplayId=") || trimmed.contains("displayId=")) {
+                    inTargetWin = trimmed.contains("mDisplayId=$displayId ") ||
+                        trimmed.endsWith("mDisplayId=$displayId") ||
+                        trimmed.contains("displayId=$displayId ") ||
+                        trimmed.endsWith("displayId=$displayId")
+                } else if (inTargetWin && trimmed.contains("$packageName/")) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /**
@@ -1472,18 +1489,13 @@ object WirelessAdbEngine {
         val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
         val alreadyOnExt = isPackageVisibleOnDisplay(packageName, displayId)
 
-        fun tryStartAndVerify(cmd: String, verifyDisplay: Boolean = true): Boolean {
+        fun tryStartAndVerify(cmd: String): Boolean {
             val out = execShellWithFastRetry(cmd)
             if (!isAmStartSuccessful(out)) return false
-            val broughtExisting = out?.contains("Warning: Activity not started", ignoreCase = true) == true
-            if (broughtExisting && !alreadyOnExt) {
-                // Task cũ có thể đang nằm ở màn điện thoại (Display 0) -> xác minh thật xem có lên displayId không!
-                return isPackageVisibleOnDisplay(packageName, displayId)
-            }
-            if (verifyDisplay && !alreadyOnExt) {
-                return isPackageVisibleOnDisplay(packageName, displayId) || !isPackageVisibleOnDisplay(packageName, 0)
-            }
-            return true
+            try { Thread.sleep(240L) } catch (_: InterruptedException) {}
+            // XÁC MINH NGHIÊM NGẶT: App BẮT BUỘC phải xuất hiện trên đúng Display #$displayId (màn rời DeX),
+            // TUYỆT ĐỐI không chấp nhận khi bị Android đẩy ngược sang điện thoại (Display #0 hoặc Cover Display #1)!
+            return isPackageVisibleOnDisplay(packageName, displayId)
         }
 
         // 1. Ưu tiên mở cửa sổ nổi Freeform trên màn rời DeX nếu người dùng bật
@@ -1502,35 +1514,35 @@ object WirelessAdbEngine {
             ) return true
         }
 
-        // 3. Mở bằng cờ đơn nhiệm chuẩn trên màn rời DeX
+        // 3. Mở bằng cờ đơn nhiệm chuẩn (không ép windowingMode vì một số màn rời One UI chỉ nhận mặc định)
         if (tryStartAndVerify(
-                "am start -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+                "am start -W --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
             )
         ) return true
 
-        // 4. KHẮC PHỤC TRIỆT ĐỂ LỖI singleTask BỊ KẸT Ở MÀN ĐIỆN THOẠI (Display 0):
-        // Dùng `-S` để tạo phiên sạch ngay trên `--display $displayId`, đảm bảo 100% app (Zalo, YouTube, Chrome, Facebook...)
-        // chạy ĐỘC LẬP hoàn toàn trên màn hình rời DeX!
+        // 4. KHẮC PHỤC TRIỆT ĐỂ LỖI singleTask BỊ KẸT Ở MÀN ĐIỆN THOẠI (Display 0 / 1):
+        // Dùng `-S` để tạo phiên sạch ngay trên `--display $displayId` và xác minh app THỰC SỰ nằm trên Display #$displayId!
         val desiredWinMode = if (freeform && !isSensitive) 5 else 1
-        val outForceExt = execShellWithFastRetry(
-            "am start -S -W --user 0 --display $displayId --windowingMode $desiredWinMode -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
-        )
-        if (isAmStartSuccessful(outForceExt)) {
-            if (isPackageVisibleOnDisplay(packageName, displayId) || !isPackageVisibleOnDisplay(packageName, 0)) {
-                return true
-            }
-        }
-        if (desiredWinMode == 5) {
-            val outForceExtFull = execShellWithFastRetry(
+        if (tryStartAndVerify(
+                "am start -S -W --user 0 --display $displayId --windowingMode $desiredWinMode -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+            )
+        ) return true
+
+        if (desiredWinMode == 5 && tryStartAndVerify(
                 "am start -S -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
             )
-            if (isAmStartSuccessful(outForceExtFull)) return true
-        }
+        ) return true
 
-        val outCmd = execShellWithFastRetry(
-            "cmd activity start-activity --user 0 --display $displayId -f $singleTaskFlags -n \"$resolvedComponent\""
-        )
-        return isAmStartSuccessful(outCmd)
+        if (tryStartAndVerify(
+                "cmd activity start-activity --user 0 --display $displayId -f $singleTaskFlags -n \"$resolvedComponent\""
+            )
+        ) return true
+
+        // Nếu app vừa bị hệ thống đẩy nhầm sang điện thoại (Display 0 hoặc Display 1) -> lập tức đưa Pixdesk Touchpad về lại màn điện thoại!
+        if (isPackageVisibleOnDisplay(packageName, 0) || isPackageVisibleOnDisplay(packageName, 1)) {
+            execShellWithFastRetry("am start --user 0 -f 0x10200000 -n com.flipafk.hub/.MainActivity")
+        }
+        return false
     }
 
     /**

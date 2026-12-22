@@ -2979,18 +2979,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         placement = placement,
                         activityName = app.activityName
                     ) { res ->
-                        if (res.launched) {
+                        if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
                             CoverSessionStore.recordSession(
-                                WindowSessionCard(app.packageName, app.label, if (res.mirroredOnExternal) "Chiếu lên TV" else "Độc lập trên DeX")
+                                WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX")
                             )
-                            CoverWorkspaceService.notifyDexAppLaunchedById(extDisplay.displayId, res.mirroredOnExternal)
+                            CoverWorkspaceService.notifyDexAppLaunchedById(extDisplay.displayId, false)
                             dexSystemTaskbar?.refresh()
                         } else {
-                            Toast.makeText(
-                                this@FlipControlAccessibilityService,
-                                res.message ?: "Không mở được ${app.label} trên DeX",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            // Không mở lên điện thoại — mở trực tiếp trong Cửa sổ PC trên giao diện Samsung DeX TV!
+                            showDexHome { it.launchAppFromRemote(app) }
                         }
                     }
                 },

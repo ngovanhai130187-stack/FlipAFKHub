@@ -16,10 +16,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -79,6 +82,11 @@ fun TouchpadModeOverlay(
     onCursorDragHold: (Boolean) -> Boolean = { false },
     onShowDesktopDex: () -> Unit = {},
     onToggleDexStartMenu: () -> Unit = {},
+    onToggleDexSearch: () -> Unit = {},
+    onToggleDexQuickPanel: () -> Unit = {},
+    onToggleDexNotifications: () -> Unit = {},
+    onSendBackDex: () -> Unit = {},
+    onSendRecentsDex: () -> Unit = {},
     onLaunchAppExternal: (AppItem) -> Unit = {},
     onOpenDexSettings: () -> Unit = {},
     onOpenBluetoothSettings: () -> Unit = {},
@@ -702,59 +710,120 @@ fun TouchpadModeOverlay(
             }
         }
 
-        // 3. VÙNG CLICKPAD MẢNH Ở CẠNH ĐÁY GIỐNG BÀN DI CHUỘT LAPTOP / S24 ULTRA (KHÔNG MÀU TÍM!)
-        Row(
+        // 3. THANH REMOTE CHỌN CÔNG CỤ SAMSUNG DeX + VÙNG CLICKPAD TRÁI / DESKTOP / PHẢI (ĐIỆN THOẠI LÀM REMOTE CHUYÊN NGHIỆP!)
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(46.dp)
                 .background(Color(0xFF07090D))
                 .border(0.5.dp, Color(0xFF1A1F2B))
         ) {
-            Box(
+            // Hàng Remote điều khiển & chọn nhanh mọi công cụ trên giao diện Samsung DeX TV
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(onClick = performLeftClick),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Trái", fontSize = 11.sp, color = Color(0xFF64748B))
+                @Composable
+                fun RemoteToolChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, highlight: Boolean = false, onClick: () -> Unit) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (highlight) Color(0xFF1D4ED8) else Color(0xFF131824))
+                            .border(0.8.dp, if (highlight) Color(0xFF60A5FA) else Color(0xFF232B3D), RoundedCornerShape(12.dp))
+                            .clickable(onClick = onClick)
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(icon, label, Modifier.size(14.dp), tint = if (highlight) Color.White else Color(0xFFCBD5E1))
+                        Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (highlight) Color.White else Color(0xFFCBD5E1), maxLines = 1)
+                    }
+                }
+                RemoteToolChip(Icons.Outlined.Apps, "Ứng dụng", highlight = true) {
+                    onToggleDexStartMenu()
+                    subtleStatusText = "Mở ngăn kéo ứng dụng trên DeX"
+                }
+                RemoteToolChip(Icons.Outlined.Search, "Tìm kiếm") {
+                    onToggleDexSearch()
+                    subtleStatusText = "Mở tìm kiếm trên DeX"
+                }
+                RemoteToolChip(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại") {
+                    onSendBackDex()
+                    subtleStatusText = "Quay lại trên màn hình DeX"
+                }
+                RemoteToolChip(Icons.Outlined.DesktopWindows, "Desktop") {
+                    onShowDesktopDex()
+                    subtleStatusText = "Về màn hình chính DeX"
+                }
+                RemoteToolChip(Icons.Outlined.ViewCarousel, "Đa nhiệm") {
+                    onSendRecentsDex()
+                    subtleStatusText = "Đa nhiệm trên DeX"
+                }
+                RemoteToolChip(Icons.Outlined.Tune, "Nhanh") {
+                    onToggleDexQuickPanel()
+                    subtleStatusText = "Bảng điều khiển nhanh trên DeX"
+                }
+                RemoteToolChip(Icons.Outlined.Notifications, "Thông báo") {
+                    onToggleDexNotifications()
+                    subtleStatusText = "Trung tâm thông báo trên DeX"
+                }
             }
 
-            Box(
+            Row(
                 modifier = Modifier
-                    .width(0.8.dp)
-                    .fillMaxHeight(0.5f)
-                    .align(Alignment.CenterVertically)
-                    .background(Color(0xFF1E2433))
-            )
-
-            Box(
-                modifier = Modifier
-                    .width(64.dp)
-                    .fillMaxHeight()
-                    .clickable(onClick = onShowDesktopDex),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .border(0.5.dp, Color(0xFF1A1F2B))
             ) {
-                Icon(Icons.Outlined.DesktopWindows, "Desktop DeX", tint = Color(0xFF64748B), modifier = Modifier.size(17.dp))
-            }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(onClick = performLeftClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Chuột trái", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                }
 
-            Box(
-                modifier = Modifier
-                    .width(0.8.dp)
-                    .fillMaxHeight(0.5f)
-                    .align(Alignment.CenterVertically)
-                    .background(Color(0xFF1E2433))
-            )
+                Box(
+                    modifier = Modifier
+                        .width(0.8.dp)
+                        .fillMaxHeight(0.5f)
+                        .align(Alignment.CenterVertically)
+                        .background(Color(0xFF1E2433))
+                )
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable(onClick = performRightClick),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Phải", fontSize = 11.sp, color = Color(0xFF64748B))
+                Box(
+                    modifier = Modifier
+                        .width(64.dp)
+                        .fillMaxHeight()
+                        .clickable(onClick = onShowDesktopDex),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.DesktopWindows, "Desktop DeX", tint = Color(0xFF60A5FA), modifier = Modifier.size(17.dp))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(0.8.dp)
+                        .fillMaxHeight(0.5f)
+                        .align(Alignment.CenterVertically)
+                        .background(Color(0xFF1E2433))
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(onClick = performRightClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Chuột phải", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                }
             }
         }
 

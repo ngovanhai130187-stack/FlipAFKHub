@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.ContextThemeWrapper
 import android.view.Display
 import android.view.Gravity
 import android.view.InputDevice
@@ -26,6 +27,11 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -82,6 +88,8 @@ interface DexDesktopHost {
     fun showDesktopFromTouchpad()
     fun toggleQuickPanelFromTouchpad()
     fun toggleNotificationsFromTouchpad()
+    fun handleBackFromRemote(): Boolean
+    fun launchAppFromRemote(app: AppItem)
     fun dismiss()
 }
 
@@ -194,6 +202,8 @@ class DexPcPresentation(
     override fun showDesktopFromTouchpad() { surface?.showDesktopFromTouchpad() }
     override fun toggleQuickPanelFromTouchpad() { surface?.toggleQuickPanelFromTouchpad() }
     override fun toggleNotificationsFromTouchpad() { surface?.toggleNotificationsFromTouchpad() }
+    override fun handleBackFromRemote(): Boolean = surface?.handleBackFromRemote() == true
+    override fun launchAppFromRemote(app: AppItem) { surface?.launchAppFromRemote(app) }
 
     override fun dismiss() {
         surface?.dispose()
@@ -299,6 +309,8 @@ class DexWindowOverlayHost(
     override fun showDesktopFromTouchpad() { surface?.showDesktopFromTouchpad() }
     override fun toggleQuickPanelFromTouchpad() { surface?.toggleQuickPanelFromTouchpad() }
     override fun toggleNotificationsFromTouchpad() { surface?.toggleNotificationsFromTouchpad() }
+    override fun handleBackFromRemote(): Boolean = surface?.handleBackFromRemote() == true
+    override fun launchAppFromRemote(app: AppItem) { surface?.launchAppFromRemote(app) }
 
     override fun dismiss() {
         val view = surface?.rootLayout
@@ -353,6 +365,21 @@ private class DexDesktopSurface(
     private lateinit var taskbarBatteryPill: TextView
     private lateinit var taskbarNotifDot: DexGlyphView
     private lateinit var taskbarClockDate: TextView
+
+    // Built-in One UI 9 DeX PC Window (chạy 100% độc lập ngay trên TV/Smart View mà KHÔNG đẩy app về điện thoại!)
+    private lateinit var dexPcWindowOverlay: LinearLayout
+    private lateinit var dexWinIconView: ImageView
+    private lateinit var dexWinTitleView: TextView
+    private lateinit var dexWinUrlView: TextView
+    private lateinit var dexWinMaximizeBtn: TextView
+    private lateinit var dexWinBodyContainer: FrameLayout
+    private var dexWebView: WebView? = null
+    private var dexActiveWindowApp: AppItem? = null
+    private var dexWindowMaximized: Boolean = true
+    private var dexWinInfoScroll: ScrollView? = null
+    private var dexWinInfoTitle: TextView? = null
+    private var dexWinInfoDesc: TextView? = null
+    private var dexWinCurrentUrl: String = ""
 
     // Centered One UI 9 Search / Finder Popup
     private lateinit var searchPopupOverlay: LinearLayout
@@ -477,6 +504,18 @@ private class DexDesktopSurface(
             )
         }
         rootLayout.addView(wallpaperImage)
+
+        // 1.5. Cửa sổ Ứng dụng PC tích hợp chạy 100% trên màn hình Samsung DeX TV (giữ nguyên điện thoại làm Remote/Chuột!)
+        buildDexPcWindowOverlay()
+        rootLayout.addView(
+            dexPcWindowOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                bottomMargin = taskDp(48)
+            }
+        )
 
         // 2. Huy hiệu thiết bị ngoại vi tối giản góc trên phải (CHỈ hiện khi cắm Chuột/Phím USB Hub hoặc Bluetooth!)
         peripheralBadgeTop = TextView(uiContext).apply {
@@ -1483,10 +1522,8 @@ private class DexDesktopSurface(
             gravity = Gravity.CENTER_VERTICAL
         }
         leftCluster.addView(glyphBtn(DexGlyph.RECENTS, "Đa nhiệm") { FlipControlAccessibilityService.performRecents(externalDisplay.displayId) })
-        leftCluster.addView(glyphBtn(DexGlyph.HOME, "Màn hình chính") { hideAllPopups() })
-        leftCluster.addView(glyphBtn(DexGlyph.BACK, "Quay lại") {
-            if (isAnyPopupOpen()) hideAllPopups() else FlipControlAccessibilityService.performBack(externalDisplay.displayId)
-        })
+        leftCluster.addView(glyphBtn(DexGlyph.HOME, "Màn hình chính") { showDesktopFromTouchpad() })
+        leftCluster.addView(glyphBtn(DexGlyph.BACK, "Quay lại") { handleBackFromRemote() })
         bar.addView(
             leftCluster,
             FrameLayout.LayoutParams(
@@ -1723,7 +1760,12 @@ private class DexDesktopSurface(
 
     fun showDesktopFromTouchpad() {
         if (!isShowingProvider()) return
-        mainHandler.post { hideAllPopups() }
+        mainHandler.post {
+            hideAllPopups()
+            if (::dexPcWindowOverlay.isInitialized) {
+                dexPcWindowOverlay.visibility = View.GONE
+            }
+        }
     }
 
     fun toggleQuickPanelFromTouchpad() {
@@ -1734,6 +1776,377 @@ private class DexDesktopSurface(
     fun toggleNotificationsFromTouchpad() {
         if (!isShowingProvider()) return
         mainHandler.post { toggleNotificationPanel() }
+    }
+
+    fun handleBackFromRemote(): Boolean {
+        if (!isShowingProvider()) return false
+        mainHandler.post {
+            when {
+                isAnyPopupOpen() -> hideAllPopups()
+                ::dexPcWindowOverlay.isInitialized && dexPcWindowOverlay.visibility == View.VISIBLE -> {
+                    val wv = dexWebView
+                    if (wv != null && wv.visibility == View.VISIBLE && wv.canGoBack()) {
+                        wv.goBack()
+                    } else {
+                        dexPcWindowOverlay.visibility = View.GONE
+                    }
+                }
+                else -> FlipControlAccessibilityService.performBack(externalDisplay.displayId)
+            }
+        }
+        return true
+    }
+
+    fun launchAppFromRemote(app: AppItem) {
+        if (!isShowingProvider()) return
+        mainHandler.post { launchAppFromDex(app) }
+    }
+
+    // =========================================================================
+    // CỬA SỔ ỨNG DỤNG PC TÍCH HỢP CHẠY TRỰC TIẾP TRÊN GIAO DIỆN SAMSUNG DeX TV!
+    // =========================================================================
+
+    private fun buildDexPcWindowOverlay() {
+        dexPcWindowOverlay = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FA121620"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
+            }
+            setOnClickListener { /* Giữ cửa sổ PC đang mở */ }
+        }
+
+        // Thanh tiêu đề cửa sổ PC chuẩn Samsung DeX (Icon · Tên app · ← → ↻ · Thanh địa chỉ · Phóng to/Thu gọn · Ẩn · Đóng)
+        val titleBar = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#FF181D2B"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42))
+        }
+
+        dexWinIconView = ImageView(uiContext).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) }
+        }
+        titleBar.addView(dexWinIconView)
+
+        dexWinTitleView = TextView(uiContext).apply {
+            text = "Pixdesk DeX"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(10)
+            }
+        }
+        titleBar.addView(dexWinTitleView)
+
+        fun navIconBtn(label: String, bgHex: String = "#26FFFFFF", onTap: () -> Unit): TextView = TextView(uiContext).apply {
+            text = label
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = pillBg(bgHex, 8)
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(26)).apply { marginEnd = dp(5) }
+            setOnClickListener { onTap() }
+        }
+
+        titleBar.addView(navIconBtn("←") {
+            val wv = dexWebView
+            if (wv != null && wv.canGoBack()) wv.goBack()
+        })
+        titleBar.addView(navIconBtn("→") {
+            val wv = dexWebView
+            if (wv != null && wv.canGoForward()) wv.goForward()
+        })
+        titleBar.addView(navIconBtn("↻") { dexWebView?.reload() })
+
+        dexWinUrlView = TextView(uiContext).apply {
+            text = "https://www.google.com"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = pillBg("#1CFFFFFF", 12)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(4)
+                marginEnd = dp(8)
+            }
+            setOnClickListener { openWebUrlInDexWindow("https://www.google.com", "Google Tìm kiếm", null) }
+        }
+        titleBar.addView(dexWinUrlView)
+
+        // Nút Ẩn xuống Taskbar
+        titleBar.addView(navIconBtn("—") { dexPcWindowOverlay.visibility = View.GONE })
+        // Nút Phóng to / Cửa sổ nổi
+        dexWinMaximizeBtn = navIconBtn("❐") {
+            dexWindowMaximized = !dexWindowMaximized
+            applyDexWindowLayoutSize()
+        }
+        titleBar.addView(dexWinMaximizeBtn)
+        // Nút Đóng cửa sổ
+        titleBar.addView(navIconBtn("✕", "#CCDC2626") {
+            dexPcWindowOverlay.visibility = View.GONE
+            dexWebView?.loadUrl("about:blank")
+            dexActiveWindowApp?.let { active -> runningApps.removeAll { it.packageName == active.packageName } }
+            dexActiveWindowApp = null
+            renderTaskbarApps(pickTaskbarPinnedApps())
+        })
+
+        dexPcWindowOverlay.addView(titleBar)
+
+        dexWinBodyContainer = FrameLayout(uiContext).apply {
+            setBackgroundColor(Color.parseColor("#FF0F131C"))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        dexPcWindowOverlay.addView(dexWinBodyContainer)
+    }
+
+    private fun applyDexWindowLayoutSize() {
+        val lp = dexPcWindowOverlay.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (dexWindowMaximized) {
+            lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+            lp.height = FrameLayout.LayoutParams.MATCH_PARENT
+            lp.gravity = Gravity.TOP or Gravity.START
+            lp.setMargins(0, 0, 0, taskDp(48))
+            if (::dexWinMaximizeBtn.isInitialized) dexWinMaximizeBtn.text = "❐"
+        } else {
+            val w = (rootLayout.width * 0.80f).toInt().coerceAtLeast(dp(560))
+            val h = ((rootLayout.height - taskDp(48)) * 0.82f).toInt().coerceAtLeast(dp(360))
+            lp.width = w
+            lp.height = h
+            lp.gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
+            lp.setMargins(0, dp(26), 0, taskDp(54))
+            if (::dexWinMaximizeBtn.isInitialized) dexWinMaximizeBtn.text = "□"
+        }
+        dexPcWindowOverlay.layoutParams = lp
+    }
+
+    @Suppress("SetJavaScriptEnabled")
+    private fun ensureDexWebView(): WebView? {
+        dexWebView?.let { return it }
+        val created = runCatching {
+            val themed = ContextThemeWrapper(uiContext, android.R.style.Theme_Material_NoActionBar)
+            WebView(themed)
+        }.getOrElse {
+            runCatching { WebView(hostContext.applicationContext) }.getOrNull()
+        } ?: return null
+
+        created.apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.WHITE)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.userAgentString =
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val u = request?.url?.toString().orEmpty()
+                    if (u.startsWith("http://") || u.startsWith("https://")) {
+                        dexWinCurrentUrl = u
+                        mainHandler.post { if (::dexWinUrlView.isInitialized) dexWinUrlView.text = u }
+                        return false // Giữ 100% bên trong cửa sổ DeX trên TV, KHÔNG mở sang điện thoại!
+                    }
+                    return true
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (!url.isNullOrBlank() && url != "about:blank") {
+                        dexWinCurrentUrl = url
+                        mainHandler.post { if (::dexWinUrlView.isInitialized) dexWinUrlView.text = url }
+                    }
+                }
+            }
+        }
+        dexWebView = created
+        dexWinBodyContainer.addView(created)
+        return created
+    }
+
+    private fun openWebUrlInDexWindow(url: String, title: String, app: AppItem?) {
+        hideAllPopups()
+        dexActiveWindowApp = app
+        dexWinTitleView.text = title
+        dexWinUrlView.text = url
+        dexWinCurrentUrl = url
+        if (app?.iconBitmap != null) {
+            dexWinIconView.setImageBitmap(app.iconBitmap)
+            dexWinIconView.visibility = View.VISIBLE
+        } else {
+            dexWinIconView.visibility = View.GONE
+        }
+        dexWinInfoScroll?.visibility = View.GONE
+        val wv = ensureDexWebView()
+        if (wv != null) {
+            wv.visibility = View.VISIBLE
+            wv.loadUrl(url)
+        }
+        dexWindowMaximized = (currentPlacement == DexWindowPlacement.FULLSCREEN)
+        applyDexWindowLayoutSize()
+        dexPcWindowOverlay.visibility = View.VISIBLE
+        if (app != null) {
+            runningApps.removeAll { it.packageName == app.packageName }
+            runningApps.add(0, app)
+            renderTaskbarApps(pickTaskbarPinnedApps())
+        }
+    }
+
+    private fun resolveWebAppUrlForPackage(app: AppItem): String? {
+        val p = app.packageName.lowercase()
+        val l = app.label.lowercase()
+        return when {
+            p.contains("chrome") || p.contains("sbrowser") || p.contains("browser") || p.contains("firefox") || p.contains("opera") || p.contains("edge") || p == "com.google.android.googlequicksearchbox" ->
+                "https://www.google.com/?hl=vi"
+            p == "com.android.vending" || l.contains("ch play") || l.contains("play store") ->
+                "https://play.google.com/store/apps?hl=vi"
+            p.contains("youtube") -> "https://www.youtube.com"
+            p.contains("facebook.katana") || p.contains("facebook.lite") -> "https://www.facebook.com"
+            p.contains("facebook.orca") -> "https://www.messenger.com"
+            p.contains("tiktok") || p.contains("musically") -> "https://www.tiktok.com"
+            p.contains("zalo") -> "https://chat.zalo.me"
+            p.contains("maps") -> "https://www.google.com/maps?hl=vi"
+            p.contains("gm") && p.contains("google") -> "https://mail.google.com"
+            p.contains("docs") && p.contains("google") -> "https://docs.google.com"
+            p.contains("drive") -> "https://drive.google.com"
+            p.contains("openai") || l.contains("chatgpt") -> "https://chatgpt.com"
+            p.contains("bard") || l.contains("gemini") -> "https://gemini.google.com"
+            p.contains("instagram") -> "https://www.instagram.com"
+            p.contains("telegram") -> "https://web.telegram.org"
+            p.contains("shopee") -> "https://shopee.vn"
+            p.contains("lazada") -> "https://www.lazada.vn"
+            p.contains("netflix") -> "https://www.netflix.com"
+            p.contains("spotify") -> "https://open.spotify.com"
+            p.contains("zing") && p.contains("mp3") -> "https://zingmp3.vn"
+            p.contains("twitter") -> "https://x.com"
+            p.contains("reddit") -> "https://www.reddit.com"
+            p.contains("wikipedia") -> "https://vi.wikipedia.org"
+            p.contains("vnexpress") -> "https://vnexpress.net"
+            else -> null
+        }
+    }
+
+    private fun openDexPcWindowForApp(app: AppItem, blockReason: String?) {
+        val p = app.packageName.lowercase()
+        if (p == "com.android.settings" || p.contains("settings")) {
+            hideAllPopups()
+            quickPanelOverlay.visibility = View.VISIBLE
+            return
+        }
+        val webUrl = resolveWebAppUrlForPackage(app)
+        if (webUrl != null) {
+            openWebUrlInDexWindow(webUrl, "${app.label} · DeX PC", app)
+            return
+        }
+
+        // App gốc thuần Android bị Smart View TV chặn Activity trên Display rời -> hiện thẻ PC ngay trên TV DeX (KHÔNG mở về điện thoại!)
+        hideAllPopups()
+        dexActiveWindowApp = app
+        dexWinTitleView.text = "${app.label} · Samsung DeX"
+        dexWinUrlView.text = "Chế độ độc lập trên Màn rời #${externalDisplay.displayId}"
+        if (app.iconBitmap != null) {
+            dexWinIconView.setImageBitmap(app.iconBitmap)
+            dexWinIconView.visibility = View.VISIBLE
+        } else {
+            dexWinIconView.visibility = View.GONE
+        }
+        dexWebView?.visibility = View.GONE
+
+        if (dexWinInfoScroll == null) {
+            val col = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(28), dp(28), dp(28), dp(28))
+            }
+            val titleTv = TextView(uiContext).apply {
+                textSize = 18f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(12)
+                }
+            }
+            val descTv = TextView(uiContext).apply {
+                textSize = 13f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                gravity = Gravity.CENTER
+                setLineSpacing(dp(4).toFloat(), 1f)
+                layoutParams = LinearLayout.LayoutParams(dp(560), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(20)
+                }
+            }
+            val btnRow = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            fun actionChip(label: String, hex: String, onTap: () -> Unit): TextView = TextView(uiContext).apply {
+                text = label
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                background = pillBg(hex, 14)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(10)
+                }
+                setOnClickListener { onTap() }
+            }
+            btnRow.addView(actionChip("🌐 Mở Trình duyệt PC", "#2563EB") {
+                openWebUrlInDexWindow("https://www.google.com/?hl=vi", "Trình duyệt PC · DeX", dexActiveWindowApp)
+            })
+            btnRow.addView(actionChip("▶ Mở YouTube TV", "#DC2626") {
+                openWebUrlInDexWindow("https://www.youtube.com", "YouTube · DeX PC", dexActiveWindowApp)
+            })
+            btnRow.addView(actionChip("🛍 Mở CH Play Web", "#059669") {
+                openWebUrlInDexWindow("https://play.google.com/store/apps?hl=vi", "CH Play · DeX PC", dexActiveWindowApp)
+            })
+            col.addView(titleTv)
+            col.addView(descTv)
+            col.addView(btnRow)
+            dexWinInfoTitle = titleTv
+            dexWinInfoDesc = descTv
+            dexWinInfoScroll = ScrollView(uiContext).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                addView(col)
+            }
+            dexWinBodyContainer.addView(dexWinInfoScroll)
+        }
+
+        val adbStatus = if (WirelessAdbEngine.isConnected()) "Đã kết nối" else "Chưa kết nối"
+        dexWinInfoTitle?.text = "${app.label} không thể tự mở trực tiếp trên Smart View TV"
+        dexWinInfoDesc?.text = buildString {
+            append("Pixdesk đã CHẶN việc mở '${app.label}' ngược về màn hình điện thoại để giữ điện thoại luôn làm Remote/Chuột điều khiển.\n\n")
+            append("• Trạng thái Gỡ lỗi Wi-Fi (ADB): $adbStatus · Màn hình rời #${externalDisplay.displayId}\n")
+            append("• Để chạy 100% ứng dụng Android gốc độc lập trên TV/Màn hình rời:\n")
+            append("  1) Ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk (tự bật chế độ Desktop) rồi khởi động lại máy 1 lần.\n")
+            append("  2) Khuyên dùng cáp USB-C → HDMI nếu Smart View của Samsung khóa ứng dụng bên thứ 3.\n")
+            if (!blockReason.isNullOrBlank()) append("\nChi tiết: $blockReason")
+        }
+        dexWinInfoScroll?.visibility = View.VISIBLE
+        dexWindowMaximized = false
+        applyDexWindowLayoutSize()
+        dexPcWindowOverlay.visibility = View.VISIBLE
+        runningApps.removeAll { it.packageName == app.packageName }
+        runningApps.add(0, app)
+        renderTaskbarApps(pickTaskbarPinnedApps())
     }
 
     // =========================================================================
@@ -2564,6 +2977,11 @@ private class DexDesktopSurface(
 
     private fun launchAppFromDex(app: AppItem) {
         hideAllPopups()
+        // Nếu app đang mở sẵn trong Cửa sổ PC DeX trên TV -> hiện lại ngay tức thì!
+        if (dexActiveWindowApp?.packageName == app.packageName && ::dexPcWindowOverlay.isInitialized) {
+            dexPcWindowOverlay.visibility = View.VISIBLE
+            return
+        }
         CoverAppLauncher.launchAppIndependentOnDex(
             context = hostContext,
             packageName = app.packageName,
@@ -2571,26 +2989,18 @@ private class DexDesktopSurface(
             placement = currentPlacement,
             activityName = app.activityName
         ) { res ->
-            if (res.launched) {
+            if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
                 runningApps.removeAll { it.packageName == app.packageName }
                 runningApps.add(0, app)
                 renderTaskbarApps(pickTaskbarPinnedApps())
-                // Luôn ẩn cả Desktop ở MainActivity lẫn CoverWorkspaceService và đánh dấu không tự bật đè lại!
+                // App đã XÁC MINH chạy ĐỘC LẬP 100% trên màn hình rời DeX -> ẩn Desktop, giữ thanh Taskbar DeX trên TV & Remote trên điện thoại!
                 onAppLaunchedHide()
-                CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = res.mirroredOnExternal)
-                if (res.mirroredOnExternal) {
-                    Toast.makeText(
-                        hostContext,
-                        res.message ?: "Đang chiếu ${app.label} từ điện thoại — bấm nút ○ trên thanh tác vụ để quay lại Desktop",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
+                CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = false)
             } else {
-                Toast.makeText(
-                    hostContext,
-                    res.message ?: "Không thể mở '${app.label}' độc lập trên DeX.",
-                    Toast.LENGTH_LONG
-                ).show()
+                // TUYỆT ĐỐI KHÔNG mở ngược lên màn hình điện thoại! Mở ngay Cửa sổ Ứng dụng PC trực tiếp trên giao diện Samsung DeX TV!
+                mainHandler.post {
+                    openDexPcWindowForApp(app, res.message)
+                }
             }
         }
     }
@@ -2616,9 +3026,9 @@ private class DexDesktopSurface(
             if (rootLayout.width > 0 && rootLayout.height > 0) {
                 val x = (cursorNormX * rootLayout.width).coerceIn(2f, (rootLayout.width - 2).toFloat())
                 val y = (cursorNormY * rootLayout.height).coerceIn(2f, (rootLayout.height - 2).toFloat())
-                // Hit-test trực tiếp View bấm được (icon app / nút taskbar / ngăn kéo app) để click 100% trúng, không bao giờ bị ScrollView nuốt sự kiện!
+                // Hit-test trực tiếp View bấm được (nhưng với WebView phải gửi MotionEvent chạm thật để click trúng link/nút bên trong trang web!)
                 val directTarget = findClickableChildAt(rootLayout, x, y)
-                if (directTarget != null && directTarget !== rootLayout) {
+                if (directTarget != null && directTarget !== rootLayout && directTarget !is WebView) {
                     directTarget.performClick()
                     return@Runnable
                 }
@@ -2627,7 +3037,7 @@ private class DexDesktopSurface(
             dispatchMotion(MotionEvent.ACTION_DOWN, downTime, downTime)
             mainHandler.postDelayed({
                 dispatchMotion(MotionEvent.ACTION_UP, downTime, SystemClock.uptimeMillis())
-            }, 16L)
+            }, 24L)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) runClick.run() else mainHandler.post(runClick)
         return true
@@ -2685,6 +3095,13 @@ private class DexDesktopSurface(
     fun dispatchScroll(deltaX: Float, deltaY: Float): Boolean {
         if (!isShowingProvider() || rootLayout.width <= 0) return false
         mainHandler.post {
+            val wv = dexWebView
+            if (wv != null && ::dexPcWindowOverlay.isInitialized &&
+                dexPcWindowOverlay.visibility == View.VISIBLE && wv.visibility == View.VISIBLE
+            ) {
+                wv.scrollBy((-deltaX * 1.4f).toInt(), (-deltaY * 1.8f).toInt())
+                return@post
+            }
             val startX = (cursorNormX * rootLayout.width).coerceIn(20f, (rootLayout.width - 20).toFloat())
             val startY = (cursorNormY * rootLayout.height).coerceIn(20f, (rootLayout.height - 20).toFloat())
             val steps = 5
@@ -2755,6 +3172,11 @@ private class DexDesktopSurface(
 
     fun dispose() {
         FlipControlAccessibilityService.setDexDirectTextConsumer(null)
+        runCatching {
+            dexWebView?.stopLoading()
+            dexWebView?.destroy()
+        }
+        dexWebView = null
         refreshJob?.cancel()
         scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)

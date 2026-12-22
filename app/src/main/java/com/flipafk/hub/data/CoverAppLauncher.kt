@@ -175,12 +175,12 @@ object CoverAppLauncher {
         val resolvedActivity = activityName?.takeIf { it.isNotBlank() }
             ?: resolveLauncherComponent(context, packageName)?.className
 
-        // Nếu là ứng dụng Ngân hàng / Ví điện tử / VNeID / Game Anti-Cheat ->
-        // tự ẩn lớp phủ & tạm ẩn sạch Trợ năng Pixdesk (sẽ tự bật lại khi quay về Pixdesk) TRƯỚC khi khởi chạy!
-        val isWired = !isWirelessOrMirrorDisplay(extDisp)
+        // BẮT BUỘC 100% CHẠY TRÊN MÀN HÌNH RỜI DeX (TUYỆT ĐỐI KHÔNG BAO GIỜ MỞ NGƯỢC VỀ MÀN HÌNH ĐIỆN THOẠI!):
+        // Nếu màn rời không cho phép chạy Activity độc lập -> trả launched=false để giao diện DeX trên TV mở cửa sổ PC trực tiếp
+        // mà KHÔNG làm gián đoạn Remote/Chuột trên điện thoại!
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
-            // Tầng 1 (Ưu tiên cao nhất cho CẢ màn rời có dây HDMI lẫn không dây):
-            // Wireless ADB (am start -W --user 0 --display <id> + xử lý singleTask bị kẹt ở màn điện thoại)
+            // Tầng 1 (Ưu tiên cao nhất cho CẢ màn rời HDMI lẫn TV Smart View):
+            // Wireless ADB (am start --display <id> kèm xác minh chặt chẽ app THỰC SỰ nằm trên Display #<id>!)
             if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 WirelessAdbEngine.launchAppOnExternalDisplayAsync(
@@ -198,114 +198,49 @@ object CoverAppLauncher {
                             resolvedActivity = resolvedActivity,
                             targetDisp = extDisp,
                             placement = placement,
-                            requireDisplayAllowed = isWired
+                            requireDisplayAllowed = true
                         )
                         if (nativeOk) {
                             onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
-                        } else if (isWired) {
+                        } else {
                             onResult(
                                 LaunchResult(
                                     launched = false,
                                     landedOnTargetDisplay = false,
                                     effectiveDisplayId = externalDisplayId,
-                                    message = WIRED_BLOCKED_MESSAGE
+                                    message = if (isWirelessOrMirrorDisplay(extDisp)) SMART_VIEW_DESKTOP_WINDOW_HINT else WIRED_BLOCKED_MESSAGE,
+                                    mirroredOnExternal = false
                                 )
                             )
-                        } else {
-                            launchSmartViewMirrorFallback(context, packageName, resolvedActivity, externalDisplayId, placement, onResult)
                         }
                     }
                 }
                 return@prepareForSensitiveAppLaunch
             }
 
-            // Tầng 2: Native Multi-Display (ActivityOptions.launchDisplayId + LauncherApps)
+            // Tầng 2: Native Multi-Display (CHỈ chạy khi hệ thống xác nhận Display #<id> thực sự cho phép startActivity!)
             val nativeOk = tryStartStrictlyOnExternalDisplay(
                 context = context,
                 packageName = packageName,
                 resolvedActivity = resolvedActivity,
                 targetDisp = extDisp,
                 placement = placement,
-                requireDisplayAllowed = isWired
+                requireDisplayAllowed = true
             )
             if (nativeOk) {
                 onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
-            } else if (isWired) {
+            } else {
                 onResult(
                     LaunchResult(
                         launched = false,
                         landedOnTargetDisplay = false,
                         effectiveDisplayId = externalDisplayId,
-                        message = WIRED_BLOCKED_MESSAGE
+                        message = if (isWirelessOrMirrorDisplay(extDisp)) SMART_VIEW_DESKTOP_WINDOW_HINT else WIRED_BLOCKED_MESSAGE,
+                        mirroredOnExternal = false
                     )
                 )
-            } else {
-                launchSmartViewMirrorFallback(context, packageName, resolvedActivity, externalDisplayId, placement, onResult)
             }
         }
-    }
-
-    private fun launchSmartViewMirrorFallback(
-        context: Context,
-        packageName: String,
-        resolvedActivity: String?,
-        externalDisplayId: Int,
-        placement: DexWindowPlacement,
-        onResult: (LaunchResult) -> Unit
-    ) {
-        val launcherCtx = resolveLaunchContext(context)
-        val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
-        if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
-            WirelessAdbEngine.launchAppForSmartViewMirrorAsync(
-                packageName = packageName,
-                activityName = resolvedActivity,
-                freeform = useFreeform
-            ) { adbMirrorOk ->
-                if (adbMirrorOk) {
-                    CoverSessionStore.notifyMirroredAppLaunched()
-                    onResult(
-                        LaunchResult(
-                            launched = true,
-                            landedOnTargetDisplay = true,
-                            effectiveDisplayId = Display.DEFAULT_DISPLAY,
-                            message = MIRROR_MODE_MESSAGE,
-                            mirroredOnExternal = true
-                        )
-                    )
-                } else {
-                    val localIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity)?.apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                    }
-                    val localOk = localIntent != null && tryStartLocallyBulletproof(launcherCtx, packageName, resolvedActivity, localIntent)
-                    if (localOk) CoverSessionStore.notifyMirroredAppLaunched()
-                    onResult(
-                        LaunchResult(
-                            launched = localOk,
-                            landedOnTargetDisplay = localOk,
-                            effectiveDisplayId = Display.DEFAULT_DISPLAY,
-                            message = if (localOk) "Đang chiếu trực tiếp lên màn rời #$externalDisplayId — bấm DeX để quay lại" else "Không thể mở ứng dụng này lúc này.",
-                            mirroredOnExternal = localOk
-                        )
-                    )
-                }
-            }
-            return
-        }
-
-        val localIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        }
-        val localOk = localIntent != null && tryStartLocallyBulletproof(launcherCtx, packageName, resolvedActivity, localIntent)
-        if (localOk) CoverSessionStore.notifyMirroredAppLaunched()
-        onResult(
-            LaunchResult(
-                launched = localOk,
-                landedOnTargetDisplay = localOk,
-                effectiveDisplayId = Display.DEFAULT_DISPLAY,
-                message = if (localOk) "Đang chiếu trực tiếp lên màn rời #$externalDisplayId — bấm DeX để quay lại" else "Không thể mở ứng dụng này lúc này.",
-                mirroredOnExternal = localOk
-            )
-        )
     }
 
     private fun prepareBankingSafeModeIfNeeded(packageName: String) {
@@ -745,8 +680,8 @@ object CoverAppLauncher {
     private const val WIRED_BLOCKED_MESSAGE =
         "Màn hình rời chưa cho phép mở ứng dụng độc lập. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk (tự bật chế độ Desktop), sau đó khởi động lại điện thoại."
 
-    private const val MIRROR_MODE_MESSAGE =
-        "Phản chiếu không dây (Smart View) chỉ chiếu lại màn hình điện thoại. Để ứng dụng chạy độc lập như máy tính, hãy cắm cáp USB-C → HDMI."
+    private const val SMART_VIEW_DESKTOP_WINDOW_HINT =
+        "Smart View TV đang chặn ứng dụng Android chạy trực tiếp trên màn rời — đang mở ngay trong cửa sổ PC DeX trên TV (điện thoại giữ nguyên làm Remote/Chuột)."
 
     @Suppress("DEPRECATION")
     private fun computeDesktopPlacementBounds(

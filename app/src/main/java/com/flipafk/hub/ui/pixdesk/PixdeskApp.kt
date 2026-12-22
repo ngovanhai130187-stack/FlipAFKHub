@@ -231,16 +231,14 @@ fun PixdeskApp(
         }
     }
 
-    // Khi thực sự cắm màn rời HDMI/USB-C hoặc TV Smart View -> sau 3 giây chuyển hẳn điện thoại thành Bàn di chuột DeX
-    // (mọi ứng dụng hoạt động hoàn toàn trên màn rời DeX, điện thoại chỉ đóng vai trò chuột điều khiển!).
+    // Khi thực sự cắm màn rời HDMI/USB-C hoặc TV Smart View -> chuyển nhanh điện thoại thành Remote & Bàn di chuột DeX
+    // (mọi ứng dụng hoạt động hoàn toàn trên giao diện Samsung DeX TV, điện thoại đóng vai trò điều khiển chuột/remote!).
     // Khi rút cáp / ngắt TV -> tự động thoát bàn di chuột ngay lập tức (giống hệt S24 Ultra DeX!)
     LaunchedEffect(isRealDexConnected, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
-        if (isRealDexConnected && settings.turnOffPhoneScreenOnDex && settings.coverAsTouchpadOnDex) {
+        if (isRealDexConnected && (settings.turnOffPhoneScreenOnDex || settings.coverAsTouchpadOnDex)) {
             if (!isMouseModeActive) {
-                for (sec in 3 downTo 1) {
-                    mouseCountdownSeconds = sec
-                    delay(1000L)
-                }
+                mouseCountdownSeconds = 1
+                delay(1000L)
                 mouseCountdownSeconds = null
                 isMouseModeActive = true
             }
@@ -269,20 +267,32 @@ fun PixdeskApp(
             }
 
             if (targetingExternalDex && extId != null) {
-                CoverAppLauncher.launchAppIndependentOnDex(
-                    context = context,
-                    packageName = item.packageName,
-                    externalDisplayId = extId,
-                    placement = placement,
-                    activityName = item.activityName
-                ) { res ->
-                    if (res.launched) {
-                        CoverWorkspaceService.notifyDexAppLaunchedById(extId, res.mirroredOnExternal)
-                        CoverSessionStore.recordSession(WindowSessionCard(item.packageName, item.label, if (res.mirroredOnExternal) "Chiếu lên TV" else "Độc lập trên DeX"))
-                    } else if (!res.message.isNullOrBlank()) {
-                        CoverSessionStore.setSystemBlockMessage(res.message)
-                        Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
-                        if (!WirelessAdbEngine.isConnected()) showWirelessAdbDialog = true
+                // Bắt buộc mở ứng dụng trên giao diện Samsung DeX TV và chuyển điện thoại thành Remote/Bàn di chuột!
+                val activeHost = CoverWorkspaceService.activeDexPresentation
+                if (activeHost != null && activeHost.isHostShowing) {
+                    activeHost.launchAppFromRemote(item)
+                    isMouseModeActive = true
+                } else {
+                    CoverAppLauncher.launchAppIndependentOnDex(
+                        context = context,
+                        packageName = item.packageName,
+                        externalDisplayId = extId,
+                        placement = placement,
+                        activityName = item.activityName
+                    ) { res ->
+                        if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
+                            CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
+                            CoverSessionStore.recordSession(WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX"))
+                            isMouseModeActive = true
+                        } else {
+                            // Đưa lên giao diện Samsung DeX TV + mở cửa sổ PC tích hợp trên TV, giữ điện thoại làm Remote/Chuột!
+                            onLaunchDexDesktop(extId)
+                            isMouseModeActive = true
+                            scope.launch {
+                                delay(350L)
+                                CoverWorkspaceService.activeDexPresentation?.launchAppFromRemote(item)
+                            }
+                        }
                     }
                 }
             } else {
@@ -394,29 +404,48 @@ fun PixdeskApp(
                                 displayProfile.externalDisplayId?.let(onLaunchDexDesktop)
                             },
                             onToggleDexStartMenu = onToggleDexStartMenu,
+                            onToggleDexSearch = { CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() },
+                            onToggleDexQuickPanel = { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() },
+                            onToggleDexNotifications = { CoverWorkspaceService.activeDexPresentation?.toggleNotificationsFromTouchpad() },
+                            onSendBackDex = {
+                                val handled = CoverWorkspaceService.activeDexPresentation?.handleBackFromRemote() == true
+                                if (!handled) {
+                                    val extId = displayProfile.externalDisplayId
+                                    if (extId != null) FlipControlAccessibilityService.performBack(extId)
+                                }
+                            },
+                            onSendRecentsDex = {
+                                val extId = displayProfile.externalDisplayId
+                                if (extId != null) FlipControlAccessibilityService.performRecents(extId)
+                            },
                             onLaunchAppExternal = { app ->
                                 val extId = displayProfile.externalDisplayId
                                 if (extId == null) {
                                     Toast.makeText(context, "Chưa phát hiện màn hình rời One UI 9 DeX.", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    val placement = if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
-                                    CoverAppLauncher.launchAppIndependentOnDex(
-                                        context = context,
-                                        packageName = app.packageName,
-                                        externalDisplayId = extId,
-                                        placement = placement,
-                                        activityName = app.activityName
-                                    ) { res ->
-                                        if (res.launched) {
-                                            CoverWorkspaceService.notifyDexAppLaunchedById(extId, res.mirroredOnExternal)
-                                            CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, if (res.mirroredOnExternal) "Chiếu lên TV" else "Độc lập trên DeX"))
-                                        } else {
-                                            Toast.makeText(
-                                                context,
-                                                res.message ?: "Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần để chạy app độc lập trên màn rời DeX.",
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                            if (!WirelessAdbEngine.isConnected()) showWirelessAdbDialog = true
+                                    val activeHost = CoverWorkspaceService.activeDexPresentation
+                                    if (activeHost != null && activeHost.isHostShowing) {
+                                        activeHost.launchAppFromRemote(app)
+                                    } else {
+                                        val placement = if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
+                                        CoverAppLauncher.launchAppIndependentOnDex(
+                                            context = context,
+                                            packageName = app.packageName,
+                                            externalDisplayId = extId,
+                                            placement = placement,
+                                            activityName = app.activityName
+                                        ) { res ->
+                                            if (res.launched && res.landedOnTargetDisplay) {
+                                                CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
+                                                CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
+                                            } else {
+                                                onLaunchDexDesktop(extId)
+                                                Toast.makeText(
+                                                    context,
+                                                    res.message ?: "Đang mở trên giao diện DeX TV — giữ điện thoại làm Remote/Chuột",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
                                         }
                                     }
                                 }
@@ -440,7 +469,13 @@ fun PixdeskApp(
                             },
                             onLaunchDexNow = {
                                 val extId = displayProfile.externalDisplayId
-                                if (extId != null) onLaunchDexDesktop(extId) else showConnectDexDialog = true
+                                if (extId != null) {
+                                    onLaunchDexDesktop(extId)
+                                    showFullControlScreen = false
+                                    isMouseModeActive = true
+                                } else {
+                                    showConnectDexDialog = true
+                                }
                             },
                             onOpenWallpaper = { showWallpaperDialog = true },
                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },
@@ -535,6 +570,8 @@ fun PixdeskApp(
                                                 val extId = displayProfile.externalDisplayId
                                                 if (extId != null) {
                                                     onLaunchDexDesktop(extId)
+                                                    // Ngay khi xuất DeX -> lập tức biến điện thoại thành Remote & Bàn di chuột điều khiển DeX!
+                                                    isMouseModeActive = true
                                                 } else {
                                                     showConnectDexDialog = true
                                                 }
