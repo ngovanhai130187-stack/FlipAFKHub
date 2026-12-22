@@ -70,6 +70,7 @@ fun PixdeskHomeWorkspaceScreen(
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
     onOpenDrivingMode: () -> Unit = {},
+    onOpenLilyAi: () -> Unit = {},
     onDisableAccessibilityCompat: () -> Unit = {},
     onRepairCoverGeometry: () -> Unit = {},
     onCancelCountdown: () -> Unit
@@ -107,6 +108,7 @@ fun PixdeskHomeWorkspaceScreen(
             onConnectTvMirror = onConnectTvMirror,
             onOpenAirMouse = onOpenAirMouse,
             onOpenDrivingMode = onOpenDrivingMode,
+            onOpenLilyAi = onOpenLilyAi,
             onDisableAccessibilityCompat = onDisableAccessibilityCompat,
             onRepairCoverGeometry = onRepairCoverGeometry,
             onCancelCountdown = onCancelCountdown
@@ -366,35 +368,66 @@ fun PixdeskHomeWorkspaceScreen(
             }
         }
 
-        // 3.5. Thẻ Hỗ trợ Lái xe (Biển báo · Đèn giao thông · Người đọc tiếng Việt) — đã bỏ trợ lý Gemini!
+        // 3.5. Thẻ Hỗ trợ Lái xe Pro & Trợ lý Chatbot Lily AI Box
         item(key = "home_driving_bar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF0369A1))))
-                    .clickable(onClick = onOpenDrivingMode)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF0369A1))))
+                        .clickable(onClick = onOpenDrivingMode)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x33FFFFFF)),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(21.dp), tint = Color.White)
+                        Box(
+                            modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x33FFFFFF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(21.dp), tint = Color.White)
+                        }
+                        Column {
+                            Text("Lái xe Pro · Google Maps 3D & 46 Biển VN", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Xe chân thực · Cảnh báo 30m biển cấm & đèn đỏ · Tự bật DND", fontSize = 10.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
+                        }
                     }
-                    Column {
-                        Text("Lái xe + Radar Camera VN & Maps", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                        Text("Đồng hồ GPS · Camera phạt nguội · Đèn đỏ · HUD nổi Google Maps", fontSize = 10.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
-                    }
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Color.White)
                 }
-                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Color.White)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF6D28D9), Color(0xFFDB2777))))
+                        .clickable(onClick = onOpenLilyAi)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x33FFFFFF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(21.dp), tint = Color.White)
+                        }
+                        Column {
+                            Text("Lily AI Box · Chatbox & Gọi thoại AI", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Trò chuyện giọng nói · Điều khiển máy · Bộ nhớ riêng · Gemini/GPT", fontSize = 10.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
+                        }
+                    }
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Color.White)
+                }
             }
         }
 
@@ -632,6 +665,7 @@ private fun AppllamaHomeWorkspaceContent(
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
     onOpenDrivingMode: () -> Unit,
+    onOpenLilyAi: () -> Unit,
     onDisableAccessibilityCompat: () -> Unit,
     onRepairCoverGeometry: () -> Unit,
     onCancelCountdown: () -> Unit
@@ -856,7 +890,7 @@ private fun AppllamaHomeWorkspaceContent(
                     )
                 }
 
-                // Thẻ Hỗ trợ Lái xe V1.0.8: Map trực tiếp + Biểu tượng xe + Đồng hồ + Giọng đọc dẫn đường
+                // Thẻ Hỗ trợ Lái xe Pro & Trợ lý Chatbot Lily AI Box
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -875,8 +909,33 @@ private fun AppllamaHomeWorkspaceContent(
                     ) {
                         Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(19.dp), tint = Color.White)
                         Column {
-                            Text("Lái xe · Bản đồ · Giọng đọc lộ trình", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                            Text("Đồng hồ tốc độ · Biểu tượng xe trên Map · Rẽ trái/phải · Biển báo", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
+                            Text("Lái xe Pro · Google Maps 3D & 46 Biển VN", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Xe chân thực · Cảnh báo 30m biển cấm & đèn đỏ · Tự bật DND", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
+                        }
+                    }
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Color.White)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF6D28D9), Color(0xFFEC4899))))
+                        .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenLilyAi)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(19.dp), tint = Color.White)
+                        Column {
+                            Text("Lily AI Box · Chatbox & Gọi thoại AI", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Nói chuyện rảnh tay · Điều khiển máy · Bộ nhớ riêng · Gemini/GPT", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
                         }
                     }
                     Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Color.White)

@@ -124,6 +124,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Volatile private var lastFoldAutoLaunchMs: Long = 0L
     @Volatile private var lastQuickTileActionMs: Long = 0L
     @Volatile private var isRunningQuickTile: Boolean = false
+    @Volatile private var lastInnerMirrorRefreshMs: Long = 0L
     @Volatile private var activeBankingPackage: String? = null
     @Volatile private var bankingSafeModeEnteredMs: Long = 0L
     @Volatile private var serviceConnectedAtMs: Long = 0L
@@ -392,15 +393,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (activeCoverPkg == packageName) return
         val msSinceAppLaunch = now - CoverSessionStore.state.value.lastCoverUserAppLaunchMs
         if (!eventIsFromInnerDisplay &&
-            msSinceAppLaunch > 3_500L &&
+            msSinceAppLaunch > 6_000L &&
             settings.replaceSamsungCoverHome &&
             isSamsungOrGoodLockCoverHome(activeCoverPkg, clsName)
         ) {
-            if (now - lastHomeReplaceMs > 650L) {
+            if (now - lastHomeReplaceMs > 900L) {
                 lastHomeReplaceMs = now
                 mainHandler.post {
                     val stillMsSinceLaunch = System.currentTimeMillis() - CoverSessionStore.state.value.lastCoverUserAppLaunchMs
-                    if (!isRunningQuickTile && !keyguardManager.isKeyguardLocked && stillMsSinceLaunch > 3_500L) {
+                    if (!isRunningQuickTile && !keyguardManager.isKeyguardLocked && stillMsSinceLaunch > 6_000L) {
                         val topNow = detectTopPackageOnDisplay(coverId)
                         if (topNow.isBlank() || topNow == activeCoverPkg || isSamsungOrGoodLockCoverHome(topNow, clsName)) {
                             launchCoverWorkspaceOnDisplay(coverId, resetToDefault = false)
@@ -420,7 +421,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             eventTextJoinedForUnfold.contains("unfold phone")
         if (looksLikeUnfoldPrompt && !eventIsFromInnerDisplay) {
             val pendingPkg = CoverSessionStore.state.value.lastCoverUserAppPkg
-            if (!pendingPkg.isNullOrBlank() && pendingPkg != packageName && (now - lastRedirectMs) > 1500L) {
+            if (!pendingPkg.isNullOrBlank() && pendingPkg != packageName && (now - lastRedirectMs) > 2500L) {
                 lastRedirectedPkg = pendingPkg
                 lastRedirectMs = now
                 mainHandler.post {
@@ -434,14 +435,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Tự chuyển app/hộp thoại mở vào màn trong lúc gập máy ra màn ngoài Flex Window & cập nhật ảnh chụp Màn trong ảo!
+        // Tự chuyển app/hộp thoại mở vào màn trong lúc gập máy ra màn ngoài Flex Window & cập nhật ảnh chụp Màn trong ảo (có chống treo ANR)!
         if (eventDisplayId == Display.DEFAULT_DISPLAY) {
-            refreshInnerScreenMirrorSnapshot()
+            if (now - lastInnerMirrorRefreshMs > 900L) {
+                lastInnerMirrorRefreshMs = now
+                serviceScope.launch { refreshInnerScreenMirrorSnapshot() }
+            }
         }
-        if (pkg.isNotBlank() && settings.autoMoveToCoverEnabled && !isSystemUiOrLauncher(pkg)) {
+        // Không tự mở đè lại app nếu vừa bấm khởi chạy trong 2.5s gần đây -> chống hiệu ứng mở app nhảy 2 lần / giật lắc!
+        if (pkg.isNotBlank() && msSinceAppLaunch > 2_500L && settings.autoMoveToCoverEnabled && !isSystemUiOrLauncher(pkg)) {
             val allowedOnCover = settings.coverAllowedPackages.isEmpty() || pkg in settings.coverAllowedPackages
             if (allowedOnCover && eventDisplayId == Display.DEFAULT_DISPLAY) {
-                if (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 3500L) {
+                if (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 4500L) {
                     lastRedirectedPkg = pkg
                     lastRedirectMs = now
                     mainHandler.post {

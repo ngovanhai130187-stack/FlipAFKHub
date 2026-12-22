@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 @Immutable
 data class SystemToggleState(
@@ -431,7 +432,7 @@ class QuickActionsController(private val context: Context) {
     // =========================================================================
 
     private fun tryEnsureAdbSilent(): Boolean =
-        WirelessAdbEngine.isConnected() || WirelessAdbEngine.ensureConnectedFast(appCtx)
+        WirelessAdbEngine.isConnected()
 
     private fun triggerAccessibilityTileSilent(
         keywords: List<String>,
@@ -439,7 +440,8 @@ class QuickActionsController(private val context: Context) {
         verifier: () -> Boolean,
         onRefreshed: () -> Unit,
         onNeedUnlockWizard: () -> Unit = {},
-        allowRetap: Boolean = true
+        allowRetap: Boolean = true,
+        onFallbackPanel: (() -> Unit)? = null
     ) {
         if (FlipControlAccessibilityService.isEnabled) {
             val triggered = FlipControlAccessibilityService.toggleOneUiQuickTile(
@@ -454,13 +456,17 @@ class QuickActionsController(private val context: Context) {
             )
             if (triggered) return
         }
-        // TUYỆT ĐỐI KHÔNG mở trang Cài đặt hay hiện hộp thoại làm gián đoạn khi chạm nhanh!
+        // Tầng 4 (Hoạt động 100% không cần ADB hay Trợ năng): Mở ngay Bảng điều khiển nổi Android hoặc trang bật/tắt tương ứng!
         refreshNowAsync(onRefreshed)
-        Toast.makeText(
-            appCtx,
-            "Kết nối Gỡ lỗi Wi-Fi 1 lần để bật/tắt $friendlyName ngầm 1 chạm (nhấn giữ nếu muốn mở chi tiết)",
-            Toast.LENGTH_SHORT
-        ).show()
+        if (onFallbackPanel != null) {
+            onFallbackPanel()
+        } else {
+            Toast.makeText(
+                appCtx,
+                "Bật Trợ năng hoặc Gỡ lỗi Wi-Fi để bật/tắt $friendlyName 1 chạm ngầm",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -487,7 +493,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "Wi-Fi",
                     verifier = { isWifiActive() == next },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    onFallbackPanel = { openWifiDetail() }
                 )
             }
         }
@@ -496,9 +503,9 @@ class QuickActionsController(private val context: Context) {
 
     @Suppress("DEPRECATION")
     fun toggleBluetoothDirect(onRefreshed: () -> Unit = {}, onNeedUnlockWizard: () -> Unit = {}): Boolean {
-        // Chống bấm đúp / sự kiện trùng từ nhiều màn hình: mỗi 1,6 giây chỉ nhận 1 lần bật/tắt Bluetooth.
+        // Chống bấm đúp / sự kiện trùng từ nhiều màn hình: mỗi 1,4 giây chỉ nhận 1 lần bật/tắt Bluetooth.
         val nowMs = SystemClock.elapsedRealtime()
-        if (nowMs - lastBluetoothToggleMs < 1600L) {
+        if (nowMs - lastBluetoothToggleMs < 1400L) {
             refreshNowAsync(onRefreshed)
             return true
         }
@@ -511,19 +518,16 @@ class QuickActionsController(private val context: Context) {
         patchOptimistic { it.copy(bluetoothEnabled = next) }
 
         toggleExecutor.execute {
-            // Tầng 1: Wireless ADB — CHỈ dùng lệnh ĐẶT trạng thái (enable/disable), TUYỆT ĐỐI không bấm Quick Tile kiểu đảo
-            // (bấm đảo khi trạng thái đang chuyển là nguyên nhân Bluetooth tự bật lại sau khi tắt!).
             if (tryEnsureAdbSilent()) {
                 val cmdOk = runCatching { WirelessAdbEngine.setBluetoothEnabledDirect(next) }.getOrDefault(false)
                 if (cmdOk) {
-                    waitBluetoothTarget(next, 2600L)
+                    waitBluetoothTarget(next, 2400L)
                     mainHandler.postDelayed({ refreshNowAsync(onRefreshed) }, 300L)
                     enforceBluetoothTarget(next, token)
                     mainHandler.post { refreshNowAsync(onRefreshed) }
                     return@execute
                 }
             }
-            // Tầng 2: API BluetoothAdapter trực tiếp (Android <=12)
             val hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                 ContextCompat.checkSelfPermission(appCtx, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
             if (hasBtPerm && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -548,7 +552,14 @@ class QuickActionsController(private val context: Context) {
                     verifier = { isBluetoothInTargetOrTransition(next) },
                     onRefreshed = onRefreshed,
                     onNeedUnlockWizard = onNeedUnlockWizard,
-                    allowRetap = false
+                    allowRetap = false,
+                    onFallbackPanel = {
+                        if (next && hasBtPerm) {
+                            startSettingsSafe(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), Settings.ACTION_BLUETOOTH_SETTINGS)
+                        } else {
+                            openBluetoothDetail()
+                        }
+                    }
                 )
             }
         }
@@ -570,7 +581,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "Dữ liệu di động",
                     verifier = { isMobileDataActive() == next },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    onFallbackPanel = { openMobileDataDetail() }
                 )
             }
         }
@@ -607,7 +619,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "Điểm truy cập di động",
                     verifier = { isPersonalHotspotActive() == next },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    onFallbackPanel = { openHotspotDetail() }
                 )
             }
         }
@@ -642,7 +655,6 @@ class QuickActionsController(private val context: Context) {
                     return@execute
                 }
             }
-            // Kiểm tra thực tế sau putInt (Android 14/15 có thể bỏ qua LOCATION_MODE -> chỉ return nếu isLocationActive thực sự đổi!)
             val putOk = runCatching {
                 @Suppress("DEPRECATION")
                 val mode = if (next) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY else Settings.Secure.LOCATION_MODE_OFF
@@ -667,7 +679,8 @@ class QuickActionsController(private val context: Context) {
                     verifier = { isLocationActive() == next },
                     onRefreshed = onRefreshed,
                     onNeedUnlockWizard = onNeedUnlockWizard,
-                    allowRetap = false
+                    allowRetap = false,
+                    onFallbackPanel = { openLocationDetail() }
                 )
             }
         }
@@ -696,7 +709,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "Tiết kiệm pin",
                     verifier = { isPowerSaveActive() == next },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    onFallbackPanel = { openBatterySaverDetail() }
                 )
             }
         }
@@ -718,7 +732,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "NFC",
                     verifier = { isNfcActive() == next },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    onFallbackPanel = { openNfcDetail() }
                 )
             }
         }
@@ -740,7 +755,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "Chế độ máy bay",
                     verifier = { isAirplaneModeActive() == next },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    onFallbackPanel = { openAirplaneDetail() }
                 )
             }
         }
@@ -762,7 +778,8 @@ class QuickActionsController(private val context: Context) {
                     friendlyName = "Chế độ tối",
                     verifier = { isDarkModeActive() == next },
                     onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard
+                    onNeedUnlockWizard = onNeedUnlockWizard,
+                    onFallbackPanel = { openDisplaySettings() }
                 )
             }
         }
@@ -773,39 +790,129 @@ class QuickActionsController(private val context: Context) {
         WirelessAdbEngine.openDeveloperWirelessDebugging(appCtx)
     }
 
+    fun stepSystemBrightness(deltaFraction: Float, onFallbackWindow: (Float) -> Unit = {}) {
+        val current = if (Settings.System.canWrite(appCtx)) {
+            runCatching {
+                val f = Settings.System.getFloat(appCtx.contentResolver, "screen_brightness_float", -1f)
+                if (f in 0f..1f) f else Settings.System.getInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+            }.getOrDefault(lastKnownState.systemBrightnessFraction)
+        } else {
+            lastKnownState.systemBrightnessFraction
+        }
+        setSystemBrightnessFraction((current + deltaFraction).coerceIn(0.05f, 1f), onFallbackWindow)
+    }
+
     fun setSystemBrightnessFraction(fraction: Float, onFallbackWindow: (Float) -> Unit = {}) {
-        val clamped = fraction.coerceIn(0.02f, 1f)
+        val clamped = fraction.coerceIn(0.04f, 1f)
         patchOptimistic { it.copy(systemBrightnessFraction = clamped, autoBrightnessEnabled = false) }
-        if (!Settings.System.canWrite(appCtx)) {
-            onFallbackWindow(clamped)
+
+        val canWrite = runCatching { Settings.System.canWrite(appCtx) }.getOrDefault(false)
+        val val255 = (clamped * 255f).roundToInt().coerceIn(8, 255)
+
+        if (canWrite) {
+            runCatching {
+                Settings.System.putInt(
+                    appCtx.contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
+                Settings.System.putInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, val255)
+                runCatching { Settings.System.putFloat(appCtx.contentResolver, "screen_brightness_float", clamped) }
+            }
+            // Xóa ghi đè độ sáng cửa sổ cục bộ để độ sáng hệ thống Samsung có hiệu lực TỨC THÌ trên toàn máy!
+            mainHandler.post {
+                runCatching {
+                    val fg = CoverAppLauncher.getForegroundActivity()
+                    if (fg != null) {
+                        val lp = fg.window.attributes
+                        lp.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        fg.window.attributes = lp
+                    }
+                }
+            }
             return
         }
-        runCatching {
-            Settings.System.putInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
-            val val255 = (clamped * 255).toInt().coerceIn(5, 255)
-            Settings.System.putInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, val255)
+
+        // Nếu đang nối ADB Wi-Fi -> ghi thẳng độ sáng hệ thống qua shell!
+        if (WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.execShellAsync("settings put system screen_brightness_mode 0; settings put system screen_brightness $val255")
+        }
+
+        // Luôn áp ngay độ sáng cho cửa sổ đang hiển thị (cả Màn trong & Màn ngoài Flex!) để thấy thay đổi TỨC THÌ 100%!
+        mainHandler.post {
+            onFallbackWindow(clamped)
+            runCatching {
+                val fg = CoverAppLauncher.getForegroundActivity()
+                if (fg != null) {
+                    val lp = fg.window.attributes
+                    lp.screenBrightness = clamped
+                    fg.window.attributes = lp
+                }
+            }
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (!WirelessAdbEngine.isConnected() && now - lastBrightnessHintMs > 12_000L) {
+            lastBrightnessHintMs = now
+            Toast.makeText(
+                appCtx,
+                "Độ sáng ${(clamped * 100).roundToInt()}% (cấp quyền 'Sửa cài đặt hệ thống' để áp dụng toàn máy)",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
     fun toggleAutoBrightness(): Boolean {
-        if (!Settings.System.canWrite(appCtx)) {
-            Toast.makeText(appCtx, "Cấp quyền Sửa cài đặt hệ thống để bật/tắt Độ sáng tự động ngầm", Toast.LENGTH_SHORT).show()
+        val canWrite = runCatching { Settings.System.canWrite(appCtx) }.getOrDefault(false)
+        if (!canWrite) {
+            Toast.makeText(appCtx, "Đang mở cấp quyền 'Sửa cài đặt hệ thống' để chỉnh độ sáng toàn máy...", Toast.LENGTH_SHORT).show()
+            openWriteSettingsPermission()
             return false
         }
-        val cur = Settings.System.getInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
-        val next = if (cur == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL else Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
-        Settings.System.putInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, next)
-        val isAuto = next == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
-        patchOptimistic { it.copy(autoBrightnessEnabled = isAuto) }
-        return isAuto
+        return runCatching {
+            val cur = Settings.System.getInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
+            val next = if (cur == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) {
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            } else {
+                Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+            }
+            Settings.System.putInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, next)
+            val isAuto = next == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+            patchOptimistic { it.copy(autoBrightnessEnabled = isAuto) }
+            isAuto
+        }.getOrDefault(false)
+    }
+
+    fun stepMediaVolume(deltaSteps: Int) {
+        if (deltaSteps == 0) return
+        val dir = if (deltaSteps > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        val count = kotlin.math.abs(deltaSteps).coerceIn(1, 5)
+        runCatching {
+            repeat(count) {
+                audioManager.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    dir,
+                    AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND
+                )
+            }
+        }
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
+        patchOptimistic { it.copy(mediaVolumeFraction = curVol.toFloat() / maxVol.toFloat()) }
     }
 
     fun setMediaVolumeFraction(fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)
-        patchOptimistic { it.copy(mediaVolumeFraction = clamped) }
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val target = (clamped * maxVol).toInt()
-        runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
+        val target = (clamped * maxVol).roundToInt().coerceIn(0, maxVol)
+        runCatching {
+            audioManager.setStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                target,
+                AudioManager.FLAG_SHOW_UI
+            )
+        }
+        val actual = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(target)
+        patchOptimistic { it.copy(mediaVolumeFraction = actual.toFloat() / maxVol.toFloat()) }
     }
 
     fun toggleFlashlight(): Boolean {
@@ -845,54 +952,98 @@ class QuickActionsController(private val context: Context) {
     }
 
     fun cycleSoundMode() {
-        val next = when (audioManager.ringerMode) {
+        val hasDnd = runCatching { notificationManager.isNotificationPolicyAccessGranted }.getOrDefault(false)
+        val cur = runCatching { audioManager.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+        val next = when (cur) {
             AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_VIBRATE
             AudioManager.RINGER_MODE_VIBRATE ->
-                if (notificationManager.isNotificationPolicyAccessGranted) AudioManager.RINGER_MODE_SILENT
-                else AudioManager.RINGER_MODE_NORMAL
+                if (hasDnd) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_NORMAL
             else -> AudioManager.RINGER_MODE_NORMAL
         }
-        runCatching {
+        val ok = runCatching {
             audioManager.ringerMode = next
+            true
+        }.getOrDefault(false)
+        if (ok) {
             patchOptimistic { it.copy(ringerMode = next) }
+        } else {
+            openVolumePanel()
         }
     }
 
-    fun toggleDnd(onNeedPermission: () -> Unit = {}): Boolean {
-        if (!notificationManager.isNotificationPolicyAccessGranted) {
-            val targetDnd = !lastKnownState.dndEnabled
-            patchOptimistic { it.copy(dndEnabled = targetDnd) }
-            toggleExecutor.execute {
-                if (tryEnsureAdbSilent() && WirelessAdbEngine.setDndEnabledDirect(targetDnd)) {
-                    scheduleFastStateVerify {}
-                    return@execute
-                }
-                mainHandler.post {
-                    triggerAccessibilityTileSilent(
-                        keywords = listOf("khong lam phien", "do not disturb"),
-                        friendlyName = "Không làm phiền",
-                        verifier = {
-                            (notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) == targetDnd
-                        },
-                        onRefreshed = {}
-                    )
-                }
+    fun isDndActive(): Boolean = runCatching {
+        notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+    }.getOrDefault(lastKnownState.dndEnabled)
+
+    fun hasDndDirectControl(): Boolean =
+        runCatching { notificationManager.isNotificationPolicyAccessGranted }.getOrDefault(false) ||
+            WirelessAdbEngine.isConnected() ||
+            FlipControlAccessibilityService.isEnabled
+
+    /**
+     * Đặt chính xác trạng thái Không làm phiền (BẬT hoặc TẮT — không bị lỗi đảo ngược khi vào/thoát Chế độ Lái xe!).
+     */
+    fun setDndEnabled(enabled: Boolean, promptPermissionIfNeeded: Boolean = false): Boolean {
+        val hasPolicy = runCatching { notificationManager.isNotificationPolicyAccessGranted }.getOrDefault(false)
+        if (hasPolicy) {
+            val ok = runCatching {
+                notificationManager.setInterruptionFilter(
+                    if (enabled) NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                    else NotificationManager.INTERRUPTION_FILTER_ALL
+                )
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                patchOptimistic { it.copy(dndEnabled = enabled, hasDndPolicy = true) }
+                return true
             }
-            return targetDnd
         }
-        val isCurrentlyDnd = notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-        val next = !isCurrentlyDnd
-        notificationManager.setInterruptionFilter(
-            if (next) NotificationManager.INTERRUPTION_FILTER_PRIORITY
-            else NotificationManager.INTERRUPTION_FILTER_ALL
-        )
-        patchOptimistic { it.copy(dndEnabled = next) }
-        return next
+        if (WirelessAdbEngine.isConnected()) {
+            patchOptimistic { it.copy(dndEnabled = enabled) }
+            toggleExecutor.execute {
+                WirelessAdbEngine.setDndEnabledDirect(enabled)
+                scheduleFastStateVerify {}
+            }
+            return true
+        }
+        if (FlipControlAccessibilityService.isEnabled) {
+            if (isDndActive() == enabled) {
+                patchOptimistic { it.copy(dndEnabled = enabled) }
+                return true
+            }
+            patchOptimistic { it.copy(dndEnabled = enabled) }
+            FlipControlAccessibilityService.toggleOneUiQuickTile(
+                keywords = listOf("khong lam phien", "do not disturb"),
+                friendlyName = "Không làm phiền",
+                stateChangedVerifier = { isDndActive() == enabled },
+                allowRetap = false,
+                onFinished = {
+                    mainHandler.postDelayed({ refreshNowAsync() }, 250L)
+                }
+            )
+            return true
+        }
+        if (promptPermissionIfNeeded) {
+            Toast.makeText(
+                appCtx,
+                "Cấp quyền 'Không làm phiền' cho Pixdesk để tự bật/tắt Không làm phiền!",
+                Toast.LENGTH_LONG
+            ).show()
+            openDndPolicySettings()
+        }
+        return false
+    }
+
+    fun toggleDnd(onNeedPermission: () -> Unit = {}): Boolean {
+        val next = !isDndActive()
+        val ok = setDndEnabled(next, promptPermissionIfNeeded = true)
+        if (!ok) onNeedPermission()
+        return if (ok) next else isDndActive()
     }
 
     fun setAutoRotateDirect(enabled: Boolean, onNeedPermission: () -> Unit = {}): Boolean {
         patchOptimistic { it.copy(autoRotateEnabled = enabled) }
-        if (Settings.System.canWrite(appCtx)) {
+        if (runCatching { Settings.System.canWrite(appCtx) }.getOrDefault(false)) {
             runCatching {
                 Settings.System.putInt(appCtx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (enabled) 1 else 0)
             }
@@ -920,6 +1071,8 @@ class QuickActionsController(private val context: Context) {
                             onFinished = { refreshNowAsync() }
                         )
                     }
+                } else {
+                    openWriteSettingsPermission()
                 }
             }
         }
@@ -927,7 +1080,9 @@ class QuickActionsController(private val context: Context) {
     }
 
     fun toggleAutoRotate(onNeedPermission: () -> Unit = {}): Boolean {
-        val current = Settings.System.getInt(appCtx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        val current = runCatching {
+            Settings.System.getInt(appCtx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        }.getOrDefault(false)
         val next = !current
         setAutoRotateDirect(next, onNeedPermission)
         return next
@@ -1006,7 +1161,14 @@ class QuickActionsController(private val context: Context) {
     }
     fun openLocationDetail() = startSettingsSafe(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
     fun openBatterySaverDetail() = startSettingsSafe(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS), Settings.ACTION_SETTINGS)
-    fun openNfcDetail() = startSettingsSafe(Intent(Settings.ACTION_NFC_SETTINGS), Settings.ACTION_WIRELESS_SETTINGS)
+    fun openNfcDetail() = startSettingsSafe(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_NFC) else Intent(Settings.ACTION_NFC_SETTINGS),
+        Settings.ACTION_NFC_SETTINGS
+    )
+    fun openVolumePanel() = startSettingsSafe(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_VOLUME) else Intent(Settings.ACTION_SOUND_SETTINGS),
+        Settings.ACTION_SOUND_SETTINGS
+    )
     fun openAirplaneDetail() = startSettingsSafe(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
     fun openDisplaySettings() = startSettingsSafe(Intent(Settings.ACTION_DISPLAY_SETTINGS))
     fun openExternalDisplaySettings() = startSettingsSafe(Intent(Settings.ACTION_DISPLAY_SETTINGS))
@@ -1087,7 +1249,8 @@ class QuickActionsController(private val context: Context) {
 
     companion object {
         private val mainHandler = Handler(Looper.getMainLooper())
-        private val toggleExecutor = Executors.newFixedThreadPool(2)
+        // Dùng CachedThreadPool để không bao giờ bị nghẽn khi nhiều nút điều khiển bấm liên tiếp!
+        private val toggleExecutor = Executors.newCachedThreadPool()
 
         private val _stateFlow = MutableStateFlow(SystemToggleState())
         val stateFlow: StateFlow<SystemToggleState> = _stateFlow.asStateFlow()
@@ -1100,6 +1263,8 @@ class QuickActionsController(private val context: Context) {
         private var lastBluetoothToggleMs = 0L
         @Volatile
         private var btTargetToken = 0L
+        @Volatile
+        private var lastBrightnessHintMs = 0L
 
         @Volatile
         private var sharedTorchEnabled = false
@@ -1142,6 +1307,7 @@ class QuickActionsController(private val context: Context) {
                 addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 addAction(ConnectivityManager.CONNECTIVITY_ACTION)
                 addAction("android.net.wifi.WIFI_AP_STATE_CHANGED")
+                addAction("android.media.VOLUME_CHANGED_ACTION")
             }
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(c: Context?, intent: Intent?) {

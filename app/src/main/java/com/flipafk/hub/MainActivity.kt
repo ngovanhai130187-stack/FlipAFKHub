@@ -156,12 +156,13 @@ class MainActivity : ComponentActivity() {
                 val profile = displayProfileState.value ?: return
                 if (!profile.isCompactCover) return
                 val now = System.currentTimeMillis()
-                if (now - lastCoverRotateAtMs < 220L) return
+                // Chống rung xoay bất chợt khi đang cầm điện thoại mở ứng dụng
+                if (now - lastCoverRotateAtMs < 680L) return
                 val snapped = when {
-                    orientation >= 330 || orientation <= 30 -> 0
-                    orientation in 60..120 -> 270
-                    orientation in 150..210 -> 180
-                    orientation in 240..300 -> 90
+                    orientation >= 340 || orientation <= 20 -> 0
+                    orientation in 70..110 -> 270
+                    orientation in 160..200 -> 180
+                    orientation in 250..290 -> 90
                     else -> lastCoverSensorDeg
                 }
                 if (snapped != lastCoverSensorDeg) {
@@ -234,18 +235,15 @@ class MainActivity : ComponentActivity() {
                         modifier = outerFrameModifier,
                         contentAlignment = if (isEmulatingInnerOnCover) Alignment.TopCenter else Alignment.Center
                     ) {
-                        val fallbackCameraReserve = if (isEmulatingInnerOnCover && maxHeight > maxWidth * 1.005f) {
-                            maxOf(maxHeight - maxWidth + 28.dp, 46.dp)
-                        } else 0.dp
-                        val coverBottomGuard = if (isEmulatingInnerOnCover) maxOf(navBottomPad, cutoutBottomPad, fallbackCameraReserve) else 0.dp
+                        val coverBottomGuard = if (isEmulatingInnerOnCover) maxOf(navBottomPad, cutoutBottomPad) else 0.dp
 
                         BoxWithConstraints(
                             modifier = if (isEmulatingInnerOnCover) {
                                 Modifier
                                     .fillMaxSize()
                                     .padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = coverBottomGuard + 2.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .border(0.75.dp, Color(0x30FFFFFF), RoundedCornerShape(20.dp))
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(0.75.dp, Color(0x30FFFFFF), RoundedCornerShape(18.dp))
                             } else {
                                 Modifier.fillMaxSize()
                             },
@@ -388,7 +386,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        configureCoverWindowEdgeToEdge(displayProfileState.value?.isCompactCover == true)
+        // Không gọi lại configureCoverWindowEdgeToEdge trên mỗi onResume -> loại bỏ hoàn toàn hiện tượng giật/chớp khung khi mở & thoát app!
         CoverAppLauncher.registerForegroundActivity(this)
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         PixdeskAutoUpdater.checkForUpdatesAsync(force = false)

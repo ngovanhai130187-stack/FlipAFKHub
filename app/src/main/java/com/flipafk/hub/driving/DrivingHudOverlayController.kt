@@ -142,12 +142,10 @@ object DrivingHudOverlayController {
 
     private fun vehicleGlyph(type: DrivingVehicleType): String = when (type) {
         DrivingVehicleType.CAR -> "🚗"
-        DrivingVehicleType.SPORT -> "🏎"
-        DrivingVehicleType.SUV -> "🚙"
-        DrivingVehicleType.MOTORBIKE -> "🛵"
+        DrivingVehicleType.MOTORBIKE -> "🏍"
         DrivingVehicleType.TRUCK -> "🚚"
-        DrivingVehicleType.BUS -> "🚌"
-        DrivingVehicleType.ARROW -> "🚀"
+        DrivingVehicleType.SUV -> "🚙"
+        DrivingVehicleType.ARROW -> "➤"
     }
 
     private fun initTts(ctx: Context) {

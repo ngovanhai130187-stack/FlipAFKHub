@@ -55,6 +55,7 @@ enum class QuickToolId(
     SOUND("sound", "Âm thanh", "Âm thanh", true, true, true),
     DND("dnd", "Không làm phiền", "K.làm phiền", true, true, false),
     DRIVING_MODE("driving_mode", "Hỗ trợ Lái xe", "Lái xe", true, true, false),
+    LILY_AI("lily_ai", "Lily AI Box", "Lily AI", true, true, true),
     COVER_ASPECT("cover_aspect", "Tự động khung", "Tự động", false, false, false),
     LOCATION("location", "Vị trí", "Vị trí", true, false, false),
     AIRPLANE("airplane", "Chế độ máy bay", "Máy bay", true, false, false),
@@ -84,17 +85,18 @@ enum class QuickToolId(
 }
 
 enum class DrivingVehicleType(val id: String, val label: String, val shortLabel: String) {
-    CAR("car", "Ô tô 3D dễ thương", "Ô tô 3D"),
-    SPORT("sport", "Siêu xe 3D ngầu", "Siêu xe"),
-    SUV("suv", "SUV 3D mũm mĩm", "SUV 3D"),
-    MOTORBIKE("motorbike", "Xe tay ga 3D", "Xe máy"),
-    TRUCK("truck", "Xe tải mini 3D", "Xe tải"),
-    BUS("bus", "Xe buýt 3D vui vẻ", "Xe buýt"),
-    ARROW("arrow", "Tên lửa dẫn đường", "Tên lửa");
+    CAR("car", "Ô tô con", "Ô tô"),
+    MOTORBIKE("motorbike", "Xe máy", "Xe máy"),
+    TRUCK("truck", "Xe tải", "Xe tải"),
+    SUV("suv", "Ô tô SUV", "SUV"),
+    ARROW("arrow", "Mũi tên Google Maps", "Mũi tên");
 
     companion object {
-        fun fromId(id: String?): DrivingVehicleType =
-            entries.firstOrNull { it.id == id } ?: CAR
+        fun fromId(id: String?): DrivingVehicleType = when (id) {
+            "sport" -> CAR
+            "bus" -> TRUCK
+            else -> entries.firstOrNull { it.id == id } ?: CAR
+        }
     }
 }
 

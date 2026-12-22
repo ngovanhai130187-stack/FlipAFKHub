@@ -1,0 +1,797 @@
+package com.flipafk.hub.ai
+
+import android.content.Context
+import android.net.Uri
+import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.ui.driving.VIETNAM_QCVN_ROAD_SIGNS
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+enum class LilyPersona(
+    val id: String,
+    val title: String,
+    val shortTitle: String,
+    val subtitle: String,
+    val systemPrompt: String
+) {
+    COMPANION(
+        id = "companion",
+        title = "Lily Đồng hành",
+        shortTitle = "Lily AI",
+        subtitle = "Trợ lý thông minh, ấm áp, tự nhiên (Lily AI Box)",
+        systemPrompt = "Bạn là Lily — trợ lý AI đồng hành thông minh, ấm áp và thân thiện tích hợp trong Pixdesk trên Samsung Galaxy Z Flip 5. Hãy trả lời tự nhiên bằng tiếng Việt, ngắn gọn rõ ý, hữu ích và tôn trọng người dùng."
+    ),
+    COPILOT(
+        id = "copilot",
+        title = "Lily Lái xe & Luật VN",
+        shortTitle = "Lái xe",
+        subtitle = "Tư vấn lộ trình, biển báo QCVN 41:2019 & an toàn",
+        systemPrompt = "Bạn là Lily Co-Pilot — trợ lý lái xe chuyên nghiệp tại Việt Nam. Trả lời cực kỳ ngắn gọn, rõ ràng để người lái dễ nghe khi đang cầm vô-lăng, nắm vững luật giao thông đường bộ Việt Nam QCVN 41:2019/BGTVT."
+    ),
+    ENGLISH(
+        id = "english",
+        title = "Lily Gia sư Anh–Việt",
+        shortTitle = "Tiếng Anh",
+        subtitle = "Dịch thuật, luyện giao tiếp & sửa ngữ pháp",
+        systemPrompt = "Bạn là Lily — gia sư tiếng Anh thân thiện. Hãy giải thích ngắn gọn, dịch chuẩn tự nhiên Anh-Việt, kèm phiên âm hoặc ví dụ thực tế dễ nhớ."
+    ),
+    EXPERT(
+        id = "expert",
+        title = "Lily Chuyên gia & Công việc",
+        shortTitle = "Công việc",
+        subtitle = "Viết email, tóm tắt, tính toán & mẹo công nghệ",
+        systemPrompt = "Bạn là Lily Expert — trợ lý công việc chuyên sâu, logic và súc tích. Trình bày mạch lạc, đi thẳng vào giải pháp."
+    );
+
+    companion object {
+        fun fromId(id: String?): LilyPersona =
+            entries.firstOrNull { it.id == id } ?: COMPANION
+    }
+}
+
+enum class LilyAiProvider(
+    val id: String,
+    val label: String,
+    val defaultBaseUrl: String,
+    val defaultModel: String,
+    val requiresApiKey: Boolean,
+    val hint: String
+) {
+    BUILT_IN_FREE(
+        id = "builtin_free",
+        label = "Lily Tích hợp (Miễn phí · Không cần Key)",
+        defaultBaseUrl = "",
+        defaultModel = "lily-smart-vn",
+        requiresApiKey = false,
+        hint = "Chạy ngay tức thì: điều khiển máy, ghi nhớ cục bộ, tra luật biển báo VN, tính toán & tra cứu Wikipedia tiếng Việt!"
+    ),
+    GEMINI(
+        id = "gemini",
+        label = "Google Gemini (2.5 Flash)",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
+        defaultModel = "gemini-2.5-flash",
+        requiresApiKey = true,
+        hint = "Dùng API Key miễn phí từ Google AI Studio (aistudio.google.com) — siêu thông minh, tiếng Việt cực mượt!"
+    ),
+    OPENAI(
+        id = "openai",
+        label = "OpenAI / ChatGPT",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        defaultModel = "gpt-4o-mini",
+        requiresApiKey = true,
+        hint = "Kết nối chuẩn OpenAI Chat Completions API."
+    ),
+    GROQ(
+        id = "groq",
+        label = "Groq Llama (Tốc độ tức thì)",
+        defaultBaseUrl = "https://api.groq.com/openai/v1",
+        defaultModel = "llama-3.3-70b-versatile",
+        requiresApiKey = true,
+        hint = "Tốc độ phản hồi cực nhanh (< 1 giây), rất hợp cho chế độ Gọi thoại Lily!"
+    ),
+    DEEPSEEK(
+        id = "deepseek",
+        label = "DeepSeek AI",
+        defaultBaseUrl = "https://api.deepseek.com/v1",
+        defaultModel = "deepseek-chat",
+        requiresApiKey = true,
+        hint = "Mô hình DeepSeek suy luận mạnh, tiết kiệm chi phí."
+    ),
+    CUSTOM_XIAOZHI(
+        id = "custom_openai",
+        label = "Custom / Xiaozhi / OpenAI-Compatible",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        defaultModel = "gpt-4o-mini",
+        requiresApiKey = false,
+        hint = "Hỗ trợ mọi server tương thích chuẩn OpenAI (Ollama, LM Studio, OpenRouter, Xiaozhi AI Box gateway...)."
+    );
+
+    companion object {
+        fun fromId(id: String?): LilyAiProvider =
+            entries.firstOrNull { it.id == id } ?: BUILT_IN_FREE
+    }
+}
+
+data class LilyChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val isUser: Boolean,
+    val text: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val skillTag: String? = null
+)
+
+data class LilyMemoryNote(
+    val id: String = UUID.randomUUID().toString(),
+    val content: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class LilyAiConfig(
+    val provider: LilyAiProvider = LilyAiProvider.BUILT_IN_FREE,
+    val persona: LilyPersona = LilyPersona.COMPANION,
+    val apiKey: String = "",
+    val customBaseUrl: String = "",
+    val customModel: String = "",
+    val autoSpeakReplies: Boolean = true,
+    val userNickname: String = "Bạn"
+)
+
+data class LilyAiUiState(
+    val messages: List<LilyChatMessage> = emptyList(),
+    val memories: List<LilyMemoryNote> = emptyList(),
+    val config: LilyAiConfig = LilyAiConfig(),
+    val isThinking: Boolean = false,
+    val lastReplyNonce: Long = 0L,
+    val latestAssistantSpeechText: String = "",
+    val statusLine: String = "Lily AI Box sẵn sàng trò chuyện & điều khiển thiết bị"
+)
+
+/**
+ * Động cơ Trợ lý Chatbot **Lily AI Box** (tham khảo kiến trúc local-first của `1141413675/lily` & Xiaozhi AI Box):
+ * - Lưu trữ 100% cục bộ trên máy (tin nhắn, bộ nhớ dài hạn Memory, cấu hình persona — bảo mật tuyệt đối, không cần tài khoản).
+ * - Tích hợp sẵn kỹ năng điều khiển thiết bị thực tế trên Galaxy Z Flip 5 (Đèn pin, Wi-Fi, Bluetooth, DND, Độ sáng, Âm lượng, Pin, Giờ, Luật biển báo VN, Máy tính).
+ * - Hỗ trợ song song Chế độ Miễn phí tích hợp (Offline + Tra cứu Wikipedia VN) VÀ kết nối trực tiếp Google Gemini, OpenAI, Groq, DeepSeek, Custom/Xiaozhi API.
+ * - Tự động làm sạch ký tự Markdown trước khi đọc giọng nói Tiếng Việt (giống `1141413675/lily`).
+ */
+object LilyAiBoxEngine {
+
+    private const val PREFS_NAME = "pixdesk_lily_ai_box_v1"
+    private const val KEY_MESSAGES = "lily_messages_json"
+    private const val KEY_MEMORIES = "lily_memories_json"
+    private const val KEY_PROVIDER = "lily_provider"
+    private const val KEY_PERSONA = "lily_persona"
+    private const val KEY_API_KEY = "lily_api_key"
+    private const val KEY_BASE_URL = "lily_base_url"
+    private const val KEY_MODEL = "lily_model"
+    private const val KEY_AUTO_SPEAK = "lily_auto_speak"
+    private const val KEY_NICKNAME = "lily_nickname"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _state = MutableStateFlow(LilyAiUiState())
+    val state: StateFlow<LilyAiUiState> = _state.asStateFlow()
+
+    @Volatile
+    private var initialized = false
+
+    fun init(context: Context) {
+        if (initialized) return
+        initialized = true
+        val ctx = context.applicationContext
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cfg = LilyAiConfig(
+            provider = LilyAiProvider.fromId(prefs.getString(KEY_PROVIDER, null)),
+            persona = LilyPersona.fromId(prefs.getString(KEY_PERSONA, null)),
+            apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
+            customBaseUrl = prefs.getString(KEY_BASE_URL, "") ?: "",
+            customModel = prefs.getString(KEY_MODEL, "") ?: "",
+            autoSpeakReplies = prefs.getBoolean(KEY_AUTO_SPEAK, true),
+            userNickname = prefs.getString(KEY_NICKNAME, "Bạn")?.ifBlank { "Bạn" } ?: "Bạn"
+        )
+        val loadedMsgs = loadMessagesFromJson(prefs.getString(KEY_MESSAGES, null))
+        val loadedMems = loadMemoriesFromJson(prefs.getString(KEY_MEMORIES, null))
+        val initialMsgs = loadedMsgs.ifEmpty {
+            listOf(
+                LilyChatMessage(
+                    isUser = false,
+                    text = "Chào ${cfg.userNickname}! Mình là **Lily AI Box** — trợ lý thông minh trên Pixdesk.\n\nBạn có thể nhắn tin hoặc bấm nút **Micro / Gọi Lily** để nói chuyện trực tiếp. Mình có thể:\n• Điều khiển nhanh máy (bật đèn pin, tăng âm lượng, chỉnh độ sáng, bật Không làm phiền...)\n• Tra cứu luật 46 biển báo giao thông VN, tính toán & hỏi đáp kiến thức\n• Ghi nhớ thói quen riêng trên máy (100% bảo mật cục bộ)\n• Kết nối thêm Google Gemini / ChatGPT / Groq / DeepSeek trong mục Cài đặt ⚙️!",
+                    skillTag = "Lily AI Box"
+                )
+            )
+        }
+        _state.value = LilyAiUiState(
+            messages = initialMsgs,
+            memories = loadedMems,
+            config = cfg,
+            statusLine = "${cfg.persona.title} · ${cfg.provider.label}"
+        )
+    }
+
+    fun updateConfig(context: Context, next: LilyAiConfig) {
+        val ctx = context.applicationContext
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PROVIDER, next.provider.id)
+            .putString(KEY_PERSONA, next.persona.id)
+            .putString(KEY_API_KEY, next.apiKey.trim())
+            .putString(KEY_BASE_URL, next.customBaseUrl.trim())
+            .putString(KEY_MODEL, next.customModel.trim())
+            .putBoolean(KEY_AUTO_SPEAK, next.autoSpeakReplies)
+            .putString(KEY_NICKNAME, next.userNickname.trim().ifBlank { "Bạn" })
+            .apply()
+        _state.update {
+            it.copy(
+                config = next,
+                statusLine = "${next.persona.title} · ${next.provider.label}"
+            )
+        }
+    }
+
+    fun clearHistory(context: Context) {
+        val cfg = _state.value.config
+        val welcome = listOf(
+            LilyChatMessage(
+                isUser = false,
+                text = "Đã làm mới cuộc trò chuyện! ${cfg.userNickname} cần Lily giúp gì ngay bây giờ?",
+                skillTag = cfg.persona.shortTitle
+            )
+        )
+        _state.update { it.copy(messages = welcome, isThinking = false) }
+        saveMessages(context.applicationContext, welcome)
+    }
+
+    fun deleteMemory(context: Context, memoryId: String) {
+        val updated = _state.value.memories.filterNot { it.id == memoryId }
+        _state.update { it.copy(memories = updated) }
+        saveMemories(context.applicationContext, updated)
+    }
+
+    fun sendUserMessage(
+        context: Context,
+        quickActions: QuickActionsController,
+        rawText: String
+    ) {
+        val text = rawText.trim()
+        if (text.isBlank()) return
+        val ctx = context.applicationContext
+        init(ctx)
+
+        val userMsg = LilyChatMessage(isUser = true, text = text)
+        val updatedWithUser = (_state.value.messages + userMsg).takeLast(60)
+        _state.update {
+            it.copy(
+                messages = updatedWithUser,
+                isThinking = true,
+                statusLine = "Lily đang suy nghĩ..."
+            )
+        }
+        saveMessages(ctx, updatedWithUser)
+
+        scope.launch {
+            // Tầng 1: Kiểm tra Kỹ năng cục bộ (Điều khiển điện thoại, ghi nhớ Memory, máy tính, giờ/pin, biển báo VN!)
+            val localSkill = tryExecuteLocalSkill(ctx, quickActions, text)
+            if (localSkill != null) {
+                appendAssistantReply(ctx, localSkill.first, localSkill.second)
+                return@launch
+            }
+
+            // Tầng 2: Nếu người dùng đã cấu hình API (Gemini / OpenAI / Groq / DeepSeek / Custom) -> gọi LLM trực tiếp!
+            val cfg = _state.value.config
+            val hasCloudProvider = cfg.provider != LilyAiProvider.BUILT_IN_FREE &&
+                (!cfg.provider.requiresApiKey || cfg.apiKey.isNotBlank())
+
+            val replyPair: Pair<String, String?> = if (hasCloudProvider) {
+                callConfiguredLlm(cfg, updatedWithUser, _state.value.memories)
+            } else {
+                // Tầng 3: Chế độ Lily Miễn phí tích hợp (Tra cứu kiến thức trực tuyến Wikipedia VN + Trả lời thông minh!)
+                answerWithBuiltInSmartAssistant(text, cfg, _state.value.memories)
+            }
+
+            appendAssistantReply(ctx, replyPair.first, replyPair.second)
+        }
+    }
+
+    private fun appendAssistantReply(ctx: Context, replyText: String, skillTag: String?) {
+        val botMsg = LilyChatMessage(
+            isUser = false,
+            text = replyText,
+            skillTag = skillTag
+        )
+        val cleanSpeech = stripMarkdownForVoice(replyText)
+        _state.update { cur ->
+            val nextList = (cur.messages + botMsg).takeLast(60)
+            saveMessages(ctx, nextList)
+            cur.copy(
+                messages = nextList,
+                isThinking = false,
+                lastReplyNonce = cur.lastReplyNonce + 1L,
+                latestAssistantSpeechText = cleanSpeech,
+                statusLine = "${cur.config.persona.title} · Sẵn sàng"
+            )
+        }
+    }
+
+    /** Làm sạch Markdown, emoji và ký hiệu kỹ thuật trước khi đọc giọng nói (phong cách 1141413675/lily). */
+    fun stripMarkdownForVoice(raw: String): String {
+        return raw
+            .replace(Regex("```[\\s\\S]*?```"), " đoạn mã ")
+            .replace(Regex("[*_`#~>•]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(420)
+    }
+
+    // =========================================================================
+    // KỸ NĂNG CỤC BỘ THÔNG MINH (ĐIỀU KHIỂN MÁY + BỘ NHỚ + TOÁN + BIỂN BÁO VN)
+    // =========================================================================
+
+    private fun tryExecuteLocalSkill(
+        ctx: Context,
+        quickActions: QuickActionsController,
+        rawText: String
+    ): Pair<String, String>? {
+        val q = rawText.lowercase(Locale("vi", "VN")).trim()
+
+        // 1. Lưu bộ nhớ cá nhân cục bộ (VD: "ghi nhớ tôi thích uống cà phê sữa đá", "nhớ giúp biển số xe 51G-12345")
+        val memPrefixes = listOf("ghi nhớ", "nhớ giúp", "lưu ý giúp", "hãy nhớ", "remember that")
+        val matchedMemPrefix = memPrefixes.firstOrNull { q.startsWith(it) || q.contains("$it ") }
+        if (matchedMemPrefix != null && rawText.length > matchedMemPrefix.length + 3) {
+            val idx = q.indexOf(matchedMemPrefix)
+            val noteContent = rawText.substring((idx + matchedMemPrefix.length).coerceAtMost(rawText.length))
+                .trim(':', ' ', ',', '.')
+            if (noteContent.length >= 3) {
+                val note = LilyMemoryNote(content = noteContent)
+                val updatedMems = (_state.value.memories + note).takeLast(30)
+                _state.update { it.copy(memories = updatedMems) }
+                saveMemories(ctx, updatedMems)
+                return "Mình đã lưu vào Bộ nhớ riêng trên máy: **\"$noteContent\"**. Mình sẽ nhớ thông tin này cho các lần trò chuyện sau!" to "Bộ nhớ Lily"
+            }
+        }
+
+        // 2. Điều khiển Đèn pin
+        if (q.contains("đèn pin") || q.contains("den pin") || q.contains("flashlight")) {
+            val wantOn = q.contains("bật") || q.contains("mở") || q.contains("turn on")
+            val wantOff = q.contains("tắt") || q.contains("đóng") || q.contains("turn off")
+            val cur = QuickActionsController.lastKnownState.flashlightOn
+            if ((wantOn && !cur) || (wantOff && cur) || (!wantOn && !wantOff)) {
+                val nowOn = quickActions.toggleFlashlight()
+                return (if (nowOn) "Đã bật đèn pin cho bạn rồi nhé!" else "Đã tắt đèn pin rồi nhé!") to "Điều khiển máy"
+            }
+            return (if (cur) "Đèn pin hiện đang bật sẵn rồi nhé!" else "Đèn pin hiện đang tắt rồi nhé!") to "Điều khiển máy"
+        }
+
+        // 3. Điều khiển Không làm phiền (DND)
+        if (q.contains("không làm phiền") || q.contains("khong lam phien") || q.contains("dnd")) {
+            val wantOff = q.contains("tắt") || q.contains("hủy") || q.contains("off")
+            val target = !wantOff
+            val ok = quickActions.setDndEnabled(target, promptPermissionIfNeeded = true)
+            return if (ok) {
+                (if (target) "Đã bật chế độ Không làm phiền để bạn tập trung!" else "Đã tắt chế độ Không làm phiền rồi nhé!") to "Điều khiển máy"
+            } else {
+                "Mình vừa mở trang cấp quyền Không làm phiền cho Pixdesk. Bạn bật lên 1 lần để Lily điều khiển tự động nhé!" to "Điều khiển máy"
+            }
+        }
+
+        // 4. Điều khiển Âm lượng
+        if (q.contains("âm lượng") || q.contains("am luong") || q.contains("volume") || q.contains("to lên") || q.contains("nhỏ lại")) {
+            val step = when {
+                q.contains("tăng") || q.contains("to") || q.contains("lớn") || q.contains("up") -> +2
+                q.contains("giảm") || q.contains("nhỏ") || q.contains("bé") || q.contains("down") -> -2
+                q.contains("tắt tiếng") || q.contains("im lặng") || q.contains("mute") -> -10
+                else -> 0
+            }
+            if (step != 0) {
+                quickActions.stepMediaVolume(step)
+                val pct = (QuickActionsController.lastKnownState.mediaVolumeFraction * 100).toInt()
+                return "Đã điều chỉnh âm lượng phương tiện về **$pct%** rồi nhé!" to "Âm lượng"
+            }
+        }
+
+        // 5. Điều khiển Độ sáng màn hình
+        if (q.contains("độ sáng") || q.contains("do sang") || q.contains("sáng lên") || q.contains("tối bớt") || q.contains("brightness")) {
+            val delta = when {
+                q.contains("tăng") || q.contains("sáng hơn") || q.contains("sáng lên") || q.contains("tối đa") -> +0.20f
+                q.contains("giảm") || q.contains("tối") || q.contains("nhẹ") -> -0.20f
+                else -> 0f
+            }
+            if (delta != 0f) {
+                quickActions.stepSystemBrightness(delta)
+                val pct = (QuickActionsController.lastKnownState.systemBrightnessFraction * 100).toInt()
+                return "Đã chỉnh độ sáng màn hình về **$pct%** cho bạn!" to "Độ sáng"
+            }
+        }
+
+        // 6. Bật / tắt Wi-Fi & Bluetooth
+        if ((q.contains("bật wi") || q.contains("tắt wi") || q.contains("mở wi")) && (q.contains("wifi") || q.contains("wi-fi"))) {
+            quickActions.toggleWifiDirect()
+            return "Mình đã gửi lệnh chuyển trạng thái Wi-Fi cho bạn!" to "Kết nối"
+        }
+        if ((q.contains("bật blue") || q.contains("tắt blue") || q.contains("mở blue")) && q.contains("bluetooth")) {
+            quickActions.toggleBluetoothDirect()
+            return "Mình đã gửi lệnh chuyển trạng thái Bluetooth cho bạn!" to "Kết nối"
+        }
+
+        // 7. Hỏi Giờ / Ngày / Pin thiết bị
+        if (q.contains("mấy giờ") || q.contains("may gio") || q.contains("hôm nay ngày") || q.contains("hom nay ngay")) {
+            val now = Date()
+            val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+            val dateStr = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale("vi", "VN")).format(now)
+            val st = quickActions.readState()
+            return "Bây giờ là **$timeStr**, $dateStr.\nPin máy hiện còn **${st.batteryPercent}%** (${if (st.isCharging) "đang sạc" else "%.1f°C".format(st.batteryTempC)})." to "Thời gian & Pin"
+        }
+        if (q.contains("pin còn") || q.contains("bao nhiêu phần trăm pin") || q.contains("kiểm tra pin")) {
+            val st = quickActions.readState()
+            val status = if (st.isCharging) "đang sạc" else "đang dùng pin"
+            return "Pin Galaxy Z Flip 5 hiện còn **${st.batteryPercent}%** ($status), nhiệt độ pin **${"%.1f".format(st.batteryTempC)}°C**." to "Trạng thái máy"
+        }
+
+        // 8. Tra cứu nhanh 46 biển báo giao thông đường bộ Việt Nam (QCVN 41:2019)
+        if (q.contains("biển báo") || q.contains("bien bao") || q.contains("biển ") || Regex("\\b[pwris]\\.\\d{3}").containsMatchIn(q)) {
+            val matchedSign = VIETNAM_QCVN_ROAD_SIGNS.firstOrNull { sign ->
+                q.contains(sign.code.lowercase()) ||
+                    (sign.name.length >= 6 && q.contains(sign.name.lowercase())) ||
+                    (q.contains("cấm dừng") && sign.code == "P.130") ||
+                    (q.contains("cấm đỗ") && !q.contains("cấm dừng") && sign.code == "P.131a") ||
+                    (q.contains("quay đầu") && sign.code == "P.124a") ||
+                    (q.contains("ngược chiều") && sign.code == "P.102") ||
+                    (q.contains("vòng xuyến") && sign.code == "R.303") ||
+                    (q.contains("trường học") && sign.code == "W.225") ||
+                    (q.contains("cao tốc") && sign.code == "I.437")
+            }
+            if (matchedSign != null) {
+                return "**Biển ${matchedSign.code} — ${matchedSign.name}** (${matchedSign.group.label}):\n${matchedSign.detailRule}" to "Luật QCVN 41:2019"
+            }
+        }
+
+        // 9. Máy tính nhanh cho phép tính cơ bản (VD: "125 * 48", "tính 500000 / 12")
+        val mathCandidate = q
+            .replace("tính", "")
+            .replace("bằng bao nhiêu", "")
+            .replace("x", "*")
+            .replace(":", "/")
+            .replace("=", "")
+            .trim()
+        val mathMatch = Regex("^(-?\\d+(?:\\.\\d+)?)\\s*([+\\-*/])\\s*(-?\\d+(?:\\.\\d+)?)$").find(mathCandidate)
+        if (mathMatch != null) {
+            val a = mathMatch.groupValues[1].toDoubleOrNull()
+            val op = mathMatch.groupValues[2]
+            val b = mathMatch.groupValues[3].toDoubleOrNull()
+            if (a != null && b != null) {
+                val res = when (op) {
+                    "+" -> a + b
+                    "-" -> a - b
+                    "*" -> a * b
+                    "/" -> if (b != 0.0) a / b else Double.NaN
+                    else -> Double.NaN
+                }
+                if (res.isFinite()) {
+                    val fmt = if (res % 1.0 == 0.0) res.toLong().toString() else "%.4f".format(res).trimEnd('0').trimEnd('.')
+                    return "Kết quả: **$a $op $b = $fmt**." to "Máy tính nhanh"
+                }
+            }
+        }
+
+        return null
+    }
+
+    // =========================================================================
+    // KẾT NỐI ĐA MÔ HÌNH AI (GOOGLE GEMINI · OPENAI · GROQ · DEEPSEEK · XIAOZHI)
+    // =========================================================================
+
+    private fun buildSystemPrompt(cfg: LilyAiConfig, memories: List<LilyMemoryNote>): String {
+        val sb = StringBuilder(cfg.persona.systemPrompt)
+        sb.append(" Người dùng tên là ").append(cfg.userNickname).append(".")
+        if (memories.isNotEmpty()) {
+            sb.append(" Thông tin cá nhân cần ghi nhớ về người dùng: ")
+            memories.takeLast(8).forEach { sb.append("- ").append(it.content).append("; ") }
+        }
+        return sb.toString()
+    }
+
+    private fun callConfiguredLlm(
+        cfg: LilyAiConfig,
+        history: List<LilyChatMessage>,
+        memories: List<LilyMemoryNote>
+    ): Pair<String, String?> {
+        return runCatching {
+            when (cfg.provider) {
+                LilyAiProvider.GEMINI -> callGeminiRest(cfg, history, memories) to "Gemini AI"
+                else -> callOpenAiCompatibleRest(cfg, history, memories) to cfg.provider.label.substringBefore(" ")
+            }
+        }.getOrElse { ex ->
+            val errMsg = ex.message?.take(120) ?: ex.javaClass.simpleName
+            "Lily chưa kết nối được tới **${cfg.provider.label}** ($errMsg).\nBạn hãy kiểm tra lại API Key hoặc mạng Wi-Fi/4G trong biểu tượng ⚙️ nhé!" to "Lỗi kết nối"
+        }
+    }
+
+    private fun callGeminiRest(
+        cfg: LilyAiConfig,
+        history: List<LilyChatMessage>,
+        memories: List<LilyMemoryNote>
+    ): String {
+        val model = cfg.customModel.ifBlank { cfg.provider.defaultModel }
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${Uri.encode(cfg.apiKey.trim())}"
+
+        val contents = JSONArray()
+        history.takeLast(12).forEach { msg ->
+            contents.put(
+                JSONObject().apply {
+                    put("role", if (msg.isUser) "user" else "model")
+                    put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
+                }
+            )
+        }
+        val payload = JSONObject().apply {
+            put(
+                "systemInstruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", buildSystemPrompt(cfg, memories))))
+            )
+            put("contents", contents)
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("temperature", 0.7)
+                    put("maxOutputTokens", 700)
+                }
+            )
+        }
+
+        val resp = postJson(endpoint, payload.toString(), headers = emptyMap())
+        val root = JSONObject(resp)
+        val cand = root.optJSONArray("candidates")?.optJSONObject(0)
+        val parts = cand?.optJSONObject("content")?.optJSONArray("parts")
+        val text = buildString {
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                }
+            }
+        }.trim()
+        return text.ifBlank { "Gemini không trả về nội dung lúc này. Bạn hãy thử hỏi lại nhé!" }
+    }
+
+    private fun callOpenAiCompatibleRest(
+        cfg: LilyAiConfig,
+        history: List<LilyChatMessage>,
+        memories: List<LilyMemoryNote>
+    ): String {
+        val base = cfg.customBaseUrl.ifBlank { cfg.provider.defaultBaseUrl }.trimEnd('/')
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val model = cfg.customModel.ifBlank { cfg.provider.defaultModel }
+
+        val msgs = JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", buildSystemPrompt(cfg, memories)))
+            history.takeLast(12).forEach { m ->
+                put(JSONObject().put("role", if (m.isUser) "user" else "assistant").put("content", m.text))
+            }
+        }
+        val payload = JSONObject().apply {
+            put("model", model)
+            put("messages", msgs)
+            put("temperature", 0.7)
+            put("max_tokens", 700)
+        }
+        val headers = buildMap {
+            if (cfg.apiKey.isNotBlank()) {
+                put("Authorization", "Bearer ${cfg.apiKey.trim()}")
+            }
+        }
+        val resp = postJson(url, payload.toString(), headers = headers)
+        val root = JSONObject(resp)
+        val content = root.optJSONArray("choices")
+            ?.optJSONObject(0)
+            ?.optJSONObject("message")
+            ?.optString("content")
+            ?.trim()
+            .orEmpty()
+        return content.ifBlank { "Máy chủ AI chưa trả lời. Bạn thử gửi lại câu hỏi nhé!" }
+    }
+
+    private fun postJson(urlStr: String, body: String, headers: Map<String, String>): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 12_000
+            readTimeout = 22_000
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("User-Agent", "Pixdesk-LilyAIBox/1.1")
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { br -> br.readText() } }.orEmpty()
+            if (code !in 200..299) {
+                val errMsg = runCatching { JSONObject(text).optJSONObject("error")?.optString("message") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "HTTP $code"
+                throw IllegalStateException(errMsg)
+            }
+            return text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // =========================================================================
+    // CHẾ ĐỘ MIỄN PHÍ TÍCH HỢP (KHÔNG CẦN API KEY — HỎI ĐÁP + WIKIPEDIA VN!)
+    // =========================================================================
+
+    private fun answerWithBuiltInSmartAssistant(
+        rawQuery: String,
+        cfg: LilyAiConfig,
+        memories: List<LilyMemoryNote>
+    ): Pair<String, String> {
+        val q = rawQuery.lowercase(Locale("vi", "VN")).trim()
+
+        // Chào hỏi / giới thiệu / cảm ơn / trò chuyện tự nhiên kiểu Lily AI Box
+        if (q in listOf("hi", "hello", "chào", "xin chào", "chào lily", "hey lily", "lily ơi", "alô", "alo")) {
+            return "Chào ${cfg.userNickname}! Lily đang lắng nghe đây. Bạn muốn mình bật đèn pin, chỉnh âm lượng/độ sáng, tra biển báo giao thông, hay hỏi đáp kiến thức gì nào?" to "Lily AI Box"
+        }
+        if (q.contains("bạn là ai") || q.contains("tên gì") || q.contains("giới thiệu")) {
+            return "Mình là **Lily AI Box** — trợ lý đồng hành tích hợp ngay trong Pixdesk! Mình nhớ thói quen của bạn cục bộ trên máy, hỗ trợ gọi thoại rảnh tay, điều khiển nhanh điện thoại và có thể kết nối thẳng Google Gemini / ChatGPT / Groq trong mục ⚙️." to "Lily AI Box"
+        }
+        if (q.contains("cảm ơn") || q.contains("thank")) {
+            return "Không có chi đâu ${cfg.userNickname}! Cần gì cứ gọi Lily nhé!" to "Lily AI Box"
+        }
+        if (q.contains("kể chuyện cười") || q.contains("truyện cười") || q.contains("vui vẻ")) {
+            val jokes = listOf(
+                "Khách hỏi chủ quán: 'Quán mình có Wi-Fi không?' — Chủ quán đáp: 'Có, nhưng bạn phải mua cà phê mới có mật khẩu!' — Khách mua xong hỏi mật khẩu, chủ quán cười: 'Mật khẩu là: muacaphediroichobiet'!",
+                "Hai người bạn đi xe máy: 'Này, bánh sau xe ông không quay kìa!' — Ông kia phanh kít lại nhảy xuống xem rồi mắng: 'Đứng yên thế này thì quay sao được!'",
+                "Tại sao lập trình viên thích chế độ tối (Dark Mode)? Vì ánh sáng thu hút… bọ (bugs)!"
+            )
+            return jokes.random() to "Giải trí"
+        }
+        if (q.contains("bộ nhớ") || q.contains("nhớ gì về tôi") || q.contains("đã nhớ")) {
+            return if (memories.isEmpty()) {
+                "Hiện tại Bộ nhớ Lily chưa có ghi chú nào. Bạn hãy thử nhắn: *\"Ghi nhớ tôi thích nghe nhạc Bolero\"* nhé!"
+            } else {
+                "Những điều Lily đang ghi nhớ về ${cfg.userNickname}:\n" +
+                    memories.takeLast(6).joinToString("\n") { "• ${it.content}" }
+            } to "Bộ nhớ Lily"
+        }
+
+        // Tra cứu tri thức trực tuyến miễn phí qua Wikipedia Tiếng Việt (100% không cần API key!)
+        val wikiAnswer = queryVietnameseWikipediaSummary(rawQuery)
+        if (!wikiAnswer.isNullOrBlank()) {
+            return wikiAnswer to "Tra cứu Lily"
+        }
+
+        return "Mình đã nhận câu hỏi của ${cfg.userNickname}: **\"$rawQuery\"**.\n\nHiện Lily đang ở chế độ **Miễn phí tích hợp (chưa gắn API Key)**. Để mình trò chuyện sâu, viết văn, dịch thuật và giải đáp mọi chủ đề như trợ lý cao cấp, bạn hãy bấm biểu tượng **⚙️ Cài đặt** góc trên và dán API Key **Google Gemini** (hoặc ChatGPT / Groq / DeepSeek) nhé!" to "Lily Miễn phí"
+    }
+
+    private fun queryVietnameseWikipediaSummary(rawQuery: String): String? {
+        val cleaned = rawQuery
+            .replace(Regex("(?i)(là gì|là ai|ở đâu|cho tôi biết về|giải thích về|hãy nói về|hỏi về|tìm hiểu về|thông tin về|\\?)"), "")
+            .trim()
+        if (cleaned.length < 2) return null
+
+        return runCatching {
+            val encoded = URLEncoder.encode(cleaned, "UTF-8")
+            val searchUrl = "https://vi.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=1&namespace=0&format=json"
+            val searchResp = httpGet(searchUrl) ?: return@runCatching null
+            val arr = JSONArray(searchResp)
+            val titles = arr.optJSONArray(1)
+            val topTitle = titles?.optString(0)?.takeIf { it.isNotBlank() } ?: return@runCatching null
+
+            val titleEnc = URLEncoder.encode(topTitle.replace(' ', '_'), "UTF-8")
+            val sumUrl = "https://vi.wikipedia.org/api/rest_v1/page/summary/$titleEnc"
+            val sumResp = httpGet(sumUrl) ?: return@runCatching null
+            val sumObj = JSONObject(sumResp)
+            val extract = sumObj.optString("extract", "").trim()
+            if (extract.length >= 24) {
+                "**$topTitle**\n$extract"
+            } else null
+        }.getOrNull()
+    }
+
+    private fun httpGet(urlStr: String): String? {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6000
+            readTimeout = 8000
+            setRequestProperty("User-Agent", "Pixdesk-LilyAIBox/1.1 (Android)")
+        }
+        return try {
+            if (conn.responseCode != 200) return null
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // =========================================================================
+    // LƯU TRỮ CỤC BỘ JSON (LOCAL-FIRST — KHÔNG MẤT DỮ LIỆU KHI ĐÓNG APP)
+    // =========================================================================
+
+    private fun saveMessages(ctx: Context, list: List<LilyChatMessage>) {
+        val arr = JSONArray()
+        list.takeLast(50).forEach { m ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("isUser", m.isUser)
+                    put("text", m.text)
+                    put("ts", m.timestampMs)
+                    if (m.skillTag != null) put("tag", m.skillTag)
+                }
+            )
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_MESSAGES, arr.toString()).apply()
+    }
+
+    private fun loadMessagesFromJson(raw: String?): List<LilyChatMessage> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        LilyChatMessage(
+                            id = o.optString("id", UUID.randomUUID().toString()),
+                            isUser = o.optBoolean("isUser", false),
+                            text = o.optString("text", ""),
+                            timestampMs = o.optLong("ts", System.currentTimeMillis()),
+                            skillTag = o.optString("tag", "").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveMemories(ctx: Context, list: List<LilyMemoryNote>) {
+        val arr = JSONArray()
+        list.takeLast(30).forEach { m ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("content", m.content)
+                    put("ts", m.createdAtMs)
+                }
+            )
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_MEMORIES, arr.toString()).apply()
+    }
+
+    private fun loadMemoriesFromJson(raw: String?): List<LilyMemoryNote> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val content = o.optString("content", "").trim()
+                    if (content.isNotBlank()) {
+                        add(
+                            LilyMemoryNote(
+                                id = o.optString("id", UUID.randomUUID().toString()),
+                                content = content,
+                                createdAtMs = o.optLong("ts", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+}

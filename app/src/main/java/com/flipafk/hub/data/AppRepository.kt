@@ -71,6 +71,17 @@ class AppRepository(private val context: Context) {
                 .putBoolean(KEY_V101_TOOLS_MIGRATED, true)
                 .apply()
         }
+        if (!prefs.getBoolean(KEY_V111_LILY_MIGRATED, false)) {
+            quickTools = QuickToolId.sanitizeList(quickTools + listOf(QuickToolId.LILY_AI.id), QuickToolId.defaultQuickSettingsIds)
+            coverTools = QuickToolId.sanitizeList(coverTools + listOf(QuickToolId.LILY_AI.id), QuickToolId.defaultCoverIds)
+            dexTools = QuickToolId.sanitizeList(dexTools + listOf(QuickToolId.LILY_AI.id), QuickToolId.defaultDexIds)
+            prefs.edit()
+                .putString(KEY_QUICK_TOOLS, quickTools.joinToString(","))
+                .putString(KEY_COVER_TOOLS, coverTools.joinToString(","))
+                .putString(KEY_DEX_TOOLS, dexTools.joinToString(","))
+                .putBoolean(KEY_V111_LILY_MIGRATED, true)
+                .apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -588,5 +599,6 @@ class AppRepository(private val context: Context) {
         private const val KEY_DRIVING_SPEED_LIMIT = "pix_driving_speed_limit"
         private const val KEY_DRIVING_VEHICLE_TYPE = "pix_driving_vehicle_type"
         private const val KEY_V101_TOOLS_MIGRATED = "pix_v101_tools_migrated"
+        private const val KEY_V111_LILY_MIGRATED = "pix_v111_lily_migrated"
     }
 }

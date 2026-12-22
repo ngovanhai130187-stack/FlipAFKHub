@@ -87,6 +87,7 @@ import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import com.flipafk.hub.ui.TouchpadModeOverlay
+import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.HighContrastIconLabel
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
@@ -135,8 +136,10 @@ fun CoverWorkspaceScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    // Đồng bộ cài đặt thời gian thực xuyên suốt Màn trong ↔ Màn ngoài (nạp đồng bộ ngay khung hình đầu chống nháy)!
-    remember(appRepository) { appRepository.loadPixdeskSettings() }
+    // Đồng bộ cài đặt thời gian thực xuyên suốt Màn trong ↔ Màn ngoài (nạp trong LaunchedEffect tránh mutate StateFlow giữa lúc vẽ UI gây crash!)
+    LaunchedEffect(appRepository) {
+        withContext(Dispatchers.IO) { runCatching { appRepository.loadPixdeskSettings() } }
+    }
     val settings by AppRepository.settingsFlow.collectAsState()
     val toggleState by QuickActionsController.stateFlow.collectAsState()
     val isFloatingKbOn by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
@@ -145,6 +148,7 @@ fun CoverWorkspaceScreen(
     var isCoverDexTouchpadOpen by remember { mutableStateOf(false) }
     var isCoverMusicPlayerOpen by remember { mutableStateOf(false) }
     var isCoverDrivingModeOpen by remember { mutableStateOf(false) }
+    var isCoverLilyAiOpen by remember { mutableStateOf(false) }
     var editingCoverTools by remember { mutableStateOf(false) }
 
     val sharedState by CoverSessionStore.state.collectAsState()
@@ -331,22 +335,14 @@ fun CoverWorkspaceScreen(
         val cutoutBottomInset = WindowInsets.displayCutout.asPaddingValues().calculateBottomPadding()
         val systemBottomInset = maxOf(navBottomInset, cutoutBottomInset)
 
-        // Khung nền AMOLED đen thuần tuyệt đối: Màn hình ngoài luôn nằm gọn trong 1 KHỐI HÌNH VUÔNG VỨC
-        // phía trên thanh điều hướng & cụm camera góc trái đáy, KHÔNG tràn hay ảnh hưởng thanh điều hướng!
+        // Khung nền AMOLED gọn đẹp: chỉ chừa đúng thanh điều hướng / cụm camera thật của hệ thống (KHÔNG cắt mất hàng app cuối!)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black),
             contentAlignment = Alignment.TopCenter
         ) {
-            val rawW = maxWidth
-            val rawH = maxHeight
-            val fallbackCameraTabReserve = if (displayProfile.isCompactCover && rawH > rawW * 1.005f) {
-                maxOf(rawH - rawW + 28.dp, 46.dp)
-            } else {
-                0.dp
-            }
-            val safeBottomPad = maxOf(systemBottomInset, fallbackCameraTabReserve)
+            val safeBottomPad = systemBottomInset
 
             BoxWithConstraints(
                 modifier = Modifier
@@ -357,11 +353,11 @@ fun CoverWorkspaceScreen(
                         top = 2.dp,
                         bottom = safeBottomPad + 2.dp
                     )
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .border(
                         width = 0.75.dp,
                         color = if (isDark) Color(0x30FFFFFF) else Color(0x28000000),
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(18.dp)
                     )
                     .background(if (isDark) Color(0xFF141414) else Color(0xFFF5F5F5)),
                 contentAlignment = Alignment.Center
@@ -584,7 +580,7 @@ fun CoverWorkspaceScreen(
                     ) {
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 0,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         when (coverTabs[page]) {
@@ -809,6 +805,10 @@ fun CoverWorkspaceScreen(
                                         Icons.Outlined.DirectionsCar, "Lái xe", isCoverDrivingModeOpen,
                                         { isCoverDrivingModeOpen = true }
                                     ),
+                                    QuickToolId.LILY_AI.id to CoverQuickTile(
+                                        Icons.Outlined.AutoAwesome, "Lily AI", isCoverLilyAiOpen,
+                                        { isCoverLilyAiOpen = true }
+                                    ),
                                     QuickToolId.COVER_ASPECT.id to CoverQuickTile(
                                         Icons.Outlined.AspectRatio, "Khung Auto",
                                         true,
@@ -846,23 +846,55 @@ fun CoverWorkspaceScreen(
                                     ),
                                     QuickToolId.SCREENSHOT.id to CoverQuickTile(
                                         Icons.Outlined.Screenshot, "Chụp màn", false,
-                                        { FlipControlAccessibilityService.performTakeScreenshot() }
+                                        {
+                                            if (!FlipControlAccessibilityService.performTakeScreenshot()) {
+                                                Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để chụp màn hình 1 chạm", Toast.LENGTH_SHORT).show()
+                                                quickActions.openAccessibilitySettings()
+                                            }
+                                        }
                                     ),
                                     QuickToolId.LOCK_SCREEN.id to CoverQuickTile(
                                         Icons.Outlined.PowerSettingsNew, "Tắt màn", false,
-                                        { triggerDoubleTapSleep() }
+                                        {
+                                            if (!FlipControlAccessibilityService.performLockScreen()) {
+                                                Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để tắt/khoá màn hình", Toast.LENGTH_SHORT).show()
+                                                quickActions.openAccessibilitySettings()
+                                            }
+                                        }
                                     ),
                                     QuickToolId.INNER_LOCK.id to CoverQuickTile(
                                         Icons.Outlined.DoNotTouch, "Khoá trong", settings.innerTouchLocked,
-                                        { updateSettings(settings.copy(innerTouchLocked = !settings.innerTouchLocked)) }
+                                        {
+                                            val next = !settings.innerTouchLocked
+                                            updateSettings(settings.copy(innerTouchLocked = next))
+                                            if (FlipControlAccessibilityService.isEnabled) {
+                                                FlipControlAccessibilityService.setInnerTouchLockOverlay(next) {
+                                                    updateSettings(settings.copy(innerTouchLocked = false))
+                                                }
+                                            } else if (next) {
+                                                Toast.makeText(context, "Bật Trợ năng để khoá cảm ứng màn trong", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                     ),
                                     QuickToolId.VIRTUAL_NAV.id to CoverQuickTile(
                                         Icons.Outlined.Home, "Đ.hướng", settings.virtualNavBarEnabled,
-                                        { updateSettings(settings.copy(virtualNavBarEnabled = !settings.virtualNavBarEnabled)) }
+                                        {
+                                            val next = !settings.virtualNavBarEnabled
+                                            updateSettings(settings.copy(virtualNavBarEnabled = next))
+                                            if (next && !FlipControlAccessibilityService.isEnabled) {
+                                                Toast.makeText(context, "Bật Trợ năng để hiện Thanh điều hướng ảo", Toast.LENGTH_SHORT).show()
+                                                quickActions.openAccessibilitySettings()
+                                            }
+                                        }
                                     ),
                                     QuickToolId.FLOATING_KB.id to CoverQuickTile(
                                         Icons.Outlined.Keyboard, "Phím ảo", isFloatingKbOn,
-                                        { FlipControlAccessibilityService.toggleFloatingKeyboard(targetCoverDisplayId) }
+                                        {
+                                            if (!FlipControlAccessibilityService.toggleFloatingKeyboard(targetCoverDisplayId)) {
+                                                Toast.makeText(context, "Bật Trợ năng để hiện Bàn phím ảo nổi", Toast.LENGTH_SHORT).show()
+                                                quickActions.openAccessibilitySettings()
+                                            }
+                                        }
                                     ),
                                     QuickToolId.KB_LANG.id to CoverQuickTile(
                                         Icons.Outlined.Translate, if (settings.keyboardVietnameseTelex) "VI Telex" else "EN",
@@ -1174,11 +1206,11 @@ fun CoverWorkspaceScreen(
                                                     }
                                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                                         MiniStepCircle("−", btnBg, textMain) {
-                                                            quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction - 0.12f).coerceIn(0.05f, 1f))
+                                                            quickActions.stepSystemBrightness(-0.12f)
                                                         }
                                                         Text("${(toggleState.systemBrightnessFraction * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
                                                         MiniStepCircle("+", btnBg, textMain) {
-                                                            quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction + 0.12f).coerceIn(0.05f, 1f))
+                                                            quickActions.stepSystemBrightness(+0.12f)
                                                         }
                                                     }
                                                 }
@@ -1191,17 +1223,21 @@ fun CoverWorkspaceScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Row(
+                                                        modifier = Modifier.clickable { quickActions.openVolumePanel() },
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
                                                         Icon(Icons.Outlined.VolumeUp, null, Modifier.size(16.dp), tint = textMain)
                                                         Text("Âm lượng", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                                                     }
                                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                                         MiniStepCircle("−", btnBg, textMain) {
-                                                            quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.12f).coerceIn(0f, 1f))
+                                                            quickActions.stepMediaVolume(-1)
                                                         }
                                                         Text("${(toggleState.mediaVolumeFraction * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
                                                         MiniStepCircle("+", btnBg, textMain) {
-                                                            quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.12f).coerceIn(0f, 1f))
+                                                            quickActions.stepMediaVolume(+1)
                                                         }
                                                     }
                                                 }
@@ -1521,7 +1557,7 @@ fun CoverWorkspaceScreen(
                     }
                 }
 
-                // CHẾ ĐỘ HỖ TRỢ LÁI XE ONE UI 9 (BIỂN BÁO · ĐÈN GIAO THÔNG · NGƯỜI ĐỌC TIẾNG VIỆT) TRÊN MÀN HÌNH NGOÀI FLEX WINDOW
+                // CHẾ ĐỘ HỖ TRỢ LÁI XE PRO (GOOGLE MAPS 3D · 46 BIỂN BÁO VN · CẢNH BÁO 30m) TRÊN MÀN HÌNH NGOÀI FLEX WINDOW
                 AnimatedVisibility(
                     visible = isCoverDrivingModeOpen,
                     enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
@@ -1533,7 +1569,24 @@ fun CoverWorkspaceScreen(
                         targetDisplayId = targetCoverDisplayId,
                         isCompactCover = true,
                         onUpdateSettings = { updateSettings(it) },
+                        onOpenLilyAi = {
+                            isCoverDrivingModeOpen = false
+                            isCoverLilyAiOpen = true
+                        },
                         onClose = { isCoverDrivingModeOpen = false }
+                    )
+                }
+
+                // CHATBOT & GỌI THOẠI LILY AI BOX TRÊN MÀN HÌNH NGOÀI FLEX WINDOW!
+                AnimatedVisibility(
+                    visible = isCoverLilyAiOpen,
+                    enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
+                    exit = slideOutVertically(tween(170), targetOffsetY = { it / 2 }) + fadeOut(tween(150))
+                ) {
+                    LilyAiBoxScreen(
+                        quickActions = quickActions,
+                        isCompactCover = true,
+                        onClose = { isCoverLilyAiOpen = false }
                     )
                 }
 

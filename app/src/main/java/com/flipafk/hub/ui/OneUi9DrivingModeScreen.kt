@@ -200,6 +200,7 @@ fun OneUi9DrivingModeScreen(
     targetDisplayId: Int = Display.DEFAULT_DISPLAY,
     isCompactCover: Boolean = false,
     onUpdateSettings: (PixdeskSettings) -> Unit,
+    onOpenLilyAi: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -390,7 +391,8 @@ fun OneUi9DrivingModeScreen(
         }
     }
 
-    // Khởi tạo bộ đọc giọng nói Tiếng Việt (vi-VN)
+    // Khởi tạo bộ đọc giọng nói Tiếng Việt (vi-VN) — luôn dispatch cập nhật trạng thái về Main Thread chống crash Compose!
+    val uiMainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     DisposableEffect(context) {
         var localTts: TextToSpeech? = null
         localTts = TextToSpeech(context.applicationContext) { status ->
@@ -407,21 +409,23 @@ fun OneUi9DrivingModeScreen(
                         engine.setPitch(1.0f)
                         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
-                                isSpeaking = true
+                                uiMainHandler.post { isSpeaking = true }
                             }
 
                             override fun onDone(utteranceId: String?) {
-                                isSpeaking = false
+                                uiMainHandler.post { isSpeaking = false }
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
-                                isSpeaking = false
+                                uiMainHandler.post { isSpeaking = false }
                             }
                         })
                     }
-                    ttsEngine = engine
-                    ttsReady = true
+                    uiMainHandler.post {
+                        ttsEngine = engine
+                        ttsReady = true
+                    }
                 }
             }
         }
@@ -608,18 +612,32 @@ fun OneUi9DrivingModeScreen(
     val textMain = if (isNight) Color(0xFFFFFFFF) else Color(0xFF0F172A)
     val textSub = if (isNight) Color(0xFF94A3B8) else Color(0xFF475569)
 
-    // Giữ màn hình luôn sáng trong lúc lái xe & tự bật DND nếu người dùng chọn
+    // Giữ màn hình luôn sáng & TỰ ĐỘNG BẬT KHÔNG LÀM PHIỀN (DND) chuẩn xác khi vào Chế độ Lái xe!
+    var dndAutoActivatedByDriving by remember { mutableStateOf(false) }
     DisposableEffect(context) {
         val activity = context.findHostActivity()
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val enabledDndHere = settings.drivingAutoDnd && !QuickActionsController.lastKnownState.dndEnabled
-        if (enabledDndHere) {
-            runCatching { quickActions.toggleDnd() }
+        runCatching { activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        val wasDndOn = quickActions.isDndActive()
+        if (settings.drivingAutoDnd && !wasDndOn) {
+            val turnedOn = quickActions.setDndEnabled(true, promptPermissionIfNeeded = false)
+            if (turnedOn) {
+                dndAutoActivatedByDriving = true
+            }
         }
         onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (enabledDndHere && QuickActionsController.lastKnownState.dndEnabled) {
-                runCatching { quickActions.toggleDnd() }
+            runCatching { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            if (dndAutoActivatedByDriving) {
+                quickActions.setDndEnabled(false, promptPermissionIfNeeded = false)
+                dndAutoActivatedByDriving = false
+            }
+        }
+    }
+
+    // Nếu người dùng vừa quay lại sau khi cấp quyền Không làm phiền -> tự động kích hoạt DND ngay tức thì!
+    LaunchedEffect(toggleState.hasDndPolicy, toggleState.wirelessAdbConnected, settings.drivingAutoDnd) {
+        if (settings.drivingAutoDnd && !quickActions.isDndActive() && quickActions.hasDndDirectControl()) {
+            if (quickActions.setDndEnabled(true, promptPermissionIfNeeded = false)) {
+                dndAutoActivatedByDriving = true
             }
         }
     }
@@ -859,13 +877,35 @@ fun OneUi9DrivingModeScreen(
                                 modifier = Modifier.size(if (isCompactCover) 16.dp else 19.dp)
                             )
                         }
-                        // Nút Không làm phiền (DND)
+                        // Nút mở nhanh trợ lý Lily AI Box khi lái xe (nếu có)
+                        if (onOpenLilyAi != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isCompactCover) 32.dp else 38.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(Color(0xFF7C3AED), Color(0xFFEC4899))))
+                                    .clickable(onClick = onOpenLilyAi),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.AutoAwesome,
+                                    contentDescription = "Lily AI Box",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(if (isCompactCover) 16.dp else 19.dp)
+                                )
+                            }
+                        }
+                        // Nút Không làm phiền (DND) — tự mở cấp quyền nếu máy chưa cấp quyền DND!
                         Box(
                             modifier = Modifier
                                 .size(if (isCompactCover) 32.dp else 38.dp)
                                 .clip(CircleShape)
                                 .background(if (toggleState.dndEnabled) Color(0xFF8B5CF6) else cardElevated)
-                                .clickable { quickActions.toggleDnd() },
+                                .clickable {
+                                    val nowDnd = quickActions.toggleDnd()
+                                    if (!nowDnd) dndAutoActivatedByDriving = false
+                                    quickActions.refreshNowAsync()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -874,6 +914,47 @@ fun OneUi9DrivingModeScreen(
                                 tint = if (toggleState.dndEnabled) Color.White else textMain,
                                 modifier = Modifier.size(if (isCompactCover) 16.dp else 19.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            // 1.2. NHẮC 1 CHẠM CẤP QUYỀN TỰ BẬT KHÔNG LÀM PHIỀN KHI CHƯA CÓ QUYỀN DND (HIỆN GỌN, BẤM 1 LẦN LÀ TỰ BẬT VĨNH VIỄN!)
+            if (settings.drivingAutoDnd && !toggleState.dndEnabled && !toggleState.hasDndPolicy && !toggleState.wirelessAdbConnected) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x338B5CF6))
+                            .border(1.dp, Color(0x88A78BFA), RoundedCornerShape(14.dp))
+                            .clickable { quickActions.openDndPolicySettings() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.DoNotDisturbOn, null, Modifier.size(16.dp), tint = Color(0xFFC4B5FD))
+                            Text(
+                                text = "Cấp quyền Không làm phiền 1 lần để tự bật khi mở Lái xe",
+                                fontSize = if (isCompactCover) 9.5.sp else 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textMain,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF7C3AED))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text("Bật ngay", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                 }
@@ -1270,7 +1351,7 @@ fun OneUi9DrivingModeScreen(
                             }
                         }
 
-                        // PHÒNG CHỌN PHƯƠNG TIỆN 3D NGỘ NGHĨNH, DỄ THƯƠNG (HIỂN THỊ TRỰC TIẾP 3D TRÊN BẢN ĐỒ!)
+                        // CHỌN PHƯƠNG TIỆN THỰC TẾ CHUẨN GOOGLE MAPS 3D (Ô TÔ · XE MÁY · XE TẢI · SUV · MŨI TÊN!)
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1278,13 +1359,13 @@ fun OneUi9DrivingModeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Chọn phương tiện 3D dễ thương",
+                                    text = "Phương tiện dẫn đường (Google Maps 3D)",
                                     fontSize = if (isCompactCover) 10.sp else 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = textMain
                                 )
                                 Text(
-                                    text = "Đang lái: ${vehicleType.label}",
+                                    text = vehicleType.label,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFF38BDF8)
@@ -1315,7 +1396,7 @@ fun OneUi9DrivingModeScreen(
                                             .clickable {
                                                 onUpdateSettings(settings.copy(drivingVehicleType = vt))
                                                 DrivingHudOverlayController.updateVehicleType(vt)
-                                                speakVietnamese("Đã chọn phương tiện ${vt.label} hiển thị 3D trên bản đồ.", false)
+                                                speakVietnamese("Đã chọn phương tiện ${vt.label} hiển thị trên bản đồ.", false)
                                             }
                                             .padding(horizontal = 4.dp, vertical = 6.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1324,7 +1405,7 @@ fun OneUi9DrivingModeScreen(
                                         Cute3dVehiclePreviewBadge(
                                             vehicleType = vt,
                                             size = if (isCompactCover) 38.dp else 46.dp,
-                                            animateBounce = selected
+                                            animateBounce = false
                                         )
                                         Text(
                                             text = vt.shortLabel,

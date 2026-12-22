@@ -271,11 +271,8 @@ class CoverWorkspaceService : Service() {
             dismissCoverPresentation()
             hideCoverSquareGuardSync()
         } else {
-            if (settings.pixdeskEnabled && !isCoverNavGuardPausedForBanking && !AccessibilityGuardManager.state.value.isTemporarilySuspended && Settings.canDrawOverlays(this)) {
-                showOrUpdateCoverSquareGuardSync(cover!!)
-            } else {
-                hideCoverSquareGuardSync()
-            }
+            // Đã gỡ bỏ lớp phủ đen che đáy ứng dụng (CoverSquareNavGuardView) để không che nút dưới của app (Máy tính, Google One, Launcher)!
+            hideCoverSquareGuardSync()
             if (!wasCoverAwakeInService && settings.pixdeskEnabled && (settings.replaceSamsungCoverHome || settings.autoMoveToCoverEnabled)) {
                 launchCoverDefaultOnWakeIfNeeded()
             }

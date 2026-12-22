@@ -85,7 +85,8 @@ fun PixdeskQuickSettingsScreen(
     onOpenFullPixdeskSettings: () -> Unit,
     onOpenPermissionWizard: () -> Unit,
     onOpenWirelessAdbDialog: () -> Unit = onOpenPermissionWizard,
-    onOpenDrivingMode: () -> Unit = {}
+    onOpenDrivingMode: () -> Unit = {},
+    onOpenLilyAi: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
@@ -166,6 +167,12 @@ fun PixdeskQuickSettingsScreen(
             label = "Hỗ trợ Lái xe",
             active = false,
             onClick = onOpenDrivingMode
+        ),
+        QuickToolId.LILY_AI.id to PixTile(
+            icon = Icons.Outlined.AutoAwesome,
+            label = "Lily AI Box",
+            active = false,
+            onClick = onOpenLilyAi
         ),
         QuickToolId.COVER_ASPECT.id to PixTile(
             icon = Icons.Outlined.AspectRatio,
@@ -527,8 +534,8 @@ fun PixdeskQuickSettingsScreen(
                     CompactStepperButtons(
                         valueText = "${(toggleState.systemBrightnessFraction * 100).toInt()}%",
                         isDark = isDark,
-                        onMinus = { quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction - 0.1f).coerceIn(0.05f, 1f), onSetWindowBrightness) },
-                        onPlus = { quickActions.setSystemBrightnessFraction((toggleState.systemBrightnessFraction + 0.1f).coerceIn(0.05f, 1f), onSetWindowBrightness) }
+                        onMinus = { quickActions.stepSystemBrightness(-0.10f, onSetWindowBrightness) },
+                        onPlus = { quickActions.stepSystemBrightness(+0.10f, onSetWindowBrightness) }
                     )
                 }
 
@@ -537,15 +544,22 @@ fun PixdeskQuickSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { quickActions.openVolumePanel() }
+                            .padding(vertical = 2.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Icon(Icons.Outlined.VolumeUp, "Âm lượng", tint = textMain, modifier = Modifier.size(18.dp))
                         Text("Âm lượng", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textMain)
                     }
                     CompactStepperButtons(
                         valueText = "${(toggleState.mediaVolumeFraction * 100).toInt()}%",
                         isDark = isDark,
-                        onMinus = { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction - 0.1f).coerceIn(0f, 1f)) },
-                        onPlus = { quickActions.setMediaVolumeFraction((toggleState.mediaVolumeFraction + 0.1f).coerceIn(0f, 1f)) }
+                        onMinus = { quickActions.stepMediaVolume(-1) },
+                        onPlus = { quickActions.stepMediaVolume(+1) }
                     )
                 }
 

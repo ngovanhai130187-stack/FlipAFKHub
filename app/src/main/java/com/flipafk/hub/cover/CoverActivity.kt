@@ -152,12 +152,13 @@ class CoverActivity : ComponentActivity() {
             override fun onOrientationChanged(orientation: Int) {
                 if (!autoRotateSensorEnabled || orientation == ORIENTATION_UNKNOWN) return
                 val now = System.currentTimeMillis()
-                if (now - lastSensorUpdateMs < 220L) return
+                // Tăng ngưỡng ổn định lên 680ms chống rung lắc/nhảy xoay liên tục khi cầm máy nghiêng!
+                if (now - lastSensorUpdateMs < 680L) return
                 val snapped = when {
-                    orientation >= 330 || orientation <= 30 -> 0
-                    orientation in 60..120 -> 270
-                    orientation in 150..210 -> 180
-                    orientation in 240..300 -> 90
+                    orientation >= 340 || orientation <= 20 -> 0
+                    orientation in 70..110 -> 270
+                    orientation in 160..200 -> 180
+                    orientation in 250..290 -> 90
                     else -> lastSensorDeg
                 }
                 if (snapped != lastSensorDeg) {
@@ -194,12 +195,12 @@ class CoverActivity : ComponentActivity() {
 
     override fun onRestart() {
         super.onRestart()
-        CoverSessionStore.selectTab(CoverTab.APPS)
+        // Giữ nguyên tab đang dùng khi quay lại từ ứng dụng -> không giựt nhảy tab!
     }
 
     override fun onResume() {
         super.onResume()
-        configureFullFrameSquareCoverWindow()
+        // KHÔNG gọi lại configureFullFrameSquareCoverWindow() trong onResume -> chống giựt khung SurfaceFlinger khi mở/đóng app!
         CoverAppLauncher.registerForegroundActivity(this)
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         PixdeskAutoUpdater.checkForUpdatesAsync(force = false)

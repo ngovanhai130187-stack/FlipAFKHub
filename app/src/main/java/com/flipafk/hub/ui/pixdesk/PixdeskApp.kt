@@ -59,6 +59,7 @@ import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import com.flipafk.hub.ui.TouchpadModeOverlay
+import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -96,8 +97,12 @@ fun PixdeskApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    // Đồng bộ cài đặt thời gian thực giữa Màn trong ↔ Màn ngoài Flex (nạp đồng bộ ngay khung hình đầu chống nháy)!
-    remember(appRepository) { appRepository.loadPixdeskSettings() }
+    // Đồng bộ cài đặt an toàn trong LaunchedEffect (tránh mutate StateFlow trong lúc compose gây treo/crash!)
+    LaunchedEffect(appRepository) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { appRepository.loadPixdeskSettings() }
+        }
+    }
     val settings by AppRepository.settingsFlow.collectAsState()
     var flexScaleMode by remember { mutableStateOf(appRepository.loadFlexScaleMode()) }
 
@@ -113,6 +118,7 @@ fun PixdeskApp(
 
     var showFullControlScreen by remember { mutableStateOf(false) }
     var showDrivingMode by remember { mutableStateOf(false) }
+    var showLilyAiBox by remember { mutableStateOf(false) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var showCoverAppsDialog by remember { mutableStateOf(false) }
@@ -365,16 +371,17 @@ fun PixdeskApp(
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                 }
             ) {
-                // Chuyển cảnh mượt 120Hz (slide + fade đồng bộ GPU giữa Trang chính / Lái xe One UI 9 / Cài đặt đầy đủ / Chuột DeX!)
+                // Chuyển cảnh mượt 120Hz (slide + fade đồng bộ GPU giữa Trang chính / Lily AI Box / Lái xe / Cài đặt đầy đủ / Chuột DeX!)
                 AnimatedContent(
                     targetState = when {
                         isMouseModeActive -> "MOUSE"
+                        showLilyAiBox -> "LILY_AI"
                         showDrivingMode -> "DRIVING"
                         showFullControlScreen -> "FULL_SETTINGS"
                         else -> "MAIN_TABS"
                     },
                     transitionSpec = {
-                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE" || targetState == "DRIVING") {
+                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE" || targetState == "DRIVING" || targetState == "LILY_AI") {
                             (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } +
                                 fadeIn(tween(200, easing = FastOutSlowInEasing))) togetherWith
                                 (fadeOut(tween(150, easing = FastOutSlowInEasing)))
@@ -387,12 +394,22 @@ fun PixdeskApp(
                     label = "pixdesk_root_mode"
                 ) { screenMode ->
                     when (screenMode) {
+                        "LILY_AI" -> LilyAiBoxScreen(
+                            quickActions = quickActions,
+                            isCompactCover = displayProfile.isCompactCover,
+                            onClose = { showLilyAiBox = false }
+                        )
+
                         "DRIVING" -> OneUi9DrivingModeScreen(
                             settings = settings,
                             quickActions = quickActions,
                             targetDisplayId = displayProfile.displayId,
                             isCompactCover = displayProfile.isCompactCover,
                             onUpdateSettings = ::updateSettings,
+                            onOpenLilyAi = {
+                                showDrivingMode = false
+                                showLilyAiBox = true
+                            },
                             onClose = { showDrivingMode = false }
                         )
 
@@ -655,10 +672,10 @@ fun PixdeskApp(
                                 )
                             }
 
-                            // Chuyển cảnh vuốt lướt ngang 120Hz (beyondViewportPageCount = 0 chống giữ nóng cả 5 tab cùng lúc!)
+                            // Chuyển cảnh vuốt lướt ngang mượt 120Hz (giữ sẵn 1 trang liền kề để vuốt không bị giật/khựng!)
                             HorizontalPager(
                                 state = mainPagerState,
-                                beyondViewportPageCount = 0,
+                                beyondViewportPageCount = 1,
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             ) { pageIndex ->
                                 when (mainTabs[pageIndex]) {
@@ -710,6 +727,7 @@ fun PixdeskApp(
                                                 if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                                             },
                                             onOpenDrivingMode = { showDrivingMode = true },
+                                            onOpenLilyAi = { showLilyAiBox = true },
                                             onDisableAccessibilityCompat = {
                                                 if (FlipControlAccessibilityService.disableServiceSelf()) {
                                                     refreshTogglesAsync()
@@ -793,7 +811,8 @@ fun PixdeskApp(
                                             onOpenFullPixdeskSettings = { showFullControlScreen = true },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
                                             onOpenWirelessAdbDialog = { showWirelessAdbDialog = true },
-                                            onOpenDrivingMode = { showDrivingMode = true }
+                                            onOpenDrivingMode = { showDrivingMode = true },
+                                            onOpenLilyAi = { showLilyAiBox = true }
                                         )
                                     }
 
