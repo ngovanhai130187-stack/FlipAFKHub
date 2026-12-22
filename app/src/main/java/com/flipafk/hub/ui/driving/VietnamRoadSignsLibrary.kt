@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.driving.TrafficHazardType
+import com.flipafk.hub.model.DrivingVehicleType
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -639,11 +640,16 @@ val VIETNAM_QCVN_ROAD_SIGNS: List<VnRoadSignItem> = listOf(
 fun mapHazardToVisual(type: TrafficHazardType, speedLimitKmh: Int? = null): Pair<VnSignVisualType, String> = when (type) {
     TrafficHazardType.SPEED_CAMERA -> VnSignVisualType.RADAR_CAMERA to "CAM"
     TrafficHazardType.TRAFFIC_LIGHT -> VnSignVisualType.LIVE_TRAFFIC_SIGNAL to ""
+    TrafficHazardType.NO_CARS -> VnSignVisualType.NO_CARS to ""
+    TrafficHazardType.NO_MOTORBIKES -> VnSignVisualType.NO_MOTORBIKES to ""
+    TrafficHazardType.NO_TRUCKS -> VnSignVisualType.NO_TRUCKS to ""
+    TrafficHazardType.HEIGHT_WEIGHT_LIMIT -> VnSignVisualType.PROHIBIT_ALL to "H/T"
     TrafficHazardType.NO_STOP_PARK -> VnSignVisualType.NO_STOP_PARK to ""
     TrafficHazardType.NO_PARKING -> VnSignVisualType.NO_PARKING to ""
     TrafficHazardType.NO_ENTRY -> VnSignVisualType.NO_ENTRY to ""
     TrafficHazardType.NO_LEFT_TURN -> VnSignVisualType.NO_LEFT_TURN to ""
     TrafficHazardType.NO_UTURN -> VnSignVisualType.NO_U_TURN to ""
+    TrafficHazardType.NO_OVERTAKING -> VnSignVisualType.NO_OVERTAKING to ""
     TrafficHazardType.SCHOOL_ZONE -> VnSignVisualType.WARN_SCHOOL to ""
     TrafficHazardType.STOP_SIGN -> VnSignVisualType.STOP_OCTAGON to "STOP"
     TrafficHazardType.GIVE_WAY -> VnSignVisualType.WARN_GIVE_WAY to ""
@@ -651,10 +657,41 @@ fun mapHazardToVisual(type: TrafficHazardType, speedLimitKmh: Int? = null): Pair
     TrafficHazardType.RAILWAY_CROSSING -> VnSignVisualType.WARN_RAILWAY to ""
     TrafficHazardType.SPEED_BUMP -> VnSignVisualType.WARN_SPEED_BUMP to ""
     TrafficHazardType.SHARP_TURN -> VnSignVisualType.WARN_RIGHT_BEND to ""
+    TrafficHazardType.STEEP_DESCENT -> VnSignVisualType.WARN_STEEP_DESCENT to "10%"
     TrafficHazardType.ROUNDABOUT -> VnSignVisualType.CMD_ROUNDABOUT to ""
     TrafficHazardType.SPEED_LIMIT_SIGN -> VnSignVisualType.SPEED_LIMIT to "${speedLimitKmh ?: 50}"
     TrafficHazardType.HOSPITAL_ZONE -> VnSignVisualType.GUIDE_HOSPITAL to ""
     TrafficHazardType.FUEL_STATION -> VnSignVisualType.GUIDE_FUEL to ""
+}
+
+/** Tạo câu đọc ngắn gọn, phù hợp theo đúng phương tiện đang lái khi bấm xem hoặc thử cảnh báo biển báo! */
+fun buildVehicleAwareSignVoice(
+    sign: VnRoadSignItem,
+    vehicle: DrivingVehicleType,
+    distanceMeters: Int? = null
+): String {
+    val distPrefix = if (distanceMeters != null) "Phía trước $distanceMeters mét, " else ""
+    return when {
+        sign.code == "P.104" && vehicle == DrivingVehicleType.MOTORBIKE ->
+            "${distPrefix}xe máy chú ý, biển cấm xe máy."
+        sign.code == "P.104" ->
+            "${distPrefix}biển cấm xe máy, không áp dụng cho ${vehicle.voiceLabel}."
+        sign.code == "P.103a" && vehicle == DrivingVehicleType.MOTORBIKE ->
+            "${distPrefix}biển cấm ô tô, xe máy vẫn được phép đi."
+        sign.code == "P.103a" ->
+            "${distPrefix}${vehicle.voiceLabel} chú ý, biển cấm xe ô tô."
+        sign.code == "P.106a" && vehicle == DrivingVehicleType.TRUCK ->
+            "${distPrefix}xe tải chú ý, biển cấm xe ô tô tải."
+        sign.code == "P.106a" ->
+            "${distPrefix}biển cấm xe tải, không áp dụng cho ${vehicle.voiceLabel}."
+        sign.code == "P.130" && vehicle == DrivingVehicleType.MOTORBIKE ->
+            "${distPrefix}khu vực cấm dừng đỗ xe cơ giới."
+        sign.code == "W.219" && vehicle == DrivingVehicleType.TRUCK ->
+            "${distPrefix}dốc xuống nguy hiểm, xe tải về số thấp."
+        distanceMeters != null ->
+            "Phía trước $distanceMeters mét có ${sign.name.lowercase()}. ${sign.shortHint}."
+        else -> "${sign.name}. ${sign.shortHint}."
+    }
 }
 
 /**

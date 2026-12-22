@@ -112,6 +112,7 @@ import com.flipafk.hub.ui.driving.VnRoadSignGraphic
 import com.flipafk.hub.ui.driving.VnRoadSignItem
 import com.flipafk.hub.ui.driving.VnSignGroup
 import com.flipafk.hub.ui.driving.VnSignVisualType
+import com.flipafk.hub.ui.driving.buildVehicleAwareSignVoice
 import com.flipafk.hub.ui.driving.drawCute3dVehicleOnMap
 import com.flipafk.hub.ui.driving.mapHazardToVisual
 import kotlinx.coroutines.delay
@@ -267,6 +268,7 @@ fun OneUi9DrivingModeScreen(
     }
 
     val voiceEnabled = settings.drivingVoiceEnabled
+    val voiceRate = settings.drivingVoiceRate.coerceIn(0.72f, 1.05f)
     val vehicleType = settings.drivingVehicleType
     val activeLimitKmh = radarState.detectedRoadMaxSpeedKmh ?: settings.drivingSpeedLimitKmh.coerceIn(40, 120)
     val speedLimitKmh = settings.drivingSpeedLimitKmh.coerceIn(40, 120)
@@ -275,7 +277,13 @@ fun OneUi9DrivingModeScreen(
         gpsActive && gpsSpeedKmh > 0 -> gpsSpeedKmh
         else -> manualTestSpeedKmh
     }
-    val isOverSpeed = effectiveSpeedKmh > activeLimitKmh
+    val isOverSpeed = effectiveSpeedKmh >= activeLimitKmh + 3
+
+    // Đồng bộ loại xe đang di chuyển xuống Radar để lọc đúng biển báo & cự ly cảnh báo!
+    LaunchedEffect(vehicleType) {
+        VietnamTrafficRadarEngine.setActiveVehicleType(vehicleType)
+        DrivingHudOverlayController.updateVehicleType(vehicleType)
+    }
     val currentRoadLabel = navState.currentStreetName
         .ifBlank { radarState.detectedRoadName }
         .ifBlank { navState.currentAddressLabel }
@@ -376,22 +384,62 @@ fun OneUi9DrivingModeScreen(
         }
     }
 
-    val speakVietnamese: (String, Boolean) -> Unit = remember(ttsEngine, ttsReady, voiceEnabled) {
+    var lastAutoVoiceSpokenMs by remember { mutableLongStateOf(0L) }
+    val speakVietnamese: (String, Boolean) -> Unit = remember(ttsEngine, ttsReady, voiceEnabled, voiceRate) {
         { text, force ->
-            lastSpokenText = text
-            if (force || voiceEnabled) {
+            val now = System.currentTimeMillis()
+            if (force) {
+                lastSpokenText = text
+                lastAutoVoiceSpokenMs = now
                 val engine = ttsEngine
                 if (engine != null && ttsReady) {
                     runCatching {
+                        engine.setSpeechRate(voiceRate)
                         engine.stop()
-                        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixdesk_drive_${System.currentTimeMillis()}")
+                        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixdesk_drive_${now}")
+                    }
+                }
+            } else if (voiceEnabled) {
+                // Chống nói dồn/cắt ngang câu đang đọc: tối thiểu 6.5 giây giữa các cảnh báo tự động thường!
+                val engine = ttsEngine
+                if (engine != null && ttsReady && !isSpeaking && (now - lastAutoVoiceSpokenMs) >= 6_500L) {
+                    lastSpokenText = text
+                    lastAutoVoiceSpokenMs = now
+                    runCatching {
+                        engine.setSpeechRate(voiceRate)
+                        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixdesk_drive_${now}")
                     }
                 }
             }
         }
     }
 
-    // Khởi tạo bộ đọc giọng nói Tiếng Việt (vi-VN) — luôn dispatch cập nhật trạng thái về Main Thread chống crash Compose!
+    val speakCriticalSafety: (String) -> Unit = remember(ttsEngine, ttsReady, voiceEnabled, voiceRate) {
+        { text ->
+            val now = System.currentTimeMillis()
+            if (voiceEnabled && (now - lastAutoVoiceSpokenMs) >= 3_200L) {
+                lastSpokenText = text
+                lastAutoVoiceSpokenMs = now
+                val engine = ttsEngine
+                if (engine != null && ttsReady) {
+                    runCatching {
+                        engine.setSpeechRate(voiceRate)
+                        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixdesk_crit_${now}")
+                    }
+                }
+            }
+        }
+    }
+
+    // Đồng bộ ngay tốc độ giọng đọc mỗi khi tài xế đổi Chậm / Vừa / Nhanh
+    LaunchedEffect(ttsEngine, ttsReady, voiceRate) {
+        if (ttsReady) {
+            runCatching { ttsEngine?.setSpeechRate(voiceRate) }
+            DrivingHudOverlayController.updateVoiceRate(voiceRate)
+        }
+    }
+
+    // Khởi tạo bộ đọc giọng nói Tiếng Việt (vi-VN) chậm rõ, dễ nghe — luôn dispatch trạng thái về Main Thread!
     val uiMainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     DisposableEffect(context) {
         var localTts: TextToSpeech? = null
@@ -405,8 +453,8 @@ fun OneUi9DrivingModeScreen(
                         runCatching { engine.setLanguage(Locale.getDefault()) }
                     }
                     runCatching {
-                        engine.setSpeechRate(1.02f)
-                        engine.setPitch(1.0f)
+                        engine.setSpeechRate(voiceRate)
+                        engine.setPitch(0.98f)
                         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
                                 uiMainHandler.post { isSpeaking = true }
@@ -440,12 +488,12 @@ fun OneUi9DrivingModeScreen(
         }
     }
 
-    // Đọc lời chào ngắn khi mở chế độ lái xe (nếu người đọc đang bật)
+    // Đọc lời chào thật gọn theo đúng loại xe khi mở Chế độ Lái xe
     LaunchedEffect(ttsReady) {
         if (ttsReady && voiceEnabled) {
-            delay(350)
+            delay(380)
             speakVietnamese(
-                "Chế độ hỗ trợ lái xe đã sẵn sàng. Giới hạn tốc độ hiện tại là $speedLimitKmh ki lô mét trên giờ. Chúc bạn lái xe an toàn.",
+                "Chế độ lái ${vehicleType.shortLabel} sẵn sàng. Giới hạn $speedLimitKmh.",
                 false
             )
         }
@@ -489,44 +537,47 @@ fun OneUi9DrivingModeScreen(
         }
     }
 
-    // Tự động đọc giọng nói hướng dẫn theo lộ trình (rẽ trái, rẽ phải, đi thẳng, vòng xuyến, tên đường)!
+    // Tự động đọc giọng nói hướng dẫn theo lộ trình (rẽ trái, rẽ phải, đi thẳng, vòng xuyến)!
     var lastSpokenNavSeq by remember { mutableLongStateOf(0L) }
     LaunchedEffect(navState.voiceCueSeq, voiceEnabled, ttsReady) {
         if (navState.voiceCueSeq > lastSpokenNavSeq && navState.latestVoiceCue.isNotBlank() && ttsReady) {
             lastSpokenNavSeq = navState.voiceCueSeq
-            speakVietnamese(navState.latestVoiceCue, false)
+            speakCriticalSafety(navState.latestVoiceCue)
         }
     }
 
-    // HỆ THỐNG CẢNH BÁO GIỌNG NÓI ĐA MỐC CHÍNH XÁC TỪNG MÉT (150m -> 60m -> 30m!)
-    // Đọc rõ: "Chú ý! Còn khoảng 30 mét có biển báo cấm dừng và đỗ xe" / "Còn 30 mét tới đèn xanh đèn đỏ"
-    val spokenProximityStages = remember { mutableStateListOf<String>() }
+    // HỆ THỐNG CẢNH BÁO GIỌNG NÓI THÔNG MINH THEO TỪNG LOẠI XE — ĐỌC ĐÚNG 1 LẦN MỖI ĐIỂM, KHÔNG SPAM!
+    val spokenHazardIds = remember { mutableStateListOf<String>() }
+    LaunchedEffect(vehicleType) {
+        spokenHazardIds.clear()
+    }
     val liveRadarAlert = radarState.activeProximityAlert
-    LaunchedEffect(liveRadarAlert?.id, liveRadarAlert?.distanceMeters, voiceEnabled, ttsReady) {
+    LaunchedEffect(liveRadarAlert?.id, liveRadarAlert?.distanceMeters, voiceEnabled, ttsReady, vehicleType) {
         val pt = liveRadarAlert ?: return@LaunchedEffect
         if (!voiceEnabled || !ttsReady) return@LaunchedEffect
-        val stage = when {
-            pt.distanceMeters in 8..38 -> "near30"
-            pt.distanceMeters in 45..88 -> "mid70"
-            pt.distanceMeters in 130..pt.type.alertRadiusMeters &&
-                (pt.type == TrafficHazardType.SPEED_CAMERA ||
-                    pt.type == TrafficHazardType.TRAFFIC_LIGHT ||
-                    pt.type == TrafficHazardType.RAILWAY_CROSSING ||
-                    pt.type == TrafficHazardType.SCHOOL_ZONE) -> "far"
-            else -> null
-        } ?: return@LaunchedEffect
-        val stageKey = "${pt.id}_$stage"
-        if (stageKey !in spokenProximityStages) {
-            spokenProximityStages.add(stageKey)
-            if (spokenProximityStages.size > 48) {
-                spokenProximityStages.removeAt(0)
+        // Khi xe đang đỗ yên (< 5 km/h và không chạy thử), giữ im lặng không đọc lặp các biển đứng quanh xe!
+        if (!navState.isDemoSimulating && effectiveSpeedKmh < 5) return@LaunchedEffect
+        if (!VietnamTrafficRadarEngine.shouldAutoSpeakHazard(pt, vehicleType, effectiveSpeedKmh)) return@LaunchedEffect
+
+        val triggerRadius = VietnamTrafficRadarEngine.effectiveAlertRadiusMeters(pt.type, vehicleType)
+        if (pt.distanceMeters !in 12..triggerRadius) return@LaunchedEffect
+
+        val uniqueKey = "${vehicleType.id}_${pt.id}"
+        if (uniqueKey !in spokenHazardIds) {
+            spokenHazardIds.add(uniqueKey)
+            if (spokenHazardIds.size > 40) {
+                spokenHazardIds.removeAt(0)
             }
-            val prompt = VietnamTrafficRadarEngine.buildProximityVoicePrompt(pt, activeLimitKmh)
-            speakVietnamese(prompt, false)
+            val prompt = VietnamTrafficRadarEngine.buildProximityVoicePrompt(pt, activeLimitKmh, vehicleType)
+            if (pt.type.isCriticalSafety) {
+                speakCriticalSafety(prompt)
+            } else {
+                speakVietnamese(prompt, false)
+            }
         }
     }
 
-    val displayedProximityAlert: DrivingHudProximityAlert? = remember(manualPreviewAlert, liveRadarAlert, activeLimitKmh) {
+    val displayedProximityAlert: DrivingHudProximityAlert? = remember(manualPreviewAlert, liveRadarAlert, activeLimitKmh, vehicleType) {
         manualPreviewAlert ?: liveRadarAlert?.let { pt ->
             val (vis, badge) = mapHazardToVisual(pt.type, pt.speedLimitKmh)
             DrivingHudProximityAlert(
@@ -536,29 +587,33 @@ fun OneUi9DrivingModeScreen(
                 code = pt.type.badgeCode,
                 title = pt.name,
                 subtitle = when {
-                    pt.distanceMeters <= 38 -> "Tập trung lái xe · Chuẩn bị xử lý ngay!"
+                    pt.type == TrafficHazardType.NO_TRUCKS -> "Cảnh báo riêng cho Xe tải · Chú ý chuyển hướng"
+                    pt.type == TrafficHazardType.NO_MOTORBIKES -> "Cảnh báo riêng cho Xe máy · Không đi vào"
+                    pt.type == TrafficHazardType.NO_CARS -> "Cảnh báo riêng cho Ô tô · Chú ý lộ trình"
+                    pt.type == TrafficHazardType.HEIGHT_WEIGHT_LIMIT -> "Kiểm tra chiều cao & tải trọng ${vehicleType.shortLabel}"
+                    pt.distanceMeters <= 40 -> "Tập trung lái ${vehicleType.shortLabel} · Chuẩn bị xử lý"
                     pt.type == TrafficHazardType.TRAFFIC_LIGHT -> "Quan sát pha đèn xanh / vàng / đỏ"
-                    pt.type == TrafficHazardType.NO_STOP_PARK -> "Tuyệt đối không dừng hoặc đỗ xe"
+                    pt.type == TrafficHazardType.NO_STOP_PARK -> "Không dừng hoặc đỗ xe đoạn này"
                     pt.type == TrafficHazardType.SPEED_CAMERA -> "Giữ tốc độ ≤ ${pt.speedLimitKmh ?: activeLimitKmh} km/h"
                     else -> pt.type.label
                 },
                 distanceMeters = pt.distanceMeters,
-                alertRadiusMeters = pt.type.alertRadiusMeters,
-                voicePrompt = VietnamTrafficRadarEngine.buildProximityVoicePrompt(pt, activeLimitKmh),
+                alertRadiusMeters = VietnamTrafficRadarEngine.effectiveAlertRadiusMeters(pt.type, vehicleType),
+                voicePrompt = VietnamTrafficRadarEngine.buildProximityVoicePrompt(pt, activeLimitKmh, vehicleType),
                 isSimulatedTest = false
             )
         }
     }
 
     fun trigger30mAlertPreview(sign: VnRoadSignItem, distanceMeters: Int = 30) {
-        val voiceMsg = "Chú ý! Còn khoảng $distanceMeters mét phía trước có ${sign.name}. ${sign.shortHint}."
+        val voiceMsg = buildVehicleAwareSignVoice(sign, vehicleType, distanceMeters)
         manualPreviewAlert = DrivingHudProximityAlert(
             id = "preview_${sign.code}_${System.currentTimeMillis()}",
             visualType = sign.visualType,
             badgeText = sign.badgeText,
             code = sign.code,
             title = sign.name,
-            subtitle = sign.shortHint,
+            subtitle = "${vehicleType.shortLabel} · ${sign.shortHint}",
             distanceMeters = distanceMeters,
             alertRadiusMeters = 120,
             voicePrompt = voiceMsg,
@@ -567,15 +622,14 @@ fun OneUi9DrivingModeScreen(
         speakVietnamese(voiceMsg, true)
     }
 
-    // Cảnh báo giọng nói tự động khi vượt quá tốc độ giới hạn (giãn cách tối thiểu 12 giây)
-    LaunchedEffect(effectiveSpeedKmh, activeLimitKmh, voiceEnabled, ttsReady) {
-        if (effectiveSpeedKmh > activeLimitKmh && voiceEnabled && ttsReady) {
+    // Cảnh báo giọng nói quá tốc độ gọn gàng theo loại xe (vượt >= 3 km/h, giãn cách tối thiểu 20 giây)
+    LaunchedEffect(effectiveSpeedKmh, activeLimitKmh, voiceEnabled, ttsReady, vehicleType) {
+        if (effectiveSpeedKmh >= activeLimitKmh + 3 && voiceEnabled && ttsReady) {
             val now = System.currentTimeMillis()
-            if (now - lastOverSpeedVoiceAtMs >= 12_000L) {
+            if (now - lastOverSpeedVoiceAtMs >= 20_000L) {
                 lastOverSpeedVoiceAtMs = now
-                speakVietnamese(
-                    "Cảnh báo quá tốc độ! Bạn đang chạy $effectiveSpeedKmh ki lô mét trên giờ, vượt quá giới hạn $activeLimitKmh ki lô mét trên giờ. Vui lòng giảm tốc độ.",
-                    false
+                speakCriticalSafety(
+                    VietnamTrafficRadarEngine.buildOverspeedVoicePrompt(effectiveSpeedKmh, activeLimitKmh, vehicleType)
                 )
             }
         }
@@ -1222,10 +1276,11 @@ fun OneUi9DrivingModeScreen(
                     }
                 }
 
-                // 2.5. DẢI CẢNH BÁO ĐIỂM GIAO THÔNG SẮP TỚI TỪNG MÉT (BIỂN CẤM DỪNG P.130 · ĐÈN XANH ĐÈN ĐỎ · CAMERA · BIỂN BÁO VN!)
+                // 2.5. DẢI CẢNH BÁO ĐIỂM GIAO THÔNG SẮP TỚI TỪNG MÉT (LỌC CHUẨN THEO LOẠI XE ĐANG LÁI!)
                 item {
                     UpcomingTrafficTimelineCard(
                         upcoming = radarState.upcomingAlerts,
+                        vehicleType = vehicleType,
                         isCompactCover = isCompactCover,
                         isNight = isNight,
                         cardColor = cardColor,
@@ -1235,16 +1290,16 @@ fun OneUi9DrivingModeScreen(
                         textSub = textSub,
                         onTapHazard = { pt ->
                             val (vis, badge) = mapHazardToVisual(pt.type, pt.speedLimitKmh)
-                            val prompt = VietnamTrafficRadarEngine.buildProximityVoicePrompt(pt, activeLimitKmh)
+                            val prompt = VietnamTrafficRadarEngine.buildProximityVoicePrompt(pt, activeLimitKmh, vehicleType)
                             manualPreviewAlert = DrivingHudProximityAlert(
                                 id = "tap_${pt.id}_${System.currentTimeMillis()}",
                                 visualType = vis,
                                 badgeText = badge,
                                 code = pt.type.badgeCode,
                                 title = pt.name,
-                                subtitle = pt.type.label,
+                                subtitle = "${vehicleType.shortLabel} · ${pt.type.label}",
                                 distanceMeters = pt.distanceMeters,
-                                alertRadiusMeters = pt.type.alertRadiusMeters,
+                                alertRadiusMeters = VietnamTrafficRadarEngine.effectiveAlertRadiusMeters(pt.type, vehicleType),
                                 voicePrompt = prompt,
                                 isSimulatedTest = true
                             )
@@ -1394,9 +1449,15 @@ fun OneUi9DrivingModeScreen(
                                                 shape = RoundedCornerShape(16.dp)
                                             )
                                             .clickable {
-                                                onUpdateSettings(settings.copy(drivingVehicleType = vt))
+                                                onUpdateSettings(
+                                                    settings.copy(
+                                                        drivingVehicleType = vt,
+                                                        drivingSpeedLimitKmh = vt.defaultUrbanLimitKmh
+                                                    )
+                                                )
+                                                VietnamTrafficRadarEngine.setActiveVehicleType(vt)
                                                 DrivingHudOverlayController.updateVehicleType(vt)
-                                                speakVietnamese("Đã chọn phương tiện ${vt.label} hiển thị trên bản đồ.", false)
+                                                speakVietnamese("Cảnh báo theo ${vt.label}, tốc độ gợi ý ${vt.defaultUrbanLimitKmh}.", true)
                                             }
                                             .padding(horizontal = 4.dp, vertical = 6.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1470,9 +1531,9 @@ fun OneUi9DrivingModeScreen(
                     }
                 }
 
-                // 3.2. THANH NGƯỜI ĐỌC GIỌNG NÓI TIẾNG VIỆT GỌN
+                // 3.2. THANH NGƯỜI ĐỌC GIỌNG NÓI TIẾNG VIỆT GỌN + CHỌN TỐC ĐỘ ĐỌC CHẬM / VỪA / NHANH!
                 item {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
@@ -1482,33 +1543,75 @@ fun OneUi9DrivingModeScreen(
                                     else listOf(Color(0xFF1E3A8A), Color(0xFF0F766E))
                                 )
                             )
-                            .clickable {
-                                val nextStepText = navState.nextStep?.buildVietnameseInstruction(navState.distanceToNextManeuverMeters)
-                                    ?: "Chưa chọn điểm đến lộ trình."
-                                speakVietnamese(
-                                    "Tốc độ $effectiveSpeedKmh ki lô mét trên giờ, giới hạn $activeLimitKmh. $nextStepText",
-                                    true
-                                )
-                            }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            if (isSpeaking) Icons.Outlined.GraphicEq else Icons.Outlined.RecordVoiceOver,
-                            contentDescription = "Người đọc tiếng Việt",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = lastSpokenText,
-                            fontSize = if (isCompactCover) 10.sp else 11.5.sp,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 14.sp,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val nextStepText = navState.nextStep?.buildVietnameseInstruction(navState.distanceToNextManeuverMeters)
+                                        ?: "Lọc cảnh báo chuẩn cho ${vehicleType.label}."
+                                    speakVietnamese(
+                                        "${vehicleType.label}, tốc độ $effectiveSpeedKmh, giới hạn $activeLimitKmh. $nextStepText",
+                                        true
+                                    )
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                if (isSpeaking) Icons.Outlined.GraphicEq else Icons.Outlined.RecordVoiceOver,
+                                contentDescription = "Người đọc tiếng Việt",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = lastSpokenText,
+                                fontSize = if (isCompactCover) 10.sp else 11.5.sp,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 14.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Tốc độ giọng · ${vehicleType.shortLabel}",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFBAE6FD)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                listOf("Chậm" to 0.78f, "Vừa" to 0.85f, "Nhanh" to 0.96f).forEach { (lbl, rate) ->
+                                    val sel = kotlin.math.abs(voiceRate - rate) < 0.04f
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (sel) Color.White else Color(0x33000000))
+                                            .clickable {
+                                                onUpdateSettings(settings.copy(drivingVoiceRate = rate))
+                                                runCatching { ttsEngine?.setSpeechRate(rate) }
+                                                DrivingHudOverlayController.updateVoiceRate(rate)
+                                                speakVietnamese("Giọng đọc mức $lbl cho ${vehicleType.label}.", true)
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = lbl,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (sel) Color(0xFF0F172A) else Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1681,7 +1784,8 @@ fun OneUi9DrivingModeScreen(
                                             context = context,
                                             speedLimitKmh = activeLimitKmh,
                                             enableVoice = voiceEnabled,
-                                            vehicleType = vehicleType
+                                            vehicleType = vehicleType,
+                                            voiceRate = voiceRate
                                         )
                                         if (started) {
                                             val q = destinationInput.trim()
@@ -2120,7 +2224,7 @@ fun OneUi9DrivingModeScreen(
                                                 )
                                                 .clickable {
                                                     selectedSign = sign
-                                                    speakVietnamese(sign.voiceText, false)
+                                                    speakVietnamese(buildVehicleAwareSignVoice(sign, vehicleType), true)
                                                 }
                                                 .padding(horizontal = 4.dp, vertical = 7.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -2548,6 +2652,7 @@ private fun ProTrafficProximityAlertBanner(
 @Composable
 private fun UpcomingTrafficTimelineCard(
     upcoming: List<TrafficHazardPoint>,
+    vehicleType: DrivingVehicleType,
     isCompactCover: Boolean,
     isNight: Boolean,
     cardColor: Color,
@@ -2559,13 +2664,27 @@ private fun UpcomingTrafficTimelineCard(
     onQuickTestSign: (VnRoadSignItem, Int) -> Unit,
     onOpenFullCatalog: () -> Unit
 ) {
-    val quickSamples = remember {
-        listOf(
-            Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "P.130" }, 30, "Cấm dừng"),
-            Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "ĐÈN" }, 45, "Đèn đỏ/xanh"),
-            Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "CAM" }, 150, "Camera"),
-            Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "W.225" }, 60, "Trường học")
-        )
+    val quickSamples = remember(vehicleType) {
+        when (vehicleType) {
+            DrivingVehicleType.MOTORBIKE -> listOf(
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "P.104" }, 50, "Cấm xe máy"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "ĐÈN" }, 45, "Đèn đỏ/xanh"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "CAM" }, 150, "Camera làn"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "W.225" }, 60, "Trường học")
+            )
+            DrivingVehicleType.TRUCK -> listOf(
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "P.106a" }, 100, "Cấm xe tải"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "W.219" }, 100, "Dốc xuống"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "ĐÈN" }, 90, "Đèn giao thông"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "CAM" }, 200, "Camera")
+            )
+            else -> listOf(
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "P.130" }, 40, "Cấm dừng đỗ"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "P.103a" }, 60, "Cấm ô tô"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "ĐÈN" }, 50, "Đèn đỏ/xanh"),
+                Triple(VIETNAM_QCVN_ROAD_SIGNS.first { it.code == "CAM" }, 150, "Camera")
+            )
+        }
     }
 
     Column(
@@ -3107,6 +3226,11 @@ private fun LiveDrivingMapCard(
                                     drawCircle(Color(0xFFDC2626), radius = 8f, center = pt)
                                     drawCircle(Color.White, radius = 3.2f, center = pt)
                                 }
+                                TrafficHazardType.NO_CARS,
+                                TrafficHazardType.NO_MOTORBIKES,
+                                TrafficHazardType.NO_TRUCKS,
+                                TrafficHazardType.HEIGHT_WEIGHT_LIMIT,
+                                TrafficHazardType.NO_OVERTAKING,
                                 TrafficHazardType.NO_STOP_PARK,
                                 TrafficHazardType.NO_PARKING,
                                 TrafficHazardType.NO_ENTRY,
@@ -3132,6 +3256,7 @@ private fun LiveDrivingMapCard(
                                 TrafficHazardType.RAILWAY_CROSSING,
                                 TrafficHazardType.SPEED_BUMP,
                                 TrafficHazardType.SHARP_TURN,
+                                TrafficHazardType.STEEP_DESCENT,
                                 TrafficHazardType.GIVE_WAY -> {
                                     // Biển nguy hiểm tam giác vàng viền đỏ chuẩn Việt Nam
                                     val tri = Path().apply {

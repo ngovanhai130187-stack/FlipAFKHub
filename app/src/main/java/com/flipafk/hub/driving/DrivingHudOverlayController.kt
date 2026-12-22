@@ -74,18 +74,20 @@ object DrivingHudOverlayController {
     @Volatile private var currentSpeedKmh = 0
     @Volatile private var fallbackLimitKmh = 60
     @Volatile private var voiceEnabled = true
+    @Volatile private var voiceSpeechRate = 0.85f
     @Volatile private var activeVehicleType = DrivingVehicleType.CAR
     @Volatile private var lastOverSpeedSpokenMs = 0L
+    @Volatile private var lastAnyVoiceSpokenMs = 0L
     @Volatile private var lastAlertedHazardId = ""
-    @Volatile private var lastAlertedHazardMs = 0L
     @Volatile private var lastSpokenNavCueSeq = 0L
-    @Volatile private var lastSpokenRoadName = ""
+    private val spokenHazardKeys = LinkedHashSet<String>()
 
     fun start(
         context: Context,
         speedLimitKmh: Int = 60,
         enableVoice: Boolean = true,
-        vehicleType: DrivingVehicleType = DrivingVehicleType.CAR
+        vehicleType: DrivingVehicleType = DrivingVehicleType.CAR,
+        voiceRate: Float = 0.85f
     ): Boolean {
         val ctx = context.applicationContext
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(ctx)) {
@@ -95,7 +97,10 @@ object DrivingHudOverlayController {
         appCtx = ctx
         fallbackLimitKmh = speedLimitKmh.coerceIn(40, 120)
         voiceEnabled = enableVoice
+        voiceSpeechRate = voiceRate.coerceIn(0.72f, 1.05f)
         activeVehicleType = vehicleType
+        VietnamTrafficRadarEngine.setActiveVehicleType(vehicleType)
+        spokenHazardKeys.clear()
 
         mainHandler.post {
             showHudWindow(ctx)
@@ -110,8 +115,17 @@ object DrivingHudOverlayController {
 
     fun updateVehicleType(vehicleType: DrivingVehicleType) {
         activeVehicleType = vehicleType
+        VietnamTrafficRadarEngine.setActiveVehicleType(vehicleType)
+        spokenHazardKeys.clear()
         mainHandler.post {
             vehicleBadge?.text = vehicleGlyph(vehicleType)
+        }
+    }
+
+    fun updateVoiceRate(rate: Float) {
+        voiceSpeechRate = rate.coerceIn(0.72f, 1.05f)
+        mainHandler.post {
+            runCatching { tts?.setSpeechRate(voiceSpeechRate) }
         }
     }
 
@@ -158,17 +172,25 @@ object DrivingHudOverlayController {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     runCatching { engine.setLanguage(Locale.getDefault()) }
                 }
-                runCatching { engine.setSpeechRate(1.04f) }
+                runCatching {
+                    engine.setSpeechRate(voiceSpeechRate)
+                    engine.setPitch(0.98f)
+                }
                 tts = engine
                 ttsReady = true
             }
         }
     }
 
-    private fun speak(text: String) {
+    private fun speak(text: String, isCritical: Boolean = false) {
         if (!voiceEnabled || !ttsReady || text.isBlank()) return
+        val now = System.currentTimeMillis()
+        val minGap = if (isCritical) 3_500L else 7_000L
+        if (now - lastAnyVoiceSpokenMs < minGap) return
+        lastAnyVoiceSpokenMs = now
         runCatching {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixdesk_hud_${System.currentTimeMillis()}")
+            tts?.setSpeechRate(voiceSpeechRate)
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixdesk_hud_${now}")
         }
     }
 
@@ -245,7 +267,7 @@ object DrivingHudOverlayController {
     private fun updateHudUi(snap: TrafficRadarSnapshot, nav: DrivingNavigationSnapshot) {
         val effectiveSpeed = if (nav.isDemoSimulating && nav.simulatedSpeedKmh > 0) nav.simulatedSpeedKmh else currentSpeedKmh
         val activeLimit = snap.detectedRoadMaxSpeedKmh ?: fallbackLimitKmh
-        val overSpeed = effectiveSpeed > activeLimit
+        val overSpeed = effectiveSpeed >= activeLimit + 3
 
         speedText?.text = "$effectiveSpeed"
         speedText?.setTextColor(if (overSpeed) Color.parseColor("#FF453A") else Color.WHITE)
@@ -258,29 +280,28 @@ object DrivingHudOverlayController {
         val nextStep = nav.nextStep
         val roadName = snap.detectedRoadName.ifBlank { nav.currentStreetName }
         val now = System.currentTimeMillis()
-
-        // Thông báo tên đường mới khi lái xe ngoài lộ trình
-        if (!nav.isRouteActive && roadName.isNotBlank() && roadName != lastSpokenRoadName && now - lastAlertedHazardMs > 18_000L) {
-            lastSpokenRoadName = roadName
-            lastAlertedHazardMs = now
-            speak("Bạn đang đi trên đường $roadName.")
-        }
+        val vehicle = activeVehicleType
 
         when {
             overSpeed -> {
                 alertTitleText?.text = "VƯỢT TỐC ĐỘ +${effectiveSpeed - activeLimit} km/h"
                 alertTitleText?.setTextColor(Color.parseColor("#FF453A"))
-                alertSubText?.text = "Giới hạn $activeLimit km/h · Vui lòng giảm tốc!"
-                if (now - lastOverSpeedSpokenMs >= 12_000L) {
+                alertSubText?.text = "${vehicle.shortLabel} · Giới hạn $activeLimit km/h"
+                if (now - lastOverSpeedSpokenMs >= 20_000L) {
                     lastOverSpeedSpokenMs = now
-                    speak("Cảnh báo vượt quá tốc độ! Bạn đang chạy $effectiveSpeed trên giới hạn $activeLimit ki lô mét trên giờ.")
+                    speak(
+                        VietnamTrafficRadarEngine.buildOverspeedVoicePrompt(effectiveSpeed, activeLimit, vehicle),
+                        isCritical = true
+                    )
                 }
             }
             prox != null -> {
-                val isUrgentNear = prox.distanceMeters <= 40
+                val isUrgentNear = prox.distanceMeters <= 45
                 val iconPrefix = when (prox.type) {
                     TrafficHazardType.SPEED_CAMERA -> "📷"
                     TrafficHazardType.TRAFFIC_LIGHT -> "🚦"
+                    TrafficHazardType.NO_CARS, TrafficHazardType.NO_MOTORBIKES, TrafficHazardType.NO_TRUCKS,
+                    TrafficHazardType.HEIGHT_WEIGHT_LIMIT, TrafficHazardType.NO_OVERTAKING,
                     TrafficHazardType.NO_STOP_PARK, TrafficHazardType.NO_PARKING,
                     TrafficHazardType.NO_ENTRY, TrafficHazardType.NO_LEFT_TURN,
                     TrafficHazardType.NO_UTURN, TrafficHazardType.STOP_SIGN -> "⛔"
@@ -291,48 +312,37 @@ object DrivingHudOverlayController {
                     Color.parseColor(if (isUrgentNear) "#FF453A" else if (prox.distanceMeters <= 100) "#FF9F0A" else "#FFD60A")
                 )
                 alertSubText?.text = prox.name
-                val stageKey = "${prox.id}_${if (isUrgentNear) "near30" else "far"}"
-                val shouldSpeakStage = if (isUrgentNear) {
-                    lastAlertedHazardId != stageKey
-                } else {
-                    prox.distanceMeters <= 180 && (lastAlertedHazardId != stageKey || now - lastAlertedHazardMs >= 28_000L)
-                }
-                if (shouldSpeakStage) {
-                    lastAlertedHazardId = stageKey
-                    lastAlertedHazardMs = now
-                    speak(VietnamTrafficRadarEngine.buildProximityVoicePrompt(prox, activeLimit))
+                val movingOrDemo = nav.isDemoSimulating || effectiveSpeed >= 5
+                val key = "${vehicle.id}_${prox.id}"
+                if (movingOrDemo &&
+                    key !in spokenHazardKeys &&
+                    VietnamTrafficRadarEngine.shouldAutoSpeakHazard(prox, vehicle, effectiveSpeed)
+                ) {
+                    spokenHazardKeys.add(key)
+                    if (spokenHazardKeys.size > 36) {
+                        spokenHazardKeys.iterator().let { it.next(); it.remove() }
+                    }
+                    lastAlertedHazardId = key
+                    speak(
+                        VietnamTrafficRadarEngine.buildProximityVoicePrompt(prox, activeLimit, vehicle),
+                        isCritical = prox.type.isCriticalSafety
+                    )
                 }
             }
-            cam != null && cam.distanceMeters <= 700 -> {
+            cam != null && cam.distanceMeters <= 500 -> {
                 alertTitleText?.text = "📷 Camera · ${cam.distanceMeters}m"
                 alertTitleText?.setTextColor(Color.parseColor("#FF9F0A"))
                 alertSubText?.text = cam.name
-                if (cam.distanceMeters <= 500 && (lastAlertedHazardId != cam.id || now - lastAlertedHazardMs >= 30_000L)) {
-                    lastAlertedHazardId = cam.id
-                    lastAlertedHazardMs = now
-                    val limText = cam.speedLimitKmh ?: activeLimit
-                    speak("Chú ý phía trước ${cam.distanceMeters} mét có camera phạt nguội. Tốc độ tối đa $limText ki lô mét trên giờ.")
-                }
             }
-            light != null && light.distanceMeters <= 280 -> {
-                alertTitleText?.text = "🚦 Đèn xanh đèn đỏ · ${light.distanceMeters}m"
+            light != null && light.distanceMeters <= 220 -> {
+                alertTitleText?.text = "🚦 Đèn giao thông · ${light.distanceMeters}m"
                 alertTitleText?.setTextColor(Color.parseColor("#FFD60A"))
                 alertSubText?.text = light.name
-                if (light.distanceMeters <= 180 && (lastAlertedHazardId != light.id || now - lastAlertedHazardMs >= 35_000L)) {
-                    lastAlertedHazardId = light.id
-                    lastAlertedHazardMs = now
-                    speak("Phía trước ${light.distanceMeters} mét tới đèn xanh đèn đỏ.")
-                }
             }
-            sign != null && sign.distanceMeters <= 240 -> {
+            sign != null && sign.distanceMeters <= 200 -> {
                 alertTitleText?.text = "⚠ ${sign.type.badgeCode} · ${sign.distanceMeters}m"
                 alertTitleText?.setTextColor(Color.parseColor("#FACC15"))
                 alertSubText?.text = sign.name
-                if (sign.distanceMeters <= 160 && (lastAlertedHazardId != sign.id || now - lastAlertedHazardMs >= 30_000L)) {
-                    lastAlertedHazardId = sign.id
-                    lastAlertedHazardMs = now
-                    speak(VietnamTrafficRadarEngine.buildProximityVoicePrompt(sign, activeLimit))
-                }
             }
             nav.isRouteActive && nextStep != null -> {
                 alertTitleText?.text = "${nextStep.maneuver.arrowSymbol} ${DrivingRouteEngine.formatDistanceShort(nav.distanceToNextManeuverMeters)} · ${nextStep.maneuver.viAction}"
@@ -340,7 +350,7 @@ object DrivingHudOverlayController {
                 alertSubText?.text = nextStep.roadName.ifBlank { roadName.ifBlank { nav.destinationLabel } }
             }
             else -> {
-                alertTitleText?.text = roadName.ifBlank { "HUD Lái xe · ${activeVehicleType.shortLabel}" }
+                alertTitleText?.text = roadName.ifBlank { "HUD Lái xe · ${vehicle.shortLabel}" }
                 alertTitleText?.setTextColor(Color.parseColor("#30D158"))
                 alertSubText?.text = if (cam != null) {
                     "Cam: ${cam.distanceMeters}m · ${snap.lightsInAreaCount} đèn · ${snap.signsInAreaCount} biển"

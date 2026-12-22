@@ -416,7 +416,7 @@ fun PixdeskApp(
                         "MOUSE" -> TouchpadModeOverlay(
                             connectedTargetName = connectedTargetName,
                             targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
-                            pinnedApps = if (pinnedApps.isNotEmpty()) pinnedApps else allApps.take(6),
+                            pinnedApps = (pinnedApps + allApps).distinctBy { it.packageName }.take(16),
                             pointerScale = settings.pointerSize.scale,
                             initialSensitivity = settings.touchSensitivity,
                             onSensitivityChanged = { updateSettings(settings.copy(touchSensitivity = it)) },

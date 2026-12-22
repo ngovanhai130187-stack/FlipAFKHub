@@ -1,5 +1,6 @@
 package com.flipafk.hub.driving
 
+import com.flipafk.hub.model.DrivingVehicleType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,26 +24,33 @@ enum class TrafficHazardType(
     val badgeCode: String,
     val voiceNoun: String,
     val alertRadiusMeters: Int,
-    val priority: Int
+    val priority: Int,
+    val isCriticalSafety: Boolean = false
 ) {
-    SPEED_CAMERA("Camera phạt nguội", "CAM", "camera phạt nguội", 500, 10),
-    TRAFFIC_LIGHT("Đèn xanh đèn đỏ", "ĐÈN", "đèn xanh đèn đỏ", 220, 9),
-    NO_STOP_PARK("Biển Cấm dừng & đỗ xe", "P.130", "biển báo cấm dừng và đỗ xe", 160, 9),
-    NO_PARKING("Biển Cấm đỗ xe", "P.131a", "biển báo cấm đỗ xe", 150, 7),
-    NO_ENTRY("Biển Cấm đi ngược chiều", "P.102", "biển cấm đi ngược chiều", 170, 10),
-    NO_LEFT_TURN("Biển Cấm rẽ trái", "P.123a", "biển cấm rẽ trái", 160, 8),
-    NO_UTURN("Biển Cấm quay đầu xe", "P.124a", "biển cấm quay đầu xe", 150, 7),
-    SCHOOL_ZONE("Khu vực trường học", "W.225", "biển khu vực trường học có trẻ em", 200, 8),
-    STOP_SIGN("Biển Dừng lại STOP", "R.122", "biển báo dừng lại STOP", 160, 10),
-    GIVE_WAY("Biển Nhường đường", "W.208", "biển giao nhau với đường ưu tiên", 150, 7),
-    PEDESTRIAN_CROSSING("Người đi bộ sang đường", "W.224", "biển người đi bộ sang đường", 150, 7),
-    RAILWAY_CROSSING("Giao nhau đường sắt", "W.210", "biển giao nhau với đường sắt", 260, 10),
-    SPEED_BUMP("Đường có gờ giảm tốc", "W.221b", "biển đường có gờ giảm tốc", 130, 6),
-    SHARP_TURN("Chỗ ngoặt nguy hiểm", "W.201", "biển chỗ ngoặt nguy hiểm", 180, 7),
-    ROUNDABOUT("Vòng xuyến", "R.303", "vòng xuyến", 180, 6),
-    SPEED_LIMIT_SIGN("Biển giới hạn tốc độ", "P.127", "biển giới hạn tốc độ", 220, 8),
-    HOSPITAL_ZONE("Khu vực bệnh viện", "I.425", "khu vực bệnh viện, hạn chế bấm còi", 150, 5),
-    FUEL_STATION("Trạm xăng dầu", "I.427", "trạm xăng dầu", 200, 3)
+    SPEED_CAMERA("Camera phạt nguội", "CAM", "camera phạt nguội", 280, 10, false),
+    TRAFFIC_LIGHT("Đèn xanh đèn đỏ", "ĐÈN", "đèn giao thông", 110, 9, false),
+    NO_CARS("Cấm xe ô tô", "P.103a", "biển cấm ô tô", 120, 10, true),
+    NO_MOTORBIKES("Cấm xe máy", "P.104", "biển cấm xe máy", 100, 10, true),
+    NO_TRUCKS("Cấm xe tải", "P.106a", "biển cấm xe tải", 150, 10, true),
+    HEIGHT_WEIGHT_LIMIT("Giới hạn tải trọng / chiều cao", "P.115", "biển giới hạn tải trọng chiều cao", 140, 10, true),
+    NO_STOP_PARK("Cấm dừng & đỗ xe", "P.130", "biển cấm dừng đỗ", 90, 8, false),
+    NO_PARKING("Cấm đỗ xe", "P.131a", "biển cấm đỗ xe", 80, 6, false),
+    NO_ENTRY("Cấm đi ngược chiều", "P.102", "biển cấm đi ngược chiều", 120, 10, true),
+    NO_LEFT_TURN("Cấm rẽ trái", "P.123a", "biển cấm rẽ trái", 95, 8, false),
+    NO_UTURN("Cấm quay đầu", "P.124a", "biển cấm quay đầu", 90, 7, false),
+    NO_OVERTAKING("Cấm vượt", "P.125", "biển cấm vượt", 110, 7, false),
+    SCHOOL_ZONE("Khu vực trường học", "W.225", "khu vực trường học", 130, 8, false),
+    STOP_SIGN("Dừng lại STOP", "R.122", "biển dừng lại STOP", 100, 10, true),
+    GIVE_WAY("Nhường đường", "W.208", "biển nhường đường", 80, 5, false),
+    PEDESTRIAN_CROSSING("Người đi bộ sang đường", "W.224", "vạch người đi bộ", 80, 6, false),
+    RAILWAY_CROSSING("Giao nhau đường sắt", "W.210", "đường sắt phía trước", 200, 10, true),
+    SPEED_BUMP("Gờ giảm tốc", "W.221b", "gờ giảm tốc", 70, 5, false),
+    SHARP_TURN("Chỗ ngoặt nguy hiểm", "W.201", "khúc cua gấp", 120, 8, false),
+    STEEP_DESCENT("Dốc xuống nguy hiểm", "W.219", "dốc xuống nguy hiểm", 150, 9, true),
+    ROUNDABOUT("Vòng xuyến", "R.303", "vòng xuyến", 110, 5, false),
+    SPEED_LIMIT_SIGN("Giới hạn tốc độ", "P.127", "biển tốc độ tối đa", 160, 8, false),
+    HOSPITAL_ZONE("Khu vực bệnh viện", "I.425", "khu vực bệnh viện", 90, 3, false),
+    FUEL_STATION("Trạm xăng dầu", "I.427", "trạm xăng dầu", 100, 2, false)
 }
 
 data class TrafficHazardPoint(
@@ -102,6 +110,94 @@ object VietnamTrafficRadarEngine {
     @Volatile private var cachedRoadMaxSpeed: Int? = null
     @Volatile private var cachedSourceLabel: String = "Cơ sở dữ liệu VN"
     @Volatile private var lastHeadingDeg: Float = 0f
+    @Volatile private var activeVehicleType: DrivingVehicleType = DrivingVehicleType.CAR
+    @Volatile private var lastSimulatedHazards: List<TrafficHazardPoint>? = null
+    @Volatile private var lastKnownLat: Double = 0.0
+    @Volatile private var lastKnownLon: Double = 0.0
+
+    fun setActiveVehicleType(vehicleType: DrivingVehicleType) {
+        if (activeVehicleType == vehicleType) return
+        activeVehicleType = vehicleType
+        val lat = lastKnownLat
+        val lon = lastKnownLon
+        if (lat != 0.0 || lon != 0.0) {
+            val sim = lastSimulatedHazards
+            if (sim != null) {
+                injectSimulatedSnapshot(lat, lon, lastHeadingDeg, cachedRoadName, cachedRoadMaxSpeed, sim)
+            } else {
+                recomputeDistances(lat, lon)
+            }
+        }
+    }
+
+    /**
+     * Lọc chính xác biển báo áp dụng cho từng loại xe đang di chuyển theo QCVN 41:2019/BGTVT:
+     * - Xe máy: bỏ qua Cấm ô tô, Cấm xe tải, Giới hạn tải trọng/chiều cao, Cấm đỗ ô tô, Cấm ô tô vượt!
+     * - Ô tô con: bỏ qua Cấm xe máy, Cấm xe tải, Tải trọng xe tải nặng.
+     * - SUV gầm cao: như Ô tô con + nhắc thêm Giới hạn chiều cao cầu/hầm.
+     * - Xe tải: cảnh báo đầy đủ Cấm xe tải, Tải trọng/chiều cao, Dốc xuống nguy hiểm, và bỏ qua Cấm xe máy.
+     */
+    fun isRelevantForVehicle(type: TrafficHazardType, vehicle: DrivingVehicleType = activeVehicleType): Boolean {
+        return when (vehicle) {
+            DrivingVehicleType.MOTORBIKE -> when (type) {
+                TrafficHazardType.NO_CARS,
+                TrafficHazardType.NO_TRUCKS,
+                TrafficHazardType.HEIGHT_WEIGHT_LIMIT,
+                TrafficHazardType.NO_STOP_PARK,
+                TrafficHazardType.NO_PARKING,
+                TrafficHazardType.NO_OVERTAKING -> false
+                else -> true
+            }
+            DrivingVehicleType.CAR -> when (type) {
+                TrafficHazardType.NO_MOTORBIKES,
+                TrafficHazardType.NO_TRUCKS,
+                TrafficHazardType.HEIGHT_WEIGHT_LIMIT -> false
+                else -> true
+            }
+            DrivingVehicleType.SUV -> when (type) {
+                TrafficHazardType.NO_MOTORBIKES,
+                TrafficHazardType.NO_TRUCKS -> false
+                else -> true
+            }
+            DrivingVehicleType.TRUCK -> when (type) {
+                TrafficHazardType.NO_MOTORBIKES -> false
+                else -> true
+            }
+            DrivingVehicleType.ARROW -> when (type) {
+                TrafficHazardType.NO_MOTORBIKES,
+                TrafficHazardType.NO_TRUCKS,
+                TrafficHazardType.HEIGHT_WEIGHT_LIMIT -> false
+                else -> true
+            }
+        }
+    }
+
+    /**
+     * Chỉ đọc giọng nói tự động cho các cảnh báo THỰC SỰ QUAN TRỌNG, loại bỏ hoàn toàn rác/spam đô thị
+     * (không tự đọc Trạm xăng, Bệnh viện, Nhường đường vặt, Vòng xuyến đã có dẫn đường, hay gờ/vạch khi đi chậm!).
+     */
+    fun shouldAutoSpeakHazard(
+        pt: TrafficHazardPoint,
+        vehicle: DrivingVehicleType = activeVehicleType,
+        currentSpeedKmh: Int = 30
+    ): Boolean {
+        if (!isRelevantForVehicle(pt.type, vehicle)) return false
+        return when (pt.type) {
+            TrafficHazardType.FUEL_STATION,
+            TrafficHazardType.HOSPITAL_ZONE,
+            TrafficHazardType.GIVE_WAY,
+            TrafficHazardType.ROUNDABOUT -> false
+            TrafficHazardType.PEDESTRIAN_CROSSING -> currentSpeedKmh >= 30
+            TrafficHazardType.SPEED_BUMP -> vehicle != DrivingVehicleType.MOTORBIKE && currentSpeedKmh >= 32
+            TrafficHazardType.NO_PARKING -> currentSpeedKmh in 5..35
+            else -> true
+        }
+    }
+
+    /** Bán kính cảnh báo thực tế tự động điều chỉnh theo quãng phanh của từng loại xe (Xe tải báo sớm +35%, Xe máy gọn hơn!). */
+    fun effectiveAlertRadiusMeters(type: TrafficHazardType, vehicle: DrivingVehicleType = activeVehicleType): Int {
+        return (type.alertRadiusMeters * vehicle.alertLeadMultiplier).roundToInt().coerceIn(45, 360)
+    }
 
     // Điểm Camera phạt nguội trọng điểm trên toàn quốc (dự phòng khi đi cao tốc / mất sóng 4G)
     private val VIETNAM_CORE_CAMERAS: List<TrafficHazardPoint> = listOf(
@@ -131,6 +227,9 @@ object VietnamTrafficRadarEngine {
         forceRefresh: Boolean = false
     ) {
         if (lat == 0.0 && lon == 0.0) return
+        lastKnownLat = lat
+        lastKnownLon = lon
+        lastSimulatedHazards = null
         if (bearingDegrees != null && bearingDegrees.isFinite()) {
             lastHeadingDeg = ((bearingDegrees % 360f) + 360f) % 360f
         }
@@ -157,75 +256,135 @@ object VietnamTrafficRadarEngine {
         }
     }
 
-    /** Tạo câu cảnh báo Tiếng Việt tự nhiên với khoảng cách mét chính xác cho từng biển báo / đèn / camera. */
-    fun buildProximityVoicePrompt(pt: TrafficHazardPoint, fallbackLimitKmh: Int = 50): String {
-        val dist = pt.distanceMeters.coerceAtLeast(10)
+    /**
+     * Tạo câu cảnh báo Tiếng Việt NGẮN GỌN, DỄ NGHE, TÙY BIẾN THEO ĐÚNG LOẠI XE ĐANG DI CHUYỂN
+     * (Ô tô con · Xe máy · Xe tải · SUV · Mũi tên) — tránh đọc dài dòng gây rối tài xế!
+     */
+    fun buildProximityVoicePrompt(
+        pt: TrafficHazardPoint,
+        fallbackLimitKmh: Int = 50,
+        vehicle: DrivingVehicleType = activeVehicleType
+    ): String {
+        val dist = pt.distanceMeters.coerceAtLeast(15)
         val rounded = when {
-            dist <= 20 -> 15
-            dist <= 35 -> 30
-            dist <= 55 -> 50
-            dist <= 85 -> ((dist + 5) / 10) * 10
-            else -> ((dist + 10) / 20) * 20
+            dist <= 25 -> 20
+            dist <= 38 -> 30
+            dist <= 58 -> 50
+            dist <= 95 -> ((dist + 5) / 10) * 10
+            else -> ((dist + 25) / 50) * 50
         }
-        val prefix = if (rounded <= 35) "Chú ý! Còn khoảng $rounded mét" else "Phía trước $rounded mét"
+        val lim = pt.speedLimitKmh ?: fallbackLimitKmh
         return when (pt.type) {
-            TrafficHazardType.TRAFFIC_LIGHT ->
-                "$prefix tới đèn xanh đèn đỏ. Chú ý quan sát tín hiệu đèn."
-            TrafficHazardType.NO_STOP_PARK ->
-                "$prefix có biển báo cấm dừng và đỗ xe. Không được dừng hoặc đỗ tại khu vực này."
-            TrafficHazardType.NO_PARKING ->
-                "$prefix có biển báo cấm đỗ xe."
-            TrafficHazardType.NO_ENTRY ->
-                "$prefix có biển cấm đi ngược chiều. Tuyệt đối không đi vào."
-            TrafficHazardType.NO_LEFT_TURN ->
-                "$prefix có biển cấm rẽ trái."
-            TrafficHazardType.NO_UTURN ->
-                "$prefix có biển cấm quay đầu xe."
-            TrafficHazardType.SPEED_CAMERA -> {
-                val lim = pt.speedLimitKmh ?: fallbackLimitKmh
-                "$prefix có camera phạt nguội. Tốc độ tối đa $lim ki lô mét trên giờ."
+            TrafficHazardType.NO_MOTORBIKES ->
+                "Xe máy chú ý, phía trước $rounded mét cấm xe máy."
+            TrafficHazardType.NO_CARS -> when (vehicle) {
+                DrivingVehicleType.TRUCK -> "Xe tải chú ý, phía trước $rounded mét cấm ô tô."
+                else -> "Ô tô chú ý, phía trước $rounded mét cấm ô tô."
             }
-            TrafficHazardType.SPEED_LIMIT_SIGN -> {
-                val lim = pt.speedLimitKmh ?: fallbackLimitKmh
-                "$prefix có biển giới hạn tốc độ $lim ki lô mét trên giờ."
+            TrafficHazardType.NO_TRUCKS ->
+                "Cảnh báo xe tải, phía trước $rounded mét cấm xe tải."
+            TrafficHazardType.HEIGHT_WEIGHT_LIMIT -> when (vehicle) {
+                DrivingVehicleType.TRUCK -> "Xe tải chú ý, $rounded mét nữa giới hạn tải trọng và chiều cao."
+                DrivingVehicleType.SUV -> "Xe gầm cao chú ý chiều cao cầu phía trước $rounded mét."
+                else -> "Phía trước $rounded mét có giới hạn chiều cao."
+            }
+            TrafficHazardType.TRAFFIC_LIGHT -> when (vehicle) {
+                DrivingVehicleType.TRUCK -> "Còn $rounded mét tới đèn giao thông, xe tải giảm tốc sớm."
+                DrivingVehicleType.MOTORBIKE -> "Còn $rounded mét tới đèn giao thông, chú ý giảm ga."
+                else -> "Phía trước $rounded mét tới đèn giao thông."
+            }
+            TrafficHazardType.NO_STOP_PARK -> when (vehicle) {
+                DrivingVehicleType.TRUCK -> "Phía trước $rounded mét cấm dừng đỗ xe tải."
+                else -> "Phía trước $rounded mét cấm dừng và đỗ xe."
+            }
+            TrafficHazardType.NO_PARKING ->
+                "Phía trước $rounded mét cấm đỗ xe."
+            TrafficHazardType.NO_ENTRY ->
+                "Chú ý, $rounded mét nữa cấm đi ngược chiều."
+            TrafficHazardType.NO_LEFT_TURN ->
+                "Phía trước $rounded mét cấm rẽ trái."
+            TrafficHazardType.NO_UTURN ->
+                "Phía trước $rounded mét cấm quay đầu."
+            TrafficHazardType.NO_OVERTAKING -> when (vehicle) {
+                DrivingVehicleType.TRUCK -> "Phía trước $rounded mét cấm vượt, xe tải giữ làn phải."
+                else -> "Phía trước $rounded mét cấm vượt xe."
+            }
+            TrafficHazardType.SPEED_CAMERA -> when (vehicle) {
+                DrivingVehicleType.MOTORBIKE -> "Phía trước $rounded mét có camera phạt nguội, đi đúng làn xe máy."
+                DrivingVehicleType.TRUCK -> "Phía trước $rounded mét có camera phạt nguội, xe tải giữ dưới $lim."
+                else -> "Phía trước $rounded mét có camera phạt nguội, tốc độ tối đa $lim."
+            }
+            TrafficHazardType.SPEED_LIMIT_SIGN -> when (vehicle) {
+                DrivingVehicleType.MOTORBIKE -> "Tốc độ tối đa $lim ki lô mét trên giờ."
+                DrivingVehicleType.TRUCK -> "Xe tải chú ý, giới hạn tốc độ $lim."
+                else -> "Phía trước giới hạn tốc độ $lim."
             }
             TrafficHazardType.SCHOOL_ZONE ->
-                "$prefix có biển khu vực trường học. Vui lòng giảm tốc độ và chú ý trẻ em qua đường."
+                "Phía trước $rounded mét khu vực trường học, giảm tốc độ."
             TrafficHazardType.PEDESTRIAN_CROSSING ->
-                "$prefix có vạch người đi bộ sang đường. Chú ý nhường đường."
+                "Phía trước $rounded mét có người đi bộ sang đường."
             TrafficHazardType.STOP_SIGN ->
-                "$prefix có biển báo dừng lại STOP. Chuẩn bị dừng hẳn xe quan sát."
-            TrafficHazardType.RAILWAY_CROSSING ->
-                "$prefix giao cắt với đường sắt. Hãy giảm tốc và quan sát thanh chắn."
+                "Phía trước $rounded mét có biển dừng lại."
+            TrafficHazardType.RAILWAY_CROSSING -> when (vehicle) {
+                DrivingVehicleType.TRUCK -> "Xe tải chú ý, $rounded mét nữa giao đường sắt, giảm tốc sớm."
+                else -> "Phía trước $rounded mét giao nhau đường sắt, chú ý quan sát."
+            }
             TrafficHazardType.SPEED_BUMP ->
-                "$prefix có gờ giảm tốc, hãy đi chậm lại."
-            TrafficHazardType.SHARP_TURN ->
-                "$prefix có chỗ ngoặt nguy hiểm, giảm tốc và không vượt xe."
+                "Phía trước $rounded mét có gờ giảm tốc."
+            TrafficHazardType.SHARP_TURN -> when (vehicle) {
+                DrivingVehicleType.TRUCK -> "Phía trước $rounded mét cua gấp, xe tải giảm tốc trước khi vào cua."
+                DrivingVehicleType.MOTORBIKE -> "Phía trước $rounded mét cua gấp, giảm ga giữ tay lái."
+                else -> "Phía trước $rounded mét khúc cua gấp, giảm tốc độ."
+            }
+            TrafficHazardType.STEEP_DESCENT -> when (vehicle) {
+                DrivingVehicleType.TRUCK -> "Xe tải chú ý, phía trước $rounded mét dốc xuống, về số thấp."
+                DrivingVehicleType.MOTORBIKE -> "Phía trước dốc xuống, giữ phanh đều tay."
+                else -> "Phía trước dốc xuống nguy hiểm, giảm tốc độ."
+            }
             TrafficHazardType.ROUNDABOUT ->
-                "$prefix tới vòng xuyến, chú ý nhường xe từ bên trái."
+                "Phía trước $rounded mét tới vòng xuyến."
             TrafficHazardType.GIVE_WAY ->
-                "$prefix có biển giao nhau với đường ưu tiên, chú ý nhường đường."
+                "Phía trước $rounded mét cần nhường đường."
             TrafficHazardType.HOSPITAL_ZONE ->
-                "$prefix qua khu vực bệnh viện, hạn chế bấm còi."
+                "Qua khu vực bệnh viện, hạn chế bấm còi."
             TrafficHazardType.FUEL_STATION ->
-                "$prefix bên đường có trạm xăng dầu."
+                "Phía trước có trạm xăng dầu."
         }
+    }
+
+    /** Câu nhắc quá tốc độ ngắn gọn, lịch sự, riêng cho từng loại phương tiện. */
+    fun buildOverspeedVoicePrompt(
+        speedKmh: Int,
+        limitKmh: Int,
+        vehicle: DrivingVehicleType = activeVehicleType
+    ): String = when (vehicle) {
+        DrivingVehicleType.MOTORBIKE -> "Xe máy đang chạy $speedKmh, vượt mức $limitKmh. Giảm ga nhẹ nhé."
+        DrivingVehicleType.TRUCK -> "Xe tải vượt tốc độ $speedKmh trên $limitKmh. Giảm tốc an toàn."
+        DrivingVehicleType.SUV -> "Xe đang chạy $speedKmh, quá giới hạn $limitKmh. Giảm tốc độ."
+        else -> "Đang chạy $speedKmh, vượt giới hạn $limitKmh. Vui lòng giảm tốc."
     }
 
     private fun isAheadOfVehicle(lat: Double, lon: Double, headingDeg: Float, pt: TrafficHazardPoint): Boolean {
-        if (pt.distanceMeters < 8) return false
+        if (pt.distanceMeters < 10) return false
         val bearingToPt = bearingDegrees(lat, lon, pt.lat, pt.lon)
         val diff = kotlin.math.abs(((bearingToPt - headingDeg + 540f) % 360f) - 180f)
-        return diff <= 82f
+        return diff <= 76f
     }
 
     private fun selectActiveProximityAlert(upcoming: List<TrafficHazardPoint>): TrafficHazardPoint? {
-        val inRange = upcoming.filter { it.distanceMeters in 8..it.type.alertRadiusMeters }
+        val vehicle = activeVehicleType
+        val inRange = upcoming.filter { pt ->
+            val radius = effectiveAlertRadiusMeters(pt.type, vehicle)
+            pt.distanceMeters in 10..radius &&
+                pt.type != TrafficHazardType.FUEL_STATION &&
+                pt.type != TrafficHazardType.HOSPITAL_ZONE &&
+                pt.type != TrafficHazardType.GIVE_WAY &&
+                isRelevantForVehicle(pt.type, vehicle)
+        }
         if (inRange.isEmpty()) return null
-        // Ưu tiên tuyệt đối các điểm sát dưới 45m (VD: 30m biển cấm dừng / đèn xanh đèn đỏ)
-        val urgentNear = inRange.filter { it.distanceMeters <= 48 }
+        val urgentNear = inRange.filter { it.distanceMeters <= (48 * vehicle.alertLeadMultiplier).roundToInt() || it.type.isCriticalSafety }
         if (urgentNear.isNotEmpty()) {
-            return urgentNear.minWithOrNull(compareBy<TrafficHazardPoint> { it.distanceMeters }.thenByDescending { it.type.priority })
+            return urgentNear.minWithOrNull(compareByDescending<TrafficHazardPoint> { it.type.priority }.thenBy { it.distanceMeters })
         }
         return inRange.minWithOrNull(compareBy<TrafficHazardPoint> { it.distanceMeters }.thenByDescending { it.type.priority })
     }
@@ -239,14 +398,23 @@ object VietnamTrafficRadarEngine {
         roadMaxSpeed: Int?,
         simulatedHazards: List<TrafficHazardPoint>
     ) {
+        lastKnownLat = lat
+        lastKnownLon = lon
+        lastSimulatedHazards = simulatedHazards
         lastHeadingDeg = ((headingDeg % 360f) + 360f) % 360f
         cachedRoadName = roadName
         if (roadMaxSpeed != null) cachedRoadMaxSpeed = roadMaxSpeed
+        val vehicle = activeVehicleType
         val measured = simulatedHazards
+            .filter { isRelevantForVehicle(it.type, vehicle) }
             .map { pt -> pt.copy(distanceMeters = haversineMeters(lat, lon, pt.lat, pt.lon).roundToInt()) }
             .sortedBy { it.distanceMeters }
         val ahead = measured.filter { isAheadOfVehicle(lat, lon, lastHeadingDeg, it) }
-        val upcoming = ahead.filter { it.distanceMeters <= 650 }.take(6)
+        val upcoming = ahead.filter {
+            it.distanceMeters <= 450 &&
+                it.type != TrafficHazardType.FUEL_STATION &&
+                it.type != TrafficHazardType.HOSPITAL_ZONE
+        }.take(5)
         val activeAlert = selectActiveProximityAlert(upcoming)
         val cams = ahead.filter { it.type == TrafficHazardType.SPEED_CAMERA }.ifEmpty { measured.filter { it.type == TrafficHazardType.SPEED_CAMERA } }
         val lights = ahead.filter { it.type == TrafficHazardType.TRAFFIC_LIGHT }.ifEmpty { measured.filter { it.type == TrafficHazardType.TRAFFIC_LIGHT } }
@@ -274,15 +442,17 @@ object VietnamTrafficRadarEngine {
             lightsInAreaCount = measured.count { it.type == TrafficHazardType.TRAFFIC_LIGHT },
             signsInAreaCount = measured.count { it.type != TrafficHazardType.SPEED_CAMERA && it.type != TrafficHazardType.TRAFFIC_LIGHT },
             nearbyPoints = measured.take(24),
-            sourceLabel = "Mô phỏng lộ trình & Radar 3D trực tiếp"
+            sourceLabel = "Mô phỏng ${vehicle.shortLabel} · Lọc biển chuẩn VN"
         )
     }
 
     private fun recomputeDistances(lat: Double, lon: Double) {
+        val vehicle = activeVehicleType
         val merged = (cachedOsmHazards + VIETNAM_CORE_CAMERAS)
+            .filter { isRelevantForVehicle(it.type, vehicle) }
             .distinctBy { "${it.type.name}_${(it.lat * 1000).roundToInt()}_${(it.lon * 1000).roundToInt()}" }
             .map { pt -> pt.copy(distanceMeters = haversineMeters(lat, lon, pt.lat, pt.lon).roundToInt()) }
-            .filter { it.distanceMeters <= 4000 }
+            .filter { it.distanceMeters <= 3500 }
             .sortedBy { it.distanceMeters }
 
         val forwardPool = if (lastHeadingDeg != 0f) {
@@ -290,9 +460,12 @@ object VietnamTrafficRadarEngine {
         } else {
             merged
         }
-        val upcoming = forwardPool.filter { it.distanceMeters <= 600 }
-            .ifEmpty { merged.filter { it.distanceMeters in 6..260 } }
-            .take(6)
+        val upcoming = forwardPool.filter {
+            it.distanceMeters <= 450 &&
+                it.type != TrafficHazardType.FUEL_STATION &&
+                it.type != TrafficHazardType.HOSPITAL_ZONE &&
+                it.type != TrafficHazardType.GIVE_WAY
+        }.take(5)
         val activeAlert = selectActiveProximityAlert(upcoming)
 
         val cams = merged.filter { it.type == TrafficHazardType.SPEED_CAMERA }
@@ -417,6 +590,11 @@ object VietnamTrafficRadarEngine {
                 val railway = tags.optString("railway", "")
                 val trafficSign = tags.optString("traffic_sign", "")
                 val trafficSignLower = trafficSign.lowercase()
+                val motorcarTag = tags.optString("motorcar", "").lowercase()
+                val motorcycleTag = tags.optString("motorcycle", "").lowercase()
+                val hgvTag = tags.optString("hgv", "").lowercase()
+                val maxHeightTag = tags.optString("maxheight", "")
+                val maxWeightTag = tags.optString("maxweight", "")
                 val calming = tags.optString("traffic_calming", "")
                 val labelName = tags.optString("name", "")
                 val nodeMaxSpeed = Regex("(\\d{2,3})").find(
@@ -425,6 +603,72 @@ object VietnamTrafficRadarEngine {
                 val idStr = el.optLong("id", i.toLong()).toString()
 
                 when {
+                    trafficSignLower.contains("106") || hgvTag == "no" -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p106_$idStr",
+                                type = TrafficHazardType.NO_TRUCKS,
+                                name = labelName.ifBlank { "Biển Cấm xe ô tô tải (P.106a)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("104") || motorcycleTag == "no" -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p104_$idStr",
+                                type = TrafficHazardType.NO_MOTORBIKES,
+                                name = labelName.ifBlank { "Biển Cấm xe máy (P.104)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("103") || motorcarTag == "no" -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p103_$idStr",
+                                type = TrafficHazardType.NO_CARS,
+                                name = labelName.ifBlank { "Biển Cấm xe ô tô (P.103a)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("115") || trafficSignLower.contains("117") || maxHeightTag.isNotBlank() || maxWeightTag.isNotBlank() -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p115_$idStr",
+                                type = TrafficHazardType.HEIGHT_WEIGHT_LIMIT,
+                                name = labelName.ifBlank { "Giới hạn tải trọng / chiều cao (P.115)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("125") || trafficSignLower.contains("overtaking") -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p125_$idStr",
+                                type = TrafficHazardType.NO_OVERTAKING,
+                                name = labelName.ifBlank { "Biển Cấm vượt (P.125)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("219") -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "w219_$idStr",
+                                type = TrafficHazardType.STEEP_DESCENT,
+                                name = labelName.ifBlank { "Dốc xuống nguy hiểm (W.219)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
                     hw == "speed_camera" || enf.isNotBlank() -> {
                         hazards.add(
                             TrafficHazardPoint(

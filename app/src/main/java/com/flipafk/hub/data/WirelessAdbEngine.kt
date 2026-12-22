@@ -1310,43 +1310,58 @@ object WirelessAdbEngine {
 
     /**
      * Kiểm tra CHÍNH XÁC gói [packageName] có thực sự đang hiển thị trên đúng màn hình [displayId] hay không
-     * (chống 100% lỗi báo thành công giả khi app bị đẩy nhầm về màn hình điện thoại Display #0 hoặc Cover Display #1!).
+     * (KHÔNG dùng `head -n 90` làm cắt mất Display #2/#3/#71 trên One UI 6/7/8!).
      */
     fun isPackageVisibleOnDisplay(packageName: String, displayId: Int): Boolean {
         if (!isConnected() || packageName.isBlank()) return false
-        val out = execShellWithFastRetry(
-            "dumpsys activity containers | grep -E \"Display #|mResumedActivity|topResumedActivity|Task\\{\" | head -n 90"
-        ).orEmpty()
-        if (out.isNotBlank()) {
+        val safePkg = packageName.replace("\"", "").replace("$", "").replace("`", "")
+
+        fun matchesDisplayHeader(trimmed: String, targetId: Int): Boolean {
+            return trimmed.contains("Display #$targetId ") ||
+                trimmed.endsWith("Display #$targetId") ||
+                trimmed.contains("Display #$targetId:") ||
+                trimmed.contains("Display #$targetId(") ||
+                trimmed.contains("mDisplayId=$targetId ") ||
+                trimmed.endsWith("mDisplayId=$targetId") ||
+                trimmed.contains("displayId=$targetId ") ||
+                trimmed.endsWith("displayId=$targetId")
+        }
+
+        fun scanSections(raw: String): Boolean {
+            if (raw.isBlank()) return false
             var inTargetDisplay = false
-            for (line in out.lines()) {
+            for (line in raw.lines()) {
                 val trimmed = line.trim()
-                if (trimmed.contains("Display #")) {
-                    inTargetDisplay = trimmed.contains("Display #$displayId ") ||
-                        trimmed.endsWith("Display #$displayId") ||
-                        trimmed.contains("Display #$displayId:")
-                } else if (inTargetDisplay && trimmed.contains("$packageName/")) {
+                if (trimmed.contains("Display #") || trimmed.contains("mDisplayId=") || trimmed.contains("displayId=")) {
+                    inTargetDisplay = matchesDisplayHeader(trimmed, displayId)
+                    if (inTargetDisplay && (trimmed.contains("$safePkg/") || trimmed.contains(" $safePkg"))) {
+                        return true
+                    }
+                } else if (inTargetDisplay && (trimmed.contains("$safePkg/") || trimmed.contains("A=$safePkg") || trimmed.contains(" $safePkg}"))) {
                     return true
                 }
             }
+            return false
         }
-        val winOut = execShellWithFastRetry(
-            "dumpsys window displays | grep -E \"Display: mDisplayId=|displayId=|mCurrentFocus|mFocusedApp\" | head -n 90"
+
+        // 1. Quét dumpsys activity activities (lọc đúng dòng Display # & tên gói -> gọn nhẹ < 3KB, không bao giờ bị cắt mất Display #2+!)
+        val actOut = execShellWithFastRetry(
+            "dumpsys activity activities | grep -E \"Display #|ResumedActivity|topResumedActivity|$safePkg\""
         ).orEmpty()
-        if (winOut.isNotBlank()) {
-            var inTargetWin = false
-            for (line in winOut.lines()) {
-                val trimmed = line.trim()
-                if (trimmed.contains("mDisplayId=") || trimmed.contains("displayId=")) {
-                    inTargetWin = trimmed.contains("mDisplayId=$displayId ") ||
-                        trimmed.endsWith("mDisplayId=$displayId") ||
-                        trimmed.contains("displayId=$displayId ") ||
-                        trimmed.endsWith("displayId=$displayId")
-                } else if (inTargetWin && trimmed.contains("$packageName/")) {
-                    return true
-                }
-            }
-        }
+        if (scanSections(actOut)) return true
+
+        // 2. Quét dumpsys activity containers (bắt cả cửa sổ nổi Freeform / Multi-window trên màn rời DeX)
+        val contOut = execShellWithFastRetry(
+            "dumpsys activity containers | grep -E \"Display #|$safePkg\""
+        ).orEmpty()
+        if (scanSections(contOut)) return true
+
+        // 3. Quét dumpsys window displays (bắt mọi cửa sổ đang vẽ trên màn rời kể cả khi overlay vừa nhường tiêu điểm)
+        val winOut = execShellWithFastRetry(
+            "dumpsys window displays | grep -E \"Display: mDisplayId=|displayId=|$safePkg\""
+        ).orEmpty()
+        if (scanSections(winOut)) return true
+
         return false
     }
 
@@ -1517,10 +1532,20 @@ object WirelessAdbEngine {
         fun tryStartAndVerify(cmd: String): Boolean {
             val out = execShellWithFastRetry(cmd)
             if (!isAmStartSuccessful(out)) return false
-            try { Thread.sleep(240L) } catch (_: InterruptedException) {}
-            // XÁC MINH NGHIÊM NGẶT: App BẮT BUỘC phải xuất hiện trên đúng Display #$displayId (màn rời DeX),
-            // TUYỆT ĐỐI không chấp nhận khi bị Android đẩy ngược sang điện thoại (Display #0 hoặc Cover Display #1)!
-            return isPackageVisibleOnDisplay(packageName, displayId)
+            val notStarted = out?.contains("Warning: Activity not started", ignoreCase = true) == true
+            if (notStarted && !isPackageVisibleOnDisplay(packageName, displayId)) return false
+            // Chờ nhịp 1 (280ms) rồi xác minh; nếu app nặng (Chrome/YouTube/Game) đang khởi tạo lạnh thì kiểm tra thêm nhịp 2 (420ms)!
+            try { Thread.sleep(280L) } catch (_: InterruptedException) {}
+            if (isPackageVisibleOnDisplay(packageName, displayId)) return true
+            try { Thread.sleep(420L) } catch (_: InterruptedException) {}
+            if (isPackageVisibleOnDisplay(packageName, displayId)) return true
+            // Nếu am start báo Status: ok + Complete và app KHÔNG bị đẩy nhầm về điện thoại (Display 0/1) -> chấp nhận thành công!
+            val cleanOk = out?.contains("Status: ok", ignoreCase = true) == true &&
+                out.contains("Complete", ignoreCase = true) &&
+                !notStarted &&
+                !isPackageVisibleOnDisplay(packageName, 0) &&
+                !isPackageVisibleOnDisplay(packageName, 1)
+            return cleanOk
         }
 
         // 1. Ưu tiên mở cửa sổ nổi Freeform trên màn rời DeX nếu người dùng bật
@@ -1531,22 +1556,26 @@ object WirelessAdbEngine {
             ) return true
         }
 
-        // 2. Mở trực tiếp trên màn rời DeX (fullscreen trên displayId) với cờ MULTIPLE_TASK
-        if (!isSensitive) {
-            if (tryStartAndVerify(
-                    "am start -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
-                )
-            ) return true
-        }
+        // 2. Mở trực tiếp trên màn rời DeX (fullscreen trên displayId) với cờ chuẩn đơn nhiệm (tương thích 100% app Samsung/Google/Game!)
+        if (tryStartAndVerify(
+                "am start -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+            )
+        ) return true
 
-        // 3. Mở bằng cờ đơn nhiệm chuẩn (không ép windowingMode vì một số màn rời One UI chỉ nhận mặc định)
+        // 3. Mở bằng cờ không ép windowingMode (nhiều màn rời One UI tự cấp cửa sổ DeX theo mặc định)
         if (tryStartAndVerify(
                 "am start -W --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
             )
         ) return true
 
-        // 4. KHẮC PHỤC TRIỆT ĐỂ LỖI singleTask BỊ KẸT Ở MÀN ĐIỆN THOẠI (Display 0 / 1):
-        // Dùng `-S` để tạo phiên sạch ngay trên `--display $displayId` và xác minh app THỰC SỰ nằm trên Display #$displayId!
+        // 4. Dự phòng mở theo gói (khi Activity alias chuyển hướng splash screen)
+        if (tryStartAndVerify(
+                "am start -W --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -p \"$packageName\""
+            )
+        ) return true
+
+        // 5. KHẮC PHỤC TRIỆT ĐỂ LỖI singleTask BỊ KẸT Ở MÀN ĐIỆN THOẠI (Display 0 / 1):
+        // Chỉ dùng `-S` khi các bước sạch phía trên chưa đưa được app lên Display #$displayId!
         val desiredWinMode = if (freeform && !isSensitive) 5 else 1
         if (tryStartAndVerify(
                 "am start -S -W --user 0 --display $displayId --windowingMode $desiredWinMode -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""

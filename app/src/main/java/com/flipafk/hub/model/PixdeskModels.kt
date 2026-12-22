@@ -84,12 +84,19 @@ enum class QuickToolId(
     }
 }
 
-enum class DrivingVehicleType(val id: String, val label: String, val shortLabel: String) {
-    CAR("car", "Ô tô con", "Ô tô"),
-    MOTORBIKE("motorbike", "Xe máy", "Xe máy"),
-    TRUCK("truck", "Xe tải", "Xe tải"),
-    SUV("suv", "Ô tô SUV", "SUV"),
-    ARROW("arrow", "Mũi tên Google Maps", "Mũi tên");
+enum class DrivingVehicleType(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val voiceLabel: String,
+    val defaultUrbanLimitKmh: Int,
+    val alertLeadMultiplier: Float
+) {
+    CAR("car", "Ô tô con", "Ô tô", "ô tô", 60, 1.0f),
+    MOTORBIKE("motorbike", "Xe máy", "Xe máy", "xe máy", 50, 0.85f),
+    TRUCK("truck", "Xe tải", "Xe tải", "xe tải", 50, 1.35f),
+    SUV("suv", "Ô tô SUV", "SUV", "xe gầm cao", 60, 1.05f),
+    ARROW("arrow", "Mũi tên Google Maps", "Mũi tên", "xe", 60, 1.0f);
 
     companion object {
         fun fromId(id: String?): DrivingVehicleType = when (id) {
@@ -268,6 +275,7 @@ data class PixdeskSettings(
     val drivingNightMode: Boolean = true,
     val drivingAutoDnd: Boolean = true,
     val drivingVoiceEnabled: Boolean = true,
+    val drivingVoiceRate: Float = 0.85f,
     val drivingSpeedLimitKmh: Int = 60,
     val drivingVehicleType: DrivingVehicleType = DrivingVehicleType.CAR
 )

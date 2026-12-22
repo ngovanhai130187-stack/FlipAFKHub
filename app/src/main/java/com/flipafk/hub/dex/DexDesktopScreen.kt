@@ -112,9 +112,11 @@ fun DexDesktopScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    remember(appRepository) {
+    LaunchedEffect(appRepository, context) {
         DexPeripheralManager.start(context)
-        appRepository.loadPixdeskSettings()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { appRepository.loadPixdeskSettings() }
+        }
     }
     val settings by AppRepository.settingsFlow.collectAsState()
     val peripherals by DexPeripheralManager.state.collectAsState()

@@ -178,9 +178,10 @@ object CoverAppLauncher {
         // BẮT BUỘC 100% CHẠY TRÊN MÀN HÌNH RỜI DeX (TUYỆT ĐỐI KHÔNG BAO GIỜ MỞ NGƯỢC VỀ MÀN HÌNH ĐIỆN THOẠI!):
         // Nếu màn rời không cho phép chạy Activity độc lập -> trả launched=false để giao diện DeX trên TV mở cửa sổ PC trực tiếp
         // mà KHÔNG làm gián đoạn Remote/Chuột trên điện thoại!
+        val isMirrorDisplay = isWirelessOrMirrorDisplay(extDisp)
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
             // Tầng 1 (Ưu tiên cao nhất cho CẢ màn rời HDMI lẫn TV Smart View):
-            // Wireless ADB (am start --display <id> kèm xác minh chặt chẽ app THỰC SỰ nằm trên Display #<id>!)
+            // Wireless ADB (am start --display <id> kèm xác minh chính xác app nằm trên Display #<id>!)
             if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 WirelessAdbEngine.launchAppOnExternalDisplayAsync(
@@ -198,7 +199,7 @@ object CoverAppLauncher {
                             resolvedActivity = resolvedActivity,
                             targetDisp = extDisp,
                             placement = placement,
-                            requireDisplayAllowed = true
+                            requireDisplayAllowed = isMirrorDisplay
                         )
                         if (nativeOk) {
                             onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
@@ -208,7 +209,7 @@ object CoverAppLauncher {
                                     launched = false,
                                     landedOnTargetDisplay = false,
                                     effectiveDisplayId = externalDisplayId,
-                                    message = if (isWirelessOrMirrorDisplay(extDisp)) SMART_VIEW_DESKTOP_WINDOW_HINT else WIRED_BLOCKED_MESSAGE,
+                                    message = if (isMirrorDisplay) SMART_VIEW_DESKTOP_WINDOW_HINT else WIRED_BLOCKED_MESSAGE,
                                     mirroredOnExternal = false
                                 )
                             )
@@ -218,14 +219,14 @@ object CoverAppLauncher {
                 return@prepareForSensitiveAppLaunch
             }
 
-            // Tầng 2: Native Multi-Display (CHỈ chạy khi hệ thống xác nhận Display #<id> thực sự cho phép startActivity!)
+            // Tầng 2: Native Multi-Display (với màn rời có dây HDMI/USB-C thử trực tiếp không bị chặn oan bởi isActivityStartAllowedOnDisplay!)
             val nativeOk = tryStartStrictlyOnExternalDisplay(
                 context = context,
                 packageName = packageName,
                 resolvedActivity = resolvedActivity,
                 targetDisp = extDisp,
                 placement = placement,
-                requireDisplayAllowed = true
+                requireDisplayAllowed = isMirrorDisplay
             )
             if (nativeOk) {
                 onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
@@ -235,7 +236,7 @@ object CoverAppLauncher {
                         launched = false,
                         landedOnTargetDisplay = false,
                         effectiveDisplayId = externalDisplayId,
-                        message = if (isWirelessOrMirrorDisplay(extDisp)) SMART_VIEW_DESKTOP_WINDOW_HINT else WIRED_BLOCKED_MESSAGE,
+                        message = if (isMirrorDisplay) SMART_VIEW_DESKTOP_WINDOW_HINT else WIRED_BLOCKED_MESSAGE,
                         mirroredOnExternal = false
                     )
                 )
@@ -309,12 +310,31 @@ object CoverAppLauncher {
                 return true
             }
         }
-        if (!isSensitive) {
-            val singleIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity)?.apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-            }
+        // Đường chuẩn Android 14/15/16 (targetSdk 35) khi khởi chạy app từ CoverWorkspaceService / DexSystemTaskbar:
+        // PendingIntent.send() kèm launchDisplayId + MODE_BACKGROUND_ACTIVITY_START_ALLOWED vượt BAL hợp lệ 100%!
+        val cleanIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity)?.apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        }
+        if (cleanIntent != null) {
             val plainOpts = buildDisplayOptions(targetDisplayId, null)
-            if (singleIntent != null && runCatching { launcherCtx.startActivity(singleIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
+            val piOk = runCatching {
+                val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                val pi = PendingIntent.getActivity(
+                    launcherCtx,
+                    (packageName.hashCode() and 0x7FFF) + 9000,
+                    cleanIntent,
+                    piFlags
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    pi.send(launcherCtx, 0, null, null, null, null, plainOpts.toBundle())
+                } else {
+                    pi.send()
+                }
+                true
+            }.getOrDefault(false)
+            if (piOk) return true
+            if (runCatching { launcherCtx.startActivity(cleanIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
                 return true
             }
         }

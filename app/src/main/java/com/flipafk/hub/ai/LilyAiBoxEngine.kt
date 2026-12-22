@@ -150,6 +150,8 @@ data class LilyAiConfig(
     val customBaseUrl: String = "",
     val customModel: String = "",
     val autoSpeakReplies: Boolean = true,
+    val voiceSpeechRate: Float = 0.90f,
+    val continuousVoiceMode: Boolean = false,
     val userNickname: String = "Bạn"
 )
 
@@ -181,6 +183,8 @@ object LilyAiBoxEngine {
     private const val KEY_BASE_URL = "lily_base_url"
     private const val KEY_MODEL = "lily_model"
     private const val KEY_AUTO_SPEAK = "lily_auto_speak"
+    private const val KEY_VOICE_RATE = "lily_voice_rate"
+    private const val KEY_CONTINUOUS_VOICE = "lily_continuous_voice"
     private const val KEY_NICKNAME = "lily_nickname"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -202,21 +206,14 @@ object LilyAiBoxEngine {
             customBaseUrl = prefs.getString(KEY_BASE_URL, "") ?: "",
             customModel = prefs.getString(KEY_MODEL, "") ?: "",
             autoSpeakReplies = prefs.getBoolean(KEY_AUTO_SPEAK, true),
+            voiceSpeechRate = prefs.getFloat(KEY_VOICE_RATE, 0.90f).coerceIn(0.72f, 1.15f),
+            continuousVoiceMode = prefs.getBoolean(KEY_CONTINUOUS_VOICE, false),
             userNickname = prefs.getString(KEY_NICKNAME, "Bạn")?.ifBlank { "Bạn" } ?: "Bạn"
         )
         val loadedMsgs = loadMessagesFromJson(prefs.getString(KEY_MESSAGES, null))
         val loadedMems = loadMemoriesFromJson(prefs.getString(KEY_MEMORIES, null))
-        val initialMsgs = loadedMsgs.ifEmpty {
-            listOf(
-                LilyChatMessage(
-                    isUser = false,
-                    text = "Chào ${cfg.userNickname}! Mình là **Lily AI Box** — trợ lý thông minh trên Pixdesk.\n\nBạn có thể nhắn tin hoặc bấm nút **Micro / Gọi Lily** để nói chuyện trực tiếp. Mình có thể:\n• Điều khiển nhanh máy (bật đèn pin, tăng âm lượng, chỉnh độ sáng, bật Không làm phiền...)\n• Tra cứu luật 46 biển báo giao thông VN, tính toán & hỏi đáp kiến thức\n• Ghi nhớ thói quen riêng trên máy (100% bảo mật cục bộ)\n• Kết nối thêm Google Gemini / ChatGPT / Groq / DeepSeek trong mục Cài đặt ⚙️!",
-                    skillTag = "Lily AI Box"
-                )
-            )
-        }
         _state.value = LilyAiUiState(
-            messages = initialMsgs,
+            messages = loadedMsgs,
             memories = loadedMems,
             config = cfg,
             statusLine = "${cfg.persona.title} · ${cfg.provider.label}"
@@ -224,41 +221,57 @@ object LilyAiBoxEngine {
     }
 
     fun updateConfig(context: Context, next: LilyAiConfig) {
+        val clamped = next.copy(voiceSpeechRate = next.voiceSpeechRate.coerceIn(0.72f, 1.15f))
         val ctx = context.applicationContext
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_PROVIDER, next.provider.id)
-            .putString(KEY_PERSONA, next.persona.id)
-            .putString(KEY_API_KEY, next.apiKey.trim())
-            .putString(KEY_BASE_URL, next.customBaseUrl.trim())
-            .putString(KEY_MODEL, next.customModel.trim())
-            .putBoolean(KEY_AUTO_SPEAK, next.autoSpeakReplies)
-            .putString(KEY_NICKNAME, next.userNickname.trim().ifBlank { "Bạn" })
+            .putString(KEY_PROVIDER, clamped.provider.id)
+            .putString(KEY_PERSONA, clamped.persona.id)
+            .putString(KEY_API_KEY, clamped.apiKey.trim())
+            .putString(KEY_BASE_URL, clamped.customBaseUrl.trim())
+            .putString(KEY_MODEL, clamped.customModel.trim())
+            .putBoolean(KEY_AUTO_SPEAK, clamped.autoSpeakReplies)
+            .putFloat(KEY_VOICE_RATE, clamped.voiceSpeechRate)
+            .putBoolean(KEY_CONTINUOUS_VOICE, clamped.continuousVoiceMode)
+            .putString(KEY_NICKNAME, clamped.userNickname.trim().ifBlank { "Bạn" })
             .apply()
         _state.update {
             it.copy(
-                config = next,
-                statusLine = "${next.persona.title} · ${next.provider.label}"
+                config = clamped,
+                statusLine = "${clamped.persona.title} · ${clamped.provider.label}"
             )
         }
     }
 
     fun clearHistory(context: Context) {
         val cfg = _state.value.config
-        val welcome = listOf(
-            LilyChatMessage(
-                isUser = false,
-                text = "Đã làm mới cuộc trò chuyện! ${cfg.userNickname} cần Lily giúp gì ngay bây giờ?",
-                skillTag = cfg.persona.shortTitle
+        _state.update {
+            it.copy(
+                messages = emptyList(),
+                isThinking = false,
+                statusLine = "${cfg.persona.title} · Sẵn sàng"
             )
-        )
-        _state.update { it.copy(messages = welcome, isThinking = false) }
-        saveMessages(context.applicationContext, welcome)
+        }
+        saveMessages(context.applicationContext, emptyList())
+    }
+
+    fun addManualMemory(context: Context, rawContent: String) {
+        val clean = rawContent.trim()
+        if (clean.length < 2) return
+        val note = LilyMemoryNote(content = clean)
+        val updated = (_state.value.memories + note).takeLast(30)
+        _state.update { it.copy(memories = updated) }
+        saveMemories(context.applicationContext, updated)
     }
 
     fun deleteMemory(context: Context, memoryId: String) {
         val updated = _state.value.memories.filterNot { it.id == memoryId }
         _state.update { it.copy(memories = updated) }
         saveMemories(context.applicationContext, updated)
+    }
+
+    fun regenerateLastReply(context: Context, quickActions: QuickActionsController) {
+        val lastUser = _state.value.messages.lastOrNull { it.isUser } ?: return
+        sendUserMessage(context, quickActions, lastUser.text)
     }
 
     fun sendUserMessage(

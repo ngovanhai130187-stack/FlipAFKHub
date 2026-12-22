@@ -2013,7 +2013,8 @@ private class DexDesktopSurface(
         val p = app.packageName.lowercase()
         val l = app.label.lowercase()
         return when {
-            p.contains("chrome") || p.contains("sbrowser") || p.contains("browser") || p.contains("firefox") || p.contains("opera") || p.contains("edge") || p == "com.google.android.googlequicksearchbox" ->
+            p.contains("chrome") || p.contains("sbrowser") || p.contains("browser") || p.contains("firefox") ||
+                p.contains("opera") || p.contains("edge") || p.contains("coccoc") || p == "com.google.android.googlequicksearchbox" ->
                 "https://www.google.com/?hl=vi"
             p == "com.android.vending" || l.contains("ch play") || l.contains("play store") ->
                 "https://play.google.com/store/apps?hl=vi"
@@ -2025,20 +2026,49 @@ private class DexDesktopSurface(
             p.contains("maps") -> "https://www.google.com/maps?hl=vi"
             p.contains("gm") && p.contains("google") -> "https://mail.google.com"
             p.contains("docs") && p.contains("google") -> "https://docs.google.com"
+            p.contains("sheets") && p.contains("google") -> "https://sheets.google.com"
+            p.contains("slides") && p.contains("google") -> "https://slides.google.com"
             p.contains("drive") -> "https://drive.google.com"
+            p.contains("photos") && p.contains("google") -> "https://photos.google.com"
+            p.contains("calendar") -> "https://calendar.google.com"
+            p.contains("keep") -> "https://keep.google.com"
+            p.contains("translate") -> "https://translate.google.com/?sl=auto&tl=vi"
             p.contains("openai") || l.contains("chatgpt") -> "https://chatgpt.com"
             p.contains("bard") || l.contains("gemini") -> "https://gemini.google.com"
+            p.contains("anthropic") || l.contains("claude") -> "https://claude.ai"
+            p.contains("perplexity") -> "https://www.perplexity.ai"
+            p.contains("canva") -> "https://www.canva.com"
+            p.contains("notion") -> "https://www.notion.so"
             p.contains("instagram") -> "https://www.instagram.com"
+            p.contains("barcelona") || l.contains("threads") -> "https://www.threads.net"
             p.contains("telegram") -> "https://web.telegram.org"
+            p.contains("whatsapp") -> "https://web.whatsapp.com"
+            p.contains("discord") -> "https://discord.com/app"
             p.contains("shopee") -> "https://shopee.vn"
             p.contains("lazada") -> "https://www.lazada.vn"
+            p.contains("tiki") -> "https://tiki.vn"
+            p.contains("chotot") || l.contains("chợ tốt") -> "https://www.chotot.com"
             p.contains("netflix") -> "https://www.netflix.com"
+            p.contains("fptplay") || l.contains("fpt play") -> "https://fptplay.vn"
+            p.contains("vieon") -> "https://vieon.vn"
+            p.contains("tv360") -> "https://tv360.vn"
+            p.contains("vtvgo") -> "https://vtvgo.vn"
             p.contains("spotify") -> "https://open.spotify.com"
             p.contains("zing") && p.contains("mp3") -> "https://zingmp3.vn"
+            p.contains("nhaccuatui") -> "https://www.nhaccuatui.com"
+            p.contains("office") || p.contains("word") || p.contains("excel") -> "https://www.office.com"
+            p.contains("teams") -> "https://teams.microsoft.com"
+            p.contains("zoom") -> "https://app.zoom.us/wc"
+            p.contains("meet") -> "https://meet.google.com"
+            p.contains("github") -> "https://github.com"
             p.contains("twitter") -> "https://x.com"
             p.contains("reddit") -> "https://www.reddit.com"
             p.contains("wikipedia") -> "https://vi.wikipedia.org"
             p.contains("vnexpress") -> "https://vnexpress.net"
+            p.contains("tuoitre") -> "https://tuoitre.vn"
+            p.contains("thanhnien") -> "https://thanhnien.vn"
+            p.contains("dantri") -> "https://dantri.com.vn"
+            p.contains("baomoi") -> "https://baomoi.com"
             else -> null
         }
     }
@@ -2109,14 +2139,27 @@ private class DexDesktopSurface(
                 }
                 setOnClickListener { onTap() }
             }
-            btnRow.addView(actionChip("🌐 Mở Trình duyệt PC", "#2563EB") {
+            btnRow.addView(actionChip("▶ Chạy App gốc lên TV", "#16A34A") {
+                val targetApp = dexActiveWindowApp ?: return@actionChip
+                dexPcWindowOverlay.visibility = View.GONE
+                val res = CoverAppLauncher.launchAppDetailed(
+                    context = hostContext,
+                    packageName = targetApp.packageName,
+                    targetDisplayId = Display.DEFAULT_DISPLAY,
+                    placement = DexWindowPlacement.FULLSCREEN,
+                    activityName = targetApp.activityName,
+                    allowFallbackToPhone = true
+                )
+                if (res.launched) {
+                    onAppLaunchedHide()
+                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = true)
+                }
+            })
+            btnRow.addView(actionChip("🌐 Trình duyệt PC", "#2563EB") {
                 openWebUrlInDexWindow("https://www.google.com/?hl=vi", "Trình duyệt PC · DeX", dexActiveWindowApp)
             })
-            btnRow.addView(actionChip("▶ Mở YouTube TV", "#DC2626") {
-                openWebUrlInDexWindow("https://www.youtube.com", "YouTube · DeX PC", dexActiveWindowApp)
-            })
-            btnRow.addView(actionChip("🛍 Mở CH Play Web", "#059669") {
-                openWebUrlInDexWindow("https://play.google.com/store/apps?hl=vi", "CH Play · DeX PC", dexActiveWindowApp)
+            btnRow.addView(actionChip("⚙ Gỡ lỗi Wi-Fi", "#7C3AED") {
+                WirelessAdbEngine.openDeveloperWirelessDebugging(hostContext)
             })
             col.addView(titleTv)
             col.addView(descTv)
@@ -2725,6 +2768,10 @@ private class DexDesktopSurface(
                 QuickToolId.FLOATING_KB.id -> DexTileSpec("⌨", "Phím ảo", kbOn) {
                     FlipControlAccessibilityService.toggleFloatingKeyboard(externalDisplay.displayId)
                 }
+                QuickToolId.LILY_AI.id -> DexTileSpec("✦", "Lily AI", false) {
+                    hideAllPopups()
+                    openWebUrlInDexWindow("https://gemini.google.com", "Lily AI Box · DeX PC", null)
+                }
                 QuickToolId.KB_LANG.id -> DexTileSpec(
                     if (currentSettings.keyboardVietnameseTelex) "VI" else "EN",
                     if (currentSettings.keyboardVietnameseTelex) "VI Telex" else "English",
@@ -2990,14 +3037,16 @@ private class DexDesktopSurface(
             activityName = app.activityName
         ) { res ->
             if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
-                runningApps.removeAll { it.packageName == app.packageName }
-                runningApps.add(0, app)
-                renderTaskbarApps(pickTaskbarPinnedApps())
-                // App đã XÁC MINH chạy ĐỘC LẬP 100% trên màn hình rời DeX -> ẩn Desktop, giữ thanh Taskbar DeX trên TV & Remote trên điện thoại!
-                onAppLaunchedHide()
-                CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = false)
+                mainHandler.post {
+                    runningApps.removeAll { it.packageName == app.packageName }
+                    runningApps.add(0, app)
+                    renderTaskbarApps(pickTaskbarPinnedApps())
+                    // App đã XÁC MINH chạy ĐỘC LẬP 100% trên màn hình rời DeX -> ẩn Desktop ngay 0ms, giữ thanh Taskbar DeX trên TV & Remote trên điện thoại!
+                    onAppLaunchedHide()
+                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = false)
+                }
             } else {
-                // TUYỆT ĐỐI KHÔNG mở ngược lên màn hình điện thoại! Mở ngay Cửa sổ Ứng dụng PC trực tiếp trên giao diện Samsung DeX TV!
+                // TUYỆT ĐỐI KHÔNG tự ý mở ngược lên màn hình điện thoại! Mở ngay Cửa sổ Ứng dụng PC trực tiếp trên giao diện Samsung DeX TV!
                 mainHandler.post {
                     openDexPcWindowForApp(app, res.message)
                 }

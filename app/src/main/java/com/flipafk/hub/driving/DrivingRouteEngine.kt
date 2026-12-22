@@ -223,15 +223,7 @@ object DrivingRouteEngine {
         }
 
         if (!cur.isRouteActive || cur.steps.isEmpty()) {
-            var cueText = cur.latestVoiceCue
-            var cueSeq = cur.voiceCueSeq
-            val now = System.currentTimeMillis()
-            if (nextStreet.isNotBlank() && nextStreet != lastAnnouncedStreet && now - lastStreetAnnounceMs > 22_000L && speedKmh >= 10) {
-                lastAnnouncedStreet = nextStreet
-                lastStreetAnnounceMs = now
-                cueText = "Đang di chuyển trên đường $nextStreet."
-                cueSeq += 1
-            }
+            // Không tự đọc tên đường liên tục khi chạy tự do để tránh giọng đọc làm phiền người lái!
             _state.update {
                 it.copy(
                     hasRealGpsFix = true,
@@ -242,8 +234,6 @@ object DrivingRouteEngine {
                     currentStreetName = nextStreet,
                     tripDrivenMeters = it.tripDrivenMeters + addedTripM,
                     tripMaxSpeedKmh = nextMaxSpd,
-                    latestVoiceCue = cueText,
-                    voiceCueSeq = cueSeq,
                     statusText = if (it.currentAddressLabel.isNotBlank()) it.currentAddressLabel else "Đã định vị vị trí hiện tại"
                 )
             }
@@ -580,14 +570,15 @@ object DrivingRouteEngine {
             DrivingRouteStep(3, DrivingManeuverType.ARRIVE, "Điểm đến mô phỏng", 0, demoPoly.last().lat, demoPoly.last().lon)
         )
         val demoHazards = listOf(
-            TrafficHazardPoint("demo_p130_1", TrafficHazardType.NO_STOP_PARK, "Biển báo Cấm dừng và đỗ xe (P.130)", baseLat - 0.00095, baseLon + 0.00008),
-            TrafficHazardPoint("demo_sign_1", TrafficHazardType.PEDESTRIAN_CROSSING, "Biển người đi bộ sang đường (W.224)", demoPoly[2].lat + 0.00015, demoPoly[2].lon),
+            TrafficHazardPoint("demo_p106_1", TrafficHazardType.NO_TRUCKS, "Biển Cấm xe tải (P.106a)", baseLat - 0.00080, baseLon + 0.00007),
+            TrafficHazardPoint("demo_p104_1", TrafficHazardType.NO_MOTORBIKES, "Biển Cấm xe máy (P.104)", baseLat - 0.00090, baseLon + 0.00008),
+            TrafficHazardPoint("demo_p130_1", TrafficHazardType.NO_STOP_PARK, "Biển Cấm dừng & đỗ xe (P.130)", baseLat - 0.00095, baseLon + 0.00008),
             TrafficHazardPoint("demo_light_1", TrafficHazardType.TRAFFIC_LIGHT, "Đèn xanh đèn đỏ — Ngã tư phía Nam", demoPoly[3].lat + 0.00018, demoPoly[3].lon),
-            TrafficHazardPoint("demo_p123_1", TrafficHazardType.NO_LEFT_TURN, "Biển Cấm rẽ trái (P.123a)", demoPoly[4].lat, demoPoly[4].lon - 0.00030),
+            TrafficHazardPoint("demo_p115_1", TrafficHazardType.HEIGHT_WEIGHT_LIMIT, "Giới hạn chiều cao / tải trọng (P.115)", demoPoly[4].lat, demoPoly[4].lon - 0.00025),
             TrafficHazardPoint("demo_cam_1", TrafficHazardType.SPEED_CAMERA, "Camera phạt nguội — Tuyến phía Đông", demoPoly[4].lat, demoPoly[4].lon + 0.00085, 50),
             TrafficHazardPoint("demo_light_2", TrafficHazardType.TRAFFIC_LIGHT, "Đèn xanh đèn đỏ — Đại lộ phía Bắc", demoPoly[5].lat, demoPoly[5].lon - 0.00015),
-            TrafficHazardPoint("demo_school_1", TrafficHazardType.SCHOOL_ZONE, "Biển Khu vực trường học (W.225)", demoPoly[6].lat, demoPoly[6].lon, 40),
-            TrafficHazardPoint("demo_bump_1", TrafficHazardType.SPEED_BUMP, "Biển đường có gờ giảm tốc (W.221b)", demoPoly[7].lat, demoPoly[7].lon)
+            TrafficHazardPoint("demo_school_1", TrafficHazardType.SCHOOL_ZONE, "Khu vực trường học (W.225)", demoPoly[6].lat, demoPoly[6].lon, 40),
+            TrafficHazardPoint("demo_w219_1", TrafficHazardType.STEEP_DESCENT, "Dốc xuống nguy hiểm (W.219)", demoPoly[7].lat, demoPoly[7].lon)
         )
 
         _state.update { prev ->
@@ -613,9 +604,9 @@ object DrivingRouteEngine {
                 nextStep = demoSteps[1],
                 followingStep = demoSteps.getOrNull(2),
                 routeFitVersion = prev.routeFitVersion + 1L,
-                latestVoiceCue = "Bắt đầu chạy thử chế độ lái xe 3D. Hệ thống cảnh báo biển báo và đèn xanh đèn đỏ đang hoạt động.",
+                latestVoiceCue = "Bắt đầu chạy thử dẫn đường.",
                 voiceCueSeq = prev.voiceCueSeq + 1L,
-                statusText = "Đang chạy thử lộ trình · Cảnh báo biển báo & đèn giao thông hoạt động"
+                statusText = "Đang chạy thử · Cảnh báo lọc chuẩn theo loại xe"
             )
         }
 
@@ -709,23 +700,16 @@ object DrivingRouteEngine {
 
         var cueText = cur.latestVoiceCue
         var cueSeq = cur.voiceCueSeq
+        // Chỉ nhắc 2 mốc gọn gàng cho mỗi khúc cua (200m chuẩn bị + 45m thực hiện) — không nhắc lặp 3 lần hay đọc tên đường liên tục!
         val stageTag = when {
             targetStep.maneuver == DrivingManeuverType.ARRIVE && distToManeuver <= 40 -> "step_${stepIdx}_arrived"
-            distToManeuver in 1..42 -> "step_${stepIdx}_now"
-            distToManeuver in 43..120 -> "step_${stepIdx}_100"
-            distToManeuver in 121..320 -> "step_${stepIdx}_300"
+            distToManeuver in 1..48 -> "step_${stepIdx}_now"
+            distToManeuver in 120..240 -> "step_${stepIdx}_200"
             else -> ""
         }
         if (stageTag.isNotEmpty() && stageTag != lastAnnouncedStepStage) {
             lastAnnouncedStepStage = stageTag
             cueText = targetStep.buildVietnameseInstruction(distToManeuver)
-            cueSeq += 1
-        } else if (streetName.isNotBlank() && streetName != lastAnnouncedStreet &&
-            System.currentTimeMillis() - lastStreetAnnounceMs > 14_000L
-        ) {
-            lastAnnouncedStreet = streetName
-            lastStreetAnnounceMs = System.currentTimeMillis()
-            cueText = "Đi thẳng theo đường $streetName."
             cueSeq += 1
         }
 

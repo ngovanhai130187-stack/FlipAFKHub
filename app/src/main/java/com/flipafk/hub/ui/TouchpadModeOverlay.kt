@@ -11,6 +11,7 @@ import com.flipafk.hub.dex.DexPeripheralManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,11 +32,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -106,6 +110,7 @@ fun TouchpadModeOverlay(
     var rotatePad90 by remember { mutableStateOf(false) }
     var airGyroEnabled by remember { mutableStateOf(false) }
     var showGuideAndSettings by remember { mutableStateOf(false) }
+    var showRemoteAppsBar by remember { mutableStateOf(false) }
     var hasTouchedOnce by remember { mutableStateOf(false) }
     var isHoldingDrag by remember { mutableStateOf(false) }
     var pointerCaptureActive by remember { mutableStateOf(false) }
@@ -710,7 +715,7 @@ fun TouchpadModeOverlay(
             }
         }
 
-        // 3. THANH REMOTE CHỌN CÔNG CỤ SAMSUNG DeX + VÙNG CLICKPAD TRÁI / DESKTOP / PHẢI (ĐIỆN THOẠI LÀM REMOTE CHUYÊN NGHIỆP!)
+        // 3. THANH REMOTE CHỌN CÔNG CỤ SAMSUNG DeX + THANH MỞ NHANH APP + VÙNG CLICKPAD TRÁI / DESKTOP / PHẢI
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -718,6 +723,61 @@ fun TouchpadModeOverlay(
                 .background(Color(0xFF07090D))
                 .border(0.5.dp, Color(0xFF1A1F2B))
         ) {
+            // Thanh chọn nhanh ứng dụng trực tiếp từ Remote điện thoại để mở thẳng lên giao diện Samsung DeX TV!
+            AnimatedVisibility(visible = showRemoteAppsBar && pinnedApps.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF0C101B))
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    pinnedApps.forEach { app ->
+                        val bmp = remember(app.packageName, app.iconImageBitmap, app.iconBitmap) {
+                            app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                        }
+                        Column(
+                            modifier = Modifier
+                                .width(54.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onLaunchAppExternal(app)
+                                    subtleStatusText = "Đang mở ${app.label} trên DeX"
+                                    showRemoteAppsBar = false
+                                }
+                                .padding(vertical = 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = app.label,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1E293B)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Outlined.Apps, null, Modifier.size(16.dp), tint = Color.White)
+                                }
+                            }
+                            Text(
+                                text = app.label,
+                                fontSize = 9.sp,
+                                color = Color(0xFFE2E8F0),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
             // Hàng Remote điều khiển & chọn nhanh mọi công cụ trên giao diện Samsung DeX TV
             Row(
                 modifier = Modifier
@@ -743,7 +803,16 @@ fun TouchpadModeOverlay(
                         Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (highlight) Color.White else Color(0xFFCBD5E1), maxLines = 1)
                     }
                 }
-                RemoteToolChip(Icons.Outlined.Apps, "Ứng dụng", highlight = true) {
+                RemoteToolChip(Icons.Outlined.Apps, "Mở App", highlight = showRemoteAppsBar || pinnedApps.isEmpty()) {
+                    if (pinnedApps.isNotEmpty()) {
+                        showRemoteAppsBar = !showRemoteAppsBar
+                    } else {
+                        onToggleDexStartMenu()
+                        subtleStatusText = "Mở ngăn kéo ứng dụng trên DeX"
+                    }
+                }
+                RemoteToolChip(Icons.Outlined.GridView, "Menu DeX") {
+                    showRemoteAppsBar = false
                     onToggleDexStartMenu()
                     subtleStatusText = "Mở ngăn kéo ứng dụng trên DeX"
                 }

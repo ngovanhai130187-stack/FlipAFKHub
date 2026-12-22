@@ -536,13 +536,17 @@ class CoverWorkspaceService : Service() {
     }
 
     private fun hideDexForLaunchedApp(extDisplay: Display, mirroredOnDefault: Boolean = false) {
-        // CHỐNG LỖI ĐÈ LẠI DeX: Đánh dấu màn hình đang chạy app để syncDisplaysOnChange KHÔNG tự bật lại DeX đè lên app!
+        // CHỐNG LỖI ĐÈ LẠI DeX: Đánh dấu màn hình đang chạy app & ẩn ngay lớp Desktop 0ms để ứng dụng nhận tiêu điểm tức thì!
         dexSuppressedForDisplayId = extDisplay.displayId
         isMirrorModeActive = mirroredOnDefault
         mainHandler.removeCallbacks(pendingTaskbarRunnable)
         pendingTaskbarExtId = extDisplay.displayId
         pendingTaskbarMirrored = mirroredOnDefault
-        mainHandler.postDelayed(pendingTaskbarRunnable, 90L)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            pendingTaskbarRunnable.run()
+        } else {
+            mainHandler.post(pendingTaskbarRunnable)
+        }
     }
 
     private var pendingTaskbarExtId: Int = Display.INVALID_DISPLAY
