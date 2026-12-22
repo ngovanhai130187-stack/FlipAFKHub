@@ -37,6 +37,7 @@ import java.lang.ref.WeakReference
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
+import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
@@ -86,11 +87,25 @@ class CoverWorkspaceService : Service() {
     private var wasCoverAwakeInService = false
     private var lastDisplayTopologySig: String = ""
     private val debouncedDisplaySyncRunnable = Runnable { syncDisplaysOnChange(force = false) }
+    private val a11yGuardRestoreMonitorRunnable = object : Runnable {
+        override fun run() {
+            if (AccessibilityGuardManager.state.value.isTemporarilySuspended) {
+                AccessibilityGuardManager.checkAndAutoRestoreWhenAppLeftAsync(this@CoverWorkspaceService)
+                mainHandler.postDelayed(this, 3_000L)
+            } else {
+                mainHandler.postDelayed(this, 10_000L)
+            }
+        }
+    }
 
     private val screenWakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
-            if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+            if (action == Intent.ACTION_SCREEN_OFF) {
+                // Khi tắt màn hình rời khỏi app ngân hàng -> kiểm tra khôi phục Trợ năng tự động
+                AccessibilityGuardManager.checkAndAutoRestoreWhenAppLeftAsync(this@CoverWorkspaceService)
+            } else if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                AccessibilityGuardManager.checkAndAutoRestoreWhenAppLeftAsync(this@CoverWorkspaceService)
                 mainHandler.postDelayed({ launchCoverDefaultOnWakeIfNeeded() }, 150L)
             }
         }
@@ -121,6 +136,7 @@ class CoverWorkspaceService : Service() {
         appRepository = AppRepository(applicationContext)
         appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
+        AccessibilityGuardManager.init(applicationContext)
         createChannel()
         if (!listenerRegistered) {
             displayManager.registerDisplayListener(displayListener, mainHandler)
@@ -129,6 +145,7 @@ class CoverWorkspaceService : Service() {
         if (!wakeReceiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             }
             runCatching {
@@ -140,6 +157,7 @@ class CoverWorkspaceService : Service() {
                 wakeReceiverRegistered = true
             }
         }
+        mainHandler.postDelayed(a11yGuardRestoreMonitorRunnable, 4_000L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -279,9 +297,13 @@ class CoverWorkspaceService : Service() {
         if (!settings.replaceSamsungCoverHome && !settings.autoMoveToCoverEnabled) return
         // Nếu AccessibilityService đang bật, để AccessibilityService lo tránh chạy trùng 2 lần
         if (FlipControlAccessibilityService.isEnabled) return
-        // ƯU TIÊN TUYỆT ĐỐI CHO ỨNG DỤNG ĐANG MỞ TRÊN MÀN NGOÀI — KHÔNG ĐÈ LẠI PIXDESK GÂY CHUYỂN CẢNH LIÊN TỤC!
-        val lastAppMs = CoverSessionStore.state.value.lastCoverUserAppLaunchMs
-        if (System.currentTimeMillis() - lastAppMs < 15_000L) return
+        // Nếu đang tạm ẩn Trợ năng cho App Ngân hàng / Game -> tuyệt đối không đè Pixdesk lên màn ngoài!
+        if (AccessibilityGuardManager.state.value.isTemporarilySuspended) return
+        // ƯU TIÊN TUYỆT ĐỐI CHO ỨNG DỤNG ĐANG MỞ TRÊN MÀN NGOÀI — KHÔNG ĐÈ LẠI PIXDESK GÂY NHẢY QUA NHẢY LẠI!
+        val coverState = CoverSessionStore.state.value
+        val now = System.currentTimeMillis()
+        if (now - coverState.lastCoverUserAppLaunchMs < 20_000L) return
+        if (!coverState.lastCoverUserAppPkg.isNullOrBlank() && (now - coverState.lastCoverUserAppSeenMs) < 180_000L) return
 
         val cover = findActiveCoverDisplay() ?: return
         val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
@@ -296,20 +318,21 @@ class CoverWorkspaceService : Service() {
                 val intent = Intent(this, CoverActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
                     putExtra(CoverActivity.EXTRA_RESET_DEFAULT, true)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val opts = ActivityOptions.makeBasic().apply { launchDisplayId = coverId }
-                    runCatching { startActivity(intent, opts.toBundle()) }
+                val nativeStarted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val opts = ActivityOptions.makeCustomAnimation(this, 0, 0).apply { launchDisplayId = coverId }
+                    runCatching { startActivity(intent, opts.toBundle()); true }.getOrDefault(false)
                 } else {
-                    runCatching { startActivity(intent) }
+                    runCatching { startActivity(intent); true }.getOrDefault(false)
                 }
-                if (WirelessAdbEngine.isConnected()) {
+                if (!nativeStarted && WirelessAdbEngine.isConnected()) {
                     WirelessAdbEngine.launchCoverActivityOnDisplayAsync(coverId)
                 }
             }
-        }, 160L)
+        }, 140L)
     }
 
     private fun routeToCoverDisplay(preferActivity: Boolean) {
@@ -406,11 +429,54 @@ class CoverWorkspaceService : Service() {
 
         dismissDexPresentation()
 
-        // Tier 1: DexPcPresentation (đã sửa lỗi NPE insetsController gọi trước setContentView)
+        // Đảm bảo bật sẵn cờ Desktop / Freeform nếu Wireless ADB đang kết nối
+        if (WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.execShellAsync(
+                "settings put global force_desktop_mode_on_external_displays 1; settings put global enable_freeform_support 1; settings put global force_resizable_activities 1"
+            )
+        }
+
+        // Tier 1 (Android 11+/14/15 chuẩn WindowContext): Gắn trực tiếp giao diện DeX PC bằng DexWindowOverlayHost
+        // qua DisplayContext.createWindowContext(TYPE_APPLICATION_OVERLAY) -> hoạt động ổn định 100% trên Android 14/15 One UI, không bị BadTokenException hay màn hình đen!
         var tier1Error: Throwable? = null
-        val tier1Host = runCatching {
+        val tier1Overlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val overlayHost = DexWindowOverlayHost(
+                    hostContext = this,
+                    externalDisplay = ext,
+                    appRepository = appRepository,
+                    quickActions = quickActions,
+                    onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext, mirroredOnDefault = false) },
+                    onExitDesktop = {
+                        dexSuppressedForDisplayId = ext.displayId
+                        dismissDexPresentation()
+                        hideOverlayReturnBarSync()
+                    }
+                )
+                overlayHost.show()
+                overlayHost
+            }.onFailure { tier1Error = it }.getOrNull()
+        } else {
+            null
+        }
+
+        if (tier1Overlay != null) {
+            attachDexHost(tier1Overlay, ext.displayId)
+            return
+        }
+
+        // Tier 2: DexPcPresentation (android.app.Presentation kèm Display WindowContext cho API 30+)
+        var tier2Error: Throwable? = null
+        val tier2Host = runCatching {
+            val presContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    createDisplayContext(ext).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+                }.getOrDefault(this)
+            } else {
+                this
+            }
             val pres = DexPcPresentation(
-                hostContext = this,
+                hostContext = presContext,
                 externalDisplay = ext,
                 appRepository = appRepository,
                 quickActions = quickActions,
@@ -424,30 +490,6 @@ class CoverWorkspaceService : Service() {
             )
             pres.show()
             pres
-        }.onFailure { tier1Error = it }.getOrNull()
-
-        if (tier1Host != null) {
-            attachDexHost(tier1Host, ext.displayId)
-            return
-        }
-
-        // Tier 2 (Chống màn hình đen 100%): Gắn thẳng View Desktop bằng WindowManager.addView() qua WindowContext
-        var tier2Error: Throwable? = null
-        val tier2Host = runCatching {
-            val overlayHost = DexWindowOverlayHost(
-                hostContext = this,
-                externalDisplay = ext,
-                appRepository = appRepository,
-                quickActions = quickActions,
-                onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext, mirroredOnDefault = false) },
-                onExitDesktop = {
-                    dexSuppressedForDisplayId = ext.displayId
-                    dismissDexPresentation()
-                    hideOverlayReturnBarSync()
-                }
-            )
-            overlayHost.show()
-            overlayHost
         }.onFailure { tier2Error = it }.getOrNull()
 
         if (tier2Host != null) {
@@ -455,14 +497,14 @@ class CoverWorkspaceService : Service() {
             return
         }
 
-        // Tier 3: Mở thẳng DexDesktopActivity lên màn hình rời nếu cả Presentation & Overlay đều bị One UI chặn
+        // Tier 3: DexWindowOverlayHost dự phòng cho API < 30 hoặc mở thẳng DexDesktopActivity lên màn hình rời (kể cả qua ADB!)
         val launchedActivity = CoverAppLauncher.launchDexDesktopOnDisplay(this, ext.displayId, allowFallbackToCurrent = false)
         if (!launchedActivity) {
             val detail = (tier2Error ?: tier1Error)?.let {
                 "${it.javaClass.simpleName}: ${it.message?.take(60).orEmpty()}"
             } ?: "Không rõ"
             mainHandler.post {
-                Toast.makeText(this, "Lỗi xuất DeX nền ($detail)", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Lỗi xuất DeX lên màn #${ext.displayId} ($detail)", Toast.LENGTH_LONG).show()
             }
         }
     }

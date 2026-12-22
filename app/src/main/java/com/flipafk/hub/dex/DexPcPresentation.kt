@@ -253,7 +253,6 @@ class DexWindowOverlayHost(
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -264,7 +263,21 @@ class DexWindowOverlayHost(
             }
         }
 
+        built.rootLayout.isFocusable = true
+        built.rootLayout.isFocusableInTouchMode = true
+        built.rootLayout.setOnGenericMotionListener { _, ev ->
+            if ((ev.source and InputDevice.SOURCE_CLASS_POINTER) != 0) {
+                built.handleDirectHardwareMouseMotion(ev)
+            } else {
+                false
+            }
+        }
+        built.rootLayout.setOnKeyListener { _, _, ev ->
+            built.handlePhysicalKeyEvent(ev)
+        }
+
         wm.addView(built.rootLayout, params)
+        built.rootLayout.requestFocus()
         windowManager = wm
         surface = built
         showing = true
@@ -2571,7 +2584,7 @@ private class DexDesktopSurface(
             } else {
                 Toast.makeText(
                     hostContext,
-                    res.message ?: "Không thể mở '${app.label}' lúc này.",
+                    res.message ?: "Không thể mở '${app.label}' độc lập trên DeX.",
                     Toast.LENGTH_LONG
                 ).show()
             }

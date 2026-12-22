@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.OrientationEventListener
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +21,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.flipafk.hub.MainActivity
+import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
@@ -83,10 +85,22 @@ class CoverActivity : ComponentActivity() {
 
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
+        AccessibilityGuardManager.init(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         // Khi bật màn hình ngoài -> luôn chuyển thẳng về giao diện mặc định (tab Ứng dụng) của Pixdesk!
         CoverSessionStore.selectTab(CoverTab.APPS)
+        CoverSessionStore.markPixdeskCoverActive()
         refreshProfile()
+
+        // CHẶN 100% LỖI NHẢY QUA NHẢY LẠI: Bấm nút Back ở Màn hình ngoài KHÔNG ĐÓNG CoverActivity về màn mặc định Samsung!
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (CoverSessionStore.state.value.activeCoverTab != CoverTab.APPS) {
+                    CoverSessionStore.selectTab(CoverTab.APPS)
+                }
+                // Đã ở tab Ứng dụng mặc định -> giữ nguyên màn hình Pixdesk, không thoát ra Samsung Cover Home!
+            }
+        })
 
         val initialSettings = appRepository.loadPixdeskSettings()
         applyCoverOrientationPolicy(initialSettings.coverAutoRotateEnabled, initialSettings.coverRotationDegrees)
@@ -181,6 +195,8 @@ class CoverActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         CoverAppLauncher.registerForegroundActivity(this)
+        CoverSessionStore.markPixdeskCoverActive()
+        AccessibilityGuardManager.restoreIfSuspended(this)
         if (!repairedCoverGeometryOnce) {
             repairedCoverGeometryOnce = true
             val coverId = displayProfileState.value?.coverDisplayId
@@ -223,14 +239,15 @@ class CoverActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun applySmoothFadeTransition(open: Boolean) {
+        // Dùng hiệu ứng chuyển cảnh 0ms trên màn ngoài để thay thế hoàn toàn màn mặc định không nháy chớp!
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(
                 if (open) OVERRIDE_TRANSITION_OPEN else OVERRIDE_TRANSITION_CLOSE,
-                android.R.anim.fade_in,
-                android.R.anim.fade_out
+                0,
+                0
             )
         } else {
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+            overridePendingTransition(0, 0)
         }
     }
 

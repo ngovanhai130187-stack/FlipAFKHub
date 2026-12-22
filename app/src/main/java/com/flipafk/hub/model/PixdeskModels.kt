@@ -83,6 +83,19 @@ enum class QuickToolId(
     }
 }
 
+enum class DrivingVehicleType(val id: String, val label: String, val shortLabel: String) {
+    CAR("car", "Ô tô con", "Ô tô"),
+    SUV("suv", "SUV / Bán tải", "SUV"),
+    MOTORBIKE("motorbike", "Xe máy", "Xe máy"),
+    TRUCK("truck", "Xe tải", "Xe tải"),
+    ARROW("arrow", "Mũi tên 3D", "Mũi tên");
+
+    companion object {
+        fun fromId(id: String?): DrivingVehicleType =
+            entries.firstOrNull { it.id == id } ?: CAR
+    }
+}
+
 enum class DockPinMode(val id: String, val label: String) {
     AUTO("auto", "Tự động"),
     ALWAYS("always", "Luôn ghim"),
@@ -251,7 +264,8 @@ data class PixdeskSettings(
     val drivingNightMode: Boolean = true,
     val drivingAutoDnd: Boolean = true,
     val drivingVoiceEnabled: Boolean = true,
-    val drivingSpeedLimitKmh: Int = 60
+    val drivingSpeedLimitKmh: Int = 60,
+    val drivingVehicleType: DrivingVehicleType = DrivingVehicleType.CAR
 )
 
 @Immutable

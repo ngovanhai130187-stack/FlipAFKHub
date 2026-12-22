@@ -52,45 +52,53 @@ jobs:
       - name: Rename Direct APK Files
         run: |
           mkdir -p release-apks
-          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.8-Build${{ github.run_number }}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.8-Build${{ github.run_number }}-debug.apk"
 
       - name: Upload Pixdesk Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.7-Build${{ github.run_number }}-release-apk
-          path: release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-release.apk
+          name: Pixdesk-V1.0.8-Build${{ github.run_number }}-release-apk
+          path: release-apks/Pixdesk-V1.0.8-Build${{ github.run_number }}-release.apk
 
       - name: Upload Pixdesk Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.7-Build${{ github.run_number }}-debug-apk
-          path: release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-debug.apk
+          name: Pixdesk-V1.0.8-Build${{ github.run_number }}-debug-apk
+          path: release-apks/Pixdesk-V1.0.8-Build${{ github.run_number }}-debug.apk
 
       - name: Publish GitHub Release (Tải thẳng file .apk không cần đăng nhập hay giải nén)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="V1.0.7"
-          REL_APK="release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-release.apk"
-          DBG_APK="release-apks/Pixdesk-V1.0.7-Build${{ github.run_number }}-debug.apk"
+          TAG="V1.0.8"
+          REL_APK="release-apks/Pixdesk-V1.0.8-Build${{ github.run_number }}-release.apk"
+          DBG_APK="release-apks/Pixdesk-V1.0.8-Build${{ github.run_number }}-debug.apk"
           cat <<'EOF' > release-notes.md
-          Phiên bản chính thức **Pixdesk V1.0.7 — Sửa lỗi DeX không mở được ứng dụng độc lập**:
-          - **Sửa lỗi DeX không mở được ứng dụng độc lập trên màn hình rời**:
-            - Đưa **Wireless ADB (`am start --user 0 --display <id>`)** lên tầng ưu tiên số 1 cho cả màn hình rời có dây (USB-C → HDMI) lẫn không dây, xác minh kết quả hệ thống thực tế (`isAmStartSuccessful`) trước khi ẩn Desktop.
-            - Khắc phục tình trạng V1.0.6 gọi Native trước khiến One UI báo thành công giả mà không gọi ADB mở app độc lập.
-            - Bỏ ép `launchBounds` khi mở ở chế độ `FULLSCREEN` để tránh One UI từ chối khởi chạy cửa sổ trước khi freeform có hiệu lực.
-            - Kiểm tra `canStartActivityOnDisplay(...)` ở nhánh Native dự phòng trên màn rời có dây để không ẩn DeX giả khi hệ thống chặn.
-            - Giữ nguyên nguyên tắc: màn hình rời có dây không đẩy ứng dụng về màn điện thoại; màn chiếu không dây (Smart View) chỉ dùng chế độ chiếu khi cả ADB và Native đều bị hạn chế.
+          Phiên bản chính thức **Pixdesk V1.0.8 — Good Lock gốc · Trợ năng tương thích 100% · Lái xe Map & Giọng nói · DeX độc lập**:
+          - **Sửa triệt để lỗi Good Lock & màn hình ngoài mặc định**:
+            - Tự động khôi phục cả `wm size` và `wm density` gốc màn ngoài Flex Window; bỏ ghi đè DPI hệ thống gây giãn khoảng cách icon và biến giao diện nền giống màn trong.
+          - **Khắc phục lỗi App đòi mở máy ở màn trong & Trợ năng bị chặn**:
+            - Xử lý triệt để lỗi `singleTask` bị kẹt ở màn trong (`Display 0`) khi mở app trên màn ngoài Flex Window.
+            - Tích hợp **AccessibilityGuardManager**: tự động ẩn lớp phủ, thu gọn `AccessibilityServiceInfo` và tự tạm ẩn/tự bật lại dịch vụ Trợ năng Pixdesk (qua `WRITE_SECURE_SETTINGS` / Wi-Fi ADB) cho toàn bộ App Ngân hàng, VNeID, Ví điện tử & Game Anti-Cheat.
+          - **Nâng cấp toàn diện Chế độ Lái xe**:
+            - Bản đồ trực tiếp (Live Map) hiển thị **biểu tượng loại xe** (Ô tô, SUV, Xe máy, Xe tải, Mũi tên 3D) xoay theo hướng đi + đèn pha định hướng + lộ trình phát sáng.
+            - Đồng hồ lái xe Analog + Digital thể thao, tốc độ GPS thực tế, biển giới hạn P.127 & chế độ Chạy thử lộ trình.
+            - Giọng đọc Tiếng Việt hướng dẫn theo lộ trình khi đến gần biển báo, đèn giao thông, rẽ trái, rẽ phải, đi thẳng, vòng xuyến và tên đường.
+          - **Màn hình ngoài mượt mà, gọn gàng & thay thế hoàn toàn**:
+            - Loại bỏ hoàn toàn hiện tượng nhảy qua nhảy lại giữa app và giao diện mặc định (chặn Back thoát nhầm, lọc sự kiện từ Display 0 / Recents, chuyển cảnh 0ms).
+            - Bỏ thanh tìm kiếm ở trang Ứng dụng màn ngoài để hiển thị chi tiết tối đa các app; thiết kế các khối tính năng gọn và dễ nhìn hơn.
+          - **Sửa lỗi xuất Samsung DeX & chạy App độc lập**:
+            - Nâng cấp xuất DeX chuẩn `WindowContext` cho Android 14/15 + hỗ trợ chuột/phím vật lý mượt mà; sửa nhận diện màn rời có dây và xử lý `singleTask` để mọi app chạy độc lập 100% trên DeX.
           EOF
-          printf "\n- Phiên bản: **\`V1.0.7\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.7-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
+          printf "\n- Phiên bản: **\`V1.0.8\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.8-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
-            gh release edit "$TAG" --title "Pixdesk V1.0.7 — Fix DeX Independent App Launch" --notes-file release-notes.md --latest
+            gh release edit "$TAG" --title "Pixdesk V1.0.8 — Good Lock Fix, A11y Guard, Live Map Driving & Independent DeX" --notes-file release-notes.md --latest
           else
             gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk V1.0.7 — Fix DeX Independent App Launch" \
+              --title "Pixdesk V1.0.8 — Good Lock Fix, A11y Guard, Live Map Driving & Independent DeX" \
               --notes-file release-notes.md \
               --latest
           fi

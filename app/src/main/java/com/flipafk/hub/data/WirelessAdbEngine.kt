@@ -744,6 +744,7 @@ object WirelessAdbEngine {
         val f3 = execShellOk("settings put global force_resizable_activities 1")
         val f4 = execShellOk("settings put global enable_non_resizable_multi_window 1")
         execShellOk("settings put system cover_screen_continue_apps 1")
+        execShellOk("settings put system sub_display_continue_apps_on_cover 1")
         if (f1 || f2 || f3 || f4) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_DESKTOP_FLAGS, true)
@@ -934,10 +935,11 @@ object WirelessAdbEngine {
             execShellOk("settings put global zen_mode ${if (enabled) "1" else "0"}")
 
     /**
-     * Thực thi khôi phục `wm size` gốc trên màn hình phụ [displayId] bằng CẢ 2 cú pháp Android/One UI
-     * (`wm size -d <id> reset` và `wm size reset -d <id>`), kèm xác minh `Override size` đã biến mất hoàn toàn!
+     * Thực thi khôi phục `wm size` VÀ `wm density` gốc trên màn hình phụ [displayId] bằng CẢ 2 cú pháp Android/One UI
+     * (`wm size/density -d <id> reset` và `wm size/density reset -d <id>`), kèm xác minh `Override size` & `Override density`
+     * đã biến mất hoàn toàn để Good Lock & giao diện mặc định màn hình ngoài luôn hiển thị đúng tỷ lệ, không giãn icon!
      */
-    private fun resetSingleCoverDisplaySync(displayId: Int, resetDensityToo: Boolean): Pair<Boolean, String> {
+    private fun resetSingleCoverDisplaySync(displayId: Int, resetDensityToo: Boolean = true): Pair<Boolean, String> {
         if (displayId <= 0) return false to "Không có màn hình ngoài"
         execShell("wm size -d $displayId reset")
         execShell("wm size reset -d $displayId")
@@ -954,24 +956,31 @@ object WirelessAdbEngine {
             }
         }
 
-        if (resetDensityToo) {
+        var densOut = execShell("wm density -d $displayId").orEmpty()
+        if (resetDensityToo || densOut.contains("Override density", ignoreCase = true)) {
             execShell("wm density -d $displayId reset")
             execShell("wm density reset -d $displayId")
-        } else {
-            val densOut = execShell("wm density -d $displayId").orEmpty()
-            val overrideDpi = Regex("Override density:\\s*(\\d+)").find(densOut)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            if (overrideDpi != null && overrideDpi < 252) {
-                execShell("wm density -d $displayId reset")
-                execShell("wm density reset -d $displayId")
+            densOut = execShell("wm density -d $displayId").orEmpty()
+            if (densOut.contains("Override density", ignoreCase = true)) {
+                val physDpi = Regex("Physical density:\\s*(\\d+)").find(densOut)?.groupValues?.getOrNull(1)
+                if (!physDpi.isNullOrBlank()) {
+                    execShell("wm density -d $displayId $physDpi")
+                    execShell("wm density $physDpi -d $displayId")
+                    execShell("wm density -d $displayId reset")
+                    execShell("wm density reset -d $displayId")
+                    densOut = execShell("wm density -d $displayId").orEmpty()
+                }
             }
         }
 
         val physLabel = Regex("Physical size:\\s*(\\d+x\\d+)").find(sizeOut)?.groupValues?.getOrNull(1) ?: "720×748"
-        val clean = !sizeOut.contains("Override size", ignoreCase = true)
+        val cleanSize = !sizeOut.contains("Override size", ignoreCase = true)
+        val cleanDens = !densOut.contains("Override density", ignoreCase = true)
+        val clean = cleanSize && cleanDens
         return clean to if (clean) {
-            "Đã khôi phục màn hình ngoài về khung gốc $physLabel ✅"
+            "Đã khôi phục màn hình ngoài & Good Lock về mặc định gốc ($physLabel) ✅"
         } else {
-            "Đã gửi lệnh reset khung màn ngoài ($physLabel)"
+            "Đã gửi lệnh khôi phục khung & mật độ gốc màn ngoài ($physLabel)"
         }
     }
 
@@ -998,7 +1007,7 @@ object WirelessAdbEngine {
     private fun repairAllBuiltInCoverDisplaysSync(context: Context) {
         val ids = collectBuiltInCoverDisplayIds(context)
         ids.forEach { id ->
-            runCatching { resetSingleCoverDisplaySync(id, resetDensityToo = false) }
+            runCatching { resetSingleCoverDisplaySync(id, resetDensityToo = true) }
         }
     }
 
@@ -1061,16 +1070,16 @@ object WirelessAdbEngine {
     }
 
     /**
-     * Tự động khôi phục hình học gốc của Màn hình ngoài Flex Window (`wm size reset`)
-     * và sửa DPI nếu từng bị hạ quá thấp (< 252 dpi) gây lỗi chia/cắt màn hình ngoài!
+     * Tự động khôi phục hình học & mật độ gốc của Màn hình ngoài Flex Window (`wm size reset` + `wm density reset`)
+     * để Good Lock & giao diện mặc định màn ngoài luôn đúng khoảng cách icon, không biến dạng như màn trong!
      */
     fun resetCoverDisplayGeometrySafeAsync(coverDisplayId: Int, desiredDpi: Int? = null) {
         if (coverDisplayId == android.view.Display.DEFAULT_DISPLAY) return
         ioScope.launch {
             if (!ensureConnectedFast()) return@launch
-            resetSingleCoverDisplaySync(coverDisplayId, resetDensityToo = false)
+            resetSingleCoverDisplaySync(coverDisplayId, resetDensityToo = desiredDpi == null)
             if (desiredDpi != null) {
-                val safeDpi = desiredDpi.coerceIn(252, 340)
+                val safeDpi = desiredDpi.coerceIn(280, 340)
                 execShell("wm density -d $coverDisplayId $safeDpi")
                 execShell("wm density $safeDpi -d $coverDisplayId")
             }
@@ -1194,10 +1203,13 @@ object WirelessAdbEngine {
         }
         ioScope.launch {
             if (isCoverDisplay) {
-                resetSingleCoverDisplaySync(displayId, resetDensityToo = dpi == null || dpi <= 0)
+                // Giữ nguyên mật độ gốc của màn ngoài Flex Window để không làm hỏng Good Lock / Samsung Cover Home!
+                val (okReset, _) = resetSingleCoverDisplaySync(displayId, resetDensityToo = true)
+                onDone?.let { cb -> mainHandler.post { cb(okReset) } }
+                return@launch
             }
-            val minDpi = if (isCoverDisplay) 252 else 160
-            val maxDpi = if (isCoverDisplay) 340 else 480
+            val minDpi = 160
+            val maxDpi = 480
             val ok = if (dpi == null || dpi <= 0) {
                 execShellOk("wm density -d $displayId reset") || execShellOk("wm density reset -d $displayId")
             } else {
@@ -1268,10 +1280,68 @@ object WirelessAdbEngine {
     }
 
     /**
-     * Khởi chạy BẤT KỲ ứng dụng nào (đặc biệt là ỨNG DỤNG NGÂN HÀNG / VÍ ĐIỆN TỬ / VNeID) trực tiếp lên
-     * Màn hình ngoài Flex Window [coverDisplayId] KHÔNG cần mở màn hình trong:
-     * - Dùng cờ đơn nhiệm sạch `0x10200000` (NEW_TASK | RESET_TASK_IF_NEEDED), KHÔNG ép MULTIPLE_TASK hay freeform.
-     * - Tự động phục hồi kết nối ADB siêu nhanh nếu máy vừa thức giấc sau khi gập.
+     * Kiểm tra nhanh gói [packageName] có đang hiện diện / chạy ở tầng top trên màn hình [displayId] hay không.
+     */
+    fun isPackageVisibleOnDisplay(packageName: String, displayId: Int): Boolean {
+        if (!isConnected() || packageName.isBlank()) return false
+        val out = execShellWithFastRetry(
+            "dumpsys activity containers | grep -E \"Display #$displayId|mResumedActivity|topResumedActivity|Task\\{\" | head -n 45"
+        ).orEmpty()
+        if (out.isNotBlank()) {
+            var inTargetDisplay = false
+            for (line in out.lines()) {
+                val trimmed = line.trim()
+                if (trimmed.contains("Display #")) {
+                    inTargetDisplay = trimmed.contains("Display #$displayId ") ||
+                        trimmed.endsWith("Display #$displayId") ||
+                        trimmed.contains("Display #$displayId:")
+                }
+                if (inTargetDisplay && trimmed.contains("$packageName/")) {
+                    return true
+                }
+            }
+        }
+        val winOut = execShellWithFastRetry(
+            "dumpsys window displays | grep -E \"displayId=$displayId|mCurrentFocus|mFocusedApp\""
+        ).orEmpty()
+        return winOut.contains("$packageName/")
+    }
+
+    /**
+     * Kiểm tra gói [packageName] có còn đang chạy ở bất kỳ màn hình nào hay đã bị người dùng thoát ra.
+     */
+    fun isPackageCurrentlyResumedAnywhere(packageName: String): Boolean {
+        if (!isConnected() || packageName.isBlank()) return false
+        val out = execShellWithFastRetry(
+            "dumpsys activity activities | grep -E \"topResumedActivity|mResumedActivity\" | head -n 8"
+        ).orEmpty()
+        if (out.isBlank()) return false
+        return out.contains("$packageName/")
+    }
+
+    /**
+     * Mở thẳng DexDesktopActivity lên đúng màn hình rời [displayId] qua Wireless ADB (dự phòng chắc chắn cho DeX!).
+     */
+    fun launchDexDesktopActivityOnDisplayAsync(displayId: Int, onDone: ((Boolean) -> Unit)? = null) {
+        ioScope.launch {
+            val ok = if (ensureConnectedFast()) {
+                val out = execShellWithFastRetry(
+                    "am start -W --user 0 --display $displayId --windowingMode 1 -f 0x10200000 -n com.flipafk.hub/.dex.DexDesktopActivity"
+                )
+                isAmStartSuccessful(out)
+            } else {
+                false
+            }
+            onDone?.let { cb -> mainHandler.post { cb(ok) } }
+        }
+    }
+
+    /**
+     * Khởi chạy BẤT KỲ ứng dụng nào (đặc biệt là ỨNG DỤNG NGÂN HÀNG / VÍ ĐIỆN TỬ / VNeID / GAME) trực tiếp lên
+     * Màn hình ngoài Flex Window [coverDisplayId] KHÔNG BAO GIỜ yêu cầu mở màn hình trong:
+     * - Dùng cờ đơn nhiệm sạch `0x10200000` (NEW_TASK | RESET_TASK_IF_NEEDED).
+     * - Nếu app có `launchMode=singleTask` đang bị kẹt ở màn hình trong (Display 0) khiến `am start` báo
+     *   `Warning: Activity not started` hoặc không lên Display #1 -> tự động khởi tạo sạch (`-S`) ngay trên màn hình ngoài!
      */
     fun launchAppOnCoverDisplayAsync(
         packageName: String,
@@ -1305,15 +1375,25 @@ object WirelessAdbEngine {
             resolved?.takeIf { it.isNotBlank() }
         } ?: return false
 
-        // Cờ đơn nhiệm chuẩn (KHÔNG MULTIPLE_TASK, KHÔNG freeform) giúp 100% app Ngân hàng & Game mở thẳng trên màn ngoài, KHÔNG hỏi mở màn trong!
         val cleanCoverFlags = "0x10200000"
         val outFullMode = execShellWithFastRetry(
-            "am start --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+            "am start -W --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
         )
-        if (isAmStartSuccessful(outFullMode)) return true
+        val trappedExistingTask = outFullMode?.contains("Warning: Activity not started", ignoreCase = true) == true
+        if (isAmStartSuccessful(outFullMode) && !trappedExistingTask) {
+            return true
+        }
+
+        // Nếu app đang bị kẹt singleTask ở màn hình trong (Display 0) -> khởi chạy sạch (-S) để chuyển hẳn ra màn hình ngoài Flex!
+        if (trappedExistingTask || (isAmStartSuccessful(outFullMode) && !isPackageVisibleOnDisplay(packageName, coverDisplayId))) {
+            val outRelocated = execShellWithFastRetry(
+                "am start -S -W --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+            )
+            if (isAmStartSuccessful(outRelocated)) return true
+        }
 
         val outFull = execShellWithFastRetry(
-            "am start --user 0 --display $coverDisplayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+            "am start -W --user 0 --display $coverDisplayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
         )
         if (isAmStartSuccessful(outFull)) return true
 
@@ -1324,7 +1404,10 @@ object WirelessAdbEngine {
     }
 
     /**
-     * Khởi chạy ứng dụng ĐỘC LẬP 100% LÊN MÀN HÌNH RỜI DeX [displayId] (KHÔNG BAO GIỜ chạy lên màn hình điện thoại!).
+     * Khởi chạy ứng dụng ĐỘC LẬP 100% LÊN MÀN HÌNH RỜI DeX [displayId] (KHÔNG BAO GIỜ chạy ngược lên màn hình điện thoại!):
+     * - Hỗ trợ đầy đủ cả cửa sổ nổi Freeform (`windowingMode 5`) lẫn toàn màn trên màn rời (`windowingMode 1`).
+     * - Tự động xử lý triệt để lỗi `singleTask` bị kẹt ở Display 0 (điện thoại): khi phát hiện app không lên màn rời
+     *   hoặc `Warning: Activity not started`, tự khởi chạy sạch (`-S`) lên đúng `--display $displayId` để chạy ĐỘC LẬP 100%!
      */
     fun launchAppOnExternalDisplayAsync(
         packageName: String,
@@ -1360,46 +1443,70 @@ object WirelessAdbEngine {
             resolved?.takeIf { it.isNotBlank() }
         } ?: return false
 
-        // FLAG_ACTIVITY_NEW_TASK (0x10000000) | FLAG_ACTIVITY_MULTIPLE_TASK (0x08000000) | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED (0x00200000)
-        // Đảm bảo mở tiến trình/cửa sổ ĐỘC LẬP ngay trên displayId của DeX, KHÔNG kéo sang màn hình điện thoại!
         val multiFlags = "0x18200000"
         val singleTaskFlags = "0x10200000"
         val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
+        val alreadyOnExt = isPackageVisibleOnDisplay(packageName, displayId)
 
+        fun tryStartAndVerify(cmd: String, verifyDisplay: Boolean = true): Boolean {
+            val out = execShellWithFastRetry(cmd)
+            if (!isAmStartSuccessful(out)) return false
+            val broughtExisting = out?.contains("Warning: Activity not started", ignoreCase = true) == true
+            if (broughtExisting && !alreadyOnExt) {
+                // Task cũ có thể đang nằm ở màn điện thoại (Display 0) -> xác minh thật xem có lên displayId không!
+                return isPackageVisibleOnDisplay(packageName, displayId)
+            }
+            if (verifyDisplay && !alreadyOnExt) {
+                return isPackageVisibleOnDisplay(packageName, displayId) || !isPackageVisibleOnDisplay(packageName, 0)
+            }
+            return true
+        }
+
+        // 1. Ưu tiên mở cửa sổ nổi Freeform trên màn rời DeX nếu người dùng bật
         if (freeform && !isSensitive) {
-            val outFreeform = execShellWithFastRetry(
-                "am start --user 0 --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
-            )
-            if (isAmStartSuccessful(outFreeform)) return true
+            if (tryStartAndVerify(
+                    "am start -W --user 0 --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+                )
+            ) return true
         }
 
+        // 2. Mở trực tiếp trên màn rời DeX (fullscreen trên displayId) với cờ MULTIPLE_TASK
         if (!isSensitive) {
-            val outFullMode = execShellWithFastRetry(
-                "am start --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
-            )
-            if (isAmStartSuccessful(outFullMode)) return true
-
-            val outPlain = execShellWithFastRetry(
-                "am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
-            )
-            if (isAmStartSuccessful(outPlain)) return true
+            if (tryStartAndVerify(
+                    "am start -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+                )
+            ) return true
         }
 
-        // Dự phòng cờ đơn nhiệm (singleInstance / app Samsung / app Ngân hàng từ chối MULTIPLE_TASK vẫn mở độc lập trên DeX!)
-        val outSingle = execShellWithFastRetry(
-            "am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+        // 3. Mở bằng cờ đơn nhiệm chuẩn trên màn rời DeX
+        if (tryStartAndVerify(
+                "am start -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+            )
+        ) return true
+
+        // 4. KHẮC PHỤC TRIỆT ĐỂ LỖI singleTask BỊ KẸT Ở MÀN ĐIỆN THOẠI (Display 0):
+        // Dùng `-S` để tạo phiên sạch ngay trên `--display $displayId`, đảm bảo 100% app (Zalo, YouTube, Chrome, Facebook...)
+        // chạy ĐỘC LẬP hoàn toàn trên màn hình rời DeX!
+        val desiredWinMode = if (freeform && !isSensitive) 5 else 1
+        val outForceExt = execShellWithFastRetry(
+            "am start -S -W --user 0 --display $displayId --windowingMode $desiredWinMode -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
         )
-        if (isAmStartSuccessful(outSingle)) return true
+        if (isAmStartSuccessful(outForceExt)) {
+            if (isPackageVisibleOnDisplay(packageName, displayId) || !isPackageVisibleOnDisplay(packageName, 0)) {
+                return true
+            }
+        }
+        if (desiredWinMode == 5) {
+            val outForceExtFull = execShellWithFastRetry(
+                "am start -S -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+            )
+            if (isAmStartSuccessful(outForceExtFull)) return true
+        }
 
         val outCmd = execShellWithFastRetry(
             "cmd activity start-activity --user 0 --display $displayId -f $singleTaskFlags -n \"$resolvedComponent\""
         )
-        if (isAmStartSuccessful(outCmd)) return true
-
-        val outPkg = execShellWithFastRetry(
-            "am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags \"$packageName\""
-        )
-        return isAmStartSuccessful(outPkg)
+        return isAmStartSuccessful(outCmd)
     }
 
     /**

@@ -144,6 +144,54 @@ object BankingAppCompat {
         "com.zing.zalo"
     )
 
+    private val antiCheatGamePackages: Set<String> = setOf(
+        "com.garena.game.kgvn",
+        "com.garena.game.kgtw",
+        "com.garena.game.kgid",
+        "com.dts.freefireth",
+        "com.dts.freefiremax",
+        "com.vng.pubgmobile",
+        "com.tencent.ig",
+        "com.pubg.krmobile",
+        "com.mobile.legends",
+        "com.vng.mlbbvn",
+        "com.miHoYo.GenshinImpact",
+        "com.HoYoverse.hkrpgoversea",
+        "com.HoYoverse.Nap",
+        "com.roblox.client",
+        "com.riotgames.league.wildrift",
+        "com.riotgames.league.wildriftvn",
+        "com.riotgames.league.teamfighttactics",
+        "com.activision.callofduty.shooter",
+        "com.vng.codmvn",
+        "com.ea.gp.fifamobile",
+        "com.ea.gp.fcmobile",
+        "com.nexon.fcm",
+        "com.supercell.clashofclans",
+        "com.supercell.brawlstars",
+        "com.gameloft.android.ANMP.GloftA9HM",
+        "com.kurogame.wutheringwaves.global",
+        "com.vng.speedvn"
+    )
+
+    private val antiCheatGameKeywords: List<String> = listOf(
+        "garena",
+        "freefire",
+        "pubg",
+        "wildrift",
+        "riotgames",
+        "mihoyo",
+        "hoyoverse",
+        "vng.",
+        "roblox",
+        "mobile.legends",
+        "mlbb",
+        "codm",
+        "fifamobile",
+        "fcmobile",
+        "kurogame"
+    )
+
     /**
      * Kiểm tra gói [packageName] có phải ứng dụng ngân hàng / ví điện tử / tài chính / OTP nhạy cảm với lớp phủ hay không.
      */
@@ -156,5 +204,45 @@ object BankingAppCompat {
         val lower = packageName.lowercase()
         if (exactBankingPackages.any { it.equals(lower, ignoreCase = true) }) return true
         return bankingKeywords.any { kw -> lower.contains(kw) }
+    }
+
+    /**
+     * Kiểm tra gói [packageName] có thường chặn hoặc yêu cầu tắt Trợ năng (Ngân hàng, Ví điện tử, VNeID, Chứng khoán, Game Anti-Cheat).
+     */
+    fun isAccessibilitySensitiveApp(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        if (isBankingOrSensitiveApp(packageName)) return true
+        if (excludedNonBankingPrefixes.any { packageName.startsWith(it, ignoreCase = true) }) {
+            return false
+        }
+        if (packageName in antiCheatGamePackages) return true
+        val lower = packageName.lowercase()
+        return antiCheatGameKeywords.any { kw -> lower.contains(kw) }
+    }
+
+    /**
+     * Kiểm tra văn bản cảnh báo trên màn hình có phải thông báo yêu cầu tắt Trợ năng (Accessibility) hay không.
+     */
+    fun looksLikeAccessibilityBlockWarning(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val lower = text.lowercase()
+        val hasAccessibilityTerm = lower.contains("trợ năng") ||
+            lower.contains("tro nang") ||
+            lower.contains("accessibility") ||
+            lower.contains("dịch vụ hỗ trợ") ||
+            lower.contains("hỗ trợ tiếp cận") ||
+            lower.contains("pixdesk quick control")
+        if (!hasAccessibilityTerm) return false
+        return lower.contains("tắt") ||
+            lower.contains("tat ") ||
+            lower.contains("disable") ||
+            lower.contains("turn off") ||
+            lower.contains("không thể") ||
+            lower.contains("bảo mật") ||
+            lower.contains("security") ||
+            lower.contains("vô hiệu") ||
+            lower.contains("chặn") ||
+            lower.contains("rủi ro") ||
+            lower.contains("nguy cơ")
     }
 }

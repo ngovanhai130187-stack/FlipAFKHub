@@ -781,9 +781,9 @@ private fun AppllamaHomeWorkspaceContent(
             }
         }
 
-        // 1. EDITORIAL HERO SECTION (Lấy cảm hứng trực tiếp từ "Discover the designs that win." trên appllama.io!)
+        // 1. COMPACT EDITORIAL HERO SECTION (Gọn gàng, dễ nhìn trên 1 khung hình!)
         item(key = "al_hero") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -795,7 +795,7 @@ private fun AppllamaHomeWorkspaceContent(
                             .background(palette.lensCard)
                             .border(1.dp, palette.hairlineStrong, CircleShape)
                             .clickable { onToggleMasterEnabled(!settings.pixdeskEnabled) }
-                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -806,8 +806,8 @@ private fun AppllamaHomeWorkspaceContent(
                                 .background(if (settings.pixdeskEnabled) palette.success else palette.labelTertiary)
                         )
                         Text(
-                            text = if (settings.pixdeskEnabled) "Pixdesk đang hoạt động" else "Pixdesk đang tạm tắt",
-                            fontSize = 11.sp,
+                            text = if (settings.pixdeskEnabled) "Pixdesk V1.0.8 · Đang bật" else "Pixdesk đang tạm tắt",
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.labelSecondary
                         )
@@ -826,29 +826,29 @@ private fun AppllamaHomeWorkspaceContent(
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(color = palette.labelPrimary)) {
-                            append("Làm chủ mọi màn hình\ntrên ")
+                            append("Làm chủ mọi màn hình ")
                         }
                         withStyle(SpanStyle(color = if (palette.isDark) palette.brandChampagne else Color(0xFFB4783C))) {
-                            append("Z Flip 5.")
+                            append("Z Flip 5")
                         }
                     },
-                    fontSize = 27.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.8).sp,
-                    lineHeight = 32.sp
+                    letterSpacing = (-0.5).sp,
+                    lineHeight = 25.sp
                 )
 
                 Text(
                     text = if (displayProfile.hasExternalDexDisplay) {
-                        "Đang liên kết ${displayProfile.externalDisplayName} · Sẵn sàng xuất PC DeX & Flex Window."
+                        "Đang liên kết ${displayProfile.externalDisplayName} · Xuất PC DeX & app chạy độc lập."
                     } else if (isCoverServiceActive) {
-                        "Chế độ gập máy tự động đã bật · $coverAppCount ứng dụng sẵn sàng ngoài màn hình."
+                        "Màn ngoài thay thế hoàn toàn · $coverAppCount app sẵn sàng · Tự bảo vệ Trợ năng."
                     } else {
-                        "Mở màn ngoài Flex Window, bật nhanh tiện ích và chiếu Samsung DeX 1 chạm."
+                        "Flex Window không giật · Lái xe bản đồ & giọng nói · Samsung DeX độc lập."
                     },
-                    fontSize = 13.sp,
+                    fontSize = 11.5.sp,
                     color = palette.labelSecondary,
-                    lineHeight = 18.sp
+                    lineHeight = 16.sp
                 )
 
                 // Cặp nút CTA viên thuốc chuẩn appllama.io (.btn-accent + .btn-glass)
@@ -911,56 +911,66 @@ private fun AppllamaHomeWorkspaceContent(
                     )
                 }
 
-                // Thẻ Hỗ trợ Lái xe One UI 9 + Radar Camera giao thông VN & HUD nổi trên Google Maps
+                // Thẻ Hỗ trợ Lái xe V1.0.8: Map trực tiếp + Biểu tượng xe + Đồng hồ + Giọng đọc dẫn đường
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF047857))))
-                        .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp))
+                        .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(18.dp))
                         .clickable(onClick = onOpenDrivingMode)
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(21.dp), tint = Color.White)
+                        Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(19.dp), tint = Color.White)
                         Column {
-                            Text("Lái xe + Radar Camera VN & Maps", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                            Text("Đồng hồ GPS · Camera phạt nguội · Đèn đỏ · HUD nổi trên Maps", fontSize = 10.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
+                            Text("Lái xe · Bản đồ · Giọng đọc lộ trình", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            Text("Đồng hồ tốc độ · Biểu tượng xe trên Map · Rẽ trái/phải · Biển báo", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
                         }
                     }
-                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(19.dp), tint = Color.White)
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Color.White)
                 }
 
-                // Nếu Trợ năng đang bật, hiện nút gọn 1 chạm Tắt Trợ năng cho App Ngân hàng & Game!
-                if (toggleState.accessibilityReady) {
+                // Hàng tiện ích nhanh 1 chạm: Khôi phục gốc Good Lock + Tự bảo vệ Trợ năng
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(palette.lensCard)
-                            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(16.dp))
-                            .clickable(onClick = onDisableAccessibilityCompat)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(14.dp))
+                            .clickable(onClick = onRepairCoverGeometry)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(16.dp), tint = palette.success)
-                            Text(
-                                text = "Tạm tắt Pixdesk Quick Control (cho App Ngân hàng / Game)",
-                                fontSize = 11.sp,
-                                color = palette.labelPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Icon(Icons.Outlined.AspectRatio, null, Modifier.size(14.dp), tint = palette.brandChampagne)
+                        Text("Gốc Good Lock", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (toggleState.accessibilityReady) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.lensCard)
+                                .border(1.dp, palette.hairlineStrong, RoundedCornerShape(14.dp))
+                                .clickable(onClick = onDisableAccessibilityCompat)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(14.dp), tint = palette.success)
+                            Text("Tắt Trợ năng", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Text("Tắt ngay", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = palette.brandChampagne)
                     }
                 }
             }
@@ -1052,8 +1062,8 @@ private fun AppllamaHomeWorkspaceContent(
                 Spacer(Modifier.height(6.dp))
 
                 CompactToggleRow(
-                    title = "An toàn app Ngân hàng màn ngoài",
-                    subtitle = "Tự ẩn lớp phủ để dùng app ngân hàng mượt không cần mở máy",
+                    title = "Tự bảo vệ Trợ năng & App Ngân hàng",
+                    subtitle = "Tự tạm ẩn Trợ năng & lớp phủ khi mở Ngân hàng/Game, tự bật lại khi thoát",
                     checked = settings.bankingSafeModeEnabled,
                     textMain = palette.labelPrimary,
                     textSub = palette.labelTertiary,

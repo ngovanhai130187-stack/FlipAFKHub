@@ -45,6 +45,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.BankingAppCompat
 import com.flipafk.hub.data.CoverAppLauncher
@@ -296,14 +297,47 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         val pkg = event.packageName?.toString().orEmpty()
         val clsName = event.className?.toString().orEmpty()
+        val eventDisplayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { event.source?.window?.displayId }.getOrNull()
+        } else {
+            null
+        }
 
-        // CHẾ ĐỘ AN TOÀN NGÂN HÀNG (v23):
-        // - Khi phát hiện bất kỳ ứng dụng Ngân hàng / Ví điện tử / VNeID / OTP -> ẨN NGAY toàn bộ lớp phủ Pixdesk
-        // - TUYỆT ĐỐI KHÔNG đọc event.source hay can thiệp hộp thoại OTP / Sinh trắc học / NFC!
-        if (settings.bankingSafeModeEnabled && BankingAppCompat.isBankingOrSensitiveApp(pkg)) {
+        // CHẾ ĐỘ BẢO VỆ TRỢ NĂNG TỰ ĐỘNG (V1.0.8):
+        // - Khi phát hiện bất kỳ ứng dụng Ngân hàng / Ví điện tử / VNeID / Game Anti-Cheat ->
+        //   Nếu mở nhầm ở màn trong khi đang gập máy thì chuyển ra màn ngoài TRƯỚC, sau đó ẩn lớp phủ & tạm ẩn sạch Trợ năng (tự bật lại khi thoát)!
+        if (settings.bankingSafeModeEnabled && AccessibilityGuardManager.shouldProtectPackage(this, pkg)) {
+            if (eventDisplayId == Display.DEFAULT_DISPLAY && settings.autoMoveToCoverEnabled &&
+                (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 3500L)
+            ) {
+                lastRedirectedPkg = pkg
+                lastRedirectMs = now
+                mainHandler.post {
+                    CoverAppLauncher.launchAppDetailed(
+                        context = this,
+                        packageName = pkg,
+                        targetDisplayId = coverId,
+                        placement = DexWindowPlacement.FULLSCREEN
+                    )
+                }
+            }
             enterBankingSafeModeInternal(pkg)
+            if (AccessibilityGuardManager.canAutoToggleAccessibility(this)) {
+                AccessibilityGuardManager.suspendImmediatelyForDetectedBlock(this, pkg)
+            }
             return
         }
+
+        // Tự động phát hiện BẤT KỲ app nào (kể cả app ngoài danh sách) đang bật thông báo chặn đòi tắt Trợ năng ->
+        // tự học gói app đó & tạm tắt sạch Trợ năng ngay để app chạy được 100%!
+        if (settings.bankingSafeModeEnabled && pkg.isNotBlank() && pkg != packageName && !isSystemUiOrLauncher(pkg)) {
+            val eventTextJoined = event.text?.joinToString(" ").orEmpty()
+            if (BankingAppCompat.looksLikeAccessibilityBlockWarning(eventTextJoined)) {
+                AccessibilityGuardManager.suspendImmediatelyForDetectedBlock(this, pkg)
+                return
+            }
+        }
+
         if (activeBankingPackage != null) {
             val isNeutralSystemPkg = pkg.isBlank() ||
                 pkg == "com.android.systemui" ||
@@ -319,20 +353,41 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (pkg == packageName) return
+        if (pkg == packageName) {
+            CoverSessionStore.markPixdeskCoverActive()
+            return
+        }
 
         // Nếu đang mở Quick Panel / Bảng âm lượng / Thông báo trên màn ngoài thì giữ nguyên, không đè Pixdesk lên!
         if (isTransientSystemOverlay(pkg, clsName)) return
 
-        // 1. THAY THẾ MẶC ĐỊNH GOOD LOCK / SAMSUNG COVER HOME KHI BẤM NÚT HOME (phản hồi nhanh 280ms, không nháy chuyển cảnh One UI!):
-        val activeCoverPkg = if (pkg.isNotBlank()) pkg else detectTopPackageOnDisplay(coverId)
+        // Nếu sự kiện đến từ một ứng dụng người dùng thực đang chạy trên màn ngoài -> đánh dấu đang dùng app, TUYỆT ĐỐI không cướp lại về Pixdesk!
+        if (pkg.isNotBlank() && !isSystemUiOrLauncher(pkg) && (eventDisplayId == null || eventDisplayId == coverId)) {
+            CoverSessionStore.markCoverUserAppActive(pkg)
+        }
+
+        // 1. THAY THẾ HOÀN TOÀN MÀN HÌNH MẶC ĐỊNH GOOD LOCK / SAMSUNG COVER HOME (KHÔNG NHẢY QUA NHẢY LẠI!):
+        // - Bỏ qua sự kiện đến từ màn trong (Display 0)
+        // - Bỏ qua trong 3.5 giây ngay sau khi người dùng vừa bấm mở một ứng dụng trên màn ngoài
+        // - Bỏ qua màn hình Đa nhiệm (Recents/Overview) để không cắt ngang khi đổi app
+        val eventIsFromInnerDisplay = eventDisplayId == Display.DEFAULT_DISPLAY
+        val activeCoverPkg = if (pkg.isNotBlank() && !eventIsFromInnerDisplay) pkg else detectTopPackageOnDisplay(coverId)
         if (activeCoverPkg == packageName) return
-        if (settings.replaceSamsungCoverHome && isSamsungOrGoodLockCoverHome(activeCoverPkg, clsName)) {
-            if (now - lastHomeReplaceMs > 280L) {
+        val msSinceAppLaunch = now - CoverSessionStore.state.value.lastCoverUserAppLaunchMs
+        if (!eventIsFromInnerDisplay &&
+            msSinceAppLaunch > 3_500L &&
+            settings.replaceSamsungCoverHome &&
+            isSamsungOrGoodLockCoverHome(activeCoverPkg, clsName)
+        ) {
+            if (now - lastHomeReplaceMs > 650L) {
                 lastHomeReplaceMs = now
                 mainHandler.post {
-                    if (!isRunningQuickTile && !keyguardManager.isKeyguardLocked) {
-                        launchCoverWorkspaceOnDisplay(coverId)
+                    val stillMsSinceLaunch = System.currentTimeMillis() - CoverSessionStore.state.value.lastCoverUserAppLaunchMs
+                    if (!isRunningQuickTile && !keyguardManager.isKeyguardLocked && stillMsSinceLaunch > 3_500L) {
+                        val topNow = detectTopPackageOnDisplay(coverId)
+                        if (topNow.isBlank() || topNow == activeCoverPkg || isSamsungOrGoodLockCoverHome(topNow, clsName)) {
+                            launchCoverWorkspaceOnDisplay(coverId, resetToDefault = false)
+                        }
                     }
                 }
             }
@@ -341,11 +396,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         // 2. Tự chuyển app/hộp thoại mở vào màn trong lúc gập máy ra màn ngoài Flex Window!
         if (pkg.isNotBlank() && settings.autoMoveToCoverEnabled && !isSystemUiOrLauncher(pkg)) {
-            val eventDisplayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching { event.source?.window?.displayId }.getOrNull()
-            } else {
-                null
-            }
             val allowedOnCover = settings.coverAllowedPackages.isEmpty() || pkg in settings.coverAllowedPackages
             if (allowedOnCover && eventDisplayId == Display.DEFAULT_DISPLAY) {
                 if (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 3500L) {
@@ -435,6 +485,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun isSamsungOrGoodLockCoverHome(pkg: String, className: String): Boolean {
+        val lower = className.lowercase()
+        // Không cướp màn hình Đa nhiệm / Trình chọn ứng dụng / Chia đôi màn hình!
+        if (lower.contains("recents") ||
+            lower.contains("overview") ||
+            lower.contains("quickstep") ||
+            lower.contains("chooser") ||
+            lower.contains("resolver") ||
+            lower.contains("taskswitcher") ||
+            lower.contains("split")
+        ) {
+            return false
+        }
         if (pkg == "com.samsung.android.multistar" ||
             pkg == "com.samsung.android.goodlock" ||
             pkg == "com.sec.android.app.launcher" ||
@@ -443,7 +505,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return true
         }
         if (pkg == "com.android.systemui" && !isTransientSystemOverlay(pkg, className)) {
-            val lower = className.lowercase()
             if (lower.contains("coverhome") || lower.contains("subhome") || lower.contains("launcherwidget") || lower.contains("subscreenhome")) {
                 return true
             }
@@ -604,11 +665,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (!isFolded) return
 
         val now = System.currentTimeMillis()
-        // ƯU TIÊN TUYỆT ĐỐI CHO APP ĐANG CHẠY TRÊN MÀN HÌNH NGOÀI (CHỐNG CHUYỂN CẢNH LIÊN TỤC VỀ PIXDESK!):
-        val lastAppMs = CoverSessionStore.state.value.lastCoverUserAppLaunchMs
-        if (now - lastAppMs < 15_000L) return
+        // ƯU TIÊN TUYỆT ĐỐI CHO APP ĐANG CHẠY TRÊN MÀN HÌNH NGOÀI (CHỐNG NHẢY QUA NHẢY LẠI VỀ PIXDESK!):
+        val coverState = CoverSessionStore.state.value
+        if (now - coverState.lastCoverUserAppLaunchMs < 20_000L) return
 
-        val cooldown = if (fromUnlock) 700L else 1200L
+        val cooldown = if (fromUnlock) 850L else 1400L
         if (now - lastFoldAutoLaunchMs < cooldown) return
         lastFoldAutoLaunchMs = now
 
@@ -617,23 +678,26 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         mainHandler.postDelayed({
             val stillCover = findActiveCoverDisplay()
-            if (stillCover != null && stillCover.displayId == coverId && !isRunningQuickTile) {
+            if (stillCover != null && stillCover.displayId == coverId && !isRunningQuickTile && !keyguardManager.isKeyguardLocked) {
                 val topBefore = detectTopPackageOnDisplay(coverId)
-                // CHỈ mở Pixdesk khi màn ngoài đang ở màn hình khoá / launcher gốc của Samsung (TUYỆT ĐỐI KHÔNG đè lên ứng dụng người dùng đang chạy!)
-                val isEmptySamsungCoverHome = topBefore.isNullOrBlank() ||
-                    topBefore == "com.samsung.android.app.aodservice" ||
-                    topBefore == "com.android.systemui" ||
-                    topBefore == "com.sec.android.app.launcher" ||
-                    topBefore == "com.samsung.android.app.cocktailbarservice"
-                if (isEmptySamsungCoverHome && topBefore != packageName) {
-                    CoverSessionStore.selectTab(CoverTab.APPS)
-                    launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
-                    if (WirelessAdbEngine.isConnected()) {
-                        WirelessAdbEngine.launchCoverActivityOnDisplayAsync(coverId)
-                    }
+                // Nếu đã là Pixdesk hoặc đang chạy ứng dụng người dùng thực -> GIỮ NGUYÊN, KHÔNG nhảy cảnh!
+                if (topBefore == packageName) return@postDelayed
+                if (topBefore.isNotBlank() && !isSystemUiOrLauncher(topBefore) && topBefore != "com.samsung.android.app.aodservice") {
+                    CoverSessionStore.markCoverUserAppActive(topBefore)
+                    return@postDelayed
                 }
+                // Nếu API không đọc được topBefore nhưng người dùng vừa dùng app khác chưa bấm Home -> không cướp app!
+                if (topBefore.isBlank() &&
+                    !coverState.lastCoverUserAppPkg.isNullOrBlank() &&
+                    (System.currentTimeMillis() - coverState.lastCoverUserAppSeenMs) < 180_000L
+                ) {
+                    return@postDelayed
+                }
+                // Màn ngoài đang ở giao diện mặc định Samsung / Good Lock -> thay thế gọn 1 nhịp (KHÔNG gọi đôi native + ADB!)
+                CoverSessionStore.selectTab(CoverTab.APPS)
+                launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
             }
-        }, if (fromUnlock) 160L else 240L)
+        }, if (fromUnlock) 120L else 180L)
     }
 
     private fun getActiveInteractiveDisplayId(): Int {
@@ -1432,6 +1496,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
         activeBankingPackage = pkg
         bankingSafeModeEnteredMs = System.currentTimeMillis()
         _bankingSafeModeActiveFlow.value = true
+        // Thu gọn tối thiểu cờ AccessibilityServiceInfo (không giữ FLAG_REPORT_VIEW_IDS / FLAG_RETRIEVE_INTERACTIVE_WINDOWS)
+        // để giảm tối đa khả năng bị app Ngân hàng / Game đánh dấu cảnh báo!
+        runCatching {
+            val curInfo = serviceInfo
+            if (curInfo != null) {
+                curInfo.flags = AccessibilityServiceInfo.DEFAULT
+                curInfo.notificationTimeout = 1000L
+                serviceInfo = curInfo
+            }
+        }
         val stripAction = Runnable {
             mainHandler.removeCallbacks(pendingHideNavBarRunnable)
             hideVirtualNavBarSync()
@@ -1450,6 +1524,17 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (activeBankingPackage == null) return
         activeBankingPackage = null
         _bankingSafeModeActiveFlow.value = false
+        // Khôi phục lại đầy đủ cờ AccessibilityServiceInfo khi thoát app nhạy cảm
+        runCatching {
+            val curInfo = serviceInfo
+            if (curInfo != null) {
+                curInfo.flags = AccessibilityServiceInfo.DEFAULT or
+                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                curInfo.notificationTimeout = 200L
+                serviceInfo = curInfo
+            }
+        }
         syncAllDisplayOverlays(force = true)
     }
 
@@ -2012,18 +2097,34 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (resetToDefault) {
             CoverSessionStore.selectTab(CoverTab.APPS)
         }
+        CoverSessionStore.markPixdeskCoverActive()
         val targetCls = if (displayId != Display.DEFAULT_DISPLAY) CoverActivity::class.java else MainActivity::class.java
         val intent = Intent(this, targetCls).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION
             if (displayId != Display.DEFAULT_DISPLAY && resetToDefault) {
                 putExtra(CoverActivity.EXTRA_RESET_DEFAULT, true)
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && displayId != Display.DEFAULT_DISPLAY) {
-            val opts = ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
+            val opts = ActivityOptions.makeCustomAnimation(this, 0, 0).apply {
+                launchDisplayId = displayId
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    runCatching {
+                        setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    }
+                }
+            }
             if (runCatching { startActivity(intent, opts.toBundle()); true }.getOrDefault(false)) return
+            // Chỉ dự phòng ADB nếu startActivity native bị One UI chặn (không gọi đôi gây chớp!)
+            if (WirelessAdbEngine.isConnected()) {
+                WirelessAdbEngine.launchCoverActivityOnDisplayAsync(displayId)
+                return
+            }
         }
         runCatching { startActivity(intent) }
     }

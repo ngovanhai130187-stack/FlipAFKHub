@@ -141,7 +141,6 @@ fun CoverWorkspaceScreen(
     val toggleState by QuickActionsController.stateFlow.collectAsState()
     val isFloatingKbOn by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
     var allApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
-    var searchQuery by remember { mutableStateOf("") }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isCoverDexTouchpadOpen by remember { mutableStateOf(false) }
     var isCoverMusicPlayerOpen by remember { mutableStateOf(false) }
@@ -487,23 +486,23 @@ fun CoverWorkspaceScreen(
                             }
                         }
 
-                        // Nút chuyển thẳng từ Màn ngoài -> Màn trong cố định rõ ràng ở mọi trang!
+                        // Nút chuyển thẳng từ Màn ngoài -> Màn trong siêu gọn rõ ràng!
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(15.dp))
                                 .background(PixdeskColors.ActiveGlowBrush)
                                 .clickable { onExpandToInnerScreen() }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Outlined.OpenInFull, null, Modifier.size(13.dp), tint = Color(0xFF111827))
-                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Outlined.OpenInFull, null, Modifier.size(12.dp), tint = Color(0xFF111827))
+                            Spacer(Modifier.width(3.dp))
                             Text(
                                 text = "Màn trong",
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF111827),
                                 maxLines = 1,
@@ -511,12 +510,12 @@ fun CoverWorkspaceScreen(
                             )
                         }
 
-                        // 4 nút tab gọn khớp 100% với HorizontalPager vuốt ngang (không chèn icon nhạc đè lên thanh trên!)
+                        // 4 nút tab siêu gọn khớp 100% với HorizontalPager vuốt ngang
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .background(cardBg)
-                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                                .padding(horizontal = 3.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0, isDark) { smoothGoToCoverPage(0) }
@@ -535,100 +534,20 @@ fun CoverWorkspaceScreen(
                             .fillMaxWidth()
                     ) { page ->
                         when (coverTabs[page]) {
-                            // TRANG 0 (MẶC ĐỊNH KHI BẬT MÀN NGOÀI): LƯỚI ỨNG DỤNG ICON TRONG SUỐT + TÙY CHỈNH SIZE THỰC + NHÃN TƯƠNG PHẢN CAO + THANH NHẠC NỀN!
+                            // TRANG 0 (MẶC ĐỊNH KHI BẬT MÀN NGOÀI): KHÔNG HIỆN THANH TÌM KIẾM — HIỂN THỊ CHI TIẾT TOÀN BỘ ỨNG DỤNG GỌN ĐẸP!
                             CoverTab.APPS -> {
-                                val filtered = remember(allowedCoverApps, searchQuery) {
-                                    if (searchQuery.isBlank()) allowedCoverApps
-                                    else allowedCoverApps.filter { it.label.contains(searchQuery, ignoreCase = true) }
-                                }
-                                val iconSize = (40f * (settings.iconScalePercent / 100f)).coerceIn(24f, 68f).dp
-                                val labelSp = (9.2f + (settings.iconScalePercent - 50) * 0.025f).coerceIn(9f, 12f).sp
+                                val iconSize = (42f * (settings.iconScalePercent / 100f)).coerceIn(28f, 64f).dp
+                                val labelSp = (9.5f + (settings.iconScalePercent - 50) * 0.022f).coerceIn(9.2f, 11.8f).sp
                                 val coverCols = settings.coverGridColumns.coerceIn(3, 5)
 
-                                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(34.dp)
-                                                .clip(RoundedCornerShape(17.dp))
-                                                .background(cardBg)
-                                                .padding(horizontal = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(Icons.Outlined.Search, null, Modifier.size(14.dp), tint = textSub)
-                                            Spacer(Modifier.width(4.dp))
-                                            Box(modifier = Modifier.weight(1f)) {
-                                                if (searchQuery.isEmpty()) Text("Tìm ${filtered.size} app...", fontSize = 10.sp, color = textSub, maxLines = 1)
-                                                BasicTextField(
-                                                    value = searchQuery,
-                                                    onValueChange = { searchQuery = it },
-                                                    singleLine = true,
-                                                    textStyle = TextStyle(color = textMain, fontSize = 11.sp),
-                                                    cursorBrush = SolidColor(textMain),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                            }
-                                            if (searchQuery.isNotEmpty()) {
-                                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(18.dp)) {
-                                                    Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = textSub)
-                                                }
-                                            }
-                                        }
-
-                                        // Nút tăng/giảm size icon trong suốt có khoảng cách thoáng dễ bấm + nút đổi số cột!
-                                        Row(
-                                            modifier = Modifier
-                                                .height(36.dp)
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(cardBg)
-                                                .padding(horizontal = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            MiniStepCircle("−", btnBg, textMain) {
-                                                val nextIcon = (settings.iconScalePercent - 10).coerceIn(50, 160)
-                                                updateSettings(settings.copy(iconScalePercent = nextIcon))
-                                            }
-                                            Text(
-                                                text = "${settings.iconScalePercent}%",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = textMain,
-                                                modifier = Modifier.widthIn(min = 34.dp),
-                                                textAlign = TextAlign.Center
-                                            )
-                                            MiniStepCircle("+", btnBg, textMain) {
-                                                val nextIcon = (settings.iconScalePercent + 10).coerceIn(50, 160)
-                                                updateSettings(settings.copy(iconScalePercent = nextIcon))
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(btnBg)
-                                                    .clickable {
-                                                        val nextCols = if (coverCols >= 5) 3 else coverCols + 1
-                                                        updateSettings(settings.copy(coverGridColumns = nextCols))
-                                                    }
-                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text("${coverCols}c", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textMain)
-                                            }
-                                        }
-                                    }
-
-                                    // Thanh thông báo cập nhật 1 chạm ngay trên Màn ngoài (không cần mở màn trong!)
+                                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 5.dp)) {
+                                    // Thanh thông báo cập nhật 1 chạm ngay trên Màn ngoài (chỉ hiện khi có bản mới!)
                                     val topUpd = updateState.availableUpdate
                                     if (topUpd != null || updateState.downloading) {
-                                        Spacer(Modifier.height(5.dp))
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .padding(bottom = 5.dp)
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .background(PixdeskColors.ActiveGlowBrush)
                                                 .clickable(enabled = !updateState.downloading && topUpd != null) {
@@ -642,7 +561,7 @@ fun CoverWorkspaceScreen(
                                                         }
                                                     }
                                                 }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
@@ -652,40 +571,41 @@ fun CoverWorkspaceScreen(
                                                 } else {
                                                     "Có bản mới ${topUpd?.tagName} — Bấm cài ngay"
                                                 },
-                                                fontSize = 10.5.sp,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color(0xFF111827),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(15.dp), tint = Color(0xFF111827))
+                                            Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(14.dp), tint = Color(0xFF111827))
                                         }
                                     }
 
-                                    Spacer(Modifier.height(4.dp))
-
                                     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                        val maxColsByWidth = ((maxWidth.value - 2f) / (iconSize.value + 6f)).toInt().coerceIn(3, 5)
+                                        val maxColsByWidth = ((maxWidth.value - 2f) / (iconSize.value + 10f)).toInt().coerceIn(3, 5)
                                         val effectiveCols = minOf(coverCols, maxColsByWidth)
-                                        val rows = remember(filtered, effectiveCols) { filtered.chunked(effectiveCols) }
+                                        val rows = remember(allowedCoverApps, effectiveCols) { allowedCoverApps.chunked(effectiveCols) }
                                         LazyColumn(
                                             modifier = Modifier.fillMaxSize(),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                                            contentPadding = PaddingValues(bottom = 8.dp)
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp)
                                         ) {
                                             items(rows.size, key = { "covrow_${effectiveCols}_$it" }) { idx ->
                                                 val rowApps = rows[idx]
-                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
                                                     rowApps.forEach { app ->
                                                         val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
                                                         Column(
                                                             modifier = Modifier
                                                                 .weight(1f)
-                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .clip(RoundedCornerShape(14.dp))
                                                                 .background(Color.Transparent)
                                                                 .clickable { launchOnFlex(app) }
-                                                                .padding(vertical = 2.dp, horizontal = 1.dp),
+                                                                .padding(vertical = 3.dp, horizontal = 2.dp),
                                                             horizontalAlignment = Alignment.CenterHorizontally
                                                         ) {
                                                             cachedImg?.let {
@@ -696,8 +616,24 @@ fun CoverWorkspaceScreen(
                                                                     modifier = Modifier.size(iconSize)
                                                                 )
                                                             }
-                                                            Spacer(Modifier.height(2.dp))
-                                                            HighContrastIconLabel(text = app.label, fontSize = labelSp)
+                                                            Spacer(Modifier.height(3.dp))
+                                                            Text(
+                                                                text = app.label,
+                                                                fontSize = labelSp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = Color.White,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                textAlign = TextAlign.Center,
+                                                                lineHeight = (labelSp.value + 2f).sp,
+                                                                style = TextStyle(
+                                                                    shadow = Shadow(
+                                                                        color = Color(0xE6000000),
+                                                                        offset = Offset(0f, 1.2f),
+                                                                        blurRadius = 4f
+                                                                    )
+                                                                )
+                                                            )
                                                         }
                                                     }
                                                     repeat(effectiveCols - rowApps.size) { Spacer(Modifier.weight(1f)) }
@@ -962,14 +898,14 @@ fun CoverWorkspaceScreen(
                                                 .padding(10.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            // 0. Khung hình App & Game màn ngoài hoàn toàn Tự động Auto + Đổi hình nền nhanh 1 chạm!
+                                            // 0. Khôi phục chuẩn mặc định gốc Good Lock & Màn ngoài + Đổi hình nền nhanh!
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Text("Khung App & Game: Tự động Auto", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF30D158))
-                                                CoverPillBtn("Sửa gốc", false, btnBg, textMain) {
+                                                Text("Good Lock & Màn ngoài: Chuẩn gốc", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF30D158))
+                                                CoverPillBtn("Khôi phục gốc", false, btnBg, textMain) {
                                                     updateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
                                                     WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(activeCoverDispId) { _, msg ->
                                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -1005,24 +941,18 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
 
-                                            // 1. Cỡ giao diện & app màn ngoài (− / giá trị / + cách rộng thoáng!)
+                                            // 1. Cỡ giao diện nội bộ Pixdesk màn ngoài (KHÔNG ghi đè wm density làm lỗi Good Lock!)
                                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Cỡ màn ngoài", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Cỡ giao diện", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     MiniStepCircle("−", btnBg, textMain) {
                                                         val v = (settings.coverUiScalePercent - 5).coerceIn(75, 125)
                                                         updateSettings(settings.copy(coverUiScalePercent = v))
-                                                        activeCoverDispId?.let { cId ->
-                                                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100), isCoverDisplay = true)
-                                                        }
                                                     }
-                                                    Text("${settings.coverUiScalePercent}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 38.dp), textAlign = TextAlign.Center)
+                                                    Text("${settings.coverUiScalePercent}%", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = textMain, modifier = Modifier.widthIn(min = 34.dp), textAlign = TextAlign.Center)
                                                     MiniStepCircle("+", btnBg, textMain) {
                                                         val v = (settings.coverUiScalePercent + 5).coerceIn(75, 125)
                                                         updateSettings(settings.copy(coverUiScalePercent = v))
-                                                        activeCoverDispId?.let { cId ->
-                                                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100), isCoverDisplay = true)
-                                                        }
                                                     }
                                                     CoverPillBtn("Gốc", false, btnBg, textMain) {
                                                         updateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))

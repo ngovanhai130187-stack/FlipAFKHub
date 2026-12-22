@@ -23,6 +23,8 @@ data class CoverSharedState(
     val mirrorLaunchNonce: Long = 0L,
     val lastCoverUserAppPkg: String? = null,
     val lastCoverUserAppLaunchMs: Long = 0L,
+    val lastCoverUserAppSeenMs: Long = 0L,
+    val isPixdeskCoverForeground: Boolean = false,
     val sessions: List<WindowSessionCard> = listOf(
         WindowSessionCard(
             packageName = "com.flipafk.hub",
@@ -60,10 +62,35 @@ object CoverSessionStore {
     }
 
     fun recordCoverUserAppLaunch(packageName: String) {
+        val now = System.currentTimeMillis()
         _state.update {
             it.copy(
                 lastCoverUserAppPkg = packageName,
-                lastCoverUserAppLaunchMs = System.currentTimeMillis()
+                lastCoverUserAppLaunchMs = now,
+                lastCoverUserAppSeenMs = now,
+                isPixdeskCoverForeground = false
+            )
+        }
+    }
+
+    fun markCoverUserAppActive(packageName: String) {
+        val now = System.currentTimeMillis()
+        _state.update {
+            it.copy(
+                lastCoverUserAppPkg = packageName,
+                lastCoverUserAppSeenMs = now,
+                isPixdeskCoverForeground = false
+            )
+        }
+    }
+
+    fun markPixdeskCoverActive() {
+        _state.update {
+            it.copy(
+                lastCoverUserAppPkg = null,
+                lastCoverUserAppLaunchMs = 0L,
+                lastCoverUserAppSeenMs = 0L,
+                isPixdeskCoverForeground = true
             )
         }
     }
@@ -72,7 +99,8 @@ object CoverSessionStore {
         _state.update {
             it.copy(
                 lastCoverUserAppPkg = null,
-                lastCoverUserAppLaunchMs = 0L
+                lastCoverUserAppLaunchMs = 0L,
+                lastCoverUserAppSeenMs = 0L
             )
         }
     }

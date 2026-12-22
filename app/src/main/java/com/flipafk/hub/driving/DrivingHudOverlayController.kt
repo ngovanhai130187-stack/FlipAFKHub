@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.model.DrivingVehicleType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,10 +38,11 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Thanh HUD Lái xe nổi phong cách Apple chạy song song NGAY TRÊN GOOGLE MAPS:
- * - Hiển thị tốc độ GPS trực tiếp, biển báo giới hạn tốc độ P.127, cảnh báo Camera phạt nguội & Đèn tín hiệu giao thông!
- * - Người đọc giọng nói Tiếng Việt (`vi-VN`) cảnh báo tự động khi đến gần camera / đèn đỏ / vượt tốc độ.
- * - Có thể kéo thả đặt ở bất kỳ góc nào trên màn hình Google Maps, không che bản đồ dẫn đường!
+ * Thanh HUD Lái xe nổi chạy song song NGAY TRÊN GOOGLE MAPS (V1.0.8):
+ * - Hiển thị biểu tượng loại xe, đồng hồ tốc độ GPS trực tiếp, biển báo giới hạn tốc độ P.127,
+ *   mũi tên dẫn đường (rẽ trái / phải / đi thẳng), tên đường, cảnh báo Camera phạt nguội, Biển báo & Đèn giao thông!
+ * - Người đọc giọng nói Tiếng Việt (`vi-VN`) cảnh báo tự động theo lộ trình & khi đến gần biển báo / đèn đỏ / camera / quá tốc độ.
+ * - Có thể kéo thả đặt ở bất kỳ góc nào trên màn hình, không che bản đồ dẫn đường!
  */
 object DrivingHudOverlayController {
 
@@ -55,6 +57,7 @@ object DrivingHudOverlayController {
     private var hudView: View? = null
     private var hudLp: WindowManager.LayoutParams? = null
 
+    private var vehicleBadge: TextView? = null
     private var speedText: TextView? = null
     private var limitBadge: TextView? = null
     private var alertTitleText: TextView? = null
@@ -64,17 +67,26 @@ object DrivingHudOverlayController {
     private var locationManager: LocationManager? = null
     private var locationListener: LocationListener? = null
     private var radarJob: Job? = null
+    private var navJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
     @Volatile private var currentSpeedKmh = 0
     @Volatile private var fallbackLimitKmh = 60
     @Volatile private var voiceEnabled = true
+    @Volatile private var activeVehicleType = DrivingVehicleType.CAR
     @Volatile private var lastOverSpeedSpokenMs = 0L
     @Volatile private var lastAlertedHazardId = ""
     @Volatile private var lastAlertedHazardMs = 0L
+    @Volatile private var lastSpokenNavCueSeq = 0L
+    @Volatile private var lastSpokenRoadName = ""
 
-    fun start(context: Context, speedLimitKmh: Int = 60, enableVoice: Boolean = true): Boolean {
+    fun start(
+        context: Context,
+        speedLimitKmh: Int = 60,
+        enableVoice: Boolean = true,
+        vehicleType: DrivingVehicleType = DrivingVehicleType.CAR
+    ): Boolean {
         val ctx = context.applicationContext
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(ctx)) {
             Toast.makeText(ctx, "Bật quyền 'Hiển thị trên ứng dụng khác' để chạy HUD nổi cùng Google Maps", Toast.LENGTH_LONG).show()
@@ -83,21 +95,32 @@ object DrivingHudOverlayController {
         appCtx = ctx
         fallbackLimitKmh = speedLimitKmh.coerceIn(40, 120)
         voiceEnabled = enableVoice
+        activeVehicleType = vehicleType
 
         mainHandler.post {
             showHudWindow(ctx)
+            vehicleBadge?.text = vehicleGlyph(activeVehicleType)
             initTts(ctx)
             startGpsListener(ctx)
-            observeRadar()
+            observeStreams()
             _isRunning.value = true
         }
         return true
+    }
+
+    fun updateVehicleType(vehicleType: DrivingVehicleType) {
+        activeVehicleType = vehicleType
+        mainHandler.post {
+            vehicleBadge?.text = vehicleGlyph(vehicleType)
+        }
     }
 
     fun stop() {
         mainHandler.post {
             radarJob?.cancel()
             radarJob = null
+            navJob?.cancel()
+            navJob = null
             stopGpsListener()
             runCatching {
                 tts?.stop()
@@ -115,6 +138,14 @@ object DrivingHudOverlayController {
             wm = null
             _isRunning.value = false
         }
+    }
+
+    private fun vehicleGlyph(type: DrivingVehicleType): String = when (type) {
+        DrivingVehicleType.CAR -> "🚗"
+        DrivingVehicleType.SUV -> "🚙"
+        DrivingVehicleType.MOTORBIKE -> "🏍"
+        DrivingVehicleType.TRUCK -> "🚚"
+        DrivingVehicleType.ARROW -> "➤"
     }
 
     private fun initTts(ctx: Context) {
@@ -135,7 +166,7 @@ object DrivingHudOverlayController {
     }
 
     private fun speak(text: String) {
-        if (!voiceEnabled || !ttsReady) return
+        if (!voiceEnabled || !ttsReady || text.isBlank()) return
         runCatching {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixdesk_hud_${System.currentTimeMillis()}")
         }
@@ -154,8 +185,12 @@ object DrivingHudOverlayController {
             override fun onLocationChanged(location: Location) {
                 val kmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
                 currentSpeedKmh = kmh
-                VietnamTrafficRadarEngine.updateLocation(location.latitude, location.longitude)
-                mainHandler.post { updateHudUi(VietnamTrafficRadarEngine.state.value) }
+                val bearing = if (location.hasBearing()) location.bearing else null
+                VietnamTrafficRadarEngine.updateLocation(location.latitude, location.longitude, bearing)
+                DrivingRouteEngine.updateLiveGps(location.latitude, location.longitude, bearing, kmh)
+                mainHandler.post {
+                    updateHudUi(VietnamTrafficRadarEngine.state.value, DrivingRouteEngine.state.value)
+                }
             }
 
             @Deprecated("Deprecated in Java")
@@ -164,7 +199,7 @@ object DrivingHudOverlayController {
         locationListener = listener
         runCatching {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1200L, 2f, listener, Looper.getMainLooper())
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1100L, 2f, listener, Looper.getMainLooper())
             }
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 4000L, 15f, listener, Looper.getMainLooper())
@@ -173,6 +208,7 @@ object DrivingHudOverlayController {
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
             if (last != null) {
                 VietnamTrafficRadarEngine.updateLocation(last.latitude, last.longitude)
+                DrivingRouteEngine.updateLiveGps(last.latitude, last.longitude, null, 0)
             }
         }
     }
@@ -187,40 +223,60 @@ object DrivingHudOverlayController {
         locationListener = null
     }
 
-    private fun observeRadar() {
+    private fun observeStreams() {
         radarJob?.cancel()
+        navJob?.cancel()
         radarJob = scope.launch {
             VietnamTrafficRadarEngine.state.collect { snap ->
-                updateHudUi(snap)
+                updateHudUi(snap, DrivingRouteEngine.state.value)
+            }
+        }
+        navJob = scope.launch {
+            DrivingRouteEngine.state.collect { nav ->
+                if (nav.voiceCueSeq > lastSpokenNavCueSeq && nav.latestVoiceCue.isNotBlank()) {
+                    lastSpokenNavCueSeq = nav.voiceCueSeq
+                    speak(nav.latestVoiceCue)
+                }
+                updateHudUi(VietnamTrafficRadarEngine.state.value, nav)
             }
         }
     }
 
-    private fun updateHudUi(snap: TrafficRadarSnapshot) {
+    private fun updateHudUi(snap: TrafficRadarSnapshot, nav: DrivingNavigationSnapshot) {
+        val effectiveSpeed = if (nav.isDemoSimulating && nav.simulatedSpeedKmh > 0) nav.simulatedSpeedKmh else currentSpeedKmh
         val activeLimit = snap.detectedRoadMaxSpeedKmh ?: fallbackLimitKmh
-        val overSpeed = currentSpeedKmh > activeLimit
+        val overSpeed = effectiveSpeed > activeLimit
 
-        speedText?.text = "$currentSpeedKmh"
+        speedText?.text = "$effectiveSpeed"
         speedText?.setTextColor(if (overSpeed) Color.parseColor("#FF453A") else Color.WHITE)
         limitBadge?.text = "$activeLimit"
 
         val cam = snap.nearestCamera
         val light = snap.nearestTrafficLight
-        val school = snap.nearestSchool
+        val sign = snap.nearestRoadSign
+        val nextStep = nav.nextStep
+        val roadName = snap.detectedRoadName.ifBlank { nav.currentStreetName }
         val now = System.currentTimeMillis()
+
+        // Thông báo tên đường mới khi lái xe ngoài lộ trình
+        if (!nav.isRouteActive && roadName.isNotBlank() && roadName != lastSpokenRoadName && now - lastAlertedHazardMs > 18_000L) {
+            lastSpokenRoadName = roadName
+            lastAlertedHazardMs = now
+            speak("Bạn đang đi trên đường $roadName.")
+        }
 
         when {
             overSpeed -> {
-                alertTitleText?.text = "VƯỢT TỐC ĐỘ +${currentSpeedKmh - activeLimit} km/h"
+                alertTitleText?.text = "VƯỢT TỐC ĐỘ +${effectiveSpeed - activeLimit} km/h"
                 alertTitleText?.setTextColor(Color.parseColor("#FF453A"))
                 alertSubText?.text = "Giới hạn $activeLimit km/h · Vui lòng giảm tốc!"
                 if (now - lastOverSpeedSpokenMs >= 12_000L) {
                     lastOverSpeedSpokenMs = now
-                    speak("Cảnh báo vượt quá tốc độ! Bạn đang chạy $currentSpeedKmh trên giới hạn $activeLimit ki lô mét trên giờ.")
+                    speak("Cảnh báo vượt quá tốc độ! Bạn đang chạy $effectiveSpeed trên giới hạn $activeLimit ki lô mét trên giờ.")
                 }
             }
             cam != null && cam.distanceMeters <= 700 -> {
-                alertTitleText?.text = "📷 Camera phạt nguội · ${cam.distanceMeters}m"
+                alertTitleText?.text = "📷 Camera · ${cam.distanceMeters}m"
                 alertTitleText?.setTextColor(Color.parseColor("#FF9F0A"))
                 alertSubText?.text = cam.name
                 if (cam.distanceMeters <= 500 && (lastAlertedHazardId != cam.id || now - lastAlertedHazardMs >= 30_000L)) {
@@ -230,26 +286,36 @@ object DrivingHudOverlayController {
                     speak("Chú ý phía trước ${cam.distanceMeters} mét có camera phạt nguội. Tốc độ tối đa $limText ki lô mét trên giờ.")
                 }
             }
-            light != null && light.distanceMeters <= 300 -> {
+            light != null && light.distanceMeters <= 280 -> {
                 alertTitleText?.text = "🚦 Đèn giao thông · ${light.distanceMeters}m"
                 alertTitleText?.setTextColor(Color.parseColor("#FFD60A"))
-                alertSubText?.text = "Chuẩn bị giảm tốc & quan sát đèn đỏ"
+                alertSubText?.text = light.name
                 if (light.distanceMeters <= 180 && (lastAlertedHazardId != light.id || now - lastAlertedHazardMs >= 35_000L)) {
                     lastAlertedHazardId = light.id
                     lastAlertedHazardMs = now
                     speak("Phía trước ${light.distanceMeters} mét có ngã tư đèn tín hiệu giao thông.")
                 }
             }
-            school != null && school.distanceMeters <= 250 -> {
-                alertTitleText?.text = "🏫 Khu trường học · ${school.distanceMeters}m"
+            sign != null && sign.distanceMeters <= 240 -> {
+                alertTitleText?.text = "⚠ ${sign.type.badgeCode} · ${sign.distanceMeters}m"
                 alertTitleText?.setTextColor(Color.parseColor("#FACC15"))
-                alertSubText?.text = school.name
+                alertSubText?.text = sign.name
+                if (sign.distanceMeters <= 160 && (lastAlertedHazardId != sign.id || now - lastAlertedHazardMs >= 30_000L)) {
+                    lastAlertedHazardId = sign.id
+                    lastAlertedHazardMs = now
+                    speak("Chú ý phía trước ${sign.distanceMeters} mét có ${sign.name}.")
+                }
+            }
+            nav.isRouteActive && nextStep != null -> {
+                alertTitleText?.text = "${nextStep.maneuver.arrowSymbol} ${DrivingRouteEngine.formatDistanceShort(nav.distanceToNextManeuverMeters)} · ${nextStep.maneuver.viAction}"
+                alertTitleText?.setTextColor(Color.parseColor("#38BDF8"))
+                alertSubText?.text = nextStep.roadName.ifBlank { roadName.ifBlank { nav.destinationLabel } }
             }
             else -> {
-                alertTitleText?.text = snap.detectedRoadName.ifBlank { "Radar Lái xe · Google Maps" }
+                alertTitleText?.text = roadName.ifBlank { "HUD Lái xe · ${activeVehicleType.shortLabel}" }
                 alertTitleText?.setTextColor(Color.parseColor("#30D158"))
                 alertSubText?.text = if (cam != null) {
-                    "Camera gần nhất: ${cam.distanceMeters}m · ${snap.lightsInAreaCount} đèn"
+                    "Cam: ${cam.distanceMeters}m · ${snap.lightsInAreaCount} đèn · ${snap.signsInAreaCount} biển"
                 } else {
                     snap.sourceLabel
                 }
@@ -268,7 +334,7 @@ object DrivingHudOverlayController {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(10), dp(8))
+            setPadding(dp(10), dp(7), dp(9), dp(7))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#EE0B0E14"))
                 cornerRadius = dp(24).toFloat()
@@ -276,21 +342,35 @@ object DrivingHudOverlayController {
             }
         }
 
+        // Biểu tượng loại xe đang lái
+        val vTv = TextView(ctx).apply {
+            text = vehicleGlyph(activeVehicleType)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) }
+        }
+        vehicleBadge = vTv
+        root.addView(vTv)
+
         // Tốc độ GPS lớn
         val speedCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, 0, dp(10), 0)
+            setPadding(0, 0, dp(8), 0)
         }
         val spTv = TextView(ctx).apply {
             text = "0"
-            textSize = 22f
+            textSize = 21f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         }
         val unitTv = TextView(ctx).apply {
             text = "km/h"
-            textSize = 9f
+            textSize = 8.5f
             setTextColor(Color.parseColor("#9CA3AF"))
         }
         speedText = spTv
@@ -301,7 +381,7 @@ object DrivingHudOverlayController {
         // Biển báo tròn P.127 giới hạn tốc độ
         val limTv = TextView(ctx).apply {
             text = "$fallbackLimitKmh"
-            textSize = 13f
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#0F172A"))
@@ -310,25 +390,25 @@ object DrivingHudOverlayController {
                 setColor(Color.WHITE)
                 setStroke(dp(3), Color.parseColor("#DC2626"))
             }
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(8) }
         }
         limitBadge = limTv
         root.addView(limTv)
 
-        // Cảnh báo Camera / Đèn đỏ / Tên đường
+        // Hướng dẫn lộ trình / Camera / Đèn đỏ / Biển báo / Tên đường
         val infoCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(168), LinearLayout.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(dp(162), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         val tTv = TextView(ctx).apply {
-            text = "Radar Lái xe · Google Maps"
-            textSize = 11.5f
+            text = "HUD Lái xe · Pixdesk"
+            textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#30D158"))
             maxLines = 1
         }
         val sTv = TextView(ctx).apply {
-            text = "Đang định vị GPS & quét camera..."
+            text = "Đang định vị GPS & quét biển báo..."
             textSize = 9.5f
             setTextColor(Color.parseColor("#CBD5E1"))
             maxLines = 1
@@ -342,13 +422,13 @@ object DrivingHudOverlayController {
         // Nút bật/tắt giọng đọc
         val vBtn = TextView(ctx).apply {
             text = if (voiceEnabled) "🔊" else "🔇"
-            textSize = 13f
+            textSize = 12.5f
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#2A303C"))
             }
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(5) }
             setOnClickListener {
                 voiceEnabled = !voiceEnabled
                 text = if (voiceEnabled) "🔊" else "🔇"
@@ -360,7 +440,7 @@ object DrivingHudOverlayController {
         // Nút đóng HUD
         val closeBtn = TextView(ctx).apply {
             text = "✕"
-            textSize = 12f
+            textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -368,7 +448,7 @@ object DrivingHudOverlayController {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#3F2326"))
             }
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(5) }
             setOnClickListener { stop() }
         }
         root.addView(closeBtn)
@@ -387,7 +467,7 @@ object DrivingHudOverlayController {
             y = dp(42)
         }
 
-        // Hỗ trợ kéo thả thanh HUD mượt mà sang bất kỳ vị trí nào trên Google Maps
+        // Hỗ trợ kéo thả thanh HUD mượt mà sang bất kỳ vị trí nào
         var downRawX = 0f
         var downRawY = 0f
         var startX = 0

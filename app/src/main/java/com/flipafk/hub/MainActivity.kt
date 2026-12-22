@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
+import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
@@ -123,6 +124,7 @@ class MainActivity : ComponentActivity() {
         appRepository = AppRepository(applicationContext)
         val initSettings = appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
+        AccessibilityGuardManager.init(applicationContext)
         DexPeripheralManager.start(applicationContext)
         WirelessAdbEngine.init(applicationContext)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
@@ -331,6 +333,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         CoverAppLauncher.registerForegroundActivity(this)
+        AccessibilityGuardManager.restoreIfSuspended(this)
         if (!repairedCoverGeometryOnce) {
             val coverId = displayProfileState.value?.coverDisplayId
             if (coverId != null && coverId != Display.DEFAULT_DISPLAY) {

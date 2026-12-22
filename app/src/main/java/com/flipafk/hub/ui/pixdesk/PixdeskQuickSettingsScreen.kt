@@ -766,9 +766,9 @@ fun PixdeskQuickSettingsScreen(
             ) {
                 Text("Tuỳ chỉnh giao diện, bàn phím & tác vụ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textSub)
 
-                // 1. Thanh kéo Thay đổi giao diện màn hình ngoài (Flex Window) — HOẠT ĐỘNG TRỰC TIẾP!
+                // 1. Chỉnh cỡ giao diện nội bộ Pixdesk trên màn ngoài (KHÔNG ghi đè wm density để giữ Good Lock mặc định chuẩn!)
                 SliderStepperBlock(
-                    title = "Giao diện màn hình ngoài (Flex)",
+                    title = "Cỡ giao diện Pixdesk (Màn ngoài)",
                     valueText = "${settings.coverUiScalePercent}%",
                     value = settings.coverUiScalePercent.toFloat(),
                     valueRange = 75f..125f,
@@ -777,28 +777,18 @@ fun PixdeskQuickSettingsScreen(
                         val v = next.toInt().coerceIn(75, 125)
                         onUpdateSettings(settings.copy(coverUiScalePercent = v))
                     },
-                    onValueChangeFinished = {
-                        displayProfile.coverDisplayId?.let { cId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * settings.coverUiScalePercent / 100), isCoverDisplay = true)
-                        }
-                    },
+                    onValueChangeFinished = { },
                     onMinus = {
                         val v = (settings.coverUiScalePercent - 5).coerceIn(75, 125)
                         onUpdateSettings(settings.copy(coverUiScalePercent = v))
-                        displayProfile.coverDisplayId?.let { cId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100), isCoverDisplay = true)
-                        }
                     },
                     onPlus = {
                         val v = (settings.coverUiScalePercent + 5).coerceIn(75, 125)
                         onUpdateSettings(settings.copy(coverUiScalePercent = v))
-                        displayProfile.coverDisplayId?.let { cId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * v / 100), isCoverDisplay = true)
-                        }
                     }
                 )
 
-                // Khung hình App & Game màn ngoài hoàn toàn Tự động Auto (không cho chọn sai tỉ lệ gây vỡ khung!)
+                // Khôi phục chuẩn mặc định gốc Good Lock & Màn hình ngoài 720×748
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -809,8 +799,8 @@ fun PixdeskQuickSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Khung hình App & Game: Tự động Auto", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF30D158))
-                        Text("Tự nhận dạng từng app/game vừa khít màn ngoài 720×748", fontSize = 10.5.sp, color = textSub)
+                        Text("Màn ngoài & Good Lock: Chuẩn mặc định", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF30D158))
+                        Text("Giữ đúng khoảng cách icon & hình nền gốc One UI, không bị lệch như màn trong", fontSize = 10.sp, color = textSub)
                     }
                     Box(
                         modifier = Modifier
@@ -824,7 +814,7 @@ fun PixdeskQuickSettingsScreen(
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Text("Sửa gốc", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A84FF))
+                        Text("Khôi phục gốc", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A84FF))
                     }
                 }
 

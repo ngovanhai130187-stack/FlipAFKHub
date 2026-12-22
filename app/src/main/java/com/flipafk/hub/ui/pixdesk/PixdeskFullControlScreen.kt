@@ -482,7 +482,7 @@ fun PixdeskFullControlScreen(
                             Text("Tự nhận dạng app/game phù hợp chuẩn 720×748, không gây vỡ màn hình", fontSize = 10.5.sp, color = textSub)
                         }
                         Text(
-                            text = "Sửa gốc 720×748",
+                            text = "Khôi phục gốc Good Lock",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = accentBlue,
@@ -500,9 +500,9 @@ fun PixdeskFullControlScreen(
                         )
                     }
 
-                    // Các nút tăng giảm (− / +) chính xác thay thế thanh kéo trượt
+                    // Các nút tăng giảm (− / +) chỉ chỉnh tỷ lệ giao diện nội bộ Pixdesk — KHÔNG ghi đè wm density làm lỗi Good Lock!
                     SettingsStepperRow(
-                        title = "Mật độ màn hình ngoài (Flex)",
+                        title = "Cỡ giao diện Pixdesk màn ngoài",
                         valueText = "${settings.coverUiScalePercent}%",
                         textMain = textMain,
                         btnBg = btnBg,
@@ -510,16 +510,10 @@ fun PixdeskFullControlScreen(
                         onMinus = {
                             val next = (settings.coverUiScalePercent - 5).coerceIn(75, 125)
                             onUpdateSettings(settings.copy(coverUiScalePercent = next))
-                            displayProfile.coverDisplayId?.let { cId ->
-                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * next / 100), isCoverDisplay = true)
-                            }
                         },
                         onPlus = {
                             val next = (settings.coverUiScalePercent + 5).coerceIn(75, 125)
                             onUpdateSettings(settings.copy(coverUiScalePercent = next))
-                            displayProfile.coverDisplayId?.let { cId ->
-                                WirelessAdbEngine.applyDisplayDensityAsync(cId, (306 * next / 100), isCoverDisplay = true)
-                            }
                         }
                     )
                     SettingsStepperRow(

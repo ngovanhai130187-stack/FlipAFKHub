@@ -123,7 +123,8 @@ class AppRepository(private val context: Context) {
             drivingNightMode = prefs.getBoolean(KEY_DRIVING_NIGHT, true),
             drivingAutoDnd = prefs.getBoolean(KEY_DRIVING_AUTO_DND, true),
             drivingVoiceEnabled = prefs.getBoolean(KEY_DRIVING_VOICE, true),
-            drivingSpeedLimitKmh = prefs.getInt(KEY_DRIVING_SPEED_LIMIT, 60).coerceIn(30, 120)
+            drivingSpeedLimitKmh = prefs.getInt(KEY_DRIVING_SPEED_LIMIT, 60).coerceIn(30, 120),
+            drivingVehicleType = DrivingVehicleType.fromId(prefs.getString(KEY_DRIVING_VEHICLE_TYPE, null))
         )
         if (_settingsFlow.value != loaded) {
             _settingsFlow.value = loaded
@@ -197,6 +198,7 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_DRIVING_AUTO_DND, clamped.drivingAutoDnd)
             .putBoolean(KEY_DRIVING_VOICE, clamped.drivingVoiceEnabled)
             .putInt(KEY_DRIVING_SPEED_LIMIT, clamped.drivingSpeedLimitKmh.coerceIn(30, 120))
+            .putString(KEY_DRIVING_VEHICLE_TYPE, clamped.drivingVehicleType.id)
             .apply()
     }
 
@@ -584,6 +586,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_DRIVING_AUTO_DND = "pix_driving_auto_dnd"
         private const val KEY_DRIVING_VOICE = "pix_driving_voice"
         private const val KEY_DRIVING_SPEED_LIMIT = "pix_driving_speed_limit"
+        private const val KEY_DRIVING_VEHICLE_TYPE = "pix_driving_vehicle_type"
         private const val KEY_V101_TOOLS_MIGRATED = "pix_v101_tools_migrated"
     }
 }

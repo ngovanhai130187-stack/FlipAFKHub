@@ -103,12 +103,16 @@ object CoverAppLauncher {
 
         if (targetDisplayId != Display.DEFAULT_DISPLAY) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+                val opts = buildDisplayOptions(targetDisplayId, null)
                 val ok = runCatching {
                     context.startActivity(intent, opts.toBundle())
                     true
                 }.getOrDefault(false)
                 if (ok) return true
+            }
+            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
+                WirelessAdbEngine.launchDexDesktopActivityOnDisplayAsync(targetDisplayId)
+                return true
             }
             if (!allowFallbackToCurrent) return false
         }
@@ -166,80 +170,73 @@ object CoverAppLauncher {
         val resolvedActivity = activityName?.takeIf { it.isNotBlank() }
             ?: resolveLauncherComponent(context, packageName)?.className
 
-        // Nếu là ứng dụng Ngân hàng / Ví điện tử -> kích hoạt chế độ an toàn ẩn mọi lớp phủ Pixdesk trước khi mở!
-        prepareBankingSafeModeIfNeeded(packageName)
-
+        // Nếu là ứng dụng Ngân hàng / Ví điện tử / VNeID / Game Anti-Cheat ->
+        // tự ẩn lớp phủ & tạm ẩn sạch Trợ năng Pixdesk (sẽ tự bật lại khi quay về Pixdesk) TRƯỚC khi khởi chạy!
         val isWired = !isWirelessOrMirrorDisplay(extDisp)
-
-        // Tầng 1 (Ưu tiên cao nhất cho CẢ màn rời có dây HDMI lẫn không dây):
-        // Wireless ADB (am start --user 0 --display <id> với FLAG_ACTIVITY_MULTIPLE_TASK) —
-        // kiểm tra trực tiếp kết quả hệ thống (isAmStartSuccessful), không bị false-positive trên One UI!
-        if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
-            val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
-            WirelessAdbEngine.launchAppOnExternalDisplayAsync(
-                packageName = packageName,
-                activityName = resolvedActivity,
-                displayId = externalDisplayId,
-                freeform = useFreeform
-            ) { adbOk ->
-                if (adbOk) {
-                    onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
-                } else {
-                    // Dự phòng tầng Native trên ĐÚNG màn rời (chỉ tin kết quả khi hệ thống cho phép với màn rời có dây)
-                    val nativeOk = tryStartStrictlyOnExternalDisplay(
-                        context = context,
-                        packageName = packageName,
-                        resolvedActivity = resolvedActivity,
-                        targetDisp = extDisp,
-                        placement = placement,
-                        requireDisplayAllowed = isWired
-                    )
-                    if (nativeOk) {
+        AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
+            // Tầng 1 (Ưu tiên cao nhất cho CẢ màn rời có dây HDMI lẫn không dây):
+            // Wireless ADB (am start -W --user 0 --display <id> + xử lý singleTask bị kẹt ở màn điện thoại)
+            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
+                val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
+                WirelessAdbEngine.launchAppOnExternalDisplayAsync(
+                    packageName = packageName,
+                    activityName = resolvedActivity,
+                    displayId = externalDisplayId,
+                    freeform = useFreeform
+                ) { adbOk ->
+                    if (adbOk) {
                         onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
-                    } else if (isWired) {
-                        // Màn rời có dây (USB-C → HDMI): TUYỆT ĐỐI không đẩy ứng dụng về màn điện thoại!
-                        onResult(
-                            LaunchResult(
-                                launched = false,
-                                landedOnTargetDisplay = false,
-                                effectiveDisplayId = externalDisplayId,
-                                message = WIRED_BLOCKED_MESSAGE
-                            )
-                        )
                     } else {
-                        // Tầng 3 (Smart View / Phản chiếu TV): mở ứng dụng sạch lên màn chiếu + thanh nổi DeX quay về Desktop!
-                        launchSmartViewMirrorFallback(context, packageName, resolvedActivity, externalDisplayId, placement, onResult)
+                        val nativeOk = tryStartStrictlyOnExternalDisplay(
+                            context = context,
+                            packageName = packageName,
+                            resolvedActivity = resolvedActivity,
+                            targetDisp = extDisp,
+                            placement = placement,
+                            requireDisplayAllowed = isWired
+                        )
+                        if (nativeOk) {
+                            onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
+                        } else if (isWired) {
+                            onResult(
+                                LaunchResult(
+                                    launched = false,
+                                    landedOnTargetDisplay = false,
+                                    effectiveDisplayId = externalDisplayId,
+                                    message = WIRED_BLOCKED_MESSAGE
+                                )
+                            )
+                        } else {
+                            launchSmartViewMirrorFallback(context, packageName, resolvedActivity, externalDisplayId, placement, onResult)
+                        }
                     }
                 }
+                return@prepareForSensitiveAppLaunch
             }
-            return
-        }
 
-        // Tầng 2: Native Multi-Display (ActivityOptions.launchDisplayId + LauncherApps)
-        val nativeOk = tryStartStrictlyOnExternalDisplay(
-            context = context,
-            packageName = packageName,
-            resolvedActivity = resolvedActivity,
-            targetDisp = extDisp,
-            placement = placement,
-            requireDisplayAllowed = isWired
-        )
-        if (nativeOk) {
-            onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
-        } else if (isWired) {
-            // Màn rời có dây: TUYỆT ĐỐI không đẩy ứng dụng về màn điện thoại!
-            onResult(
-                LaunchResult(
-                    launched = false,
-                    landedOnTargetDisplay = false,
-                    effectiveDisplayId = externalDisplayId,
-                    message = WIRED_BLOCKED_MESSAGE
-                )
+            // Tầng 2: Native Multi-Display (ActivityOptions.launchDisplayId + LauncherApps)
+            val nativeOk = tryStartStrictlyOnExternalDisplay(
+                context = context,
+                packageName = packageName,
+                resolvedActivity = resolvedActivity,
+                targetDisp = extDisp,
+                placement = placement,
+                requireDisplayAllowed = isWired
             )
-        } else {
-            // Tầng 3: Khi chưa bật Gỡ lỗi Wi-Fi hoặc màn Smart View chặn Activity độc lập ->
-            // mở chế độ Chiếu trực tiếp lên TV/Màn rời để ứng dụng vẫn chạy mượt.
-            launchSmartViewMirrorFallback(context, packageName, resolvedActivity, externalDisplayId, placement, onResult)
+            if (nativeOk) {
+                onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
+            } else if (isWired) {
+                onResult(
+                    LaunchResult(
+                        launched = false,
+                        landedOnTargetDisplay = false,
+                        effectiveDisplayId = externalDisplayId,
+                        message = WIRED_BLOCKED_MESSAGE
+                    )
+                )
+            } else {
+                launchSmartViewMirrorFallback(context, packageName, resolvedActivity, externalDisplayId, placement, onResult)
+            }
         }
     }
 
@@ -409,67 +406,83 @@ object CoverAppLauncher {
                 message = "Không tìm thấy điểm khởi chạy cho ứng dụng $packageName"
             )
 
-        // Chế độ An toàn Ngân hàng: tự ẩn sạch lớp phủ Pixdesk TRƯỚC khi khung hình ngân hàng đầu tiên xuất hiện!
+        // Chế độ An toàn Trợ năng: tự ẩn lớp phủ & tạm ẩn sạch Trợ năng Pixdesk (sẽ tự bật lại khi quay về Pixdesk!)
         val isBankingApp = BankingAppCompat.isBankingOrSensitiveApp(packageName)
-        prepareBankingSafeModeIfNeeded(packageName)
+        val isA11ySensitive = AccessibilityGuardManager.shouldProtectPackage(context, packageName)
+        if (isA11ySensitive) {
+            prepareBankingSafeModeIfNeeded(packageName)
+        }
 
         // Trường hợp 1: Mở ứng dụng trên CHÍNH màn hình hiện tại (Màn trong / Màn hình ngoài Flex Window)
         if (targetDisplayId == currentDisplayId) {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             val isOnCoverDisplay = currentDisplayId != Display.DEFAULT_DISPLAY
 
-            // Khi đang ở Màn ngoài Flex Window (Z Flip 5 Display #1):
-            // 1. Đánh dấu ưu tiên TUYỆT ĐỐI cho ứng dụng sắp mở (chống chuyển cảnh liên tục về lại Pixdesk!).
-            // 2. Tự động nhận dạng chế độ Auto an toàn cho từng app (KHÔNG BAO GIỜ thay đổi wm size, không gây lag!).
-            // 3. Khởi chạy trực tiếp trên màn hình ngoài Flex Window — không đề nghị mở màn hình trong!
-            if (isOnCoverDisplay) {
-                CoverSessionStore.recordCoverUserAppLaunch(packageName)
-                if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
-                    // Auto-Safe thông minh cho từng loại app: chỉ áp mật độ nhẹ an toàn cho Ngân hàng/Game, không gọi wm thừa gây lag app thường!
-                    val isLikelyGame = isLikelyGamePackage(context, packageName)
-                    if (isBankingApp) {
-                        WirelessAdbEngine.applyDisplayDensityAsync(currentDisplayId, 268, isCoverDisplay = true)
-                    } else if (isLikelyGame) {
-                        WirelessAdbEngine.applyDisplayDensityAsync(currentDisplayId, 260, isCoverDisplay = true)
-                    }
-                    WirelessAdbEngine.launchAppOnCoverDisplayAsync(
-                        packageName = packageName,
-                        activityName = resolvedActivity,
-                        coverDisplayId = currentDisplayId
-                    ) { adbOk ->
-                        if (!adbOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                            val coverOpts = buildDisplayOptions(currentDisplayId, null)
-                            val ok = runCatching { context.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)
-                            if (!ok) {
-                                val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
-                                if (cn != null) {
-                                    val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-                                    runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, coverOpts.toBundle()) }
+            fun performCoverOrLocalStart() {
+                if (isOnCoverDisplay) {
+                    CoverSessionStore.recordCoverUserAppLaunch(packageName)
+                    if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
+                        // KHÔNG ghi đè wm density màn ngoài để giữ chuẩn Good Lock & Samsung Cover Home mặc định 100%!
+                        WirelessAdbEngine.launchAppOnCoverDisplayAsync(
+                            packageName = packageName,
+                            activityName = resolvedActivity,
+                            coverDisplayId = currentDisplayId
+                        ) { adbOk ->
+                            if (!adbOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                                val coverOpts = buildDisplayOptions(currentDisplayId, null)
+                                val ok = runCatching { context.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)
+                                if (!ok) {
+                                    val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
+                                    if (cn != null) {
+                                        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+                                        runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, coverOpts.toBundle()) }
+                                    }
                                 }
                             }
                         }
+                        return
                     }
-                    return LaunchResult(true, true, currentDisplayId)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                    val coverOpts = buildDisplayOptions(currentDisplayId, null)
-                    val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
-                    if (cn != null) {
-                        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-                        if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, coverOpts.toBundle()); true }.getOrDefault(false)) {
-                            return LaunchResult(true, true, currentDisplayId)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                        val coverOpts = buildDisplayOptions(currentDisplayId, null)
+                        val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
+                        if (cn != null) {
+                            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+                            if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, coverOpts.toBundle()); true }.getOrDefault(false)) {
+                                return
+                            }
+                        }
+                        if (runCatching { context.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)) {
+                            return
                         }
                     }
-                    if (runCatching { context.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)) {
-                        return LaunchResult(true, true, currentDisplayId)
+                }
+
+                val bounds = if (isBankingApp || isOnCoverDisplay) null else computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
+                launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                if (bounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val opts = ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }
+                    if (runCatching { context.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
+                        return
                     }
                 }
+                tryStartLocallyBulletproof(context, packageName, resolvedActivity, launchIntent)
             }
 
-            val bounds = if (isBankingApp || isOnCoverDisplay) null else computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
+            if (isA11ySensitive) {
+                AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
+                    performCoverOrLocalStart()
+                }
+                return LaunchResult(true, true, currentDisplayId)
+            }
 
+            if (isOnCoverDisplay) {
+                performCoverOrLocalStart()
+                return LaunchResult(true, true, currentDisplayId)
+            }
+
+            val bounds = if (isBankingApp) null else computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
             launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             if (bounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val opts = ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }
@@ -477,30 +490,44 @@ object CoverAppLauncher {
                     return LaunchResult(true, true, currentDisplayId)
                 }
             }
-
             if (tryStartLocallyBulletproof(context, packageName, resolvedActivity, launchIntent)) {
                 return LaunchResult(true, true, currentDisplayId)
             }
-
             return LaunchResult(false, false, currentDisplayId, "Hệ thống không cho phép mở ứng dụng này lúc này.")
         }
 
         // Trường hợp 2: Mở ứng dụng XUYÊN MÀN HÌNH sang targetDisplayId khác (Màn rời DeX hoặc Flex Window)
         if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
-            if (isBankingApp) {
-                WirelessAdbEngine.launchAppOnCoverDisplayAsync(
-                    packageName = packageName,
-                    activityName = resolvedActivity,
-                    coverDisplayId = targetDisplayId
-                )
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val targetIsCover = dm.getDisplay(targetDisplayId)?.let { com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(it) } == true
+            val runLaunch: () -> Unit = {
+                if (targetIsCover) {
+                    CoverSessionStore.recordCoverUserAppLaunch(packageName)
+                    WirelessAdbEngine.launchAppOnCoverDisplayAsync(
+                        packageName = packageName,
+                        activityName = resolvedActivity,
+                        coverDisplayId = targetDisplayId
+                    )
+                } else if (isBankingApp) {
+                    WirelessAdbEngine.launchAppOnCoverDisplayAsync(
+                        packageName = packageName,
+                        activityName = resolvedActivity,
+                        coverDisplayId = targetDisplayId
+                    )
+                } else {
+                    val useFreeform = placement != DexWindowPlacement.FULLSCREEN
+                    WirelessAdbEngine.launchAppOnExternalDisplayAsync(
+                        packageName = packageName,
+                        activityName = resolvedActivity,
+                        displayId = targetDisplayId,
+                        freeform = useFreeform
+                    )
+                }
+            }
+            if (isA11ySensitive) {
+                AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName, runLaunch)
             } else {
-                val useFreeform = placement != DexWindowPlacement.FULLSCREEN
-                WirelessAdbEngine.launchAppOnExternalDisplayAsync(
-                    packageName = packageName,
-                    activityName = resolvedActivity,
-                    displayId = targetDisplayId,
-                    freeform = useFreeform
-                )
+                runLaunch()
             }
             return LaunchResult(true, true, targetDisplayId)
         }
@@ -661,19 +688,46 @@ object CoverAppLauncher {
         return null
     }
 
-    /** Màn chiếu không dây (Smart View / Miracast / màn ảo) — Android không cho ứng dụng khác chạy độc lập trên đó. */
+    /**
+     * Phân biệt chính xác màn chiếu không dây (Smart View / Miracast / Virtual) với màn rời vật lý có dây (HDMI / USB-C DP / DELL / LG / ASUS / SAMSUNG Monitor):
+     * - Chỉ coi là màn chiếu không dây khi thực sự có kiểu TYPE_WIFI/OVERLAY/VIRTUAL hoặc tên chứa từ khóa không dây/ảo!
+     * - Màn hình rời có dây mang tên hãng (VD: "DELL U2419H", "LG FULL HD", "SAMSUNG") luôn được nhận là màn vật lý độc lập!
+     */
     fun isWirelessOrMirrorDisplay(display: Display): Boolean {
         val type = runCatching {
             Display::class.java.getMethod("getType").invoke(display) as Int
         }.getOrNull()
         // Display.TYPE_EXTERNAL = 2 (HDMI / USB-C DisplayPort), TYPE_WIFI = 3, TYPE_OVERLAY = 4, TYPE_VIRTUAL = 5
-        if (type != null) return type != 2
-        // Display.FLAG_TRUSTED (1 << 7): màn hình vật lý tin cậy -> cho phép ứng dụng chạy độc lập
-        if ((display.flags and (1 shl 7)) != 0) return false
+        if (type == 2) return false
+        if (type != null && type in 3..5) return true
+
         val name = display.name.orEmpty().lowercase()
-        if (name.contains("hdmi") || name.contains("displayport") || name.contains("usb")) return false
-        // Không chắc chắn -> coi là màn chiếu không dây (giữ chế độ phản chiếu dự phòng an toàn)
-        return true
+        val hasWirelessKeyword = name.contains("wifi") ||
+            name.contains("wi-fi") ||
+            name.contains("wfd") ||
+            name.contains("miracast") ||
+            name.contains("smart view") ||
+            name.contains("smartview") ||
+            name.contains("wireless") ||
+            name.contains("cast") ||
+            name.contains("virtual") ||
+            name.contains("overlay") ||
+            name.contains("mirror") ||
+            name.contains("scrcpy") ||
+            name.contains("airplay")
+        if (hasWirelessKeyword) return true
+
+        // Display.FLAG_TRUSTED (1 << 7) hoặc FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS (1 << 6) -> màn vật lý tin cậy
+        if ((display.flags and ((1 shl 7) or (1 shl 6))) != 0) return false
+        if (name.contains("hdmi") || name.contains("displayport") || name.contains("usb") ||
+            name.contains("monitor") || name.contains("dell") || name.contains("asus") ||
+            name.contains("benq") || name.contains("viewsonic") || name.contains("aoc") ||
+            name.contains("philips") || name.contains("acer") || name.contains("hp")
+        ) {
+            return false
+        }
+        // Mặc định màn rời ngoài không có từ khóa không dây được xử lý như màn vật lý hỗ trợ chạy ứng dụng độc lập!
+        return false
     }
 
     /** Đã bật chế độ cửa sổ Desktop (freeform) cho màn rời qua Gỡ lỗi Wi-Fi hay chưa. */
