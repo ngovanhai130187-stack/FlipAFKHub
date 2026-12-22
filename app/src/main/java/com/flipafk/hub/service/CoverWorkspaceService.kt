@@ -53,6 +53,7 @@ import com.flipafk.hub.dex.DexWindowOverlayHost
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.WindowSessionCard
+import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 
 /**
  * Foreground Service duy trì liên tục cả 2 chế độ màn phụ trên Galaxy Z Flip 5:
@@ -144,6 +145,7 @@ class CoverWorkspaceService : Service() {
         appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
         AccessibilityGuardManager.init(applicationContext)
+        SnapdragonThermalRamGovernor.start(applicationContext)
         createChannel()
         if (!listenerRegistered) {
             displayManager.registerDisplayListener(displayListener, mainHandler)
@@ -617,7 +619,8 @@ class CoverWorkspaceService : Service() {
                 onQuickPanel = { showDesktopThen { it.toggleQuickPanelFromTouchpad() } },
                 onNotifications = { showDesktopThen { it.toggleNotificationsFromTouchpad() } },
                 onScreenshot = { FlipControlAccessibilityService.performTakeScreenshot() },
-                onKeyboard = { FlipControlAccessibilityService.toggleFloatingKeyboard(extDisplayId) }
+                onKeyboard = { FlipControlAccessibilityService.toggleFloatingKeyboard(extDisplayId) },
+                onAlilyAi = { showDesktopThen { it.openAlilyAiFromRemote() } }
             )
         )
         if (taskbar.show()) {

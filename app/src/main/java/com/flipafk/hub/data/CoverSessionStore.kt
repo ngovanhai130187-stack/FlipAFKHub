@@ -21,6 +21,7 @@ data class CoverSharedState(
     val activeCoverDisplayId: Int? = null,
     val lastSystemBlockMessage: String? = null,
     val mirrorLaunchNonce: Long = 0L,
+    val emergencyAlilyVoiceNonce: Long = 0L,
     val lastCoverUserAppPkg: String? = null,
     val lastCoverUserAppLaunchMs: Long = 0L,
     val lastCoverUserAppSeenMs: Long = 0L,
@@ -59,6 +60,10 @@ object CoverSessionStore {
 
     fun notifyMirroredAppLaunched() {
         _state.update { it.copy(mirrorLaunchNonce = System.currentTimeMillis()) }
+    }
+
+    fun triggerEmergencyAlilyVoice() {
+        _state.update { it.copy(emergencyAlilyVoiceNonce = System.currentTimeMillis()) }
     }
 
     fun recordCoverUserAppLaunch(packageName: String) {

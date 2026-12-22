@@ -54,6 +54,7 @@ import com.flipafk.hub.model.PixdeskNotificationItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.model.QuickToolId
+import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.DexVirtualKeyboardConsumer
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -91,6 +92,7 @@ interface DexDesktopHost {
     fun toggleNotificationsFromTouchpad()
     fun handleBackFromRemote(): Boolean
     fun launchAppFromRemote(app: AppItem)
+    fun openAlilyAiFromRemote()
     fun dismiss()
 }
 
@@ -137,6 +139,7 @@ class DexPcPresentation(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DexPeripheralManager.start(hostContext)
+        SnapdragonThermalRamGovernor.start(hostContext)
         val built = DexDesktopSurface(
             uiContext = context,
             hostContext = hostContext,
@@ -205,6 +208,7 @@ class DexPcPresentation(
     override fun toggleNotificationsFromTouchpad() { surface?.toggleNotificationsFromTouchpad() }
     override fun handleBackFromRemote(): Boolean = surface?.handleBackFromRemote() == true
     override fun launchAppFromRemote(app: AppItem) { surface?.launchAppFromRemote(app) }
+    override fun openAlilyAiFromRemote() { surface?.openAlilyAiOnDex() }
 
     override fun dismiss() {
         surface?.dispose()
@@ -235,6 +239,7 @@ class DexWindowOverlayHost(
     fun show() {
         if (showing) return
         DexPeripheralManager.start(hostContext)
+        SnapdragonThermalRamGovernor.start(hostContext)
         val displayCtx = hostContext.createDisplayContext(externalDisplay)
         val overlayCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
@@ -312,6 +317,7 @@ class DexWindowOverlayHost(
     override fun toggleNotificationsFromTouchpad() { surface?.toggleNotificationsFromTouchpad() }
     override fun handleBackFromRemote(): Boolean = surface?.handleBackFromRemote() == true
     override fun launchAppFromRemote(app: AppItem) { surface?.launchAppFromRemote(app) }
+    override fun openAlilyAiFromRemote() { surface?.openAlilyAiOnDex() }
 
     override fun dismiss() {
         val view = surface?.rootLayout
@@ -1271,6 +1277,125 @@ private class DexDesktopSurface(
         bottomRow.addView(qsPeripheralsChip)
         quickPanelOverlay.addView(bottomRow)
 
+        // HÀNG 5.5 (V1.1.1): One UI 9 DeX Pro — Nhiệt/RAM SD 8 Gen 2, 1080p/2K, Chia cửa sổ Freeform & Tự ẩn Taskbar!
+        val proDexCard = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            background = pillBg("#20242E", 20)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val thermalSnap = SnapdragonThermalRamGovernor.state.value
+        val proHeader = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        proHeader.addView(TextView(uiContext).apply {
+            text = "SD8G2: ${thermalSnap.shortBadgeVi}"
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (thermalSnap.reducedEffects) Color.parseColor("#FDE047") else Color.parseColor("#6EE7B7"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        lateinit var autoHideChip: TextView
+        autoHideChip = TextView(uiContext).apply {
+            fun syncLabel() {
+                val on = currentSettings.autoHideDexTaskbar
+                text = if (on) "Ẩn Bar: BẬT" else "Ẩn Bar: TẮT"
+                setTextColor(if (on) Color.parseColor("#052E16") else Color.parseColor("#CBD5E1"))
+                background = pillBg(if (on) "#34D399" else "#333A4A", 12)
+            }
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            syncLabel()
+            setOnClickListener {
+                val next = currentSettings.copy(autoHideDexTaskbar = !currentSettings.autoHideDexTaskbar)
+                currentSettings = next
+                appRepository.savePixdeskSettings(next)
+                syncLabel()
+                Toast.makeText(
+                    hostContext,
+                    if (next.autoHideDexTaskbar) "Đã BẬT Tự động ẩn Taskbar One UI 9" else "Đã TẮT Tự động ẩn Taskbar",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        proHeader.addView(autoHideChip)
+        proDexCard.addView(proHeader)
+
+        fun miniProChip(label: String, bgHex: String, onTap: () -> Unit): TextView = TextView(uiContext).apply {
+            text = label
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            background = pillBg(bgHex, 12)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(4)
+            }
+            setOnClickListener { onTap() }
+        }
+
+        // Dòng độ phân giải 1080p / 2K / Gốc EDID
+        val resRow = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        }
+        DexResolutionPreset.entries.forEach { preset ->
+            val selected = currentSettings.dexResolutionPreset == preset.id
+            resRow.addView(miniProChip(preset.label, if (selected) "#2563EB" else "#2F3545") {
+                val next = currentSettings.copy(dexResolutionPreset = preset.id)
+                currentSettings = next
+                appRepository.savePixdeskSettings(next)
+                DexFreeformWindowManager.applyExternalResolutionAsync(hostContext, externalDisplay.displayId, preset) { _, msg ->
+                    Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        proDexCard.addView(resRow)
+
+        // Dòng chia cửa sổ Freeform & Chế độ làm việc 1 chạm
+        val snapRow = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        }
+        snapRow.addView(miniProChip("◧ Trái", "#1E3A5F") {
+            hideAllPopups()
+            DexFreeformWindowManager.snapTopTaskOnExternalAsync(hostContext, externalDisplay.displayId, OneUi9SnapMode.SNAP_LEFT_HALF) { _, m ->
+                Toast.makeText(hostContext, m, Toast.LENGTH_SHORT).show()
+            }
+        })
+        snapRow.addView(miniProChip("◨ Phải", "#1E3A5F") {
+            hideAllPopups()
+            DexFreeformWindowManager.snapTopTaskOnExternalAsync(hostContext, externalDisplay.displayId, OneUi9SnapMode.SNAP_RIGHT_HALF) { _, m ->
+                Toast.makeText(hostContext, m, Toast.LENGTH_SHORT).show()
+            }
+        })
+        snapRow.addView(miniProChip("⬜ Full", "#1E3A5F") {
+            hideAllPopups()
+            DexFreeformWindowManager.snapTopTaskOnExternalAsync(hostContext, externalDisplay.displayId, OneUi9SnapMode.MAXIMIZE_ABOVE_TASKBAR) { _, m ->
+                Toast.makeText(hostContext, m, Toast.LENGTH_SHORT).show()
+            }
+        })
+        snapRow.addView(miniProChip("✦ Làm việc", "#4C1D95") {
+            hideAllPopups()
+            DexFreeformWindowManager.runMultiStepWorkflowAsync(hostContext, externalDisplay.displayId, "work_mode", quickActions) { _, m ->
+                Toast.makeText(hostContext, m, Toast.LENGTH_LONG).show()
+            }
+        })
+        proDexCard.addView(snapRow)
+        quickPanelOverlay.addView(proDexCard)
+
         // HÀNG 6: Cập nhật tự động Pixdesk & Thoát DeX
         val footerRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1798,6 +1923,11 @@ private class DexDesktopSurface(
         return true
     }
 
+    fun openAlilyAiOnDex() {
+        hideAllPopups()
+        openWebUrlInDexWindow("https://gemini.google.com", "Alily AI · One UI 9 DeX", null)
+    }
+
     fun launchAppFromRemote(app: AppItem) {
         if (!isShowingProvider()) return
         mainHandler.post { launchAppFromDex(app) }
@@ -2235,6 +2365,26 @@ private class DexDesktopSurface(
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val keyCode = event.keyCode
 
+        // Alt + Space hoặc Ctrl + Shift + A: Gọi nhanh Trợ lý Alily AI ngay trên màn hình DeX!
+        if ((keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed) ||
+            (keyCode == KeyEvent.KEYCODE_A && event.isCtrlPressed && event.isShiftPressed)
+        ) {
+            mainHandler.post { openAlilyAiOnDex() }
+            return true
+        }
+        // Win + Trái / Phải / Lên: Chia đôi 50/50 hoặc Phóng to cửa sổ Freeform tức thì chuẩn PC!
+        if (event.isMetaPressed && keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            DexFreeformWindowManager.snapTopTaskOnExternalAsync(hostContext, externalDisplay.displayId, OneUi9SnapMode.SNAP_LEFT_HALF)
+            return true
+        }
+        if (event.isMetaPressed && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            DexFreeformWindowManager.snapTopTaskOnExternalAsync(hostContext, externalDisplay.displayId, OneUi9SnapMode.SNAP_RIGHT_HALF)
+            return true
+        }
+        if (event.isMetaPressed && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            DexFreeformWindowManager.snapTopTaskOnExternalAsync(hostContext, externalDisplay.displayId, OneUi9SnapMode.MAXIMIZE_ABOVE_TASKBAR)
+            return true
+        }
         // Phím Windows / Meta: Mở hoặc đóng Ngăn kéo ứng dụng One UI 8 DeX
         if (keyCode == KeyEvent.KEYCODE_META_LEFT || keyCode == KeyEvent.KEYCODE_META_RIGHT) {
             mainHandler.post { toggleAppsDrawer() }
@@ -2771,9 +2921,8 @@ private class DexDesktopSurface(
                 QuickToolId.FLOATING_KB.id -> DexTileSpec("⌨", "Phím ảo", kbOn) {
                     FlipControlAccessibilityService.toggleFloatingKeyboard(externalDisplay.displayId)
                 }
-                QuickToolId.LILY_AI.id -> DexTileSpec("✦", "Lily AI", false) {
-                    hideAllPopups()
-                    openWebUrlInDexWindow("https://gemini.google.com", "Lily AI Box · DeX PC", null)
+                QuickToolId.LILY_AI.id -> DexTileSpec("✦", "Alily AI", false) {
+                    openAlilyAiOnDex()
                 }
                 QuickToolId.KB_LANG.id -> DexTileSpec(
                     if (currentSettings.keyboardVietnameseTelex) "VI" else "EN",

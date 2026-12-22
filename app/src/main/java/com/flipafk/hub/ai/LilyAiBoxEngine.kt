@@ -1,8 +1,18 @@
 package com.flipafk.hub.ai
 
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.net.Uri
+import android.view.Display
+import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.dex.DexFreeformWindowManager
+import com.flipafk.hub.dex.DexResolutionPreset
+import com.flipafk.hub.dex.OneUi9SnapMode
+import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
+import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.driving.VIETNAM_QCVN_ROAD_SIGNS
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -143,10 +153,20 @@ data class LilyMemoryNote(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
+data class AlilyPendingToolAction(
+    val id: String = UUID.randomUUID().toString(),
+    val toolId: String,
+    val title: String,
+    val detail: String,
+    val adbPreview: String,
+    val param: String = ""
+)
+
 data class LilyAiConfig(
     val provider: LilyAiProvider = LilyAiProvider.BUILT_IN_FREE,
     val persona: LilyPersona = LilyPersona.COMPANION,
     val apiKey: String = "",
+    val cloudProjectId: String = "",
     val customBaseUrl: String = "",
     val customModel: String = "",
     val autoSpeakReplies: Boolean = true,
@@ -162,7 +182,9 @@ data class LilyAiUiState(
     val isThinking: Boolean = false,
     val lastReplyNonce: Long = 0L,
     val latestAssistantSpeechText: String = "",
-    val statusLine: String = "Lily AI Box sẵn sàng trò chuyện & điều khiển thiết bị"
+    val statusLine: String = "Alily AI · One UI 9 sẵn sàng trò chuyện & điều khiển DeX",
+    val pendingToolAction: AlilyPendingToolAction? = null,
+    val isKeystoreEncrypted: Boolean = false
 )
 
 /**
@@ -198,11 +220,22 @@ object LilyAiBoxEngine {
         if (initialized) return
         initialized = true
         val ctx = context.applicationContext
+        SnapdragonThermalRamGovernor.start(ctx)
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        // Tự động di trú API Key cũ (nếu có) sang Android Keystore AES-256-GCM bảo mật phần cứng!
+        val legacyKey = prefs.getString(KEY_API_KEY, "") ?: ""
+        var resolvedKey = AlilySecureKeyVault.readApiKeyDecrypted(ctx)
+        if (resolvedKey.isBlank() && legacyKey.isNotBlank()) {
+            if (AlilySecureKeyVault.saveApiKeyEncrypted(ctx, legacyKey)) {
+                prefs.edit().remove(KEY_API_KEY).apply()
+            }
+            resolvedKey = legacyKey
+        }
         val cfg = LilyAiConfig(
             provider = LilyAiProvider.fromId(prefs.getString(KEY_PROVIDER, null)),
             persona = LilyPersona.fromId(prefs.getString(KEY_PERSONA, null)),
-            apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
+            apiKey = resolvedKey,
+            cloudProjectId = AlilySecureKeyVault.readCloudProjectId(ctx),
             customBaseUrl = prefs.getString(KEY_BASE_URL, "") ?: "",
             customModel = prefs.getString(KEY_MODEL, "") ?: "",
             autoSpeakReplies = prefs.getBoolean(KEY_AUTO_SPEAK, true),
@@ -216,30 +249,90 @@ object LilyAiBoxEngine {
             messages = loadedMsgs,
             memories = loadedMems,
             config = cfg,
-            statusLine = "${cfg.persona.title} · ${cfg.provider.label}"
+            statusLine = "${cfg.persona.title} · ${cfg.provider.label}",
+            isKeystoreEncrypted = AlilySecureKeyVault.isHardwareKeystoreActive()
         )
     }
 
     fun updateConfig(context: Context, next: LilyAiConfig) {
         val clamped = next.copy(voiceSpeechRate = next.voiceSpeechRate.coerceIn(0.72f, 1.15f))
         val ctx = context.applicationContext
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        val encryptedOk = AlilySecureKeyVault.saveApiKeyEncrypted(ctx, clamped.apiKey.trim())
+        AlilySecureKeyVault.saveCloudProjectId(ctx, clamped.cloudProjectId)
+        val editor = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_PROVIDER, clamped.provider.id)
             .putString(KEY_PERSONA, clamped.persona.id)
-            .putString(KEY_API_KEY, clamped.apiKey.trim())
             .putString(KEY_BASE_URL, clamped.customBaseUrl.trim())
             .putString(KEY_MODEL, clamped.customModel.trim())
             .putBoolean(KEY_AUTO_SPEAK, clamped.autoSpeakReplies)
             .putFloat(KEY_VOICE_RATE, clamped.voiceSpeechRate)
             .putBoolean(KEY_CONTINUOUS_VOICE, clamped.continuousVoiceMode)
             .putString(KEY_NICKNAME, clamped.userNickname.trim().ifBlank { "Bạn" })
-            .apply()
+        if (encryptedOk) {
+            editor.remove(KEY_API_KEY)
+        } else {
+            editor.putString(KEY_API_KEY, clamped.apiKey.trim())
+        }
+        editor.apply()
         _state.update {
             it.copy(
                 config = clamped,
-                statusLine = "${clamped.persona.title} · ${clamped.provider.label}"
+                statusLine = "${clamped.persona.title} · ${clamped.provider.label}",
+                isKeystoreEncrypted = encryptedOk
             )
         }
+    }
+
+    fun confirmPendingToolAction(context: Context, quickActions: QuickActionsController, approved: Boolean) {
+        val pending = _state.value.pendingToolAction ?: return
+        val ctx = context.applicationContext
+        _state.update { it.copy(pendingToolAction = null) }
+        if (!approved) {
+            appendAssistantReply(ctx, "Đã hủy thực thi lệnh **${pending.title}** theo yêu cầu của bạn.", "An toàn hệ thống")
+            return
+        }
+        val extId = findActiveExternalDisplayId(ctx)
+        when (pending.toolId) {
+            "work_mode", "cinema_mode" -> {
+                if (extId == null) {
+                    appendAssistantReply(ctx, "Chưa phát hiện màn hình rời HDMI/TV Smart View — hãy kết nối trước khi bật ${pending.title}.", "Alily DeX")
+                    return
+                }
+                DexFreeformWindowManager.runMultiStepWorkflowAsync(ctx, extId, pending.toolId, quickActions) { _, msg ->
+                    appendAssistantReply(ctx, msg, "Alily DeX Agent")
+                }
+            }
+            "dex_snap" -> {
+                if (extId == null) {
+                    appendAssistantReply(ctx, "Chưa phát hiện màn hình rời DeX để sắp xếp cửa sổ.", "Alily DeX")
+                    return
+                }
+                val mode = OneUi9SnapMode.entries.firstOrNull { it.id == pending.param } ?: OneUi9SnapMode.SNAP_LEFT_HALF
+                DexFreeformWindowManager.snapTopTaskOnExternalAsync(ctx, extId, mode) { _, msg ->
+                    appendAssistantReply(ctx, msg, "Alily DeX Agent")
+                }
+            }
+            "dex_resolution" -> {
+                if (extId == null) {
+                    appendAssistantReply(ctx, "Chưa phát hiện màn hình rời DeX để đổi độ phân giải.", "Alily DeX")
+                    return
+                }
+                val preset = DexResolutionPreset.fromId(pending.param)
+                DexFreeformWindowManager.applyExternalResolutionAsync(ctx, extId, preset) { _, msg ->
+                    appendAssistantReply(ctx, msg, "Alily DeX Agent")
+                }
+            }
+            else -> appendAssistantReply(ctx, "Đã hoàn tất lệnh ${pending.title}.", "Alily DeX Agent")
+        }
+    }
+
+    private fun findActiveExternalDisplayId(ctx: Context): Int? {
+        val dm = runCatching { ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager }.getOrNull() ?: return null
+        val presIds = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+            .filter { it.displayId != Display.DEFAULT_DISPLAY && it.state == Display.STATE_ON }
+            .map { it.displayId }
+            .toSet()
+        return dm.displays.firstOrNull { DisplayProfile.isRealExternalDisplay(it, presIds) }?.displayId
     }
 
     fun clearHistory(context: Context) {
@@ -499,6 +592,100 @@ object LilyAiBoxEngine {
             }
         }
 
+        // 10. (V1.1.1) ĐỌC THÔNG BÁO / TIN NHẮN MỚI RẢNH TAY (CỰC HỮU ÍCH CHO FULL COVER OS & LÁI XE!)
+        if (q.contains("đọc thông báo") || q.contains("doc thong bao") || q.contains("tin nhắn mới") || q.contains("tin nhan moi")) {
+            val list = PixdeskNotificationListenerService.notifications.value.take(5)
+            if (list.isEmpty()) {
+                return "Hiện chưa có thông báo hay tin nhắn mới nào đang chờ đọc." to "Thông báo"
+            }
+            val summary = buildString {
+                append("Bạn có **${list.size} thông báo gần nhất**:\n")
+                list.forEachIndexed { i, n ->
+                    append("${i + 1}. **${n.appName}** — ${n.title}: ${n.text.take(90)}\n")
+                }
+            }.trim()
+            return summary to "Đọc thông báo"
+        }
+
+        // 11. (V1.1.1) GIÁM SÁT NHIỆT ĐỘ & RAM SNAPDRAGON 8 GEN 2
+        if (q.contains("nhiệt độ") || q.contains("nhiet do") || q.contains("ram còn") || q.contains("kiểm tra ram")) {
+            SnapdragonThermalRamGovernor.refreshNow()
+            val th = SnapdragonThermalRamGovernor.state.value
+            val st = quickActions.readState()
+            return "Trạng thái **Snapdragon 8 Gen 2**:\n• Chế độ hiệu năng: **${th.tier.label}** (Blur One UI 9: ${th.blurRadiusPx}px)\n• RAM trống: **${"%.2f".format(th.availRamMb / 1024f)} GB / ${"%.1f".format(th.totalRamMb / 1024f)} GB**\n• Pin: **${st.batteryPercent}%** (${"%.1f".format(st.batteryTempC)}°C)" to "Snapdragon 8 Gen 2"
+        }
+
+        // 12. (V1.1.1) TÁC VỤ AGENT ĐIỀU KHIỂN SAMSUNG DeX QUA ADB (CÓ CỔNG XÁC NHẬN AN TOÀN!)
+        if (q.contains("chế độ làm việc") || q.contains("che do lam viec") || q.contains("work mode")) {
+            _state.update {
+                it.copy(
+                    pendingToolAction = AlilyPendingToolAction(
+                        toolId = "work_mode",
+                        title = "Chế độ làm việc DeX (Đa bước)",
+                        detail = "Mở Chrome (nửa trái 50%) + Ghi chú (nửa phải 50%) trên màn hình rời DeX & bật Không làm phiền.",
+                        adbPreview = "am start --display <EXT> --windowingMode 5 + am task resize 50/50"
+                    )
+                )
+            }
+            return "Mình đã chuẩn bị **Chế độ làm việc DeX**. Bạn bấm **Cho phép** ở thẻ xác nhận bên dưới để thực thi nhé!" to "Xác nhận an toàn"
+        }
+        if (q.contains("chế độ xem phim") || q.contains("che do xem phim") || q.contains("cinema mode")) {
+            _state.update {
+                it.copy(
+                    pendingToolAction = AlilyPendingToolAction(
+                        toolId = "cinema_mode",
+                        title = "Chế độ Xem phim DeX",
+                        detail = "Mở YouTube toàn màn hình trên DeX & bật Không làm phiền.",
+                        adbPreview = "am start --display <EXT> --windowingMode 1 com.google.android.youtube"
+                    )
+                )
+            }
+            return "Mình đã chuẩn bị **Chế độ Xem phim DeX**. Bấm **Cho phép** ở thẻ xác nhận để chạy ngay nhé!" to "Xác nhận an toàn"
+        }
+        if ((q.contains("chia đôi") || q.contains("chia doi") || q.contains("nửa trái") || q.contains("nửa phải")) &&
+            (q.contains("màn") || q.contains("man") || q.contains("cửa sổ") || q.contains("cua so") || q.contains("dex"))
+        ) {
+            val isRight = q.contains("phải") || q.contains("phai")
+            val snap = if (isRight) OneUi9SnapMode.SNAP_RIGHT_HALF else OneUi9SnapMode.SNAP_LEFT_HALF
+            _state.update {
+                it.copy(
+                    pendingToolAction = AlilyPendingToolAction(
+                        toolId = "dex_snap",
+                        title = "Chia cửa sổ DeX (${snap.label})",
+                        detail = "Sắp xếp ứng dụng đang nổi trên màn hình rời DeX sang ${snap.label} (chừa Taskbar).",
+                        adbPreview = "am task resize <TASK_ID> ${snap.id}",
+                        param = snap.id
+                    )
+                )
+            }
+            return "Mình đã sẵn sàng chia cửa sổ sang **${snap.label}**. Bấm **Cho phép** ở thẻ xác nhận bên dưới nhé!" to "Xác nhận an toàn"
+        }
+        if ((q.contains("độ phân giải") || q.contains("do phan giai") || q.contains("dex")) &&
+            (q.contains("2k") || q.contains("1440") || q.contains("1080") || q.contains("full hd"))
+        ) {
+            val preset = if (q.contains("2k") || q.contains("1440")) DexResolutionPreset.QHD_2K else DexResolutionPreset.FHD_1080P
+            _state.update {
+                it.copy(
+                    pendingToolAction = AlilyPendingToolAction(
+                        toolId = "dex_resolution",
+                        title = "Đổi độ phân giải DeX (${preset.label})",
+                        detail = "Cấu hình màn hình rời HDMI/TV sang ${preset.width}×${preset.height} @ ${preset.dpi}dpi.",
+                        adbPreview = "wm size ${preset.width}x${preset.height} -d <EXT>; wm density ${preset.dpi} -d <EXT>",
+                        param = preset.id
+                    )
+                )
+            }
+            return "Bấm **Cho phép** ở thẻ xác nhận để chuyển màn hình rời DeX sang **${preset.label}** nhé!" to "Xác nhận an toàn"
+        }
+        if ((q.contains("tự ẩn taskbar") || q.contains("tu an taskbar") || q.contains("ẩn thanh tác vụ"))) {
+            val repo = AppRepository(ctx)
+            val cur = AppRepository.settingsFlow.value
+            val wantOff = q.contains("tắt") || q.contains("hiện lại")
+            val nextVal = !wantOff
+            repo.savePixdeskSettings(cur.copy(autoHideDexTaskbar = nextVal))
+            return (if (nextVal) "Đã **BẬT** tự động ẩn thanh Taskbar One UI 9 DeX!" else "Đã **TẮT** tự động ẩn — Taskbar DeX sẽ luôn hiển thị cố định!") to "Alily DeX"
+        }
+
         return null
     }
 
@@ -537,8 +724,8 @@ object LilyAiBoxEngine {
         history: List<LilyChatMessage>,
         memories: List<LilyMemoryNote>
     ): String {
-        val model = cfg.customModel.ifBlank { cfg.provider.defaultModel }
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${Uri.encode(cfg.apiKey.trim())}"
+        val preferredModel = cfg.customModel.ifBlank { cfg.provider.defaultModel }
+        val modelsToTry = listOf(preferredModel, "gemini-2.5-flash").distinct()
 
         val contents = JSONArray()
         history.takeLast(12).forEach { msg ->
@@ -559,23 +746,41 @@ object LilyAiBoxEngine {
                 "generationConfig",
                 JSONObject().apply {
                     put("temperature", 0.7)
-                    put("maxOutputTokens", 700)
+                    put("maxOutputTokens", 750)
                 }
             )
+        }.toString()
+
+        val headers = buildMap {
+            put("x-goog-api-key", cfg.apiKey.trim())
+            if (cfg.cloudProjectId.isNotBlank()) {
+                put("x-goog-user-project", cfg.cloudProjectId.trim())
+            }
         }
 
-        val resp = postJson(endpoint, payload.toString(), headers = emptyMap())
-        val root = JSONObject(resp)
-        val cand = root.optJSONArray("candidates")?.optJSONObject(0)
-        val parts = cand?.optJSONObject("content")?.optJSONArray("parts")
-        val text = buildString {
-            if (parts != null) {
-                for (i in 0 until parts.length()) {
-                    append(parts.optJSONObject(i)?.optString("text").orEmpty())
-                }
+        var lastError: Throwable? = null
+        for (modelId in modelsToTry) {
+            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
+            val attempt = runCatching { postJson(endpoint, payload, headers = headers) }
+            if (attempt.isSuccess) {
+                val root = JSONObject(attempt.getOrThrow())
+                val cand = root.optJSONArray("candidates")?.optJSONObject(0)
+                val parts = cand?.optJSONObject("content")?.optJSONArray("parts")
+                val text = buildString {
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                        }
+                    }
+                }.trim()
+                return text.ifBlank { "Gemini không trả về nội dung lúc này. Bạn hãy thử hỏi lại nhé!" }
             }
-        }.trim()
-        return text.ifBlank { "Gemini không trả về nội dung lúc này. Bạn hãy thử hỏi lại nhé!" }
+            lastError = attempt.exceptionOrNull()
+            val errMsg = lastError?.message.orEmpty()
+            // Chỉ thử model dự phòng khi gặp 404 (model preview chưa mở cho tài khoản)
+            if (!errMsg.contains("404")) break
+        }
+        throw lastError ?: RuntimeException("Không thể kết nối Gemini API")
     }
 
     private fun callOpenAiCompatibleRest(

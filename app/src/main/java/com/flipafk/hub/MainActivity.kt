@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.cover.AppDisplayProfileStore
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
 import com.flipafk.hub.data.AccessibilityGuardManager
@@ -72,6 +73,7 @@ import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
@@ -139,6 +141,8 @@ class MainActivity : ComponentActivity() {
         val initSettings = appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
         AccessibilityGuardManager.init(applicationContext)
+        SnapdragonThermalRamGovernor.start(applicationContext)
+        AppDisplayProfileStore.init(applicationContext)
         DexPeripheralManager.start(applicationContext)
         WirelessAdbEngine.init(applicationContext)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
@@ -149,7 +153,7 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
 
         coverAutoRotateOn = initSettings.coverAutoRotateEnabled
-        coverManualRotDeg = 0
+        coverManualRotDeg = if (initSettings.coverAutoRotateEnabled) 0 else ((initSettings.coverRotationDegrees % 360) + 360) % 360
         orientationListener = object : OrientationEventListener(this) {
             override fun onOrientationChanged(orientation: Int) {
                 if (!coverAutoRotateOn || orientation == ORIENTATION_UNKNOWN) return
@@ -539,7 +543,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         // KHÔNG gọi requestedOrientation động trên Z Flip 5 Flex Window để tránh crash/đóng băng One UI SubScreenWindow!
-        updateMainCoverRotation(if (autoSensor) lastCoverSensorDeg else 0)
+        updateMainCoverRotation(if (autoSensor) lastCoverSensorDeg else coverManualRotDeg)
     }
 
     @Suppress("DEPRECATION")

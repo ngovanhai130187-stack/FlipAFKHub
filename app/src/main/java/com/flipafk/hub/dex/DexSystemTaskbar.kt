@@ -21,6 +21,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.AppItem
+import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +42,8 @@ class DexTaskbarActions(
     val onQuickPanel: () -> Unit,
     val onNotifications: () -> Unit,
     val onScreenshot: () -> Unit,
-    val onKeyboard: () -> Unit
+    val onKeyboard: () -> Unit,
+    val onAlilyAi: () -> Unit = {}
 )
 
 /**
@@ -80,6 +82,10 @@ class DexSystemTaskbar(
     private val compact = widthDp < 720f
 
     private var root: FrameLayout? = null
+    private var rootLayoutParams: WindowManager.LayoutParams? = null
+    private var contentRow: FrameLayout? = null
+    private var autoHideHandle: View? = null
+    private var isCollapsedAutoHide = false
     private lateinit var appsRow: LinearLayout
     private lateinit var netGlyph: DexGlyphView
     private lateinit var btGlyph: DexGlyphView
@@ -99,24 +105,63 @@ class DexSystemTaskbar(
     private fun sdp(v: Int): Int = (v * density * scale).toInt().coerceAtLeast(1)
     private fun dp(v: Int): Int = (v * density).toInt().coerceAtLeast(1)
 
+    private val autoHideCollapseRunnable = Runnable {
+        if (AppRepository.settingsFlow.value.autoHideDexTaskbar && !isCollapsedAutoHide) {
+            setAutoHideCollapsed(true)
+        }
+    }
+
     private val refreshRunnable = object : Runnable {
         override fun run() {
+            SnapdragonThermalRamGovernor.refreshNow()
             refresh()
-            mainHandler.postDelayed(this, 20_000L)
+            val pollMs = SnapdragonThermalRamGovernor.state.value.tier.statusPollMs
+            mainHandler.postDelayed(this, pollMs)
         }
+    }
+
+    private fun scheduleAutoHideIfEnabled() {
+        mainHandler.removeCallbacks(autoHideCollapseRunnable)
+        if (AppRepository.settingsFlow.value.autoHideDexTaskbar) {
+            mainHandler.postDelayed(autoHideCollapseRunnable, 6_500L)
+        } else if (isCollapsedAutoHide) {
+            setAutoHideCollapsed(false)
+        }
+    }
+
+    private fun setAutoHideCollapsed(collapsed: Boolean) {
+        val bar = root ?: return
+        val lp = rootLayoutParams ?: return
+        isCollapsedAutoHide = collapsed
+        contentRow?.visibility = if (collapsed) View.GONE else View.VISIBLE
+        autoHideHandle?.visibility = if (collapsed) View.VISIBLE else View.GONE
+        lp.height = if (collapsed) dp(10) else heightPx
+        runCatching { wm.updateViewLayout(bar, lp) }
+    }
+
+    private fun buildGlassBackground(blurActive: Boolean): GradientDrawable {
+        val topHex = if (blurActive) "#B8141822" else "#F2131417"
+        val botHex = if (blurActive) "#CE0B0E16" else "#F20C0D10"
+        return GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor(topHex), Color.parseColor(botHex))
+        )
     }
 
     fun show(): Boolean {
         if (root != null) return true
+        val thermal = SnapdragonThermalRamGovernor.state.value
+        val blurAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            thermal.blurRadiusPx > 0 &&
+            runCatching { wm.isCrossWindowBlurEnabled }.getOrDefault(false)
+
+        val container = FrameLayout(ctx)
         val bar = FrameLayout(ctx).apply {
             setPadding(sdp(8), 0, sdp(10), 0)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#F2131417"), Color.parseColor("#F20C0D10"))
-            )
+            background = buildGlassBackground(blurAllowed)
         }
-        // Vạch sáng mảnh cạnh trên giống One UI 9 DeX
-        bar.addView(View(ctx).apply { setBackgroundColor(Color.parseColor("#1FFFFFFF")) },
+        // Vạch sáng mảnh cạnh trên giống kính lỏng One UI 9 DeX
+        bar.addView(View(ctx).apply { setBackgroundColor(Color.parseColor("#2EFFFFFF")) },
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 1, Gravity.TOP))
 
         // 1. TRÁI: Đa nhiệm · Trang chủ · Quay lại
@@ -151,6 +196,26 @@ class DexSystemTaskbar(
             gravity = Gravity.CENTER_VERTICAL
         }
         if (!compact) {
+            // Nút Alily AI kính lỏng phát sáng ngay trên Taskbar One UI 9!
+            val alilyBtn = TextView(ctx).apply {
+                text = "✦"
+                textSize = 14f * scale
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#7DD3FC"))
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#332563EB"))
+                    cornerRadius = sdp(14).toFloat()
+                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                }
+                layoutParams = LinearLayout.LayoutParams(sdp(34), sdp(32)).apply { marginEnd = sdp(4) }
+                contentDescription = "Alily AI"
+                setOnClickListener {
+                    scheduleAutoHideIfEnabled()
+                    actions.onAlilyAi()
+                }
+            }
+            right.addView(alilyBtn)
             right.addView(glyphButton(DexGlyph.SCREENSHOT, "Chụp màn hình") { actions.onScreenshot() })
             if (FlipControlAccessibilityService.isEnabled) {
                 kbGlyph = glyphButton(DexGlyph.KEYBOARD, "Bàn phím ảo") { actions.onKeyboard() }
@@ -217,26 +282,70 @@ class DexSystemTaskbar(
         bar.addView(right, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END or Gravity.CENTER_VERTICAL))
 
+        container.addView(bar, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        // Dải kéo mỏng lộ ra khi bật "Tự động ẩn Taskbar One UI 9" — chạm hoặc rê chuột xuống cạnh đáy để bung lại!
+        val peekHandle = FrameLayout(ctx).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.TRANSPARENT)
+            addView(
+                View(ctx).apply {
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#B338BDF8"))
+                        cornerRadius = dp(4).toFloat()
+                    }
+                },
+                FrameLayout.LayoutParams(dp(120), dp(4), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    bottomMargin = dp(2)
+                }
+            )
+            setOnClickListener {
+                setAutoHideCollapsed(false)
+                scheduleAutoHideIfEnabled()
+            }
+            setOnHoverListener { _, _ ->
+                if (isCollapsedAutoHide) {
+                    setAutoHideCollapsed(false)
+                    scheduleAutoHideIfEnabled()
+                }
+                false
+            }
+        }
+        container.addView(peekHandle, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, dp(10), Gravity.BOTTOM
+        ))
+        contentRow = bar
+        autoHideHandle = peekHandle
+
+        val lpFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+            if (blurAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0
+
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             heightPx,
             windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            lpFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM
             windowAnimations = 0
             title = "PixdeskDexTaskbar"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                blurBehindRadius = if (blurAllowed) thermal.blurRadiusPx else 0
+            }
         }
 
-        val added = runCatching { wm.addView(bar, lp); true }.getOrDefault(false)
+        val added = runCatching { wm.addView(container, lp); true }.getOrDefault(false)
         if (!added) return false
-        root = bar
+        root = container
+        rootLayoutParams = lp
         refresh()
+        scheduleAutoHideIfEnabled()
         mainHandler.removeCallbacks(refreshRunnable)
-        mainHandler.postDelayed(refreshRunnable, 20_000L)
+        mainHandler.postDelayed(refreshRunnable, thermal.tier.statusPollMs)
         scope.launch {
             allApps = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
             renderApps(force = true)
@@ -246,9 +355,13 @@ class DexSystemTaskbar(
 
     fun dismiss() {
         mainHandler.removeCallbacks(refreshRunnable)
+        mainHandler.removeCallbacks(autoHideCollapseRunnable)
         scope.cancel()
         val v = root ?: return
         root = null
+        rootLayoutParams = null
+        contentRow = null
+        autoHideHandle = null
         runCatching { wm.removeViewImmediate(v) }
     }
 
@@ -296,6 +409,24 @@ class DexSystemTaskbar(
             else -> "T7"
         }
         clockText.text = if (compact) time else "$time\n$dow, ${cal.get(Calendar.DAY_OF_MONTH)}/${cal.get(Calendar.MONTH) + 1}"
+        // Đồng bộ Hardware Blur One UI 9 theo trạng thái nhiệt độ Snapdragon 8 Gen 2!
+        val lp = rootLayoutParams
+        val barContainer = root
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lp != null && barContainer != null) {
+            val blurR = if (runCatching { wm.isCrossWindowBlurEnabled }.getOrDefault(false)) {
+                SnapdragonThermalRamGovernor.state.value.blurRadiusPx
+            } else 0
+            if (lp.blurBehindRadius != blurR) {
+                lp.blurBehindRadius = blurR
+                lp.flags = if (blurR > 0) lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                else lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                contentRow?.background = buildGlassBackground(blurR > 0)
+                runCatching { wm.updateViewLayout(barContainer, lp) }
+            }
+        }
+        if (!AppRepository.settingsFlow.value.autoHideDexTaskbar && isCollapsedAutoHide) {
+            setAutoHideCollapsed(false)
+        }
         renderApps(force = false)
     }
 

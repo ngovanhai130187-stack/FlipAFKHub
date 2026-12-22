@@ -145,7 +145,14 @@ class AppRepository(private val context: Context) {
             drivingVoiceEnabled = prefs.getBoolean(KEY_DRIVING_VOICE, true),
             drivingVoiceRate = prefs.getFloat(KEY_DRIVING_VOICE_RATE, 0.85f).coerceIn(0.72f, 1.05f),
             drivingSpeedLimitKmh = prefs.getInt(KEY_DRIVING_SPEED_LIMIT, 60).coerceIn(30, 120),
-            drivingVehicleType = DrivingVehicleType.fromId(prefs.getString(KEY_DRIVING_VEHICLE_TYPE, null))
+            drivingVehicleType = DrivingVehicleType.fromId(prefs.getString(KEY_DRIVING_VEHICLE_TYPE, null)),
+            autoHideDexTaskbar = prefs.getBoolean(KEY_DEX_AUTO_HIDE_TASKBAR, false),
+            dexResolutionPreset = prefs.getString(KEY_DEX_RES_PRESET, "auto") ?: "auto",
+            deadInnerScreenLockEnabled = prefs.getBoolean(KEY_DEAD_INNER_LOCK, false),
+            emergencyHardwareKeysEnabled = prefs.getBoolean(KEY_EMERGENCY_HW_KEYS, true),
+            bootAutoStartCoverOs = prefs.getBoolean(KEY_BOOT_AUTO_START_COVER, true),
+            coverSunlightHighContrast = prefs.getBoolean(KEY_COVER_SUNLIGHT_HC, false),
+            coverCutoutMode = prefs.getString(KEY_COVER_CUTOUT_MODE, "safe_area") ?: "safe_area"
         )
         if (_settingsFlow.value != loaded) {
             _settingsFlow.value = loaded
@@ -221,6 +228,13 @@ class AppRepository(private val context: Context) {
             .putFloat(KEY_DRIVING_VOICE_RATE, clamped.drivingVoiceRate.coerceIn(0.72f, 1.05f))
             .putInt(KEY_DRIVING_SPEED_LIMIT, clamped.drivingSpeedLimitKmh.coerceIn(30, 120))
             .putString(KEY_DRIVING_VEHICLE_TYPE, clamped.drivingVehicleType.id)
+            .putBoolean(KEY_DEX_AUTO_HIDE_TASKBAR, clamped.autoHideDexTaskbar)
+            .putString(KEY_DEX_RES_PRESET, clamped.dexResolutionPreset)
+            .putBoolean(KEY_DEAD_INNER_LOCK, clamped.deadInnerScreenLockEnabled)
+            .putBoolean(KEY_EMERGENCY_HW_KEYS, clamped.emergencyHardwareKeysEnabled)
+            .putBoolean(KEY_BOOT_AUTO_START_COVER, clamped.bootAutoStartCoverOs)
+            .putBoolean(KEY_COVER_SUNLIGHT_HC, clamped.coverSunlightHighContrast)
+            .putString(KEY_COVER_CUTOUT_MODE, clamped.coverCutoutMode)
             .apply()
     }
 
@@ -613,5 +627,12 @@ class AppRepository(private val context: Context) {
         private const val KEY_V101_TOOLS_MIGRATED = "pix_v101_tools_migrated"
         private const val KEY_V111_LILY_MIGRATED = "pix_v111_lily_migrated"
         private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
+        private const val KEY_DEX_AUTO_HIDE_TASKBAR = "pix_dex_auto_hide_taskbar"
+        private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"
+        private const val KEY_DEAD_INNER_LOCK = "pix_dead_inner_lock"
+        private const val KEY_EMERGENCY_HW_KEYS = "pix_emergency_hw_keys"
+        private const val KEY_BOOT_AUTO_START_COVER = "pix_boot_auto_start_cover"
+        private const val KEY_COVER_SUNLIGHT_HC = "pix_cover_sunlight_hc"
+        private const val KEY_COVER_CUTOUT_MODE = "pix_cover_cutout_mode"
     }
 }

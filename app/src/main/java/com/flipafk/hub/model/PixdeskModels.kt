@@ -278,7 +278,16 @@ data class PixdeskSettings(
     val drivingVoiceEnabled: Boolean = true,
     val drivingVoiceRate: Float = 0.85f,
     val drivingSpeedLimitKmh: Int = 60,
-    val drivingVehicleType: DrivingVehicleType = DrivingVehicleType.CAR
+    val drivingVehicleType: DrivingVehicleType = DrivingVehicleType.CAR,
+
+    // Nâng cấp toàn diện V1.1.1: Full Cover OS Mode + One UI 9 DeX Blur/Auto-Hide/2K
+    val autoHideDexTaskbar: Boolean = false,
+    val dexResolutionPreset: String = "auto",
+    val deadInnerScreenLockEnabled: Boolean = false,
+    val emergencyHardwareKeysEnabled: Boolean = true,
+    val bootAutoStartCoverOs: Boolean = true,
+    val coverSunlightHighContrast: Boolean = false,
+    val coverCutoutMode: String = "safe_area"
 )
 
 @Immutable

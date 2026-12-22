@@ -5,6 +5,7 @@
     <!-- Quyền giữ tiến trình AFK, đèn pin, mạng, Bluetooth, DND & hệ thống -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -127,6 +128,18 @@
         <receiver
             android:name=".data.PixdeskUpdateResultReceiver"
             android:exported="false" />
+
+        <!-- Receiver tự khởi động lại Full Cover OS sau khi mở khóa lần đầu sau Reboot -->
+        <receiver
+            android:name=".cover.BootCompletedCoverReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Widget mở nhanh Pixdesk trên Flex Window & Màn hình chính -->
         <receiver

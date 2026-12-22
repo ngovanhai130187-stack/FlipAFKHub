@@ -80,6 +80,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.ai.AlilyPendingToolAction
+import com.flipafk.hub.ai.AlilySecureKeyVault
 import com.flipafk.hub.ai.LilyAiBoxEngine
 import com.flipafk.hub.ai.LilyAiConfig
 import com.flipafk.hub.ai.LilyAiProvider
@@ -87,6 +89,8 @@ import com.flipafk.hub.ai.LilyChatMessage
 import com.flipafk.hub.ai.LilyMemoryNote
 import com.flipafk.hub.ai.LilyPersona
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -118,6 +122,7 @@ private data class LilyStarterPrompt(
 fun LilyAiBoxScreen(
     quickActions: QuickActionsController,
     isCompactCover: Boolean = false,
+    startInLiveVoice: Boolean = false,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -128,7 +133,9 @@ fun LilyAiBoxScreen(
     val cfg = uiState.config
 
     var inputText by remember { mutableStateOf("") }
-    var screenMode by remember { mutableStateOf(LilyScreenMode.CHAT) }
+    var screenMode by remember(startInLiveVoice) {
+        mutableStateOf(if (startInLiveVoice) LilyScreenMode.LIVE_VOICE else LilyScreenMode.CHAT)
+    }
     var isListening by remember { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
@@ -413,6 +420,67 @@ fun LilyAiBoxScreen(
                     screenMode = if (screenMode == LilyScreenMode.SETTINGS) LilyScreenMode.CHAT else LilyScreenMode.SETTINGS
                 }
             )
+
+            // 1.5 CỔNG XÁC NHẬN AN TOÀN CHO LỆNH HỆ THỐNG DeX / ADB (KHÔNG TỰ CHẠY KHI CHƯA XÁC NHẬN!)
+            uiState.pendingToolAction?.let { pending ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xEE2B1D09))
+                        .border(1.2.dp, Color(0xFFF59E0B), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Outlined.Shield, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Xác nhận an toàn: ${pending.title}",
+                            fontSize = if (isCompactCover) 10.5.sp else 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFDE68A)
+                        )
+                    }
+                    Text(
+                        text = pending.detail,
+                        fontSize = if (isCompactCover) 9.8.sp else 11.sp,
+                        color = Color.White,
+                        lineHeight = 14.sp
+                    )
+                    Text(
+                        text = pending.adbPreview,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFFCBD5E1),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF3F1D24))
+                                .clickable { LilyAiBoxEngine.confirmPendingToolAction(context, quickActions, false) }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Từ chối", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF10B981))
+                                .clickable { LilyAiBoxEngine.confirmPendingToolAction(context, quickActions, true) }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Cho phép thực thi", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF052E16))
+                        }
+                    }
+                }
+            }
 
             // 2. KHÔNG GIAN CHÍNH CHUYỂN CẢNH MƯỢT GIỮA CHAT / LILY LIVE / STUDIO CÀI ĐẶT
             AnimatedContent(
@@ -1774,10 +1842,15 @@ private fun LilyProSettingsStudio(
     onDeleteMemory: (String) -> Unit,
     onClearHistory: () -> Unit
 ) {
+    val studioContext = LocalContext.current
+    val studioScope = rememberCoroutineScope()
     var settingsTab by remember { mutableIntStateOf(0) } // 0 = Động cơ AI & Giọng nói, 1 = Bộ nhớ cục bộ
     var provider by remember(config) { mutableStateOf(config.provider) }
     var apiKey by remember(config) { mutableStateOf(config.apiKey) }
+    var cloudProjectId by remember(config) { mutableStateOf(config.cloudProjectId) }
     var showApiKey by remember { mutableStateOf(false) }
+    var keyVerifyStatus by remember { mutableStateOf<String?>(null) }
+    var verifyingKey by remember { mutableStateOf(false) }
     var baseUrl by remember(config) { mutableStateOf(config.customBaseUrl) }
     var model by remember(config) { mutableStateOf(config.customModel) }
     var nickname by remember(config) { mutableStateOf(config.userNickname) }
@@ -1876,15 +1949,105 @@ private fun LilyProSettingsStudio(
                 }
 
                 if (provider != LilyAiProvider.BUILT_IN_FREE) {
+                    // Huy hiệu mã hóa Android Keystore AES-256-GCM + Nút mở nhanh Google AI Studio & Kiểm tra Key
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF0E2920))
+                            .border(0.8.dp, Color(0xFF10B981), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(Icons.Outlined.Lock, null, tint = Color(0xFF34D399), modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "Khóa mã hóa phần cứng Android Keystore (AES-256-GCM) · 0 Key nhúng sẵn",
+                            fontSize = 9.5.sp,
+                            color = Color(0xFFA7F3D0),
+                            lineHeight = 13.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
                     LilyGlassField(
-                        label = "API Key (${provider.label.substringBefore(" ")})",
+                        label = "Auth / API Key (${provider.label.substringBefore(" ")})",
                         value = apiKey,
-                        onValueChange = { apiKey = it },
-                        placeholder = "Dán khóa API vào đây...",
+                        onValueChange = { apiKey = it; keyVerifyStatus = null },
+                        placeholder = "Dán Gemini Auth Key (AQ.Ab... / AIza...) vào đây...",
                         isSecret = !showApiKey,
                         trailingIcon = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                         onTrailingClick = { showApiKey = !showApiKey }
                     )
+
+                    if (provider == LilyAiProvider.GEMINI) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF1E3A5F))
+                                    .clickable { AlilySecureKeyVault.openGoogleAiStudio(studioContext) }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Mở Google AI Studio", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF93C5FD))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF14532D))
+                                    .clickable(enabled = !verifyingKey && apiKey.isNotBlank()) {
+                                        verifyingKey = true
+                                        studioScope.launch {
+                                            val (_, msg) = AlilySecureKeyVault.validateGeminiKeyOnline(apiKey)
+                                            keyVerifyStatus = msg
+                                            verifyingKey = false
+                                        }
+                                    }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    if (verifyingKey) "Đang kiểm tra..." else "Kiểm tra Key ✓",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFBBF7D0)
+                                )
+                            }
+                        }
+                        keyVerifyStatus?.let { statusTxt ->
+                            Text(statusTxt, fontSize = 10.sp, color = Color(0xFFFDE68A), lineHeight = 13.5.sp)
+                        }
+
+                        // Chọn nhanh Model động (Gemini 2.5 Flash / 3.8 Flash / 4 Hydrogen — tự fallback an toàn!)
+                        Text("Chọn nhanh Model động", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF94A3B8))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf("gemini-2.5-flash" to "2.5 Flash", "gemini-3.8-flash" to "3.8 Flash", "gemini-4-hydrogen" to "4 Hydrogen").forEach { (mId, mLbl) ->
+                                val activeM = (model.ifBlank { provider.defaultModel }) == mId
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(if (activeM) Color(0xFF2563EB) else Color(0xFF1E293B))
+                                        .clickable { model = mId }
+                                        .padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(mLbl, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                                }
+                            }
+                        }
+
+                        LilyGlassField(
+                            label = "Google Cloud Project ID (Tùy chọn header x-goog-user-project)",
+                            value = cloudProjectId,
+                            onValueChange = { cloudProjectId = it },
+                            placeholder = "Để trống nếu dùng hạn mức AI Studio mặc định"
+                        )
+                    }
+
                     LilyGlassField(
                         label = "Tên Model (để trống dùng ${provider.defaultModel})",
                         value = model,
@@ -2094,6 +2257,7 @@ private fun LilyProSettingsStudio(
                             config.copy(
                                 provider = provider,
                                 apiKey = apiKey.trim(),
+                                cloudProjectId = cloudProjectId.trim(),
                                 customBaseUrl = baseUrl.trim(),
                                 customModel = model.trim(),
                                 userNickname = nickname.trim().ifBlank { "Bạn" },

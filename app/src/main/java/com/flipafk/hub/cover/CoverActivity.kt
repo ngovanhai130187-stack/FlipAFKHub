@@ -40,6 +40,7 @@ import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
@@ -102,6 +103,8 @@ class CoverActivity : ComponentActivity() {
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
         AccessibilityGuardManager.init(applicationContext)
+        SnapdragonThermalRamGovernor.start(applicationContext)
+        AppDisplayProfileStore.init(applicationContext)
         DexPeripheralManager.start(applicationContext)
         WirelessAdbEngine.init(applicationContext)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
@@ -213,7 +216,7 @@ class CoverActivity : ComponentActivity() {
         autoRotateSensorEnabled = autoSensor
         manualRotationDeg = if (autoSensor) 0 else ((manualDeg % 360) + 360) % 360
         syncCoverSensorState()
-        val desired = if (autoSensor) lastSensorDeg else 0
+        val desired = if (autoSensor) lastSensorDeg else manualRotationDeg
         mainHandler.post {
             fallbackRotationState.intValue = desired
         }

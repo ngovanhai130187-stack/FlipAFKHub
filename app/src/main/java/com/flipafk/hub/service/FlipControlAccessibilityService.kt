@@ -45,6 +45,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.BankingAppCompat
@@ -244,6 +245,21 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
     // --- Inner Screen Touch Blocker Overlay ---
     private var innerLockView: View? = null
+    private var innerLockOwnedByDeadMode: Boolean = false
+
+    // --- Full Cover OS Emergency Hardware Volume Keys (V1.1.1) ---
+    private var lastVolDownTapMs: Long = 0L
+    private var volDownTapCount: Int = 0
+    private var lastVolUpTapMs: Long = 0L
+    private var volUpTapCount: Int = 0
+    private var volUpDownAtMs: Long = 0L
+    private var volUpLongFired: Boolean = false
+    private val volUpLongRunnable = Runnable {
+        if (volUpDownAtMs > 0L && !volUpLongFired) {
+            volUpLongFired = true
+            triggerEmergencyAlilyVoiceFromHardwareKey()
+        }
+    }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = scheduleOverlaySync(force = true)
@@ -300,7 +316,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
         // Siêu nhẹ 0.001ms: đọc từ biến bộ nhớ đệm thay vì đọc 30 SharedPreferences & DisplayManager IPC trên Main Thread!
         val settings = cachedSettings
         if (!settings.pixdeskEnabled) return
-        val coverId = cachedFoldedCoverId ?: return
+        val coverId = cachedFoldedCoverId ?: if (settings.deadInnerScreenLockEnabled) {
+            findAnyBuiltInCoverDisplayId()
+        } else {
+            null
+        } ?: return
 
         val now = System.currentTimeMillis()
         // Nếu đang thao tác bật/tắt Quick Tile hoặc màn hình đang khóa PIN -> TUYỆT ĐỐI không tranh giành cửa sổ!
@@ -443,7 +463,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
         }
         // Không tự mở đè lại app nếu vừa bấm khởi chạy trong 2.5s gần đây -> chống hiệu ứng mở app nhảy 2 lần / giật lắc!
-        if (pkg.isNotBlank() && msSinceAppLaunch > 2_500L && settings.autoMoveToCoverEnabled && !isSystemUiOrLauncher(pkg)) {
+        if (pkg.isNotBlank() && msSinceAppLaunch > 2_500L && (settings.autoMoveToCoverEnabled || settings.deadInnerScreenLockEnabled) && !isSystemUiOrLauncher(pkg)) {
             val allowedOnCover = settings.coverAllowedPackages.isEmpty() || pkg in settings.coverAllowedPackages
             if (allowedOnCover && eventDisplayId == Display.DEFAULT_DISPLAY) {
                 if (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 4500L) {
@@ -556,6 +576,106 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
         }
         return ""
+    }
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event == null) return super.onKeyEvent(null)
+        val settings = cachedSettings
+        if (!settings.pixdeskEnabled || !settings.emergencyHardwareKeysEnabled) {
+            return super.onKeyEvent(event)
+        }
+        if (keyguardManager.isKeyguardLocked) {
+            return super.onKeyEvent(event)
+        }
+        val coverActiveOrDeadLock = cachedFoldedCoverId != null || settings.deadInnerScreenLockEnabled
+        if (!coverActiveOrDeadLock) {
+            return super.onKeyEvent(event)
+        }
+
+        val now = System.currentTimeMillis()
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    if (now - lastVolDownTapMs < 420L) {
+                        volDownTapCount += 1
+                    } else {
+                        volDownTapCount = 1
+                    }
+                    lastVolDownTapMs = now
+                    if (volDownTapCount >= 2) {
+                        volDownTapCount = 0
+                        bringCoverHomeEmergency()
+                        return true
+                    }
+                }
+            }
+            KeyEvent.KEYCODE_VOLUME_UP -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    volUpDownAtMs = now
+                    volUpLongFired = false
+                    mainHandler.removeCallbacks(volUpLongRunnable)
+                    mainHandler.postDelayed(volUpLongRunnable, 750L)
+
+                    if (now - lastVolUpTapMs < 420L) {
+                        volUpTapCount += 1
+                    } else {
+                        volUpTapCount = 1
+                    }
+                    lastVolUpTapMs = now
+                    if (volUpTapCount >= 3) {
+                        volUpTapCount = 0
+                        mainHandler.removeCallbacks(volUpLongRunnable)
+                        volUpDownAtMs = 0L
+                        emergencyResetCoverDisplayAndHome()
+                        return true
+                    }
+                } else if (event.action == KeyEvent.ACTION_UP) {
+                    mainHandler.removeCallbacks(volUpLongRunnable)
+                    val firedLong = volUpLongFired
+                    volUpDownAtMs = 0L
+                    volUpLongFired = false
+                    if (firedLong) return true
+                }
+            }
+        }
+        return super.onKeyEvent(event)
+    }
+
+    private fun findAnyBuiltInCoverDisplayId(): Int? {
+        return findActiveCoverDisplay()?.displayId
+            ?: displayManager.displays.firstOrNull { DisplayProfile.isBuiltInCoverDisplay(it) }?.displayId
+    }
+
+    private fun bringCoverHomeEmergency() {
+        val coverId = findAnyBuiltInCoverDisplayId() ?: Display.DEFAULT_DISPLAY
+        mainHandler.post {
+            launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
+        }
+    }
+
+    private fun triggerEmergencyAlilyVoiceFromHardwareKey() {
+        val coverId = findAnyBuiltInCoverDisplayId()
+        mainHandler.post {
+            CoverSessionStore.triggerEmergencyAlilyVoice()
+            if (coverId != null) {
+                launchCoverWorkspaceOnDisplay(coverId, resetToDefault = false)
+            }
+            Toast.makeText(this, "✦ Alily AI Live Voice đã sẵn sàng!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun emergencyResetCoverDisplayAndHome() {
+        val coverId = findAnyBuiltInCoverDisplayId()
+        SafeRollbackWatchdog.rollbackNow()
+        if (coverId != null && coverId != Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.execShellAsync("wm density reset -d $coverId; wm size reset -d $coverId")
+        }
+        mainHandler.post {
+            if (coverId != null) {
+                launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
+            }
+            Toast.makeText(this, "Đã khôi phục DPI gốc & đưa Cover OS về màn hình chính!", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onInterrupt() {}
@@ -684,7 +804,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             cachedSettings = settings
 
             val topologySig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" } +
-                "#${settings.pixdeskEnabled}:${settings.advancedCoverLauncher}:${settings.virtualNavBarEnabled}:${settings.virtualNavBarCoverOnly}:${settings.taskScalePercent}:${settings.keyboardHeightPercent}:${settings.keyboardVietnameseTelex}:${settings.iconScalePercent}:${CoverWorkspaceService.isDexPresentationShowing}"
+                "#${settings.pixdeskEnabled}:${settings.advancedCoverLauncher}:${settings.virtualNavBarEnabled}:${settings.virtualNavBarCoverOnly}:${settings.taskScalePercent}:${settings.keyboardHeightPercent}:${settings.keyboardVietnameseTelex}:${settings.iconScalePercent}:${settings.deadInnerScreenLockEnabled}:${settings.emergencyHardwareKeysEnabled}:${CoverWorkspaceService.isDexPresentationShowing}"
             if (!force && topologySig == lastOverlayTopologySig) return@post
             lastOverlayTopologySig = topologySig
 
@@ -752,6 +872,24 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 } else if (floatingKeyboardAppliedPct != settings.keyboardHeightPercent) {
                     updateFloatingKeyboardSizeInPlace(settings.keyboardHeightPercent)
                 }
+            }
+
+            // 1.7. Chế độ Khóa màn trong hỏng (Full Cover OS — Dead Inner Screen Lock):
+            if (settings.pixdeskEnabled && settings.deadInnerScreenLockEnabled) {
+                if (innerLockView == null) {
+                    innerLockOwnedByDeadMode = true
+                    showInnerTouchLockInternal {
+                        innerLockOwnedByDeadMode = false
+                        val cur = AppRepository.settingsFlow.value
+                        if (cur.deadInnerScreenLockEnabled) {
+                            appRepository.savePixdeskSettings(cur.copy(deadInnerScreenLockEnabled = false))
+                            cachedSettings = AppRepository.settingsFlow.value
+                        }
+                    }
+                }
+            } else if (innerLockOwnedByDeadMode) {
+                innerLockOwnedByDeadMode = false
+                hideInnerTouchLockInternal()
             }
 
             // 2. TỰ ĐỘNG CHUYỂN VỀ GIAO DIỆN MẶC ĐỊNH CỦA PIXDESK KHI CHUYỂN / BẬT MÀN HÌNH NGOÀI Z FLIP 5!
@@ -1663,7 +1801,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
             if (curInfo != null) {
                 curInfo.flags = AccessibilityServiceInfo.DEFAULT or
                     AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
-                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                    AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
                 curInfo.notificationTimeout = 200L
                 serviceInfo = curInfo
             }
@@ -3127,7 +3266,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 onQuickPanel = { showDexHome { it.toggleQuickPanelFromTouchpad() } },
                 onNotifications = { showDexHome { it.toggleNotificationsFromTouchpad() } },
                 onScreenshot = { performTakeScreenshot() },
-                onKeyboard = { toggleFloatingKeyboardInternal(extDisplay.displayId) }
+                onKeyboard = { toggleFloatingKeyboardInternal(extDisplay.displayId) },
+                onAlilyAi = { showDexHome { it.openAlilyAiFromRemote() } }
             )
         )
         if (taskbar.show()) {
@@ -3223,7 +3363,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 prev.advancedCoverLauncher != next.advancedCoverLauncher ||
                 prev.keyboardVietnameseTelex != next.keyboardVietnameseTelex ||
                 prev.keyboardHeightPercent != next.keyboardHeightPercent ||
-                prev.iconScalePercent != next.iconScalePercent
+                prev.iconScalePercent != next.iconScalePercent ||
+                prev.deadInnerScreenLockEnabled != next.deadInnerScreenLockEnabled ||
+                prev.emergencyHardwareKeysEnabled != next.emergencyHardwareKeysEnabled
             svc.mainHandler.removeCallbacks(svc.debouncedConfigSyncRunnable)
             if (prev.keyboardHeightPercent != next.keyboardHeightPercent && svc.floatingKeyboardView != null) {
                 svc.mainHandler.post { svc.updateFloatingKeyboardSizeInPlace(next.keyboardHeightPercent) }
