@@ -241,8 +241,14 @@ class CoverActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun configureFullFrameSquareCoverWindow() {
-        // Mở rộng 100% hết toàn khung hình vuông của màn hình ngoài Flex Window (tràn viền, không bị viền đen hay co khung!)
+        // Mở rộng 100% tràn viền xuống sát mép dưới màn hình ngoài Flex Window (cả vùng cắt camera!)
         runCatching {
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
+                window.isStatusBarContrastEnforced = false
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 window.attributes = window.attributes.apply {
                     layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

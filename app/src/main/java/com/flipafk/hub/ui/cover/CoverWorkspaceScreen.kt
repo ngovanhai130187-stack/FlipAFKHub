@@ -300,14 +300,9 @@ fun CoverWorkspaceScreen(
         val factor = (settings.coverUiScalePercent / 100f).coerceIn(0.65f, 1.25f)
         Density(density = baseDensity.density * factor, fontScale = baseDensity.fontScale)
     }
-    val coverExtraBottomPad = when (settings.coverLayoutMode) {
-        "safe_4_3" -> 36.dp
-        "natural" -> 6.dp
-        else -> 0.dp
-    }
+    val coverExtraBottomPad = 0.dp
     val coverExtraHorizPad = when (settings.coverLayoutMode) {
-        "safe_4_3" -> 8.dp
-        "natural" -> 2.dp
+        "safe_4_3" -> 4.dp
         else -> 0.dp
     }
 
@@ -383,14 +378,12 @@ fun CoverWorkspaceScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(
-                            when {
-                                settings.coverLayoutMode == "fit_full" -> Modifier.padding(top = 2.dp)
-                                normalizedRot == 0 -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
-                                else -> Modifier.padding(4.dp)
-                            }
+                        .padding(
+                            start = coverExtraHorizPad,
+                            end = coverExtraHorizPad,
+                            top = if (normalizedRot == 0) 2.dp else 4.dp,
+                            bottom = coverExtraBottomPad
                         )
-                        .padding(start = coverExtraHorizPad, end = coverExtraHorizPad, bottom = coverExtraBottomPad)
                 ) {
                     // 1. THANH TRẠNG THÁI + NÚT CHUYỂN MÀN TRONG RÕ RÀNG + 4 TAB ĐIỀU HƯỚNG (NHẤP 2 LẦN VÀO GIỜ ĐỂ TẮT MÀN!)
                     Row(
@@ -531,13 +524,16 @@ fun CoverWorkspaceScreen(
                         }
                     }
 
-                    // 2. NỘI DUNG 4 TRANG VUỐT LƯỚT NGANG MƯỢT MÀ 120HZ (beyondViewportPageCount = 0 giảm tải CPU/nhiệt!)
-                    HorizontalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 0,
+                    // 2. NỘI DUNG 4 TRANG VUỐT LƯỚT NGANG TRÀN VIỀN SÁT MÉP DƯỚI MÀN HÌNH NGOÀI (120HZ)
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                    ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 0,
+                        modifier = Modifier.fillMaxSize()
                     ) { page ->
                         when (coverTabs[page]) {
                             // TRANG 0 (MẶC ĐỊNH KHI BẬT MÀN NGOÀI): KHÔNG HIỆN THANH TÌM KIẾM — HIỂN THỊ CHI TIẾT TOÀN BỘ ỨNG DỤNG GỌN ĐẸP!
@@ -595,8 +591,8 @@ fun CoverWorkspaceScreen(
                                         val rows = remember(allowedCoverApps, effectiveCols) { allowedCoverApps.chunked(effectiveCols) }
                                         LazyColumn(
                                             modifier = Modifier.fillMaxSize(),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                            contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp)
+                                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                                            contentPadding = PaddingValues(top = 1.dp, bottom = 12.dp)
                                         ) {
                                             items(rows.size, key = { "covrow_${effectiveCols}_$it" }) { idx ->
                                                 val rowApps = rows[idx]
@@ -1400,11 +1396,14 @@ fun CoverWorkspaceScreen(
                         }
                     }
 
-                    // Dấu chấm báo vị trí trang vuốt ngang siêu gọn ở mép dưới
+                    // Dấu chấm báo vị trí trang nổi siêu mảnh sát mép đáy màn hình (không chiếm chiều cao, để icon tràn sát mép dưới!)
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp, bottom = 2.dp),
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 3.dp)
+                            .clip(CircleShape)
+                            .background(if (isDark) Color(0x66000000) else Color(0x55FFFFFF))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1412,13 +1411,14 @@ fun CoverWorkspaceScreen(
                             val selected = pagerState.currentPage == idx
                             Box(
                                 modifier = Modifier
-                                    .padding(horizontal = 3.dp)
-                                    .width(if (selected) 16.dp else 5.dp)
-                                    .height(4.dp)
+                                    .padding(horizontal = 2.5.dp)
+                                    .width(if (selected) 15.dp else 5.dp)
+                                    .height(3.5.dp)
                                     .clip(CircleShape)
-                                    .background(if (selected) Color(0xFF3B82F6) else textSub.copy(alpha = 0.35f))
+                                    .background(if (selected) Color(0xFF3B82F6) else textSub.copy(alpha = 0.45f))
                             )
                         }
+                    }
                     }
                 }
 

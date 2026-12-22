@@ -19,6 +19,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.OrientationEventListener
 import android.view.Surface
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -132,6 +134,7 @@ class MainActivity : ComponentActivity() {
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
         refreshDisplayAndRouting(force = true)
+        configureCoverWindowEdgeToEdge(displayProfileState.value?.isCompactCover == true)
         requestNotificationPermissionIfNeeded()
 
         coverAutoRotateOn = initSettings.coverAutoRotateEnabled
@@ -336,6 +339,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        configureCoverWindowEdgeToEdge(displayProfileState.value?.isCompactCover == true)
         CoverAppLauncher.registerForegroundActivity(this)
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         AccessibilityGuardManager.restoreIfSuspended(this)
@@ -384,11 +388,44 @@ class MainActivity : ComponentActivity() {
         super.onConfigurationChanged(newConfig)
         val updated = DisplayProfile.from(this, newConfig)
         displayProfileState.value = updated
+        configureCoverWindowEdgeToEdge(updated.isCompactCover)
         if (updated.isCompactCover) {
             forceInnerUiState.value = false
             applyMainCoverOrientation(coverAutoRotateOn, coverManualRotDeg)
         } else {
             coverFallbackRotation.intValue = 0
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureCoverWindowEdgeToEdge(isCompactCover: Boolean) {
+        runCatching {
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
+                window.isStatusBarContrastEnforced = false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = if (isCompactCover && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false)
+                window.insetsController?.let { controller ->
+                    if (isCompactCover) {
+                        controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    } else {
+                        controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    }
+                }
+            }
         }
     }
 
