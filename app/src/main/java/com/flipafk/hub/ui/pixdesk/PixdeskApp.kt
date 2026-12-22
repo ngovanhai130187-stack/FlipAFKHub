@@ -524,13 +524,11 @@ fun PixdeskApp(
                                             onCycleUiStyle = ::cycleUiStyleQuick,
                                             onCheckAutoUpdate = { scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) } },
                                             onInstallAutoUpdate = { upd ->
-                                                scope.launch {
-                                                    PixdeskAutoUpdater.downloadAndInstallUpdate(
-                                                        context = context,
-                                                        info = upd,
-                                                        targetDisplayId = displayProfile.displayId
-                                                    )
-                                                }
+                                                PixdeskAutoUpdater.startDownloadAndInstall(
+                                                    context = context,
+                                                    info = upd,
+                                                    targetDisplayId = displayProfile.displayId
+                                                )
                                             },
                                             onToggleInnerLock = ::setInnerTouchLocked,
                                             onLaunchDexDesktop = {

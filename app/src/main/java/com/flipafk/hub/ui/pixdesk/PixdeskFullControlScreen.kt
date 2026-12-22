@@ -789,10 +789,13 @@ fun PixdeskFullControlScreen(
                 SettingsActionItem(
                     icon = Icons.Outlined.SystemUpdate,
                     iconBg = Color(0xFF10B981),
-                    title = if (updateState.availableUpdate != null) {
-                        "Tải & Cập nhật ngay ${updateState.availableUpdate!!.tagName}"
-                    } else {
-                        "Kiểm tra cập nhật tự động (${BuildConfig.VERSION_NAME})"
+                    title = when {
+                        updateState.downloadedReadyToInstall && updateState.availableUpdate != null ->
+                            "Cài đặt ngay ${updateState.availableUpdate!!.tagName} (đã tải xong)"
+                        updateState.availableUpdate != null ->
+                            "Tải & Cập nhật ngay ${updateState.availableUpdate!!.tagName}"
+                        else ->
+                            "Kiểm tra cập nhật tự động (${BuildConfig.VERSION_NAME})"
                     },
                     subtitle = updateState.statusMessage
                         ?: "Mã build ${BuildConfig.VERSION_CODE} · Chạm để kiểm tra & tải tự động từ GitHub Releases",
@@ -801,13 +804,11 @@ fun PixdeskFullControlScreen(
                     onClick = {
                         val upd = updateState.availableUpdate
                         if (upd != null) {
-                            scope.launch {
-                                PixdeskAutoUpdater.downloadAndInstallUpdate(
-                                    context = context,
-                                    info = upd,
-                                    targetDisplayId = displayProfile.displayId
-                                )
-                            }
+                            PixdeskAutoUpdater.startDownloadAndInstall(
+                                context = context,
+                                info = upd,
+                                targetDisplayId = displayProfile.displayId
+                            )
                         } else {
                             scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) }
                         }

@@ -172,7 +172,13 @@ fun PixdeskHomeWorkspaceScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Đã có Pixdesk ${upd.tagName}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827))
-                            Text("Tự tải và cập nhật đè, giữ nguyên mọi cài đặt", fontSize = 11.sp, color = Color(0xFF1E293B))
+                            Text(
+                                text = updateState.statusMessage ?: "Tự tải và cập nhật đè, giữ nguyên mọi cài đặt",
+                                fontSize = 11.sp,
+                                color = Color(0xFF1E293B),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (!updateState.downloading) {
                             Box(
@@ -182,7 +188,12 @@ fun PixdeskHomeWorkspaceScreen(
                                     .clickable { onInstallAutoUpdate(upd) }
                                     .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
-                                Text("Cập nhật", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(
+                                    text = if (updateState.downloadedReadyToInstall) "Cài đặt ngay" else "Cập nhật",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
                             }
                         }
                     }
@@ -760,7 +771,13 @@ private fun AppllamaHomeWorkspaceContent(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Bản mới Pixdesk ${upd.tagName}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.brandInk)
-                            Text("Tải & cập nhật đè trực tiếp không mất cài đặt", fontSize = 11.sp, color = palette.footerMuted)
+                            Text(
+                                text = updateState.statusMessage ?: "Tải & cập nhật đè trực tiếp không mất cài đặt",
+                                fontSize = 11.sp,
+                                color = palette.footerMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (!updateState.downloading) {
                             Box(
@@ -770,12 +787,18 @@ private fun AppllamaHomeWorkspaceContent(
                                     .clickable { onInstallAutoUpdate(upd) }
                                     .padding(horizontal = 13.dp, vertical = 7.dp)
                             ) {
-                                Text("Cập nhật", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.brandChampagne)
+                                Text(
+                                    text = if (updateState.downloadedReadyToInstall) "Cài đặt ngay" else "Cập nhật",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.brandChampagne
+                                )
                             }
                         }
                     }
                     if (updateState.downloading) {
                         LinearProgressIndicator(progress = { updateState.downloadProgress }, modifier = Modifier.fillMaxWidth())
+                        Text("Đang tải ${(updateState.downloadProgress * 100).toInt()}%...", fontSize = 11.sp, color = palette.brandInk)
                     }
                 }
             }

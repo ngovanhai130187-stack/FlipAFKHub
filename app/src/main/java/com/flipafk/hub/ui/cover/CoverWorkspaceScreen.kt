@@ -558,13 +558,11 @@ fun CoverWorkspaceScreen(
                                                 .background(PixdeskColors.ActiveGlowBrush)
                                                 .clickable(enabled = !updateState.downloading && topUpd != null) {
                                                     if (topUpd != null) {
-                                                        scope.launch {
-                                                            PixdeskAutoUpdater.downloadAndInstallUpdate(
-                                                                context = context,
-                                                                info = topUpd,
-                                                                targetDisplayId = targetCoverDisplayId
-                                                            )
-                                                        }
+                                                        PixdeskAutoUpdater.startDownloadAndInstall(
+                                                            context = context,
+                                                            info = topUpd,
+                                                            targetDisplayId = targetCoverDisplayId
+                                                        )
                                                     }
                                                 }
                                                 .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -572,10 +570,13 @@ fun CoverWorkspaceScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
-                                                text = if (updateState.downloading) {
-                                                    "Đang tải cập nhật ${(updateState.downloadProgress * 100).toInt()}%..."
-                                                } else {
-                                                    "Có bản mới ${topUpd?.tagName} — Bấm cài ngay"
+                                                text = when {
+                                                    updateState.downloading ->
+                                                        "Đang tải cập nhật ${(updateState.downloadProgress * 100).toInt()}%..."
+                                                    updateState.downloadedReadyToInstall ->
+                                                        "Đã tải xong ${topUpd?.tagName} — Bấm cài đặt ngay!"
+                                                    else ->
+                                                        "Có bản mới ${topUpd?.tagName} — Bấm cài ngay"
                                                 },
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -1262,22 +1263,38 @@ fun CoverWorkspaceScreen(
                                                 color = if (upd != null) Color(0xFF1E293B) else textSub
                                             )
                                         } else if (upd != null) {
+                                            updateState.statusMessage?.let { msg ->
+                                                Text(
+                                                    text = msg,
+                                                    fontSize = 9.5.sp,
+                                                    color = Color(0xFF1E293B),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(14.dp))
                                                     .background(Color(0xFF111827))
                                                     .clickable {
-                                                        scope.launch {
-                                                            PixdeskAutoUpdater.downloadAndInstallUpdate(
-                                                                context = context,
-                                                                info = upd,
-                                                                targetDisplayId = targetCoverDisplayId
-                                                            )
-                                                        }
+                                                        PixdeskAutoUpdater.startDownloadAndInstall(
+                                                            context = context,
+                                                            info = upd,
+                                                            targetDisplayId = targetCoverDisplayId
+                                                        )
                                                     }
                                                     .padding(horizontal = 12.dp, vertical = 7.dp)
                                             ) {
-                                                Text("Tải & Cài đặt ngay trên màn ngoài", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                Text(
+                                                    text = if (updateState.downloadedReadyToInstall) {
+                                                        "Cài đặt ngay (đã tải xong)"
+                                                    } else {
+                                                        "Tải & Cài đặt ngay trên màn ngoài"
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
                                             }
                                         } else {
                                             Row(

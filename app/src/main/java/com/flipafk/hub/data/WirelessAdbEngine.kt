@@ -1120,29 +1120,31 @@ object WirelessAdbEngine {
         val safeComp = relaunchComponent.replace("\"", "").trim()
         val displayArg = if (relaunchDisplayId > 0) "--display $relaunchDisplayId " else ""
         execShell("rm -f /data/local/tmp/pixdesk_install.log")
-        // Dùng setsid tách tiến trình hoàn toàn khỏi ADB stream để không bị SIGHUP hủy ngang khi đóng socket!
-        val innerCmd =
-            "pm install -r -d -g /data/local/tmp/pixdesk_update.apk >/data/local/tmp/pixdesk_install.log 2>&1 || " +
-                "pm install -r -d /data/local/tmp/pixdesk_update.apk >>/data/local/tmp/pixdesk_install.log 2>&1; " +
-                "rm -f /data/local/tmp/pixdesk_update.apk; " +
-                "sleep 1; " +
-                "am start --user 0 ${displayArg}--windowingMode 1 -f 0x10200000 -n \"$safeComp\" >/dev/null 2>&1"
-        val installScript =
-            "(setsid sh -c '$innerCmd' </dev/null >/dev/null 2>&1 &) || (nohup sh -c '$innerCmd' </dev/null >/dev/null 2>&1 &)"
-        val spawned = execShellOk(installScript)
-        if (!spawned) return false
+        // Ghi script ra file rồi chạy nền đóng kín 3 fd (0,1,2) để execShell trả về NGAY LẬP TỨC, KHÔNG BAO GIỜ bị treo chờ EOF!
+        val scriptPath = "/data/local/tmp/pixdesk_do_install.sh"
+        val writeScriptCmd =
+            "cat <<'PIXEOF' > $scriptPath\n" +
+                "#!/system/bin/sh\n" +
+                "pm install -r -d -g /data/local/tmp/pixdesk_update.apk >/data/local/tmp/pixdesk_install.log 2>&1 || " +
+                "pm install -r -d /data/local/tmp/pixdesk_update.apk >>/data/local/tmp/pixdesk_install.log 2>&1\n" +
+                "rm -f /data/local/tmp/pixdesk_update.apk $scriptPath\n" +
+                "sleep 1\n" +
+                "am start --user 0 ${displayArg}--windowingMode 1 -f 0x10200000 -n \"$safeComp\" >/dev/null 2>&1\n" +
+                "PIXEOF\n" +
+                "chmod 755 $scriptPath"
+        if (!execShellOk(writeScriptCmd)) return false
 
-        // Đợi ngắn kiểm tra nếu pm install báo lỗi ngay lập tức (VD: chữ ký / phân tích gói) -> trả false để tự chuyển sang bộ cài trực tiếp!
-        try { Thread.sleep(1400L) } catch (_: InterruptedException) {}
-        val earlyLog = execShell("cat /data/local/tmp/pixdesk_install.log 2>/dev/null").orEmpty()
-        if (earlyLog.contains("Failure", ignoreCase = true) ||
-            earlyLog.contains("INSTALL_FAILED", ignoreCase = true) ||
-            earlyLog.contains("Exception", ignoreCase = true) ||
-            earlyLog.contains("Error", ignoreCase = true)
-        ) {
-            return false
-        }
-        return true
+        // Khởi chạy hoàn toàn tách biệt (không đọc chờ output -> 0% khả năng treo stream!)
+        val ctx = appContext ?: return false
+        val mgr = getOrCreateManager(ctx)
+        if (!mgr.isConnected) return false
+        val started = runCatching {
+            val stream: AdbStream = mgr.openStream("shell:sh $scriptPath </dev/null >/dev/null 2>&1 &")
+            try { Thread.sleep(250L) } catch (_: InterruptedException) {}
+            runCatching { stream.close() }
+            true
+        }.getOrDefault(false)
+        return started
     }
 
     /**

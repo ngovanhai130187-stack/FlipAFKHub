@@ -1971,6 +1971,10 @@ private class DexDesktopSurface(
                 qsUpdateBtn.text = "Đang tìm bản mới..."
                 qsUpdateBtn.background = pillBg("#334155", 18)
             }
+            st.downloadedReadyToInstall && st.availableUpdate != null -> {
+                qsUpdateBtn.text = "Cài ngay ${st.availableUpdate.tagName}"
+                qsUpdateBtn.background = pillBg("#10B981", 18)
+            }
             st.availableUpdate != null -> {
                 qsUpdateBtn.text = "Cài ${st.availableUpdate.tagName}"
                 qsUpdateBtn.background = pillBg("#16A34A", 18)

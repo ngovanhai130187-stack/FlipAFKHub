@@ -29,6 +29,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
+import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
@@ -200,6 +201,7 @@ class CoverActivity : ComponentActivity() {
         super.onResume()
         configureFullFrameSquareCoverWindow()
         CoverAppLauncher.registerForegroundActivity(this)
+        PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         CoverSessionStore.markPixdeskCoverActive()
         AccessibilityGuardManager.restoreIfSuspended(this)
         if (!repairedCoverGeometryOnce) {

@@ -53,6 +53,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
+import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
@@ -336,6 +337,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         CoverAppLauncher.registerForegroundActivity(this)
+        PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         AccessibilityGuardManager.restoreIfSuspended(this)
         if (!repairedCoverGeometryOnce) {
             val coverId = displayProfileState.value?.coverDisplayId
