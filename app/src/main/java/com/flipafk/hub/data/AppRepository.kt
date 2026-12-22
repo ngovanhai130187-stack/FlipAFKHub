@@ -82,6 +82,15 @@ class AppRepository(private val context: Context) {
                 .putBoolean(KEY_V111_LILY_MIGRATED, true)
                 .apply()
         }
+        if (!prefs.getBoolean(KEY_V112_DEX_TV_MIGRATED, false)) {
+            quickTools = QuickToolId.sanitizeList(quickTools + listOf(QuickToolId.DEX_TV_CAST.id), QuickToolId.defaultQuickSettingsIds)
+            coverTools = QuickToolId.sanitizeList(coverTools + listOf(QuickToolId.DEX_TV_CAST.id), QuickToolId.defaultCoverIds)
+            prefs.edit()
+                .putString(KEY_QUICK_TOOLS, quickTools.joinToString(","))
+                .putString(KEY_COVER_TOOLS, coverTools.joinToString(","))
+                .putBoolean(KEY_V112_DEX_TV_MIGRATED, true)
+                .apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -603,5 +612,6 @@ class AppRepository(private val context: Context) {
         private const val KEY_DRIVING_VEHICLE_TYPE = "pix_driving_vehicle_type"
         private const val KEY_V101_TOOLS_MIGRATED = "pix_v101_tools_migrated"
         private const val KEY_V111_LILY_MIGRATED = "pix_v111_lily_migrated"
+        private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
     }
 }

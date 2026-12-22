@@ -1185,40 +1185,122 @@ class QuickActionsController(private val context: Context) {
         startSettingsSafe(Intent(Settings.ACTION_SETTINGS))
     }
 
-    fun openTvMirrorOrSmartView() {
-        val smartViewIntent = appCtx.packageManager
-            .getLaunchIntentForPackage("com.samsung.android.smartmirroring")
-        if (smartViewIntent != null) {
-            startSettingsSafe(smartViewIntent)
+    fun openTvMirrorOrSmartView(preferredDisplayId: Int? = null) {
+        val targetDisplayId = preferredDisplayId?.takeIf { it != android.view.Display.INVALID_DISPLAY }
+            ?: resolveActiveDisplayIdForLaunch()
+
+        // Khi đang gập máy ở màn hình ngoài Flex Window:
+        // 1. Ưu tiên Wireless ADB (--display <coverId>) để mở Smart View trực tiếp trên màn ngoài, VƯỢT 100% thông báo "Mở điện thoại để tiếp tục"!
+        if (targetDisplayId != android.view.Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.launchSmartViewOnDisplayAsync(targetDisplayId) { adbOk ->
+                if (!adbOk) {
+                    openTvMirrorOrSmartViewNative(targetDisplayId)
+                }
+            }
             return
         }
-        startSettingsSafe(Intent(Settings.ACTION_CAST_SETTINGS), Settings.ACTION_DISPLAY_SETTINGS)
+        openTvMirrorOrSmartViewNative(targetDisplayId)
     }
 
-    private fun resolveActiveDisplayIdForLaunch(): Int {
-        val fg = CoverAppLauncher.getForegroundActivity()
-        val fgDisp = if (fg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { fg.display?.displayId }.getOrNull()
-        } else null
-        if (fgDisp != null && fgDisp != android.view.Display.INVALID_DISPLAY) return fgDisp
-        return runCatching {
-            val dm = appCtx.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
-            val defDisp = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-            if (defDisp == null || defDisp.state != android.view.Display.STATE_ON) {
-                dm.displays.firstOrNull {
-                    it.state == android.view.Display.STATE_ON &&
-                        com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(it)
-                }?.displayId ?: android.view.Display.DEFAULT_DISPLAY
-            } else {
-                android.view.Display.DEFAULT_DISPLAY
-            }
-        }.getOrDefault(android.view.Display.DEFAULT_DISPLAY)
-    }
-
-    private fun startSettingsSafe(primary: Intent, fallbackAction: String? = null) {
+    private fun openTvMirrorOrSmartViewNative(targetDisplayId: Int) {
         val fg = CoverAppLauncher.getForegroundActivity()
         val hostCtx: Context = fg ?: appCtx
-        val targetDisplayId = resolveActiveDisplayIdForLaunch()
+        val optsBundle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDisplayId != android.view.Display.DEFAULT_DISPLAY) {
+            android.app.ActivityOptions.makeCustomAnimation(hostCtx, 0, 0).apply {
+                launchDisplayId = targetDisplayId
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    runCatching {
+                        setPendingIntentBackgroundActivityStartMode(
+                            android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    }
+                }
+            }.toBundle()
+        } else null
+
+        // Thử ưu tiên hộp thoại Smart View nổi của Samsung (nhẹ & dễ chạy trên Cover Screen hơn trang Cài đặt đầy đủ!)
+        val candidates = mutableListOf<Intent>()
+        candidates.add(
+            Intent().apply {
+                component = ComponentName("com.samsung.android.smartmirroring", "com.samsung.android.smartmirroring.casting.CastingDialogActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            }
+        )
+        candidates.add(
+            Intent().apply {
+                component = ComponentName("com.samsung.android.smartmirroring", "com.samsung.android.smartmirroring.SmartViewActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            }
+        )
+        appCtx.packageManager.getLaunchIntentForPackage("com.samsung.android.smartmirroring")?.let {
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            candidates.add(it)
+        }
+        candidates.add(Intent(Settings.ACTION_CAST_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+
+        for (intent in candidates) {
+            val resolved = runCatching { appCtx.packageManager.resolveActivity(intent, 0) }.getOrNull()
+            if (resolved == null) continue
+            val ok = runCatching {
+                if (optsBundle != null) hostCtx.startActivity(intent, optsBundle) else hostCtx.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (ok) return
+        }
+
+        // Dự phòng cuối: kích hoạt ô Smart View trực tiếp trên Quick Panel màn ngoài nếu Trợ năng đang bật!
+        if (targetDisplayId != android.view.Display.DEFAULT_DISPLAY && FlipControlAccessibilityService.isEnabled) {
+            FlipControlAccessibilityService.toggleOneUiQuickTile(
+                keywords = listOf("smart view", "smartview", "phan chieu", "trinh chieu", "cast"),
+                friendlyName = "Smart View",
+                allowRetap = false
+            )
+            return
+        }
+        startSettingsSafe(Intent(Settings.ACTION_CAST_SETTINGS), Settings.ACTION_DISPLAY_SETTINGS, targetDisplayId)
+    }
+
+    private fun resolveActiveDisplayIdForLaunch(): Int =
+        CoverAppLauncher.resolveActivePhoneDisplayId(appCtx)
+
+    private fun startSettingsSafe(primary: Intent, fallbackAction: String? = null, preferredDisplayId: Int? = null) {
+        val fg = CoverAppLauncher.getForegroundActivity()
+        val hostCtx: Context = fg ?: appCtx
+        val targetDisplayId = preferredDisplayId?.takeIf { it != android.view.Display.INVALID_DISPLAY }
+            ?: resolveActiveDisplayIdForLaunch()
+
+        // Khi đang gập máy ở màn hình ngoài & Wireless ADB đã kết nối -> mở Cài đặt bằng ADB --display <coverId>
+        // để One UI mở trực tiếp NGAY TRÊN MÀN NGOÀI mà không bao giờ báo "Mở điện thoại để tiếp tục"!
+        if (targetDisplayId != android.view.Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
+            val act = primary.action
+            val pkg = primary.`package` ?: primary.component?.packageName
+            val cls = primary.component?.className
+            val uri = primary.dataString
+            if (!act.isNullOrBlank() || (!pkg.isNullOrBlank() && !cls.isNullOrBlank())) {
+                WirelessAdbEngine.launchSettingsActionOnDisplayAsync(
+                    action = act,
+                    packageName = pkg,
+                    className = cls,
+                    dataUri = uri,
+                    targetDisplayId = targetDisplayId
+                ) { adbOk ->
+                    if (!adbOk) {
+                        startSettingsSafeNative(hostCtx, fg, primary, fallbackAction, targetDisplayId)
+                    }
+                }
+                return
+            }
+        }
+        startSettingsSafeNative(hostCtx, fg, primary, fallbackAction, targetDisplayId)
+    }
+
+    private fun startSettingsSafeNative(
+        hostCtx: Context,
+        fg: android.app.Activity?,
+        primary: Intent,
+        fallbackAction: String?,
+        targetDisplayId: Int
+    ) {
         if (fg == null || targetDisplayId != android.view.Display.DEFAULT_DISPLAY) {
             primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

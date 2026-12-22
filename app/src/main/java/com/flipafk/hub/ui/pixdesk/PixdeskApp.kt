@@ -60,6 +60,7 @@ import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import com.flipafk.hub.ui.TouchpadModeOverlay
 import com.flipafk.hub.ui.ai.LilyAiBoxScreen
+import com.flipafk.hub.ui.cover.CoverTvCastDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -507,6 +508,7 @@ fun PixdeskApp(
                                     showConnectDexDialog = true
                                 }
                             },
+                            onOpenTvCast = { showConnectDexDialog = true },
                             onOpenWallpaper = { showWallpaperDialog = true },
                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },
                             onOpenPermissionWizard = { showPermissionWizard = true },
@@ -722,12 +724,21 @@ fun PixdeskApp(
                                                     showConnectDexDialog = true
                                                 }
                                             },
-                                            onConnectTvMirror = { quickActions.openTvMirrorOrSmartView() },
+                                            onConnectTvMirror = { showConnectDexDialog = true },
                                             onOpenAirMouse = {
                                                 if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                                             },
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
+                                            onOpenTvCast = {
+                                                val extId = displayProfile.externalDisplayId
+                                                if (extId != null) {
+                                                    onLaunchDexDesktop(extId)
+                                                    isMouseModeActive = true
+                                                } else {
+                                                    showConnectDexDialog = true
+                                                }
+                                            },
                                             onDisableAccessibilityCompat = {
                                                 if (FlipControlAccessibilityService.disableServiceSelf()) {
                                                     refreshTogglesAsync()
@@ -812,7 +823,16 @@ fun PixdeskApp(
                                             onOpenPermissionWizard = { showPermissionWizard = true },
                                             onOpenWirelessAdbDialog = { showWirelessAdbDialog = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
-                                            onOpenLilyAi = { showLilyAiBox = true }
+                                            onOpenLilyAi = { showLilyAiBox = true },
+                                            onOpenTvCast = {
+                                                val extId = displayProfile.externalDisplayId
+                                                if (extId != null) {
+                                                    onLaunchDexDesktop(extId)
+                                                    isMouseModeActive = true
+                                                } else {
+                                                    showConnectDexDialog = true
+                                                }
+                                            }
                                         )
                                     }
 
@@ -928,21 +948,20 @@ fun PixdeskApp(
                 }
 
                 if (showConnectDexDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showConnectDexDialog = false },
-                        title = { Text("Kết nối Màn hình rời One UI 9 DeX") },
-                        text = {
-                            Text("• Cắm cáp USB-C / Hub HDMI hoặc kết nối TV qua Smart View để tự động khởi chạy giao diện One UI 9 DeX độc lập.\n• Mọi ứng dụng mở trên DeX sẽ chạy hoàn toàn trên màn hình rời, KHÔNG chạy ngược lên điện thoại kết nối!")
+                    CoverTvCastDialog(
+                        displayProfile = displayProfile,
+                        quickActions = quickActions,
+                        onLaunchDexOnExternal = { extId ->
+                            onLaunchDexDesktop(extId)
+                            isMouseModeActive = true
                         },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                showConnectDexDialog = false
-                                quickActions.openTvMirrorOrSmartView()
-                            }) { Text("Mở Smart View / Cast") }
+                        onOpenRemoteTouchpad = {
+                            if (displayProfile.hasExternalDexDisplay) {
+                                isMouseModeActive = true
+                            }
                         },
-                        dismissButton = {
-                            TextButton(onClick = { showConnectDexDialog = false }) { Text("Đóng") }
-                        }
+                        onOpenWirelessAdb = { showWirelessAdbDialog = true },
+                        onDismiss = { showConnectDexDialog = false }
                     )
                 }
 

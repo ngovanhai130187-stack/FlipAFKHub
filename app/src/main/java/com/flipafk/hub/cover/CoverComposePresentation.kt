@@ -32,6 +32,7 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
 
 /**
@@ -139,10 +140,14 @@ class CoverComposePresentation(
                         onKeepOnCoverScreen = { /* Đang chạy trực tiếp trên Cover Presentation */ },
                         onLaunchExternalDex = {
                             val extId = profile.externalDisplayId
-                            if (extId != null) {
-                                CoverAppLauncher.launchDexDesktopOnDisplay(hostContext, extId)
+                            if (extId != null && extId != Display.DEFAULT_DISPLAY) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(hostContext)) {
+                                    CoverWorkspaceService.startShowDexPresentation(hostContext)
+                                } else {
+                                    CoverAppLauncher.launchDexDesktopOnDisplay(hostContext, extId, allowFallbackToCurrent = false)
+                                }
                             } else {
-                                quickActions.openTvMirrorOrSmartView()
+                                quickActions.openTvMirrorOrSmartView(preferredDisplayId = coverDisplay.displayId)
                             }
                         },
                         onAppLaunched = { onClosePresentation() },

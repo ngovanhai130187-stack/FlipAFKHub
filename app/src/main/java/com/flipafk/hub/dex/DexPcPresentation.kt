@@ -42,6 +42,7 @@ import android.widget.Toast
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.CoverAppLauncher
+import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
@@ -2142,15 +2143,17 @@ private class DexDesktopSurface(
             btnRow.addView(actionChip("▶ Chạy App gốc lên TV", "#16A34A") {
                 val targetApp = dexActiveWindowApp ?: return@actionChip
                 dexPcWindowOverlay.visibility = View.GONE
+                val activePhoneDisplayId = CoverAppLauncher.resolveActivePhoneDisplayId(hostContext)
                 val res = CoverAppLauncher.launchAppDetailed(
                     context = hostContext,
                     packageName = targetApp.packageName,
-                    targetDisplayId = Display.DEFAULT_DISPLAY,
+                    targetDisplayId = activePhoneDisplayId,
                     placement = DexWindowPlacement.FULLSCREEN,
                     activityName = targetApp.activityName,
                     allowFallbackToPhone = true
                 )
                 if (res.launched) {
+                    CoverSessionStore.notifyMirroredAppLaunched()
                     onAppLaunchedHide()
                     CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = true)
                 }
@@ -2662,7 +2665,7 @@ private class DexDesktopSurface(
         if (!::qsEditToolsContainer.isInitialized) return
         qsEditToolsContainer.removeAllViews()
         val editableTools = QuickToolId.entries.filter {
-            it != QuickToolId.WIFI && it != QuickToolId.BLUETOOTH && it != QuickToolId.INNER_LOCK && it != QuickToolId.VIRTUAL_NAV && it != QuickToolId.WIRELESS_ADB
+            it != QuickToolId.WIFI && it != QuickToolId.BLUETOOTH && it != QuickToolId.INNER_LOCK && it != QuickToolId.VIRTUAL_NAV && it != QuickToolId.WIRELESS_ADB && it != QuickToolId.DEX_TV_CAST
         }
         editableTools.chunked(3).forEach { rowTools ->
             val row = LinearLayout(uiContext).apply {

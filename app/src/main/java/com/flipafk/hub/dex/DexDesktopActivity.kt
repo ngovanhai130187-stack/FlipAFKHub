@@ -1,7 +1,9 @@
 package com.flipafk.hub.dex
 
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
@@ -17,6 +19,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.mutableIntStateOf
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.model.DisplayProfile
 
 class DexDesktopActivity : ComponentActivity() {
 
@@ -40,9 +43,11 @@ class DexDesktopActivity : ComponentActivity() {
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
 
-        // Bảo đảm One UI 9 DeX CHỈ chạy độc lập trên màn hình rời (không chạy ngược trên màn hình điện thoại kết nối!)
+        // Bảo đảm One UI 9 DeX CHỈ chạy độc lập trên màn hình rời (không chạy ngược trên màn hình điện thoại hay màn ngoài Flex!)
         val currentDisplayId = safeDisplayId()
-        if (currentDisplayId == Display.DEFAULT_DISPLAY) {
+        val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val curDisp = dm?.getDisplay(currentDisplayId)
+        if (currentDisplayId == Display.DEFAULT_DISPLAY || (curDisp != null && DisplayProfile.isBuiltInCoverDisplay(curDisp))) {
             finish()
             return
         }

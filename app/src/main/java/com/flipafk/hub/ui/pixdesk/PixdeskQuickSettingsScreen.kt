@@ -86,7 +86,8 @@ fun PixdeskQuickSettingsScreen(
     onOpenPermissionWizard: () -> Unit,
     onOpenWirelessAdbDialog: () -> Unit = onOpenPermissionWizard,
     onOpenDrivingMode: () -> Unit = {},
-    onOpenLilyAi: () -> Unit = {}
+    onOpenLilyAi: () -> Unit = {},
+    onOpenTvCast: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
@@ -246,6 +247,12 @@ fun PixdeskQuickSettingsScreen(
             label = "Gỡ lỗi Wi-Fi",
             active = toggleState.wirelessAdbConnected,
             onClick = onOpenWirelessAdbDialog
+        ),
+        QuickToolId.DEX_TV_CAST.id to PixTile(
+            icon = Icons.Outlined.CastConnected,
+            label = if (displayProfile.hasExternalDexDisplay) "DeX TV ✓" else "Chiếu TV DeX",
+            active = displayProfile.hasExternalDexDisplay,
+            onClick = onOpenTvCast
         ),
         QuickToolId.VIRTUAL_NAV.id to PixTile(
             icon = Icons.Outlined.Home,

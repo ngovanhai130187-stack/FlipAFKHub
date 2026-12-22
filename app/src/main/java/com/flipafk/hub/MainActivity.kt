@@ -198,6 +198,38 @@ class MainActivity : ComponentActivity() {
                         onLaunchExternalDex = {
                             launchDexUnified(profile.externalDisplayId ?: profile.displayId)
                         },
+                        onExternalCursorMove = { x, y ->
+                            dexPresentation?.updateCursorPosition(x, y)
+                            CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
+                        },
+                        onExternalCursorClick = {
+                            (dexPresentation?.dispatchLeftClick() == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true)
+                        },
+                        onExternalCursorDoubleClick = {
+                            (dexPresentation?.dispatchDoubleClick() == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true)
+                        },
+                        onExternalCursorRightClick = {
+                            (dexPresentation?.dispatchRightClickContextMenu() == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true)
+                        },
+                        onExternalCursorScroll = { dx, dy ->
+                            (dexPresentation?.dispatchScroll(dx, dy) == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true)
+                        },
+                        onExternalCursorDragHold = { active ->
+                            (dexPresentation?.setDragHold(active) == true) ||
+                                (CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true)
+                        },
+                        onToggleDexStartMenu = {
+                            dexPresentation?.toggleStartMenuFromTouchpad()
+                            CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
+                        },
+                        onShowDexDesktopClean = {
+                            dexPresentation?.showDesktopFromTouchpad()
+                            CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
+                        },
                         onCloseCoverMode = { forceInnerUiState.value = true }
                     )
                 } else {
@@ -586,6 +618,7 @@ class MainActivity : ComponentActivity() {
             )
             pres.show()
             dexPresentation = pres
+            CoverWorkspaceService.activeDexPresentation = pres
             CoverWorkspaceService.isDexPresentationShowing = true
             FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
             true
@@ -742,9 +775,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun dismissExternalPresentation() {
-        if (dexPresentation != null) {
-            runCatching { dexPresentation?.dismiss() }
+        val local = dexPresentation
+        if (local != null) {
+            runCatching { local.dismiss() }
             dexPresentation = null
+            if (CoverWorkspaceService.activeDexPresentation === local) {
+                CoverWorkspaceService.activeDexPresentation = null
+            }
             if (CoverWorkspaceService.activeDexPresentation == null) {
                 CoverWorkspaceService.isDexPresentationShowing = false
                 FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()

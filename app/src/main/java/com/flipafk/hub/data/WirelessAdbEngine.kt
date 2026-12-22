@@ -1,5 +1,6 @@
 package com.flipafk.hub.data
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.net.nsd.NsdManager
@@ -8,6 +9,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.widget.Toast
 import android.provider.Settings
 import android.sun.security.x509.AlgorithmId
@@ -172,13 +174,40 @@ object WirelessAdbEngine {
     }
 
     fun openDeveloperWirelessDebugging(context: Context) {
+        val hostCtx: Context = CoverAppLauncher.getForegroundActivity() ?: context
+        val targetDisplayId = CoverAppLauncher.resolveActivePhoneDisplayId(hostCtx)
+        if (targetDisplayId != Display.DEFAULT_DISPLAY && isConnected()) {
+            launchSettingsActionOnDisplayAsync(
+                action = Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                packageName = null,
+                className = null,
+                dataUri = null,
+                targetDisplayId = targetDisplayId
+            ) { adbOk ->
+                if (!adbOk) {
+                    openDeveloperWirelessDebuggingNative(hostCtx, targetDisplayId)
+                }
+            }
+            return
+        }
+        openDeveloperWirelessDebuggingNative(hostCtx, targetDisplayId)
+    }
+
+    private fun openDeveloperWirelessDebuggingNative(hostCtx: Context, targetDisplayId: Int) {
         val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val ok = runCatching { context.startActivity(devIntent); true }.getOrDefault(false)
+        val optsBundle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDisplayId != Display.DEFAULT_DISPLAY) {
+            ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }.toBundle()
+        } else null
+        val ok = runCatching {
+            if (optsBundle != null) hostCtx.startActivity(devIntent, optsBundle) else hostCtx.startActivity(devIntent)
+            true
+        }.getOrDefault(false)
         if (!ok) {
+            val fb = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching {
-                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (optsBundle != null) hostCtx.startActivity(fb, optsBundle) else hostCtx.startActivity(fb)
             }
         }
     }
@@ -1200,6 +1229,74 @@ object WirelessAdbEngine {
     }
 
     /**
+     * Mở thẳng Samsung Smart View / Cast lên đúng màn hình ngoài [targetDisplayId] qua Wireless ADB:
+     * Chạy bằng shell UID nên VƯỢT 100% cơ chế chặn của One UI ("Mở điện thoại để tiếp tục") khi đang gập máy!
+     */
+    fun launchSmartViewOnDisplayAsync(targetDisplayId: Int, onDone: ((Boolean) -> Unit)? = null) {
+        ioScope.launch {
+            val ok = if (ensureConnectedFast()) {
+                val flags = "0x10200000"
+                val candidates = mutableListOf(
+                    "am start -W --user 0 --display $targetDisplayId --windowingMode 1 -f $flags -n com.samsung.android.smartmirroring/.casting.CastingDialogActivity",
+                    "am start -W --user 0 --display $targetDisplayId --windowingMode 1 -f $flags -n com.samsung.android.smartmirroring/.SmartViewActivity"
+                )
+                val resolvedSmartView = execShellWithFastRetry(
+                    "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.samsung.android.smartmirroring"
+                )?.lines()?.lastOrNull { it.contains('/') }?.trim()
+                if (!resolvedSmartView.isNullOrBlank()) {
+                    candidates.add("am start -W --user 0 --display $targetDisplayId --windowingMode 1 -f $flags -n \"$resolvedSmartView\"")
+                }
+                candidates.add("am start -W --user 0 --display $targetDisplayId --windowingMode 1 -a android.settings.CAST_SETTINGS -f $flags")
+                candidates.add("am start -W --user 0 --display $targetDisplayId --windowingMode 5 -a android.settings.CAST_SETTINGS -f $flags")
+
+                var launched = false
+                for (cmd in candidates) {
+                    val out = execShellWithFastRetry(cmd)
+                    if (isAmStartSuccessful(out)) {
+                        launched = true
+                        break
+                    }
+                }
+                launched
+            } else {
+                false
+            }
+            onDone?.let { cb -> mainHandler.post { cb(ok) } }
+        }
+    }
+
+    /**
+     * Mở một trang Cài đặt / Intent hệ thống trực tiếp trên màn hình ngoài [targetDisplayId] qua Wireless ADB
+     * để One UI KHÔNG BAO GIỜ yêu cầu mở màn hình trong!
+     */
+    fun launchSettingsActionOnDisplayAsync(
+        action: String?,
+        packageName: String?,
+        className: String?,
+        dataUri: String?,
+        targetDisplayId: Int,
+        onDone: ((Boolean) -> Unit)? = null
+    ) {
+        ioScope.launch {
+            val ok = if (ensureConnectedFast()) {
+                val sb = StringBuilder("am start -W --user 0 --display $targetDisplayId --windowingMode 1 -f 0x10200000")
+                if (!action.isNullOrBlank()) sb.append(" -a \"").append(action).append("\"")
+                if (!dataUri.isNullOrBlank()) sb.append(" -d \"").append(dataUri).append("\"")
+                if (!packageName.isNullOrBlank() && !className.isNullOrBlank()) {
+                    sb.append(" -n \"").append(packageName).append("/").append(className).append("\"")
+                } else if (!packageName.isNullOrBlank()) {
+                    sb.append(" -p \"").append(packageName).append("\"")
+                }
+                val out = execShellWithFastRetry(sb.toString())
+                isAmStartSuccessful(out)
+            } else {
+                false
+            }
+            onDone?.let { cb -> mainHandler.post { cb(ok) } }
+        }
+    }
+
+    /**
      * Mở thẳng CoverActivity (giao diện mặc định Pixdesk màn ngoài) lên đúng màn hình ngoài [coverDisplayId].
      */
     fun launchCoverActivityOnDisplayAsync(coverDisplayId: Int, onDone: ((Boolean) -> Unit)? = null) {
@@ -1592,26 +1689,37 @@ object WirelessAdbEngine {
             )
         ) return true
 
-        // Nếu app vừa bị hệ thống đẩy nhầm sang điện thoại (Display 0 hoặc Display 1) -> lập tức đưa Pixdesk Touchpad về lại màn điện thoại!
+        // Nếu app vừa bị hệ thống đẩy nhầm sang điện thoại (Display 0 hoặc Display 1) -> lập tức đưa Pixdesk Touchpad về lại ĐÚNG màn đang bật!
+        // QUAN TRỌNG: Khi đang gập máy trên màn ngoài (#1), TUYỆT ĐỐI KHÔNG mở MainActivity trên Display #0 gây hỏi "Mở điện thoại để tiếp tục"!
         if (isPackageVisibleOnDisplay(packageName, 0) || isPackageVisibleOnDisplay(packageName, 1)) {
-            execShellWithFastRetry("am start --user 0 -f 0x10200000 -n com.flipafk.hub/.MainActivity")
+            val activePhoneDisplay = appContext?.let { CoverAppLauncher.resolveActivePhoneDisplayId(it) } ?: Display.DEFAULT_DISPLAY
+            if (activePhoneDisplay != Display.DEFAULT_DISPLAY) {
+                execShellWithFastRetry(
+                    "am start --user 0 --display $activePhoneDisplay --windowingMode 1 -f 0x10200000 -n com.flipafk.hub/.cover.CoverActivity --ez extra_reset_default false"
+                )
+            } else {
+                execShellWithFastRetry("am start --user 0 --display 0 -f 0x10200000 -n com.flipafk.hub/.MainActivity")
+            }
         }
         return false
     }
 
     /**
      * Chế độ chiếu trực tiếp cho Smart View / Phản chiếu TV (VD: Display #71 chỉ hỗ trợ Presentation Mirror):
-     * Khởi chạy app sạch lên Display 0 (đang phản chiếu 1:1 lên TV) để 100% ứng dụng chạy mượt ngay trên TV
-     * thay vì đứng im báo lỗi #71!
+     * Khởi chạy app sạch lên đúng màn điện thoại ĐANG BẬT (màn ngoài #1 khi gập, màn trong #0 khi mở) đang phản chiếu 1:1 lên TV!
      */
     fun launchAppForSmartViewMirrorAsync(
         packageName: String,
         activityName: String?,
         freeform: Boolean = false,
+        targetPhoneDisplayId: Int? = null,
         onResult: (Boolean) -> Unit = {}
     ) {
         ioScope.launch {
             val ok = if (ensureConnectedFast()) {
+                val mirrorDispId = targetPhoneDisplayId
+                    ?: appContext?.let { CoverAppLauncher.resolveActivePhoneDisplayId(it) }
+                    ?: Display.DEFAULT_DISPLAY
                 val resolvedComponent = if (!activityName.isNullOrBlank()) {
                     "$packageName/$activityName"
                 } else {
@@ -1624,29 +1732,29 @@ object WirelessAdbEngine {
                 val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 var launched = false
                 if (resolvedComponent != null) {
-                    if (freeform && !isSensitive) {
+                    if (freeform && !isSensitive && mirrorDispId == Display.DEFAULT_DISPLAY) {
                         launched = isAmStartSuccessful(
                             execShellWithFastRetry(
-                                "am start --user 0 --display 0 --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
+                                "am start --user 0 --display $mirrorDispId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
                             )
                         )
                     }
                     if (!launched) {
                         launched = isAmStartSuccessful(
                             execShellWithFastRetry(
-                                "am start --user 0 --display 0 --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
+                                "am start --user 0 --display $mirrorDispId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
                             )
                         )
                     }
                     if (!launched) {
                         launched = isAmStartSuccessful(
                             execShellWithFastRetry(
-                                "am start --user 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
+                                "am start --user 0 --display $mirrorDispId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n \"$resolvedComponent\""
                             )
                         )
                     }
                 }
-                if (!launched) {
+                if (!launched && mirrorDispId == Display.DEFAULT_DISPLAY) {
                     launched = execShellOk("monkey -p $packageName -c android.intent.category.LAUNCHER 1")
                 }
                 launched

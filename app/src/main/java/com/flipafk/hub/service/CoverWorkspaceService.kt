@@ -401,11 +401,19 @@ class CoverWorkspaceService : Service() {
                 useOverlayWindowType = true,
                 onExpandToInnerScreen = {
                     dismissCoverPresentation()
+                    val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+                    val innerAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
+                    val targetDispId = if (innerAwake) Display.DEFAULT_DISPLAY else coverDisplay.displayId
                     val innerIntent = Intent(this, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         putExtra(MainActivity.EXTRA_FORCE_INNER, true)
                     }
-                    runCatching { startActivity(innerIntent) }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDispId != Display.DEFAULT_DISPLAY) {
+                        val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDispId }
+                        runCatching { startActivity(innerIntent, opts.toBundle()) }
+                    } else {
+                        runCatching { startActivity(innerIntent) }
+                    }
                 },
                 onClosePresentation = { dismissCoverPresentation() }
             )
@@ -563,9 +571,14 @@ class CoverWorkspaceService : Service() {
         }
         // Thanh tác vụ DeX cố định LUÔN nằm trên ứng dụng (giống Samsung DeX thật):
         // - Màn rời có dây (HDMI): hiện ngay trên màn rời, ứng dụng chạy độc lập phía trên Desktop.
-        // - Phản chiếu không dây: hiện trên màn điện thoại (đang được chiếu lên TV), không chặn hình phản chiếu.
+        // - Phản chiếu không dây: hiện trên ĐÚNG màn điện thoại ĐANG SÁNG (màn ngoài #1 khi gập, màn trong #0 khi mở), tuyệt đối không đẩy vào màn trong đang tắt!
         val barDisplay = if (pendingTaskbarMirrored) {
-            displayManager.getDisplay(Display.DEFAULT_DISPLAY) ?: ext
+            val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            if (defDisp != null && defDisp.state == Display.STATE_ON) {
+                defDisp
+            } else {
+                findActiveCoverDisplay() ?: ext
+            }
         } else {
             ext
         }
@@ -1089,6 +1102,18 @@ class CoverWorkspaceService : Service() {
         fun pulseOverlayCursorClick() {
             val svc = serviceInstanceRef?.get() ?: return
             svc.mainHandler.post { svc.overlayCursorView?.pulseClick() }
+        }
+
+        fun startShowDexPresentation(context: Context) {
+            val svcIntent = Intent(context, CoverWorkspaceService::class.java)
+                .setAction(ACTION_SHOW_DEX_PRESENTATION)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(svcIntent)
+                } else {
+                    context.startService(svcIntent)
+                }
+            }
         }
 
         fun notifyDexAppLaunched(extDisplay: Display, mirroredOnDefault: Boolean) {

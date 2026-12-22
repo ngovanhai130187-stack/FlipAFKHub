@@ -56,6 +56,7 @@ enum class QuickToolId(
     DND("dnd", "Không làm phiền", "K.làm phiền", true, true, false),
     DRIVING_MODE("driving_mode", "Hỗ trợ Lái xe", "Lái xe", true, true, false),
     LILY_AI("lily_ai", "Lily AI Box", "Lily AI", true, true, true),
+    DEX_TV_CAST("dex_tv_cast", "Chiếu TV DeX", "DeX TV", true, true, false),
     COVER_ASPECT("cover_aspect", "Tự động khung", "Tự động", false, false, false),
     LOCATION("location", "Vị trí", "Vị trí", true, false, false),
     AIRPLANE("airplane", "Chế độ máy bay", "Máy bay", true, false, false),

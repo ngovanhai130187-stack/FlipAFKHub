@@ -9,7 +9,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Display
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.OrientationEventListener
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -23,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.ContextCompat
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
@@ -32,8 +37,11 @@ import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.dex.DexPcPresentation
+import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.service.CoverWorkspaceService
+import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
 
 /**
@@ -57,6 +65,9 @@ class CoverActivity : ComponentActivity() {
     private var orientationListener: OrientationEventListener? = null
     private var lastDisplayTopologySig: String = ""
     private var repairedCoverGeometryOnce = false
+    private var coverServiceStartedOnce = false
+    private var dexPresentation: DexPcPresentation? = null
+    private var launchedDexDisplayId: Int? = null
     private val debouncedProfileRunnable = Runnable { refreshProfile(force = false) }
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -91,6 +102,9 @@ class CoverActivity : ComponentActivity() {
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
         AccessibilityGuardManager.init(applicationContext)
+        DexPeripheralManager.start(applicationContext)
+        WirelessAdbEngine.init(applicationContext)
+        WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         // Khi bật màn hình ngoài -> luôn chuyển thẳng về giao diện mặc định (tab Ứng dụng) của Pixdesk!
         CoverSessionStore.selectTab(CoverTab.APPS)
@@ -128,18 +142,39 @@ class CoverActivity : ComponentActivity() {
                     onExpandToInnerScreen = { expandToInnerScreen() },
                     onKeepOnCoverScreen = { routeToCoverIfAvailable(profile) },
                     onLaunchExternalDex = {
-                        val extId = profile.externalDisplayId
-                        if (extId != null && extId != Display.DEFAULT_DISPLAY) {
-                            val svcIntent = Intent(this, CoverWorkspaceService::class.java)
-                                .setAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
-                            runCatching {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svcIntent) else startService(svcIntent)
-                            }
-                            Toast.makeText(this, "Đang xuất DeX lên màn hình rời #$extId", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(this, "DeX chỉ chạy khi kết nối màn hình rời hoặc chiếu TV — đang mở Smart View", Toast.LENGTH_LONG).show()
-                            quickActions.openTvMirrorOrSmartView()
-                        }
+                        launchDexUnifiedFromCover(profile.externalDisplayId)
+                    },
+                    onExternalCursorMove = { x, y ->
+                        dexPresentation?.updateCursorPosition(x, y)
+                        CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
+                    },
+                    onExternalCursorClick = {
+                        (dexPresentation?.dispatchLeftClick() == true) ||
+                            (CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true)
+                    },
+                    onExternalCursorDoubleClick = {
+                        (dexPresentation?.dispatchDoubleClick() == true) ||
+                            (CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true)
+                    },
+                    onExternalCursorRightClick = {
+                        (dexPresentation?.dispatchRightClickContextMenu() == true) ||
+                            (CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true)
+                    },
+                    onExternalCursorScroll = { dx, dy ->
+                        (dexPresentation?.dispatchScroll(dx, dy) == true) ||
+                            (CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true)
+                    },
+                    onExternalCursorDragHold = { active ->
+                        (dexPresentation?.setDragHold(active) == true) ||
+                            (CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true)
+                    },
+                    onToggleDexStartMenu = {
+                        dexPresentation?.toggleStartMenuFromTouchpad()
+                        CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
+                    },
+                    onShowDexDesktopClean = {
+                        dexPresentation?.showDesktopFromTouchpad()
+                        CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
                     },
                     onCloseCoverMode = { finish() }
                 )
@@ -219,21 +254,83 @@ class CoverActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, mainHandler)
+        WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
         refreshProfile(force = true)
         val latest = appRepository.loadPixdeskSettings()
         applyCoverOrientationPolicy(latest.coverAutoRotateEnabled, latest.coverRotationDegrees)
+        if (!coverServiceStartedOnce && latest.pixdeskEnabled) {
+            coverServiceStartedOnce = true
+            sendCoverServiceAction(CoverWorkspaceService.ACTION_START)
+        }
     }
 
     override fun onStop() {
         mainHandler.removeCallbacks(debouncedProfileRunnable)
         runCatching { orientationListener?.disable() }
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
+        val activeExtId = displayProfileState.value?.externalDisplayId
+        if (dexPresentation?.isShowing == true && activeExtId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
+            dismissExternalPresentation()
+            CoverWorkspaceService.startShowDexPresentation(this)
+        } else {
+            dismissExternalPresentation()
+        }
         super.onStop()
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        dismissExternalPresentation()
         super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val activeDex = dexPresentation ?: CoverWorkspaceService.activeDexPresentation
+        if (activeDex != null && activeDex.isHostShowing) {
+            if (activeDex.dispatchPhysicalKeyEvent(event)) return true
+        } else if (event.action == KeyEvent.ACTION_DOWN &&
+            displayProfileState.value?.hasExternalDexDisplay == true &&
+            (event.keyCode == KeyEvent.KEYCODE_META_LEFT || event.keyCode == KeyEvent.KEYCODE_META_RIGHT)
+        ) {
+            launchDexUnifiedFromCover(displayProfileState.value?.externalDisplayId)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        val activeDex = dexPresentation ?: CoverWorkspaceService.activeDexPresentation
+        if (activeDex != null && activeDex.isHostShowing &&
+            (ev.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+        ) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_HOVER_MOVE -> {
+                    val w = window.decorView.width
+                    val h = window.decorView.height
+                    if (w > 0 && h > 0) {
+                        val nx = (ev.x / w.toFloat()).coerceIn(0f, 1f)
+                        val ny = (ev.y / h.toFloat()).coerceIn(0f, 1f)
+                        FlipControlAccessibilityService.setSystemCursorNormalized(nx, ny)
+                        activeDex.updateCursorPosition(nx, ny)
+                    }
+                }
+                MotionEvent.ACTION_SCROLL -> {
+                    val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                    val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                    if (vs != 0f || hs != 0f) {
+                        activeDex.dispatchScroll(hs * 130f, vs * 150f)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_BUTTON_PRESS -> {
+                    if ((ev.actionButton and MotionEvent.BUTTON_SECONDARY) != 0) {
+                        activeDex.dispatchRightClickContextMenu()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -295,6 +392,106 @@ class CoverActivity : ComponentActivity() {
         val next = DisplayProfile.from(this, resources.configuration)
         if (displayProfileState.value != next) {
             displayProfileState.value = next
+        }
+        val settings = AppRepository.settingsFlow.value
+        val extId = next.externalDisplayId
+        if (next.hasExternalDexDisplay && extId != null && extId != Display.DEFAULT_DISPLAY && extId != next.displayId) {
+            if (settings.autoStartDesktopOnPlug && launchedDexDisplayId != extId) {
+                launchDexUnifiedFromCover(extId)
+            }
+        } else {
+            launchedDexDisplayId = null
+            dismissExternalPresentation()
+        }
+    }
+
+    /**
+     * Xuất Samsung DeX lên TV / Màn hình rời HOÀN TOÀN TỪ MÀN HÌNH NGOÀI (KHÔNG mở màn hình trong!):
+     * - Nếu có quyền Overlay -> chạy bền vững qua CoverWorkspaceService (không tắt khi chuyển app trên màn ngoài!).
+     * - Nếu chưa có quyền Overlay -> chạy ngay bằng DexPcPresentation gắn token của CoverActivity (0 cần mở màn trong!).
+     */
+    private fun launchDexUnifiedFromCover(requestedTargetId: Int? = null) {
+        val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
+        val extId = requestedTargetId ?: profile.externalDisplayId
+        if (extId == null || extId == Display.DEFAULT_DISPLAY) {
+            Toast.makeText(
+                this,
+                "Chưa kết nối TV / Màn rời — hãy chọn TV trong bảng Chiếu TV DeX ngay trên màn ngoài.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val extDisplay = displayManager.getDisplay(extId)
+        if (extDisplay == null || extDisplay.state != Display.STATE_ON) {
+            Toast.makeText(this, "TV / Màn hình rời #$extId chưa sẵn sàng.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
+            dismissExternalPresentation()
+            CoverWorkspaceService.startShowDexPresentation(this)
+            launchedDexDisplayId = extId
+            Toast.makeText(this, "Đã xuất Samsung DeX lên ${profile.externalDisplayName ?: "TV"}!", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (showDexPcPresentationLocal(extDisplay)) {
+            launchedDexDisplayId = extId
+            Toast.makeText(this, "Đã xuất Samsung DeX lên ${profile.externalDisplayName ?: "TV"}!", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)
+    }
+
+    private fun showDexPcPresentationLocal(extDisplay: Display): Boolean {
+        if (dexPresentation?.isShowing == true && dexPresentation?.display?.displayId == extDisplay.displayId) {
+            return true
+        }
+        dismissExternalPresentation()
+        return runCatching {
+            val pres = DexPcPresentation(
+                hostContext = this,
+                externalDisplay = extDisplay,
+                appRepository = appRepository,
+                quickActions = quickActions,
+                useOverlayWindowType = false,
+                onAppLaunchedHidePresentation = { dismissExternalPresentation() },
+                onExitDesktop = { dismissExternalPresentation() }
+            )
+            pres.show()
+            dexPresentation = pres
+            CoverWorkspaceService.activeDexPresentation = pres
+            CoverWorkspaceService.isDexPresentationShowing = true
+            FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
+            true
+        }.getOrElse { ex ->
+            Toast.makeText(this, "Không thể xuất DeX lên TV: ${ex.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
+    private fun dismissExternalPresentation() {
+        val local = dexPresentation ?: return
+        runCatching { local.dismiss() }
+        dexPresentation = null
+        if (CoverWorkspaceService.activeDexPresentation === local) {
+            CoverWorkspaceService.activeDexPresentation = null
+        }
+        if (CoverWorkspaceService.activeDexPresentation == null) {
+            CoverWorkspaceService.isDexPresentationShowing = false
+            FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
+        }
+    }
+
+    private fun sendCoverServiceAction(action: String) {
+        val intent = Intent(this, CoverWorkspaceService::class.java).setAction(action)
+        runCatching {
+            if (action != CoverWorkspaceService.ACTION_STOP && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(this, intent)
+            } else {
+                startService(intent)
+            }
         }
     }
 

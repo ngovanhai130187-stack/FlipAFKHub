@@ -2647,7 +2647,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     textHex = "#93C5FD"
                 ) {
                     val nextDisp = if (onDexNow) {
-                        displayManager.getDisplay(Display.DEFAULT_DISPLAY) ?: targetDisp
+                        val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+                        if (defDisp != null && defDisp.state == Display.STATE_ON) {
+                            defDisp
+                        } else {
+                            findActiveCoverDisplay() ?: targetDisp
+                        }
                     } else {
                         activeExt
                     }

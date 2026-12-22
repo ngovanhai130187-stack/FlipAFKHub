@@ -92,6 +92,8 @@ import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.HighContrastIconLabel
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
 import com.flipafk.hub.ui.pixdesk.PixdeskColors
+import com.flipafk.hub.ui.pixdesk.PixdeskPermissionWizardDialog
+import com.flipafk.hub.ui.pixdesk.PixdeskWirelessAdbDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -129,6 +131,30 @@ fun CoverWorkspaceScreen(
     onExpandToInnerScreen: () -> Unit,
     onKeepOnCoverScreen: () -> Unit,
     onLaunchExternalDex: () -> Unit,
+    onExternalCursorMove: (Float, Float) -> Unit = { x, y ->
+        CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
+    },
+    onExternalCursorClick: () -> Boolean = {
+        CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true
+    },
+    onExternalCursorDoubleClick: () -> Boolean = {
+        CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true
+    },
+    onExternalCursorRightClick: () -> Boolean = {
+        CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true
+    },
+    onExternalCursorScroll: (Float, Float) -> Boolean = { dx, dy ->
+        CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true
+    },
+    onExternalCursorDragHold: (Boolean) -> Boolean = { active ->
+        CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true
+    },
+    onToggleDexStartMenu: () -> Unit = {
+        CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
+    },
+    onShowDexDesktopClean: () -> Unit = {
+        CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
+    },
     onAppLaunched: () -> Unit = {},
     onCloseCoverMode: () -> Unit
 ) {
@@ -149,6 +175,9 @@ fun CoverWorkspaceScreen(
     var isCoverMusicPlayerOpen by remember { mutableStateOf(false) }
     var isCoverDrivingModeOpen by remember { mutableStateOf(false) }
     var isCoverLilyAiOpen by remember { mutableStateOf(false) }
+    var showCoverTvCastDialog by remember { mutableStateOf(false) }
+    var showCoverWirelessAdbDialog by remember { mutableStateOf(false) }
+    var showCoverPermissionWizard by remember { mutableStateOf(false) }
     var editingCoverTools by remember { mutableStateOf(false) }
 
     val sharedState by CoverSessionStore.state.collectAsState()
@@ -156,6 +185,13 @@ fun CoverWorkspaceScreen(
     val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
     val innerMirrorSnap by FlipControlAccessibilityService.innerScreenMirrorFlow.collectAsState()
+
+    // Nếu ứng dụng vừa mở qua chế độ phản chiếu Smart View -> đóng ngay màn đen Touchpad để TV hiện ứng dụng tức thì!
+    LaunchedEffect(sharedState.mirrorLaunchNonce) {
+        if (sharedState.mirrorLaunchNonce > 0L && isCoverDexTouchpadOpen) {
+            isCoverDexTouchpadOpen = false
+        }
+    }
 
     // Tự động biến màn ngoài điện thoại thành Remote & Bàn di chuột ngay khi xuất Samsung DeX lên TV/Màn rời!
     LaunchedEffect(displayProfile.hasExternalDexDisplay, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
@@ -378,24 +414,24 @@ fun CoverWorkspaceScreen(
                 TouchpadModeOverlay(
                     connectedTargetName = displayProfile.externalDisplayName ?: "Màn hình rời DeX",
                     targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
-                    pinnedApps = allowedCoverApps.take(6),
+                    pinnedApps = (allowedCoverApps.filter { it.isPinned } + allowedCoverApps).distinctBy { it.packageName }.take(16),
                     pointerScale = settings.pointerSize.scale,
                     initialSensitivity = settings.touchSensitivity,
                     onSensitivityChanged = { updateSettings(settings.copy(touchSensitivity = it)) },
                     isWirelessAdbConnected = toggleState.wirelessAdbConnected,
-                    onOpenWirelessAdb = { onExpandToInnerScreen() },
-                    onOpenPermissionWizard = { quickActions.openAccessibilitySettings() },
-                    onCursorMove = { x, y -> CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y) },
-                    onCursorClick = { CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true },
-                    onCursorDoubleClick = { CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true },
-                    onCursorRightClick = { CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true },
-                    onCursorScroll = { dx, dy -> CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true },
-                    onCursorDragHold = { active -> CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true },
+                    onOpenWirelessAdb = { showCoverWirelessAdbDialog = true },
+                    onOpenPermissionWizard = { showCoverPermissionWizard = true },
+                    onCursorMove = onExternalCursorMove,
+                    onCursorClick = onExternalCursorClick,
+                    onCursorDoubleClick = onExternalCursorDoubleClick,
+                    onCursorRightClick = onExternalCursorRightClick,
+                    onCursorScroll = onExternalCursorScroll,
+                    onCursorDragHold = onExternalCursorDragHold,
                     onShowDesktopDex = {
-                        CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
+                        onShowDexDesktopClean()
                         onLaunchExternalDex()
                     },
-                    onToggleDexStartMenu = { CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() },
+                    onToggleDexStartMenu = onToggleDexStartMenu,
                     onToggleDexSearch = { CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() },
                     onToggleDexQuickPanel = { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() },
                     onToggleDexNotifications = { CoverWorkspaceService.activeDexPresentation?.toggleNotificationsFromTouchpad() },
@@ -411,8 +447,37 @@ fun CoverWorkspaceScreen(
                         if (extId != null) FlipControlAccessibilityService.performRecents(extId)
                     },
                     onLaunchAppExternal = { app ->
-                        CoverWorkspaceService.activeDexPresentation?.launchAppFromRemote(app)
+                        val extId = displayProfile.externalDisplayId
+                        if (extId == null) {
+                            Toast.makeText(context, "Chưa phát hiện TV / Màn hình rời DeX.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val activeHost = CoverWorkspaceService.activeDexPresentation
+                            if (activeHost != null && activeHost.isHostShowing) {
+                                activeHost.launchAppFromRemote(app)
+                            } else {
+                                val placement = if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
+                                CoverAppLauncher.launchAppIndependentOnDex(
+                                    context = context,
+                                    packageName = app.packageName,
+                                    externalDisplayId = extId,
+                                    placement = placement,
+                                    activityName = app.activityName
+                                ) { res ->
+                                    if (res.launched && res.landedOnTargetDisplay) {
+                                        CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
+                                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
+                                    } else {
+                                        onLaunchExternalDex()
+                                        scope.launch {
+                                            delay(350L)
+                                            CoverWorkspaceService.activeDexPresentation?.launchAppFromRemote(app)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     },
+                    onOpenDexSettings = { showCoverTvCastDialog = true },
                     onOpenBluetoothSettings = { quickActions.openBluetoothDetail() },
                     onExitMouseMode = { isCoverDexTouchpadOpen = false }
                 )
@@ -633,6 +698,53 @@ fun CoverWorkspaceScreen(
                                         }
                                     }
 
+                                    // Thanh Samsung DeX TV 1 chạm ngay trên trang Ứng dụng khi đang kết nối TV / HDMI lúc gập máy!
+                                    if (displayProfile.hasExternalDexDisplay) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 4.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xE60B2B22))
+                                                .border(0.8.dp, Color(0xFF10B981), RoundedCornerShape(12.dp))
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.DesktopWindows, null, Modifier.size(13.dp), tint = Color(0xFF34D399))
+                                            Text(
+                                                text = displayProfile.externalDisplayName ?: "TV DeX",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFD1FAE5),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF10B981))
+                                                    .clickable {
+                                                        onLaunchExternalDex()
+                                                        isCoverDexTouchpadOpen = true
+                                                    }
+                                                    .padding(horizontal = 7.dp, vertical = 2.5.dp)
+                                            ) {
+                                                Text("Mở DeX", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF052E16))
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF2563EB))
+                                                    .clickable { isCoverDexTouchpadOpen = true }
+                                                    .padding(horizontal = 7.dp, vertical = 2.5.dp)
+                                            ) {
+                                                Text("Remote", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                            }
+                                        }
+                                    }
+
                                     // Cầu nối Màn trong ảo gọn đẹp (hiện khi có app/hộp thoại đang chờ ở màn trong -> kéo ra đây hoặc bấm thẳng không cần mở máy!)
                                     innerMirrorSnap?.let { snap ->
                                         if (snap.packageName.isNotBlank()) {
@@ -809,6 +921,20 @@ fun CoverWorkspaceScreen(
                                         Icons.Outlined.AutoAwesome, "Lily AI", isCoverLilyAiOpen,
                                         { isCoverLilyAiOpen = true }
                                     ),
+                                    QuickToolId.DEX_TV_CAST.id to CoverQuickTile(
+                                        Icons.Outlined.CastConnected,
+                                        if (displayProfile.hasExternalDexDisplay) "DeX TV ✓" else "DeX TV",
+                                        displayProfile.hasExternalDexDisplay,
+                                        onClick = {
+                                            if (displayProfile.hasExternalDexDisplay) {
+                                                onLaunchExternalDex()
+                                                isCoverDexTouchpadOpen = true
+                                            } else {
+                                                showCoverTvCastDialog = true
+                                            }
+                                        },
+                                        onLongClick = { showCoverTvCastDialog = true }
+                                    ),
                                     QuickToolId.COVER_ASPECT.id to CoverQuickTile(
                                         Icons.Outlined.AspectRatio, "Khung Auto",
                                         true,
@@ -903,6 +1029,7 @@ fun CoverWorkspaceScreen(
                                     ),
                                     QuickToolId.WIRELESS_ADB.id to CoverQuickTile(
                                         Icons.Outlined.WifiLock, "ADB Wi-Fi", toggleState.wirelessAdbConnected,
+                                        { showCoverWirelessAdbDialog = true },
                                         { quickActions.openWirelessDebuggingSettings() }
                                     )
                                 )
@@ -1495,11 +1622,13 @@ fun CoverWorkspaceScreen(
                                             }
                                             CoverPillBtn(
                                                 if (displayProfile.hasExternalDexDisplay) "Mở DeX ✅" else "Chiếu TV DeX",
-                                                false, btnBg, textMain, Modifier.weight(1f)
+                                                displayProfile.hasExternalDexDisplay, btnBg, textMain, Modifier.weight(1f)
                                             ) {
-                                                onLaunchExternalDex()
                                                 if (displayProfile.hasExternalDexDisplay) {
+                                                    onLaunchExternalDex()
                                                     isCoverDexTouchpadOpen = true
+                                                } else {
+                                                    showCoverTvCastDialog = true
                                                 }
                                             }
                                         }
@@ -1622,6 +1751,51 @@ fun CoverWorkspaceScreen(
                     )
                 }
             }
+            }
+
+            // HỘP THOẠI CHIẾU TV & SAMSUNG DeX TRỰC TIẾP TRÊN MÀN HÌNH NGOÀI (HIỆN ĐƯỢC CẢ TRONG TOUCHPAD LẪN TRANG CHÍNH!)
+            if (showCoverTvCastDialog) {
+                CoverTvCastDialog(
+                    displayProfile = displayProfile,
+                    quickActions = quickActions,
+                    onLaunchDexOnExternal = { _ ->
+                        onLaunchExternalDex()
+                    },
+                    onOpenRemoteTouchpad = {
+                        if (displayProfile.hasExternalDexDisplay) {
+                            isCoverDexTouchpadOpen = true
+                        }
+                    },
+                    onOpenWirelessAdb = { showCoverWirelessAdbDialog = true },
+                    onDismiss = { showCoverTvCastDialog = false }
+                )
+            }
+
+            // HỘP THOẠI GỠ LỖI WI-FI (ADB) NGAY TRÊN MÀN HÌNH NGOÀI (KHÔNG ĐẨY SANG MÀN TRONG!)
+            if (showCoverWirelessAdbDialog) {
+                PixdeskWirelessAdbDialog(
+                    quickActions = quickActions,
+                    onConnected = {
+                        refreshTogglesAsync()
+                        Toast.makeText(
+                            context,
+                            "Đã bật ADB Wi-Fi — Chiếu TV Smart View & Samsung DeX chạy 100% trên màn ngoài!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    },
+                    onDismiss = { showCoverWirelessAdbDialog = false }
+                )
+            }
+
+            // HỘP THOẠI HƯỚNG DẪN CẤP QUYỀN NGAY TRÊN MÀN HÌNH NGOÀI
+            if (showCoverPermissionWizard) {
+                PixdeskPermissionWizardDialog(
+                    toggleState = toggleState,
+                    isNotifConnected = isNotifListenerConnected,
+                    quickActions = quickActions,
+                    onOpenWirelessAdb = { showCoverWirelessAdbDialog = true },
+                    onDismiss = { showCoverPermissionWizard = false }
+                )
             }
         }
         }

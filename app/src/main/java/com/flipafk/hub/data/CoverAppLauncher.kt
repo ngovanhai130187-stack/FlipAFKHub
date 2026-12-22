@@ -61,6 +61,44 @@ object CoverAppLauncher {
         return if (live != null && !live.isFinishing && !live.isDestroyed) live else null
     }
 
+    /**
+     * Xác định chính xác màn hình điện thoại ĐANG SÁNG (tuyệt đối tôn trọng trạng thái gập Z Flip 5!):
+     * - Khi đang gập máy (Display #0 tắt & Màn ngoài Flex đang bật) -> trả về Cover Display ID (#1).
+     * - Khi Activity đang chạy trên màn hình ngoài -> trả về đúng Display ID của màn ngoài.
+     * - Chỉ trả về Display.DEFAULT_DISPLAY (#0) khi máy thực sự đang mở màn hình trong!
+     */
+    fun resolveActivePhoneDisplayId(context: Context): Int {
+        val dm = runCatching { context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager }.getOrNull()
+        val defDisp = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val innerScreenAwake = defDisp != null && defDisp.state == Display.STATE_ON
+        if (!innerScreenAwake && dm != null) {
+            val activeCover = dm.displays.firstOrNull {
+                it.state == Display.STATE_ON && com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(it)
+            }
+            if (activeCover != null) return activeCover.displayId
+        }
+        val fg = getForegroundActivity()
+        val fgDispId = if (fg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { fg.display?.displayId }.getOrNull()
+        } else null
+        if (fgDispId != null && fgDispId != Display.INVALID_DISPLAY) {
+            val disp = dm?.getDisplay(fgDispId)
+            val isBuiltInOrDefault = fgDispId == Display.DEFAULT_DISPLAY ||
+                (disp != null && com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(disp))
+            if (isBuiltInOrDefault) return fgDispId
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val ctxDispId = runCatching { context.display?.displayId }.getOrNull()
+            if (ctxDispId != null && ctxDispId != Display.INVALID_DISPLAY) {
+                val disp = dm?.getDisplay(ctxDispId)
+                if (disp != null && com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(disp)) {
+                    return ctxDispId
+                }
+            }
+        }
+        return Display.DEFAULT_DISPLAY
+    }
+
     private fun resolveLaunchContext(fallback: Context): Context {
         if (fallback is Activity && !fallback.isFinishing && !fallback.isDestroyed) return fallback
         val live = foregroundActivityRef?.get()
@@ -568,7 +606,9 @@ object CoverAppLauncher {
         primaryIntent: Intent
     ): Boolean {
         val launcherCtx = resolveLaunchContext(context)
-        val balBundle = buildDisplayOptions(Display.DEFAULT_DISPLAY, null).toBundle()
+        // TUYỆT ĐỐI KHÔNG ép Display.DEFAULT_DISPLAY khi đang gập máy trên màn ngoài Flex Window!
+        val activeDisplayId = resolveActivePhoneDisplayId(launcherCtx)
+        val balBundle = buildDisplayOptions(activeDisplayId, null).toBundle()
 
         // 1. Nếu có Foreground Activity đang mở -> gọi startActivity trực tiếp (không bao giờ bị BAL chặn!)
         if (launcherCtx is Activity) {

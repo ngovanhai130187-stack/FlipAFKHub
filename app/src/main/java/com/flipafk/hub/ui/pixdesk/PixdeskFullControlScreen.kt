@@ -69,6 +69,7 @@ fun PixdeskFullControlScreen(
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenAirMouse: () -> Unit,
     onLaunchDexNow: () -> Unit = {},
+    onOpenTvCast: () -> Unit = { quickActions.openTvMirrorOrSmartView() },
     onOpenWallpaper: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
     onOpenPermissionWizard: () -> Unit,
@@ -377,10 +378,10 @@ fun PixdeskFullControlScreen(
                     icon = Icons.Outlined.Cast,
                     iconBg = Color(0xFF3B82F6),
                     title = "Chiếu lên TV (Miracast)",
-                    subtitle = "Chọn TV có Miracast / Samsung Smart View, khỏi gõ địa chỉ",
+                    subtitle = "Quét & kết nối TV Smart View / Miracast trực tiếp ngay trên màn ngoài",
                     textMain = textMain,
                     textSub = textSub,
-                    onClick = { quickActions.openTvMirrorOrSmartView() }
+                    onClick = onOpenTvCast
                 )
                 SettingsDivider(isDark)
                 SettingsActionItem(
