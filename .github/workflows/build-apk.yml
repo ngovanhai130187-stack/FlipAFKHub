@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -27,6 +29,20 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Extract App Version & Build Metadata
+        id: meta
+        run: |
+          VER_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VER_NAME="${VER_NAME:-V1.0.9}"
+          RUN_NUM="${{ github.run_number }}"
+          VER_CODE=$((10 + RUN_NUM))
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "version_name=$VER_NAME" >> "$GITHUB_OUTPUT"
+          echo "run_number=$RUN_NUM" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "Resolved Pixdesk $VER_NAME (Build #$RUN_NUM, versionCode=$VER_CODE, commit=$SHORT_SHA)"
 
       - name: Prepare Deterministic Fixed Keystore (Cho phép cập nhật đè không cần gỡ app cũ)
         env:
@@ -49,54 +65,99 @@ jobs:
           KEY_PASS: ${{ secrets.KEY_PASS }}
         run: gradle assembleRelease assembleDebug
 
-      - name: Rename Direct APK Files
+      - name: Rename Direct APK Files & Generate Auto-Update Manifest
         run: |
           mkdir -p release-apks
-          cp app/build/outputs/apk/release/app-release.apk "release-apks/Pixdesk-V1.0.9-Build${{ github.run_number }}-release.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Pixdesk-V1.0.9-Build${{ github.run_number }}-debug.apk"
+          VER="${{ steps.meta.outputs.version_name }}"
+          RUN_NUM="${{ steps.meta.outputs.run_number }}"
+          VER_CODE="${{ steps.meta.outputs.version_code }}"
+          REL_NAME="Pixdesk-${VER}-Build${RUN_NUM}-release.apk"
+          DBG_NAME="Pixdesk-${VER}-Build${RUN_NUM}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-apks/${REL_NAME}"
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/${DBG_NAME}"
+          REL_SIZE=$(stat -c%s "release-apks/${REL_NAME}")
+          REL_SHA256=$(sha256sum "release-apks/${REL_NAME}" | awk '{print $1}')
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${VER}/${REL_NAME}"
+          cat <<EOF > release-apks/update-manifest.json
+          {
+            "versionName": "${VER}",
+            "buildNumber": ${RUN_NUM},
+            "versionCode": ${VER_CODE},
+            "commitSha": "${{ steps.meta.outputs.short_sha }}",
+            "assetName": "${REL_NAME}",
+            "downloadUrl": "${DOWNLOAD_URL}",
+            "sizeBytes": ${REL_SIZE},
+            "sha256": "${REL_SHA256}",
+            "publishedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          }
+          EOF
+          cat release-apks/update-manifest.json
 
       - name: Upload Pixdesk Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.9-Build${{ github.run_number }}-release-apk
-          path: release-apks/Pixdesk-V1.0.9-Build${{ github.run_number }}-release.apk
+          name: Pixdesk-${{ steps.meta.outputs.version_name }}-Build${{ steps.meta.outputs.run_number }}-release-apk
+          path: release-apks/Pixdesk-${{ steps.meta.outputs.version_name }}-Build${{ steps.meta.outputs.run_number }}-release.apk
 
       - name: Upload Pixdesk Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pixdesk-V1.0.9-Build${{ github.run_number }}-debug-apk
-          path: release-apks/Pixdesk-V1.0.9-Build${{ github.run_number }}-debug.apk
+          name: Pixdesk-${{ steps.meta.outputs.version_name }}-Build${{ steps.meta.outputs.run_number }}-debug-apk
+          path: release-apks/Pixdesk-${{ steps.meta.outputs.version_name }}-Build${{ steps.meta.outputs.run_number }}-debug.apk
 
-      - name: Publish GitHub Release (Tải thẳng file .apk không cần đăng nhập hay giải nén)
+      - name: Publish Clean GitHub Release (Xóa sạch APK cũ để app luôn tự phát hiện & cập nhật mọi bản vá lỗi!)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="V1.0.9"
-          REL_APK="release-apks/Pixdesk-V1.0.9-Build${{ github.run_number }}-release.apk"
-          DBG_APK="release-apks/Pixdesk-V1.0.9-Build${{ github.run_number }}-debug.apk"
-          cat <<'EOF' > release-notes.md
-          Phiên bản chính thức **Pixdesk V1.0.9 — Tự cập nhật trực tiếp · Bản đồ Google Maps 3D · Màn ngoài tràn toàn khung**:
-          - **Sửa triệt để phần cập nhật tự động trực tiếp trên app**:
-            - Khắc phục lỗi tải APK xong không bật cài đặt trên Android 14/15 (gọi trực tiếp từ Foreground Activity qua FileProvider + dự phòng PackageInstaller + `setsid` kiểm tra log cho Wireless ADB).
-          - **Nâng cấp Bản đồ Lái xe chuẩn Google Maps Pro**:
-            - Bản đồ Google Maps tiếng Việt (Đường phố · Vệ tinh · Ban đêm), góc nhìn 3D nghiêng, xoay bản đồ theo hướng xe chạy (Heading-Up), kéo thả tự do + nút Về xe.
-            - Thẻ chỉ đường xanh lá Google Maps + chặng kế tiếp, thanh ETA giờ đến dự kiến, danh sách lộ trình từng chặng, tự động tính lại đường khi lệch tuyến & giọng đọc hướng dẫn đầy đủ.
-          - **Sửa phần chỉnh sửa màn hình ngoài màu đỏ & mở rộng tỉ lệ vuông tràn khung**:
-            - Khắc phục cảnh báo đỏ giả và làm mới ngay cấu hình hiển thị sau khi bấm Sửa gốc Good Lock / màn hình ngoài.
-            - Màn hình ngoài tỉ lệ vuông mở rộng tràn 100% khung hiển thị (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`, bỏ đệm co khung).
-          - **Gọn gàng & đồng bộ giao diện**:
-            - Bỏ hoàn toàn thanh tìm kiếm trong ứng dụng màn hình ngoài & màn hình trong.
-            - Sửa thứ tự thanh lướt ngang đồng bộ 100%: **Trang chủ → Ứng dụng → Điều khiển → Cửa sổ → Thông báo**.
-            - Gom gọn phần Đổi nền & Giao diện thành 1 hàng gọn đẹp.
-          EOF
-          printf "\n- Phiên bản: **\`V1.0.9\`** (Build #%s · Commit \`%s\`)\n- Tải file **\`Pixdesk-V1.0.9-Build%s-release.apk\`** hoặc bấm **Cập nhật** trực tiếp trong Pixdesk.\n" "${{ github.run_number }}" "${{ github.sha }}" "${{ github.run_number }}" >> release-notes.md
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$REL_APK" "$DBG_APK" --clobber
-            gh release edit "$TAG" --title "Pixdesk V1.0.9 — Direct Auto-Update, Google Maps 3D Driving & Full-Frame Cover" --notes-file release-notes.md --latest
+          VER="${{ steps.meta.outputs.version_name }}"
+          RUN_NUM="${{ steps.meta.outputs.run_number }}"
+          VER_CODE="${{ steps.meta.outputs.version_code }}"
+          SHORT_SHA="${{ steps.meta.outputs.short_sha }}"
+          REL_APK="release-apks/Pixdesk-${VER}-Build${RUN_NUM}-release.apk"
+          DBG_APK="release-apks/Pixdesk-${VER}-Build${RUN_NUM}-debug.apk"
+          MANIFEST_JSON="release-apks/update-manifest.json"
+
+          RECENT_CHANGES=$(git log -n 6 --pretty=format:"- \`%h\` %s")
+          {
+            echo "Phiên bản chính thức **Pixdesk ${VER} (Build #${RUN_NUM} · versionCode ${VER_CODE})** — Tự cập nhật trực tiếp trong app cho mọi bản cập nhật & bản vá lỗi:"
+            echo ""
+            echo "### Các thay đổi & bản vá lỗi gần nhất"
+            echo "${RECENT_CHANGES}"
+            echo ""
+            echo "### Cài đặt / Cập nhật tự động"
+            echo "- Mở **Pixdesk** và bấm **Cập nhật** ngay trên màn hình chính (hoặc Màn hình ngoài / Cài đặt) để tự tải & cài đè giữ nguyên 100% cài đặt."
+            echo "- Hoặc tải trực tiếp file **\`Pixdesk-${VER}-Build${RUN_NUM}-release.apk\`** bên dưới."
+            echo "- Commit mới nhất: \`${GITHUB_SHA}\` (\`${SHORT_SHA}\`)"
+          } > release-notes.md
+
+          # Cập nhật tag phiên bản trỏ thẳng tới commit mới nhất để GitHub Release luôn phản ánh bản build mới nhất!
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "${VER}" "${GITHUB_SHA}" || true
+          git push -f origin "refs/tags/${VER}" || true
+
+          if gh release view "${VER}" >/dev/null 2>&1; then
+            # XÓA SẠCH toàn bộ file APK/manifest cũ trên Release này để app (kể cả các bản cũ!) LUÔN thấy duy nhất bản build mới nhất ở vị trí đầu tiên!
+            OLD_ASSETS=$(gh release view "${VER}" --json assets --jq '.assets[].name' || true)
+            if [ -n "$OLD_ASSETS" ]; then
+              echo "$OLD_ASSETS" | while IFS= read -r asset_name; do
+                if [ -n "$asset_name" ]; then
+                  echo "Deleting stale asset: $asset_name"
+                  gh release delete-asset "${VER}" "$asset_name" -y || true
+                fi
+              done
+            fi
+            # Tải lên file Release APK TRƯỚC TIÊN (vị trí đầu tiên) rồi mới đến manifest & debug APK!
+            gh release upload "${VER}" "${REL_APK}" --clobber
+            gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
+            gh release edit "${VER}" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Auto-Update · Google Maps Driving · Edge-to-Edge Cover" \
+              --notes-file release-notes.md \
+              --latest
           else
-            gh release create "$TAG" "$REL_APK" "$DBG_APK" \
-              --title "Pixdesk V1.0.9 — Direct Auto-Update, Google Maps 3D Driving & Full-Frame Cover" \
+            gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Auto-Update · Google Maps Driving · Edge-to-Edge Cover" \
               --notes-file release-notes.md \
               --latest
           fi

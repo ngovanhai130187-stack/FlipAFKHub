@@ -342,6 +342,7 @@ class MainActivity : ComponentActivity() {
         configureCoverWindowEdgeToEdge(displayProfileState.value?.isCompactCover == true)
         CoverAppLauncher.registerForegroundActivity(this)
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
+        PixdeskAutoUpdater.checkForUpdatesAsync(force = false)
         AccessibilityGuardManager.restoreIfSuspended(this)
         if (!repairedCoverGeometryOnce) {
             val coverId = displayProfileState.value?.coverDisplayId

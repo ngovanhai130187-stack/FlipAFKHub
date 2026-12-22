@@ -202,6 +202,7 @@ class CoverActivity : ComponentActivity() {
         configureFullFrameSquareCoverWindow()
         CoverAppLauncher.registerForegroundActivity(this)
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
+        PixdeskAutoUpdater.checkForUpdatesAsync(force = false)
         CoverSessionStore.markPixdeskCoverActive()
         AccessibilityGuardManager.restoreIfSuspended(this)
         if (!repairedCoverGeometryOnce) {
