@@ -84,11 +84,13 @@ enum class QuickToolId(
 }
 
 enum class DrivingVehicleType(val id: String, val label: String, val shortLabel: String) {
-    CAR("car", "Ô tô con", "Ô tô"),
-    SUV("suv", "SUV / Bán tải", "SUV"),
-    MOTORBIKE("motorbike", "Xe máy", "Xe máy"),
-    TRUCK("truck", "Xe tải", "Xe tải"),
-    ARROW("arrow", "Mũi tên 3D", "Mũi tên");
+    CAR("car", "Ô tô 3D dễ thương", "Ô tô 3D"),
+    SPORT("sport", "Siêu xe 3D ngầu", "Siêu xe"),
+    SUV("suv", "SUV 3D mũm mĩm", "SUV 3D"),
+    MOTORBIKE("motorbike", "Xe tay ga 3D", "Xe máy"),
+    TRUCK("truck", "Xe tải mini 3D", "Xe tải"),
+    BUS("bus", "Xe buýt 3D vui vẻ", "Xe buýt"),
+    ARROW("arrow", "Tên lửa dẫn đường", "Tên lửa");
 
     companion object {
         fun fromId(id: String?): DrivingVehicleType =

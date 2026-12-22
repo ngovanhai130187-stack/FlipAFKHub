@@ -580,10 +580,14 @@ object DrivingRouteEngine {
             DrivingRouteStep(3, DrivingManeuverType.ARRIVE, "Điểm đến mô phỏng", 0, demoPoly.last().lat, demoPoly.last().lon)
         )
         val demoHazards = listOf(
-            TrafficHazardPoint("demo_light_1", TrafficHazardType.TRAFFIC_LIGHT, "Giao lộ đèn tín hiệu", demoPoly[3].lat + 0.0002, demoPoly[3].lon),
-            TrafficHazardPoint("demo_sign_1", TrafficHazardType.PEDESTRIAN_CROSSING, "Biển người đi bộ sang đường (W.224)", demoPoly[2].lat, demoPoly[2].lon),
-            TrafficHazardPoint("demo_cam_1", TrafficHazardType.SPEED_CAMERA, "Camera phạt nguội phía trước", demoPoly[4].lat, demoPoly[4].lon + 0.0007, 50),
-            TrafficHazardPoint("demo_school_1", TrafficHazardType.SCHOOL_ZONE, "Biển khu vực trường học (W.225)", demoPoly[6].lat, demoPoly[6].lon, 40)
+            TrafficHazardPoint("demo_p130_1", TrafficHazardType.NO_STOP_PARK, "Biển báo Cấm dừng và đỗ xe (P.130)", baseLat - 0.00095, baseLon + 0.00008),
+            TrafficHazardPoint("demo_sign_1", TrafficHazardType.PEDESTRIAN_CROSSING, "Biển người đi bộ sang đường (W.224)", demoPoly[2].lat + 0.00015, demoPoly[2].lon),
+            TrafficHazardPoint("demo_light_1", TrafficHazardType.TRAFFIC_LIGHT, "Đèn xanh đèn đỏ — Ngã tư phía Nam", demoPoly[3].lat + 0.00018, demoPoly[3].lon),
+            TrafficHazardPoint("demo_p123_1", TrafficHazardType.NO_LEFT_TURN, "Biển Cấm rẽ trái (P.123a)", demoPoly[4].lat, demoPoly[4].lon - 0.00030),
+            TrafficHazardPoint("demo_cam_1", TrafficHazardType.SPEED_CAMERA, "Camera phạt nguội — Tuyến phía Đông", demoPoly[4].lat, demoPoly[4].lon + 0.00085, 50),
+            TrafficHazardPoint("demo_light_2", TrafficHazardType.TRAFFIC_LIGHT, "Đèn xanh đèn đỏ — Đại lộ phía Bắc", demoPoly[5].lat, demoPoly[5].lon - 0.00015),
+            TrafficHazardPoint("demo_school_1", TrafficHazardType.SCHOOL_ZONE, "Biển Khu vực trường học (W.225)", demoPoly[6].lat, demoPoly[6].lon, 40),
+            TrafficHazardPoint("demo_bump_1", TrafficHazardType.SPEED_BUMP, "Biển đường có gờ giảm tốc (W.221b)", demoPoly[7].lat, demoPoly[7].lon)
         )
 
         _state.update { prev ->
@@ -609,14 +613,14 @@ object DrivingRouteEngine {
                 nextStep = demoSteps[1],
                 followingStep = demoSteps.getOrNull(2),
                 routeFitVersion = prev.routeFitVersion + 1L,
-                latestVoiceCue = "Bắt đầu chạy thử lộ trình từ vị trí của bạn. Đi thẳng 390 mét rồi rẽ trái.",
+                latestVoiceCue = "Bắt đầu chạy thử chế độ lái xe 3D. Hệ thống cảnh báo biển báo và đèn xanh đèn đỏ đang hoạt động.",
                 voiceCueSeq = prev.voiceCueSeq + 1L,
-                statusText = "Đang chạy thử lộ trình · Giọng đọc dẫn đường hoạt động"
+                statusText = "Đang chạy thử lộ trình · Cảnh báo biển báo & đèn giao thông hoạt động"
             )
         }
 
         simJob = scope.launch {
-            val densePoints = densifyPolyline(demoPoly, stepsPerSegment = 14)
+            val densePoints = densifyPolyline(demoPoly, stepsPerSegment = 18)
             var idx = 0
             while (isActive && idx < densePoints.size) {
                 val pt = densePoints[idx]
@@ -649,7 +653,7 @@ object DrivingRouteEngine {
                 )
                 advanceProgressAlongRoute(pt.lat, pt.lon, heading, street, simSpeedOverride = simSpeed)
                 idx++
-                delay(650L)
+                delay(520L)
             }
             _state.update {
                 it.copy(

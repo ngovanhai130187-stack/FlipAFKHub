@@ -18,15 +18,31 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class TrafficHazardType(val label: String, val badgeCode: String) {
-    SPEED_CAMERA("Camera phạt nguội", "CAM"),
-    TRAFFIC_LIGHT("Đèn tín hiệu giao thông", "ĐÈN"),
-    SCHOOL_ZONE("Khu vực trường học", "W.225"),
-    STOP_SIGN("Biển báo dừng lại STOP", "STOP"),
-    GIVE_WAY("Biển nhường đường", "W.208"),
-    PEDESTRIAN_CROSSING("Biển người đi bộ sang đường", "W.224"),
-    RAILWAY_CROSSING("Giao nhau với đường sắt", "W.210"),
-    SPEED_LIMIT_SIGN("Biển giới hạn tốc độ", "P.127")
+enum class TrafficHazardType(
+    val label: String,
+    val badgeCode: String,
+    val voiceNoun: String,
+    val alertRadiusMeters: Int,
+    val priority: Int
+) {
+    SPEED_CAMERA("Camera phạt nguội", "CAM", "camera phạt nguội", 500, 10),
+    TRAFFIC_LIGHT("Đèn xanh đèn đỏ", "ĐÈN", "đèn xanh đèn đỏ", 220, 9),
+    NO_STOP_PARK("Biển Cấm dừng & đỗ xe", "P.130", "biển báo cấm dừng và đỗ xe", 160, 9),
+    NO_PARKING("Biển Cấm đỗ xe", "P.131a", "biển báo cấm đỗ xe", 150, 7),
+    NO_ENTRY("Biển Cấm đi ngược chiều", "P.102", "biển cấm đi ngược chiều", 170, 10),
+    NO_LEFT_TURN("Biển Cấm rẽ trái", "P.123a", "biển cấm rẽ trái", 160, 8),
+    NO_UTURN("Biển Cấm quay đầu xe", "P.124a", "biển cấm quay đầu xe", 150, 7),
+    SCHOOL_ZONE("Khu vực trường học", "W.225", "biển khu vực trường học có trẻ em", 200, 8),
+    STOP_SIGN("Biển Dừng lại STOP", "R.122", "biển báo dừng lại STOP", 160, 10),
+    GIVE_WAY("Biển Nhường đường", "W.208", "biển giao nhau với đường ưu tiên", 150, 7),
+    PEDESTRIAN_CROSSING("Người đi bộ sang đường", "W.224", "biển người đi bộ sang đường", 150, 7),
+    RAILWAY_CROSSING("Giao nhau đường sắt", "W.210", "biển giao nhau với đường sắt", 260, 10),
+    SPEED_BUMP("Đường có gờ giảm tốc", "W.221b", "biển đường có gờ giảm tốc", 130, 6),
+    SHARP_TURN("Chỗ ngoặt nguy hiểm", "W.201", "biển chỗ ngoặt nguy hiểm", 180, 7),
+    ROUNDABOUT("Vòng xuyến", "R.303", "vòng xuyến", 180, 6),
+    SPEED_LIMIT_SIGN("Biển giới hạn tốc độ", "P.127", "biển giới hạn tốc độ", 220, 8),
+    HOSPITAL_ZONE("Khu vực bệnh viện", "I.425", "khu vực bệnh viện, hạn chế bấm còi", 150, 5),
+    FUEL_STATION("Trạm xăng dầu", "I.427", "trạm xăng dầu", 200, 3)
 }
 
 data class TrafficHazardPoint(
@@ -51,6 +67,8 @@ data class TrafficRadarSnapshot(
     val nearestTrafficLight: TrafficHazardPoint? = null,
     val nearestSchool: TrafficHazardPoint? = null,
     val nearestRoadSign: TrafficHazardPoint? = null,
+    val activeProximityAlert: TrafficHazardPoint? = null,
+    val upcomingAlerts: List<TrafficHazardPoint> = emptyList(),
     val camerasInAreaCount: Int = 0,
     val lightsInAreaCount: Int = 0,
     val signsInAreaCount: Int = 0,
@@ -139,6 +157,79 @@ object VietnamTrafficRadarEngine {
         }
     }
 
+    /** Tạo câu cảnh báo Tiếng Việt tự nhiên với khoảng cách mét chính xác cho từng biển báo / đèn / camera. */
+    fun buildProximityVoicePrompt(pt: TrafficHazardPoint, fallbackLimitKmh: Int = 50): String {
+        val dist = pt.distanceMeters.coerceAtLeast(10)
+        val rounded = when {
+            dist <= 20 -> 15
+            dist <= 35 -> 30
+            dist <= 55 -> 50
+            dist <= 85 -> ((dist + 5) / 10) * 10
+            else -> ((dist + 10) / 20) * 20
+        }
+        val prefix = if (rounded <= 35) "Chú ý! Còn khoảng $rounded mét" else "Phía trước $rounded mét"
+        return when (pt.type) {
+            TrafficHazardType.TRAFFIC_LIGHT ->
+                "$prefix tới đèn xanh đèn đỏ. Chú ý quan sát tín hiệu đèn."
+            TrafficHazardType.NO_STOP_PARK ->
+                "$prefix có biển báo cấm dừng và đỗ xe. Không được dừng hoặc đỗ tại khu vực này."
+            TrafficHazardType.NO_PARKING ->
+                "$prefix có biển báo cấm đỗ xe."
+            TrafficHazardType.NO_ENTRY ->
+                "$prefix có biển cấm đi ngược chiều. Tuyệt đối không đi vào."
+            TrafficHazardType.NO_LEFT_TURN ->
+                "$prefix có biển cấm rẽ trái."
+            TrafficHazardType.NO_UTURN ->
+                "$prefix có biển cấm quay đầu xe."
+            TrafficHazardType.SPEED_CAMERA -> {
+                val lim = pt.speedLimitKmh ?: fallbackLimitKmh
+                "$prefix có camera phạt nguội. Tốc độ tối đa $lim ki lô mét trên giờ."
+            }
+            TrafficHazardType.SPEED_LIMIT_SIGN -> {
+                val lim = pt.speedLimitKmh ?: fallbackLimitKmh
+                "$prefix có biển giới hạn tốc độ $lim ki lô mét trên giờ."
+            }
+            TrafficHazardType.SCHOOL_ZONE ->
+                "$prefix có biển khu vực trường học. Vui lòng giảm tốc độ và chú ý trẻ em qua đường."
+            TrafficHazardType.PEDESTRIAN_CROSSING ->
+                "$prefix có vạch người đi bộ sang đường. Chú ý nhường đường."
+            TrafficHazardType.STOP_SIGN ->
+                "$prefix có biển báo dừng lại STOP. Chuẩn bị dừng hẳn xe quan sát."
+            TrafficHazardType.RAILWAY_CROSSING ->
+                "$prefix giao cắt với đường sắt. Hãy giảm tốc và quan sát thanh chắn."
+            TrafficHazardType.SPEED_BUMP ->
+                "$prefix có gờ giảm tốc, hãy đi chậm lại."
+            TrafficHazardType.SHARP_TURN ->
+                "$prefix có chỗ ngoặt nguy hiểm, giảm tốc và không vượt xe."
+            TrafficHazardType.ROUNDABOUT ->
+                "$prefix tới vòng xuyến, chú ý nhường xe từ bên trái."
+            TrafficHazardType.GIVE_WAY ->
+                "$prefix có biển giao nhau với đường ưu tiên, chú ý nhường đường."
+            TrafficHazardType.HOSPITAL_ZONE ->
+                "$prefix qua khu vực bệnh viện, hạn chế bấm còi."
+            TrafficHazardType.FUEL_STATION ->
+                "$prefix bên đường có trạm xăng dầu."
+        }
+    }
+
+    private fun isAheadOfVehicle(lat: Double, lon: Double, headingDeg: Float, pt: TrafficHazardPoint): Boolean {
+        if (pt.distanceMeters < 8) return false
+        val bearingToPt = bearingDegrees(lat, lon, pt.lat, pt.lon)
+        val diff = kotlin.math.abs(((bearingToPt - headingDeg + 540f) % 360f) - 180f)
+        return diff <= 82f
+    }
+
+    private fun selectActiveProximityAlert(upcoming: List<TrafficHazardPoint>): TrafficHazardPoint? {
+        val inRange = upcoming.filter { it.distanceMeters in 8..it.type.alertRadiusMeters }
+        if (inRange.isEmpty()) return null
+        // Ưu tiên tuyệt đối các điểm sát dưới 45m (VD: 30m biển cấm dừng / đèn xanh đèn đỏ)
+        val urgentNear = inRange.filter { it.distanceMeters <= 48 }
+        if (urgentNear.isNotEmpty()) {
+            return urgentNear.minWithOrNull(compareBy<TrafficHazardPoint> { it.distanceMeters }.thenByDescending { it.type.priority })
+        }
+        return inRange.minWithOrNull(compareBy<TrafficHazardPoint> { it.distanceMeters }.thenByDescending { it.type.priority })
+    }
+
     /** Cho phép chế độ chạy thử lộ trình chèn nhanh các biển báo & đèn giao thông mô phỏng trên bản đồ! */
     fun injectSimulatedSnapshot(
         lat: Double,
@@ -154,11 +245,16 @@ object VietnamTrafficRadarEngine {
         val measured = simulatedHazards
             .map { pt -> pt.copy(distanceMeters = haversineMeters(lat, lon, pt.lat, pt.lon).roundToInt()) }
             .sortedBy { it.distanceMeters }
-        val cams = measured.filter { it.type == TrafficHazardType.SPEED_CAMERA }
-        val lights = measured.filter { it.type == TrafficHazardType.TRAFFIC_LIGHT }
-        val schools = measured.filter { it.type == TrafficHazardType.SCHOOL_ZONE }
-        val signs = measured.filter {
+        val ahead = measured.filter { isAheadOfVehicle(lat, lon, lastHeadingDeg, it) }
+        val upcoming = ahead.filter { it.distanceMeters <= 650 }.take(6)
+        val activeAlert = selectActiveProximityAlert(upcoming)
+        val cams = ahead.filter { it.type == TrafficHazardType.SPEED_CAMERA }.ifEmpty { measured.filter { it.type == TrafficHazardType.SPEED_CAMERA } }
+        val lights = ahead.filter { it.type == TrafficHazardType.TRAFFIC_LIGHT }.ifEmpty { measured.filter { it.type == TrafficHazardType.TRAFFIC_LIGHT } }
+        val schools = ahead.filter { it.type == TrafficHazardType.SCHOOL_ZONE }.ifEmpty { measured.filter { it.type == TrafficHazardType.SCHOOL_ZONE } }
+        val signs = ahead.filter {
             it.type != TrafficHazardType.SPEED_CAMERA && it.type != TrafficHazardType.TRAFFIC_LIGHT
+        }.ifEmpty {
+            measured.filter { it.type != TrafficHazardType.SPEED_CAMERA && it.type != TrafficHazardType.TRAFFIC_LIGHT }
         }
         _state.value = TrafficRadarSnapshot(
             isScanning = false,
@@ -172,11 +268,13 @@ object VietnamTrafficRadarEngine {
             nearestTrafficLight = lights.firstOrNull(),
             nearestSchool = schools.firstOrNull(),
             nearestRoadSign = signs.firstOrNull(),
-            camerasInAreaCount = cams.size,
-            lightsInAreaCount = lights.size,
-            signsInAreaCount = signs.size,
-            nearbyPoints = measured.take(18),
-            sourceLabel = "Mô phỏng lộ trình trực tiếp"
+            activeProximityAlert = activeAlert,
+            upcomingAlerts = upcoming,
+            camerasInAreaCount = measured.count { it.type == TrafficHazardType.SPEED_CAMERA },
+            lightsInAreaCount = measured.count { it.type == TrafficHazardType.TRAFFIC_LIGHT },
+            signsInAreaCount = measured.count { it.type != TrafficHazardType.SPEED_CAMERA && it.type != TrafficHazardType.TRAFFIC_LIGHT },
+            nearbyPoints = measured.take(24),
+            sourceLabel = "Mô phỏng lộ trình & Radar 3D trực tiếp"
         )
     }
 
@@ -186,6 +284,16 @@ object VietnamTrafficRadarEngine {
             .map { pt -> pt.copy(distanceMeters = haversineMeters(lat, lon, pt.lat, pt.lon).roundToInt()) }
             .filter { it.distanceMeters <= 4000 }
             .sortedBy { it.distanceMeters }
+
+        val forwardPool = if (lastHeadingDeg != 0f) {
+            merged.filter { isAheadOfVehicle(lat, lon, lastHeadingDeg, it) }
+        } else {
+            merged
+        }
+        val upcoming = forwardPool.filter { it.distanceMeters <= 600 }
+            .ifEmpty { merged.filter { it.distanceMeters in 6..260 } }
+            .take(6)
+        val activeAlert = selectActiveProximityAlert(upcoming)
 
         val cams = merged.filter { it.type == TrafficHazardType.SPEED_CAMERA }
         val lights = merged.filter { it.type == TrafficHazardType.TRAFFIC_LIGHT }
@@ -206,10 +314,12 @@ object VietnamTrafficRadarEngine {
             nearestTrafficLight = lights.firstOrNull(),
             nearestSchool = schools.firstOrNull(),
             nearestRoadSign = signs.firstOrNull(),
+            activeProximityAlert = activeAlert,
+            upcomingAlerts = upcoming,
             camerasInAreaCount = cams.size,
             lightsInAreaCount = lights.size,
             signsInAreaCount = signs.size,
-            nearbyPoints = merged.take(18),
+            nearbyPoints = merged.take(24),
             sourceLabel = cachedSourceLabel
         )
     }
@@ -224,11 +334,12 @@ object VietnamTrafficRadarEngine {
               node(around:700,$lat,$lon)["highway"~"^(stop|give_way|crossing)$"];
               node(around:900,$lat,$lon)["railway"="level_crossing"];
               node(around:900,$lat,$lon)["traffic_sign"];
-              node(around:700,$lat,$lon)["amenity"="school"];
+              node(around:600,$lat,$lon)["traffic_calming"~"^(bump|hump|table|rumble_strip)$"];
+              node(around:700,$lat,$lon)["amenity"~"^(school|hospital|fuel)$"];
               way(around:110,$lat,$lon)["highway"]["name"];
               way(around:140,$lat,$lon)["maxspeed"];
             );
-            out body 110;
+            out body 130;
         """.trimIndent()
 
         val endpoints = listOf(
@@ -305,6 +416,8 @@ object VietnamTrafficRadarEngine {
                 val amenity = tags.optString("amenity", "")
                 val railway = tags.optString("railway", "")
                 val trafficSign = tags.optString("traffic_sign", "")
+                val trafficSignLower = trafficSign.lowercase()
+                val calming = tags.optString("traffic_calming", "")
                 val labelName = tags.optString("name", "")
                 val nodeMaxSpeed = Regex("(\\d{2,3})").find(
                     tags.optString("maxspeed", "").ifBlank { trafficSign }
@@ -332,7 +445,62 @@ object VietnamTrafficRadarEngine {
                             TrafficHazardPoint(
                                 id = "sig_$idStr",
                                 type = TrafficHazardType.TRAFFIC_LIGHT,
-                                name = labelName.ifBlank { "Giao lộ đèn tín hiệu giao thông" },
+                                name = labelName.ifBlank { "Đèn xanh đèn đỏ — Nút giao phía trước" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("130") || trafficSignLower.contains("no_stopping") || trafficSignLower.contains("no_standing") -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p130_$idStr",
+                                type = TrafficHazardType.NO_STOP_PARK,
+                                name = labelName.ifBlank { "Biển báo Cấm dừng và đỗ xe (P.130)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("131") || trafficSignLower.contains("no_parking") -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p131_$idStr",
+                                type = TrafficHazardType.NO_PARKING,
+                                name = labelName.ifBlank { "Biển báo Cấm đỗ xe (P.131a)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("102") || trafficSignLower.contains("no_entry") -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p102_$idStr",
+                                type = TrafficHazardType.NO_ENTRY,
+                                name = labelName.ifBlank { "Biển Cấm đi ngược chiều (P.102)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("123a") || trafficSignLower.contains("no_left_turn") -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p123a_$idStr",
+                                type = TrafficHazardType.NO_LEFT_TURN,
+                                name = labelName.ifBlank { "Biển Cấm rẽ trái (P.123a)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    trafficSignLower.contains("124") || trafficSignLower.contains("no_u_turn") -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "p124_$idStr",
+                                type = TrafficHazardType.NO_UTURN,
+                                name = labelName.ifBlank { "Biển Cấm quay đầu xe (P.124a)" },
                                 lat = nLat,
                                 lon = nLon
                             )
@@ -382,6 +550,17 @@ object VietnamTrafficRadarEngine {
                             )
                         )
                     }
+                    calming.isNotBlank() -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "bump_$idStr",
+                                type = TrafficHazardType.SPEED_BUMP,
+                                name = labelName.ifBlank { "Biển đường có gờ giảm tốc (W.221b)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
                     trafficSign.isNotBlank() && nodeMaxSpeed != null -> {
                         hazards.add(
                             TrafficHazardPoint(
@@ -403,6 +582,28 @@ object VietnamTrafficRadarEngine {
                                 lat = nLat,
                                 lon = nLon,
                                 speedLimitKmh = 40
+                            )
+                        )
+                    }
+                    amenity == "hospital" -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "hosp_$idStr",
+                                type = TrafficHazardType.HOSPITAL_ZONE,
+                                name = labelName.ifBlank { "Khu vực bệnh viện (I.425)" },
+                                lat = nLat,
+                                lon = nLon
+                            )
+                        )
+                    }
+                    amenity == "fuel" -> {
+                        hazards.add(
+                            TrafficHazardPoint(
+                                id = "fuel_$idStr",
+                                type = TrafficHazardType.FUEL_STATION,
+                                name = labelName.ifBlank { "Trạm xăng dầu (I.427)" },
+                                lat = nLat,
+                                lon = nLon
                             )
                         )
                     }

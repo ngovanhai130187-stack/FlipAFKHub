@@ -142,10 +142,12 @@ object DrivingHudOverlayController {
 
     private fun vehicleGlyph(type: DrivingVehicleType): String = when (type) {
         DrivingVehicleType.CAR -> "🚗"
+        DrivingVehicleType.SPORT -> "🏎"
         DrivingVehicleType.SUV -> "🚙"
-        DrivingVehicleType.MOTORBIKE -> "🏍"
+        DrivingVehicleType.MOTORBIKE -> "🛵"
         DrivingVehicleType.TRUCK -> "🚚"
-        DrivingVehicleType.ARROW -> "➤"
+        DrivingVehicleType.BUS -> "🚌"
+        DrivingVehicleType.ARROW -> "🚀"
     }
 
     private fun initTts(ctx: Context) {
@@ -254,6 +256,7 @@ object DrivingHudOverlayController {
         val cam = snap.nearestCamera
         val light = snap.nearestTrafficLight
         val sign = snap.nearestRoadSign
+        val prox = snap.activeProximityAlert
         val nextStep = nav.nextStep
         val roadName = snap.detectedRoadName.ifBlank { nav.currentStreetName }
         val now = System.currentTimeMillis()
@@ -275,6 +278,33 @@ object DrivingHudOverlayController {
                     speak("Cảnh báo vượt quá tốc độ! Bạn đang chạy $effectiveSpeed trên giới hạn $activeLimit ki lô mét trên giờ.")
                 }
             }
+            prox != null -> {
+                val isUrgentNear = prox.distanceMeters <= 40
+                val iconPrefix = when (prox.type) {
+                    TrafficHazardType.SPEED_CAMERA -> "📷"
+                    TrafficHazardType.TRAFFIC_LIGHT -> "🚦"
+                    TrafficHazardType.NO_STOP_PARK, TrafficHazardType.NO_PARKING,
+                    TrafficHazardType.NO_ENTRY, TrafficHazardType.NO_LEFT_TURN,
+                    TrafficHazardType.NO_UTURN, TrafficHazardType.STOP_SIGN -> "⛔"
+                    else -> "⚠"
+                }
+                alertTitleText?.text = "$iconPrefix ${prox.type.badgeCode} · Còn ${prox.distanceMeters}m"
+                alertTitleText?.setTextColor(
+                    Color.parseColor(if (isUrgentNear) "#FF453A" else if (prox.distanceMeters <= 100) "#FF9F0A" else "#FFD60A")
+                )
+                alertSubText?.text = prox.name
+                val stageKey = "${prox.id}_${if (isUrgentNear) "near30" else "far"}"
+                val shouldSpeakStage = if (isUrgentNear) {
+                    lastAlertedHazardId != stageKey
+                } else {
+                    prox.distanceMeters <= 180 && (lastAlertedHazardId != stageKey || now - lastAlertedHazardMs >= 28_000L)
+                }
+                if (shouldSpeakStage) {
+                    lastAlertedHazardId = stageKey
+                    lastAlertedHazardMs = now
+                    speak(VietnamTrafficRadarEngine.buildProximityVoicePrompt(prox, activeLimit))
+                }
+            }
             cam != null && cam.distanceMeters <= 700 -> {
                 alertTitleText?.text = "📷 Camera · ${cam.distanceMeters}m"
                 alertTitleText?.setTextColor(Color.parseColor("#FF9F0A"))
@@ -287,13 +317,13 @@ object DrivingHudOverlayController {
                 }
             }
             light != null && light.distanceMeters <= 280 -> {
-                alertTitleText?.text = "🚦 Đèn giao thông · ${light.distanceMeters}m"
+                alertTitleText?.text = "🚦 Đèn xanh đèn đỏ · ${light.distanceMeters}m"
                 alertTitleText?.setTextColor(Color.parseColor("#FFD60A"))
                 alertSubText?.text = light.name
                 if (light.distanceMeters <= 180 && (lastAlertedHazardId != light.id || now - lastAlertedHazardMs >= 35_000L)) {
                     lastAlertedHazardId = light.id
                     lastAlertedHazardMs = now
-                    speak("Phía trước ${light.distanceMeters} mét có ngã tư đèn tín hiệu giao thông.")
+                    speak("Phía trước ${light.distanceMeters} mét tới đèn xanh đèn đỏ.")
                 }
             }
             sign != null && sign.distanceMeters <= 240 -> {
@@ -303,7 +333,7 @@ object DrivingHudOverlayController {
                 if (sign.distanceMeters <= 160 && (lastAlertedHazardId != sign.id || now - lastAlertedHazardMs >= 30_000L)) {
                     lastAlertedHazardId = sign.id
                     lastAlertedHazardMs = now
-                    speak("Chú ý phía trước ${sign.distanceMeters} mét có ${sign.name}.")
+                    speak(VietnamTrafficRadarEngine.buildProximityVoicePrompt(sign, activeLimit))
                 }
             }
             nav.isRouteActive && nextStep != null -> {
