@@ -34,7 +34,7 @@ jobs:
         id: meta
         run: |
           VER_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          VER_NAME="${VER_NAME:-V1.0.9}"
+          VER_NAME="${VER_NAME:-V1.1.0}"
           RUN_NUM="${{ github.run_number }}"
           VER_CODE=$((10 + RUN_NUM))
           SHORT_SHA="${GITHUB_SHA::7}"
@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Auto-Update · Google Maps Driving · Edge-to-Edge Cover" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Square Cover · Virtual Inner Screen · DeX Remote" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Auto-Update · Google Maps Driving · Edge-to-Edge Cover" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Square Cover · Virtual Inner Screen · DeX Remote" \
               --notes-file release-notes.md \
               --latest
           fi

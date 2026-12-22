@@ -82,6 +82,13 @@ class CoverWorkspaceService : Service() {
     private var overlayReturnBarView: View? = null
     private var overlayReturnBarWm: WindowManager? = null
     private var systemTaskbar: DexSystemTaskbar? = null
+    // Lớp phủ AMOLED bảo vệ khối hình vuông trên Màn hình ngoài (Display #1):
+    // Nằm TRÊN mọi ứng dụng chạy trên màn ngoài nhưng DƯỚI thanh điều hướng hệ thống Samsung ->
+    // 100% app đang chạy nằm gọn trong khối vuông vức, KHÔNG BAO GIỜ lộ dưới góc trái thanh điều hướng & camera!
+    private var coverSquareGuardView: CoverSquareNavGuardView? = null
+    private var coverSquareGuardWm: WindowManager? = null
+    private var coverSquareGuardDisplayId: Int = Display.INVALID_DISPLAY
+    private var coverSquareGuardRotation: Int = -1
     private var listenerRegistered = false
     private var wakeReceiverRegistered = false
     private var wasCoverAwakeInService = false
@@ -206,6 +213,7 @@ class CoverWorkspaceService : Service() {
         hideOverlayMouseCursorSync()
         hideOverlayReturnBarSync()
         hideSystemTaskbarSync()
+        hideCoverSquareGuardSync()
         isMirrorModeActive = false
         serviceInstanceRef?.clear()
         serviceInstanceRef = null
@@ -223,6 +231,7 @@ class CoverWorkspaceService : Service() {
         hideOverlayMouseCursorSync()
         hideOverlayReturnBarSync()
         hideSystemTaskbarSync()
+        hideCoverSquareGuardSync()
         isMirrorModeActive = false
         serviceInstanceRef?.clear()
         serviceInstanceRef = null
@@ -260,8 +269,16 @@ class CoverWorkspaceService : Service() {
 
         if (!isNowFoldedAwake) {
             dismissCoverPresentation()
-        } else if (!wasCoverAwakeInService && settings.pixdeskEnabled && (settings.replaceSamsungCoverHome || settings.autoMoveToCoverEnabled)) {
-            launchCoverDefaultOnWakeIfNeeded()
+            hideCoverSquareGuardSync()
+        } else {
+            if (settings.pixdeskEnabled && !isCoverNavGuardPausedForBanking && !AccessibilityGuardManager.state.value.isTemporarilySuspended && Settings.canDrawOverlays(this)) {
+                showOrUpdateCoverSquareGuardSync(cover!!)
+            } else {
+                hideCoverSquareGuardSync()
+            }
+            if (!wasCoverAwakeInService && settings.pixdeskEnabled && (settings.replaceSamsungCoverHome || settings.autoMoveToCoverEnabled)) {
+                launchCoverDefaultOnWakeIfNeeded()
+            }
         }
         wasCoverAwakeInService = isNowFoldedAwake
 
@@ -851,6 +868,116 @@ class CoverWorkspaceService : Service() {
             .build()
     }
 
+    @Suppress("DEPRECATION")
+    private fun showOrUpdateCoverSquareGuardSync(coverDisp: Display) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !Settings.canDrawOverlays(this)) {
+            hideCoverSquareGuardSync()
+            return
+        }
+        val rot = runCatching { coverDisp.rotation }.getOrDefault(android.view.Surface.ROTATION_0)
+        if (coverSquareGuardView != null && coverSquareGuardDisplayId == coverDisp.displayId && coverSquareGuardRotation == rot) {
+            return
+        }
+        hideCoverSquareGuardSync()
+
+        val dispCtx = createDisplayContext(coverDisp)
+        val overlayCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrDefault(dispCtx)
+        } else dispCtx
+        val wm = overlayCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+        val dm = DisplayMetrics()
+        runCatching { coverDisp.getRealMetrics(dm) }
+        val screenW = dm.widthPixels.takeIf { it > 0 } ?: 720
+        val screenH = dm.heightPixels.takeIf { it > 0 } ?: 748
+        val density = dm.density.takeIf { it > 0f } ?: 2.0f
+
+        var insetBottom = 0
+        var insetTop = 0
+        var insetLeft = 0
+        var insetRight = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val insets = wm.currentWindowMetrics.windowInsets
+                val nav = insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars())
+                val cut = insets.displayCutout
+                insetBottom = maxOf(nav.bottom, cut?.safeInsetBottom ?: 0)
+                insetTop = maxOf(nav.top, cut?.safeInsetTop ?: 0)
+                insetLeft = maxOf(nav.left, cut?.safeInsetLeft ?: 0)
+                insetRight = maxOf(nav.right, cut?.safeInsetRight ?: 0)
+            }
+        }
+
+        // Xác định đúng cạnh chứa cụm camera + thanh điều hướng màn ngoài Z Flip 5 (mặc định cạnh đáy ~120px = 16% chiều cao 748px!)
+        val minTabPx = (36 * density).toInt().coerceAtMost((screenH * 0.20f).toInt().coerceAtLeast(32))
+        val maxTabPx = (screenH * 0.23f).toInt().coerceAtLeast(minTabPx + 4)
+        val fallbackBottomTab = (screenH * 0.162f).toInt().coerceIn(minTabPx, maxTabPx)
+        val (gravity, widthPx, heightPx, edgeMode) = when {
+            insetTop > insetBottom && insetTop > (24 * density).toInt() ->
+                Quad(Gravity.TOP or Gravity.FILL_HORIZONTAL, WindowManager.LayoutParams.MATCH_PARENT, insetTop, 1)
+            insetLeft > insetBottom && insetLeft > (24 * density).toInt() ->
+                Quad(Gravity.START or Gravity.FILL_VERTICAL, insetLeft, WindowManager.LayoutParams.MATCH_PARENT, 2)
+            insetRight > insetBottom && insetRight > (24 * density).toInt() ->
+                Quad(Gravity.END or Gravity.FILL_VERTICAL, insetRight, WindowManager.LayoutParams.MATCH_PARENT, 3)
+            else -> {
+                val h = maxOf(insetBottom, fallbackBottomTab).coerceIn(minTabPx, maxTabPx)
+                Quad(Gravity.BOTTOM or Gravity.FILL_HORIZONTAL, WindowManager.LayoutParams.MATCH_PARENT, h, 0)
+            }
+        }
+
+        // Dùng TYPE_APPLICATION_OVERLAY + FLAG_NOT_TOUCHABLE:
+        // - Che sạch phần app bên thứ 3 tràn xuống góc trái dưới thanh điều hướng & cụm camera thành nền đen AMOLED!
+        // - Nằm DƯỚI thanh điều hướng hệ thống Samsung (TYPE_NAVIGATION_BAR) -> KHÔNG ảnh hưởng hiển thị & cảm ứng thanh điều hướng!
+        val cornerExtraPx = (16 * density).toInt()
+        val totalW = if (edgeMode == 2 || edgeMode == 3) widthPx + cornerExtraPx else widthPx
+        val totalH = if (edgeMode == 0 || edgeMode == 1) heightPx + cornerExtraPx else heightPx
+
+        val guardView = CoverSquareNavGuardView(overlayCtx, edgeMode, cornerExtraPx.toFloat(), density)
+        val lp = WindowManager.LayoutParams(
+            totalW,
+            totalH,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            this.gravity = gravity
+            x = 0
+            y = 0
+            windowAnimations = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+
+        runCatching {
+            wm.addView(guardView, lp)
+            coverSquareGuardView = guardView
+            coverSquareGuardWm = wm
+            coverSquareGuardDisplayId = coverDisp.displayId
+            coverSquareGuardRotation = rot
+        }
+    }
+
+    private data class Quad(val a: Int, val b: Int, val c: Int, val d: Int)
+
+    private fun hideCoverSquareGuardSync() {
+        val v = coverSquareGuardView
+        val wm = coverSquareGuardWm
+        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
+        coverSquareGuardView = null
+        coverSquareGuardWm = null
+        coverSquareGuardDisplayId = Display.INVALID_DISPLAY
+        coverSquareGuardRotation = -1
+    }
+
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -893,6 +1020,21 @@ class CoverWorkspaceService : Service() {
         /** Ứng dụng đang chạy ở chế độ phản chiếu (Smart View không cho ứng dụng chạy độc lập trên TV). */
         @Volatile
         var isMirrorModeActive: Boolean = false
+
+        @Volatile
+        var isCoverNavGuardPausedForBanking: Boolean = false
+
+        fun setCoverNavGuardPausedForBanking(paused: Boolean) {
+            isCoverNavGuardPausedForBanking = paused
+            val svc = serviceInstanceRef?.get() ?: return
+            svc.mainHandler.post {
+                if (paused) {
+                    svc.hideCoverSquareGuardSync()
+                } else {
+                    svc.syncDisplaysOnChange(force = true)
+                }
+            }
+        }
 
         private var serviceInstanceRef: WeakReference<CoverWorkspaceService>? = null
 
@@ -1033,5 +1175,77 @@ private class OverlayPcCursorView(context: Context) : View(context) {
         canvas.drawPath(arrowPath, fillPaint)
         canvas.drawPath(arrowPath, strokePaint)
         canvas.restore()
+    }
+}
+
+/**
+ * Lớp mặt nạ AMOLED thuần đen tạo khối hình vuông vức cho MỌI ứng dụng đang chạy trên Màn hình ngoài Flex Window:
+ * - Chặn tuyệt đối ứng dụng chạy hiển thị tràn xuống góc trái dưới thanh điều hướng & cụm camera!
+ * - Nằm dưới thanh điều hướng hệ thống (TYPE_APPLICATION_OVERLAY + FLAG_NOT_TOUCHABLE) nên KHÔNG ảnh hưởng thanh điều hướng!
+ */
+private class CoverSquareNavGuardView(
+    context: Context,
+    private val edgeMode: Int, // 0=bottom, 1=top, 2=left, 3=right
+    private val cornerFilletPx: Float,
+    density: Float
+) : View(context) {
+    private val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        style = Paint.Style.FILL
+    }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#2EFFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = (1f * density).coerceAtLeast(1f)
+    }
+    private val filletPath = Path()
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val r = cornerFilletPx.coerceAtMost(minOf(w, h) * 0.45f)
+
+        when (edgeMode) {
+            0 -> {
+                // Dải đáy thuần đen + 2 góc bo cong ôm gọn khung vuông ứng dụng phía trên
+                val baseTop = r
+                canvas.drawRect(0f, baseTop, w, h, blackPaint)
+                // Góc bo trái dưới của khối vuông
+                filletPath.reset()
+                filletPath.moveTo(0f, 0f)
+                filletPath.lineTo(0f, baseTop)
+                filletPath.lineTo(r, baseTop)
+                filletPath.arcTo(android.graphics.RectF(0f, baseTop - 2f * r, 2f * r, baseTop), 90f, 90f, false)
+                filletPath.close()
+                canvas.drawPath(filletPath, blackPaint)
+                // Góc bo phải dưới của khối vuông
+                filletPath.reset()
+                filletPath.moveTo(w, 0f)
+                filletPath.lineTo(w, baseTop)
+                filletPath.lineTo(w - r, baseTop)
+                filletPath.arcTo(android.graphics.RectF(w - 2f * r, baseTop - 2f * r, w, baseTop), 90f, -90f, false)
+                filletPath.close()
+                canvas.drawPath(filletPath, blackPaint)
+                // Đường viền mảnh sang trọng phân tách khối vuông với vùng điều hướng đen
+                canvas.drawLine(r, baseTop, w - r, baseTop, rimPaint)
+            }
+            1 -> {
+                val baseBottom = h - r
+                canvas.drawRect(0f, 0f, w, baseBottom, blackPaint)
+                canvas.drawLine(r, baseBottom, w - r, baseBottom, rimPaint)
+            }
+            2 -> {
+                val baseRight = w - r
+                canvas.drawRect(0f, 0f, baseRight, h, blackPaint)
+                canvas.drawLine(baseRight, r, baseRight, h - r, rimPaint)
+            }
+            else -> {
+                val baseLeft = r
+                canvas.drawRect(baseLeft, 0f, w, h, blackPaint)
+                canvas.drawLine(baseLeft, r, baseLeft, h - r, rimPaint)
+            }
+        }
     }
 }

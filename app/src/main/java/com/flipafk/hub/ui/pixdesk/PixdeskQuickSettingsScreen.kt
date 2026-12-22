@@ -818,12 +818,12 @@ fun PixdeskQuickSettingsScreen(
                     }
                 }
 
-                // 3 chế độ khung hình màn hình ngoài (Tràn Flex / Gọn tránh Camera / Chuẩn One UI)
+                // 3 chế độ khung hình vuông màn hình ngoài (Vuông gọn / Tránh Camera / Chuẩn One UI)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val modes = listOf("fit_full" to "Tràn Flex", "safe_4_3" to "Tránh Camera", "natural" to "Chuẩn One UI")
+                    val modes = listOf("fit_full" to "Vuông chuẩn", "safe_4_3" to "Vuông gọn", "natural" to "Chuẩn One UI")
                     modes.forEach { (id, label) ->
                         val sel = settings.coverLayoutMode == id
                         Box(

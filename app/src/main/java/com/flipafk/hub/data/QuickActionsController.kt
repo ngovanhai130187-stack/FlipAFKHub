@@ -1017,8 +1017,8 @@ class QuickActionsController(private val context: Context) {
         val goodLock = appCtx.packageManager.getLaunchIntentForPackage("com.samsung.android.goodlock")
         val target = multiStar ?: goodLock
         if (target != null) {
-            target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { appCtx.startActivity(target); return }
+            startSettingsSafe(target)
+            return
         }
         startSettingsSafe(Intent(Settings.ACTION_SETTINGS))
     }
@@ -1027,22 +1027,61 @@ class QuickActionsController(private val context: Context) {
         val smartViewIntent = appCtx.packageManager
             .getLaunchIntentForPackage("com.samsung.android.smartmirroring")
         if (smartViewIntent != null) {
-            smartViewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { appCtx.startActivity(smartViewIntent); return }
+            startSettingsSafe(smartViewIntent)
+            return
         }
         startSettingsSafe(Intent(Settings.ACTION_CAST_SETTINGS), Settings.ACTION_DISPLAY_SETTINGS)
+    }
+
+    private fun resolveActiveDisplayIdForLaunch(): Int {
+        val fg = CoverAppLauncher.getForegroundActivity()
+        val fgDisp = if (fg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { fg.display?.displayId }.getOrNull()
+        } else null
+        if (fgDisp != null && fgDisp != android.view.Display.INVALID_DISPLAY) return fgDisp
+        return runCatching {
+            val dm = appCtx.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            val defDisp = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            if (defDisp == null || defDisp.state != android.view.Display.STATE_ON) {
+                dm.displays.firstOrNull {
+                    it.state == android.view.Display.STATE_ON &&
+                        com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(it)
+                }?.displayId ?: android.view.Display.DEFAULT_DISPLAY
+            } else {
+                android.view.Display.DEFAULT_DISPLAY
+            }
+        }.getOrDefault(android.view.Display.DEFAULT_DISPLAY)
     }
 
     private fun startSettingsSafe(primary: Intent, fallbackAction: String? = null) {
         val fg = CoverAppLauncher.getForegroundActivity()
         val hostCtx: Context = fg ?: appCtx
-        if (fg == null) primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val ok = runCatching { hostCtx.startActivity(primary); true }.getOrDefault(false)
+        val targetDisplayId = resolveActiveDisplayIdForLaunch()
+        if (fg == null || targetDisplayId != android.view.Display.DEFAULT_DISPLAY) {
+            primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val optsBundle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDisplayId != android.view.Display.DEFAULT_DISPLAY) {
+            android.app.ActivityOptions.makeBasic().apply {
+                launchDisplayId = targetDisplayId
+            }.toBundle()
+        } else null
+
+        val ok = runCatching {
+            if (optsBundle != null) hostCtx.startActivity(primary, optsBundle) else hostCtx.startActivity(primary)
+            true
+        }.getOrDefault(false)
         if (!ok && fallbackAction != null) {
             val fb = Intent(fallbackAction).apply {
-                if (fg == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (fg == null || targetDisplayId != android.view.Display.DEFAULT_DISPLAY) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { hostCtx.startActivity(fb) }
+            val fbOk = runCatching {
+                if (optsBundle != null) hostCtx.startActivity(fb, optsBundle) else hostCtx.startActivity(fb)
+                true
+            }.getOrDefault(false)
+            if (!fbOk && targetDisplayId != android.view.Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
+                val pkg = primary.`package` ?: primary.component?.packageName ?: "com.android.settings"
+                WirelessAdbEngine.launchAppOnCoverDisplayAsync(pkg, primary.component?.className, targetDisplayId)
+            }
         }
     }
 

@@ -242,27 +242,26 @@ class CoverActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun configureFullFrameSquareCoverWindow() {
-        // Mở rộng 100% tràn viền xuống sát mép dưới màn hình ngoài Flex Window (cả vùng cắt camera!)
+        // Đóng khung khối hình vuông vức trên Màn hình ngoài Flex Window:
+        // TUYỆT ĐỐI KHÔNG tràn xuống vùng cắt camera & thanh điều hướng ở góc trái đáy!
         runCatching {
-            window.statusBarColor = android.graphics.Color.TRANSPARENT
-            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+            window.statusBarColor = android.graphics.Color.BLACK
+            window.navigationBarColor = android.graphics.Color.BLACK
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.isNavigationBarContrastEnforced = false
                 window.isStatusBarContrastEnforced = false
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 window.attributes = window.attributes.apply {
-                    layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    } else {
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    }
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                window.setDecorFitsSystemWindows(false)
+                window.setDecorFitsSystemWindows(true)
                 window.insetsController?.let { controller ->
-                    controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    controller.hide(WindowInsets.Type.statusBars())
+                    controller.show(WindowInsets.Type.navigationBars())
                     controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 }
             }
@@ -299,13 +298,24 @@ class CoverActivity : ComponentActivity() {
     }
 
     private fun expandToInnerScreen() {
+        val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        val innerScreenAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
+        val currentDispId = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.displayId else null
+        }.getOrNull() ?: Display.DEFAULT_DISPLAY
+
+        // Khi máy đang GẬP (màn trong tắt) -> mở GIẢ LẬP MÀN HÌNH TRONG ngay trên màn ngoài (KHÔNG ném sang Display 0 đang tắt gây hỏi mở máy!)
+        val targetDisplayId = if (innerScreenAwake) Display.DEFAULT_DISPLAY else currentDispId
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_FORCE_INNER, true)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val opts = ActivityOptions.makeBasic().apply { launchDisplayId = Display.DEFAULT_DISPLAY }
-            runCatching { startActivity(intent, opts.toBundle()) }
+            val opts = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
+            val ok = runCatching { startActivity(intent, opts.toBundle()); true }.getOrDefault(false)
+            if (!ok) {
+                runCatching { startActivity(intent) }
+            }
         } else {
             runCatching { startActivity(intent) }
         }

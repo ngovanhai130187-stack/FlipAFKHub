@@ -751,6 +751,8 @@ object WirelessAdbEngine {
         execShellOk("settings put global force_allow_on_external 1")
         execShellOk("settings put system cover_screen_continue_apps 1")
         execShellOk("settings put system sub_display_continue_apps_on_cover 1")
+        execShellOk("settings put secure sub_display_continue_apps_on_cover 1")
+        execShellOk("settings put system continue_apps_on_cover_screen 1")
         if (f1 || f1b || f2 || f3 || f4) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_DESKTOP_FLAGS, true)
@@ -1417,26 +1419,49 @@ object WirelessAdbEngine {
         } ?: return false
 
         val cleanCoverFlags = "0x10200000"
-        val outFullMode = execShellWithFastRetry(
-            "am start -W --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
-        )
-        val trappedExistingTask = outFullMode?.contains("Warning: Activity not started", ignoreCase = true) == true
-        if (isAmStartSuccessful(outFullMode) && !trappedExistingTask) {
-            return true
+        val multiCoverFlags = "0x18200000"
+        val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
+
+        fun tryCoverCmd(cmd: String, verify: Boolean = true): Boolean {
+            val out = execShellWithFastRetry(cmd)
+            if (!isAmStartSuccessful(out)) return false
+            val trapped = out?.contains("Warning: Activity not started", ignoreCase = true) == true
+            if (trapped) return false
+            if (!verify) return true
+            try { Thread.sleep(170L) } catch (_: InterruptedException) {}
+            return isPackageVisibleOnDisplay(packageName, coverDisplayId)
         }
 
-        // Nếu app đang bị kẹt singleTask ở màn hình trong (Display 0) -> khởi chạy sạch (-S) để chuyển hẳn ra màn hình ngoài Flex!
-        if (trappedExistingTask || (isAmStartSuccessful(outFullMode) && !isPackageVisibleOnDisplay(packageName, coverDisplayId))) {
-            val outRelocated = execShellWithFastRetry(
+        // 1. Khởi chạy chuẩn toàn khung trên màn hình ngoài (Display #1) kèm xác minh thực tế
+        if (tryCoverCmd(
+                "am start -W --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+            )
+        ) return true
+
+        // 2. Nếu app đang bị kẹt singleTask ở màn hình trong (Display 0) -> tạo phiên sạch (-S) ép lên màn hình ngoài!
+        if (tryCoverCmd(
                 "am start -S -W --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
             )
-            if (isAmStartSuccessful(outRelocated)) return true
+        ) return true
+
+        // 3. Mở bằng cửa sổ đa nhiệm Freeform (windowingMode 5) để VƯỢT CHẶN 100% app không resizeable / app bắt buộc mở màn trong!
+        if (!isSensitive) {
+            if (tryCoverCmd(
+                    "am start -W --user 0 --display $coverDisplayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiCoverFlags -n \"$resolvedComponent\""
+                )
+            ) return true
+            if (tryCoverCmd(
+                    "am start -S -W --user 0 --display $coverDisplayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+                )
+            ) return true
         }
 
-        val outFull = execShellWithFastRetry(
-            "am start -W --user 0 --display $coverDisplayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
-        )
-        if (isAmStartSuccessful(outFull)) return true
+        // 4. Dự phòng không ép windowingMode & lệnh activity service trực tiếp
+        if (tryCoverCmd(
+                "am start -W --user 0 --display $coverDisplayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\"",
+                verify = false
+            )
+        ) return true
 
         val outCmd = execShellWithFastRetry(
             "cmd activity start-activity --user 0 --display $coverDisplayId -f $cleanCoverFlags -n \"$resolvedComponent\""

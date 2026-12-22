@@ -30,10 +30,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
@@ -45,8 +53,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
@@ -205,11 +216,41 @@ class MainActivity : ComponentActivity() {
                         label = "main_cover_gpu_rot"
                     )
                     val isQuarterTurn = deg == 90 || deg == 270
+                    val isEmulatingInnerOnCover = profile.isCompactCover && forceInner
+
+                    val outerFrameModifier = if (isEmulatingInnerOnCover) {
+                        Modifier.fillMaxSize().background(Color.Black)
+                    } else {
+                        Modifier.fillMaxSize().clipToBounds()
+                    }
+                    val navBottomPad = if (isEmulatingInnerOnCover) {
+                        ComposeWindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    } else 0.dp
+                    val cutoutBottomPad = if (isEmulatingInnerOnCover) {
+                        ComposeWindowInsets.displayCutout.asPaddingValues().calculateBottomPadding()
+                    } else 0.dp
 
                     BoxWithConstraints(
-                        modifier = Modifier.fillMaxSize().clipToBounds(),
-                        contentAlignment = Alignment.Center
+                        modifier = outerFrameModifier,
+                        contentAlignment = if (isEmulatingInnerOnCover) Alignment.TopCenter else Alignment.Center
                     ) {
+                        val fallbackCameraReserve = if (isEmulatingInnerOnCover && maxHeight > maxWidth * 1.005f) {
+                            maxOf(maxHeight - maxWidth + 28.dp, 46.dp)
+                        } else 0.dp
+                        val coverBottomGuard = if (isEmulatingInnerOnCover) maxOf(navBottomPad, cutoutBottomPad, fallbackCameraReserve) else 0.dp
+
+                        BoxWithConstraints(
+                            modifier = if (isEmulatingInnerOnCover) {
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = coverBottomGuard + 2.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .border(0.75.dp, Color(0x30FFFFFF), RoundedCornerShape(20.dp))
+                            } else {
+                                Modifier.fillMaxSize()
+                            },
+                            contentAlignment = Alignment.Center
+                        ) {
                         Box(
                             modifier = if (isQuarterTurn) {
                                 Modifier
@@ -225,9 +266,16 @@ class MainActivity : ComponentActivity() {
                             displayProfile = profile,
                             appRepository = appRepository,
                             quickActions = quickActions,
+                            isEmulatingInnerOnCover = isEmulatingInnerOnCover,
                             onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
                             onLaunchDexDesktop = { targetId -> launchDexUnified(targetId) },
-                            onOpenCoverWorkspace = { launchCoverWorkspacePreferred(profile) },
+                            onOpenCoverWorkspace = {
+                                if (isEmulatingInnerOnCover) {
+                                    forceInnerUiState.value = false
+                                } else {
+                                    launchCoverWorkspacePreferred(profile)
+                                }
+                            },
                             onShowCoverPresentation = { showCoverPresentationFromActivity(profile) },
                             onCoverRotationChanged = { autoSensor, rDeg -> applyMainCoverOrientation(autoSensor, rDeg) },
                             onSyncExternalDex = { _, _, _, _ -> },
@@ -272,6 +320,7 @@ class MainActivity : ComponentActivity() {
                                 mainHandler.postDelayed({ refreshDisplayAndRouting(force = true) }, 350L)
                             }
                         )
+                        }
                         }
                     }
                 }
@@ -387,11 +436,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val wasCompact = displayProfileState.value?.isCompactCover == true
         val updated = DisplayProfile.from(this, newConfig)
         displayProfileState.value = updated
         configureCoverWindowEdgeToEdge(updated.isCompactCover)
         if (updated.isCompactCover) {
-            forceInnerUiState.value = false
+            // Chỉ đặt lại về màn ngoài khi vừa GẬP từ màn trong -> màn ngoài (không làm thoát chế độ Giả lập Màn trong đang mở!)
+            if (!wasCompact) {
+                forceInnerUiState.value = false
+            }
             applyMainCoverOrientation(coverAutoRotateOn, coverManualRotDeg)
         } else {
             coverFallbackRotation.intValue = 0
@@ -401,26 +454,34 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     private fun configureCoverWindowEdgeToEdge(isCompactCover: Boolean) {
         runCatching {
-            window.statusBarColor = android.graphics.Color.TRANSPARENT
-            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (isCompactCover) {
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+                window.statusBarColor = android.graphics.Color.BLACK
+                window.navigationBarColor = android.graphics.Color.BLACK
+            } else {
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.isNavigationBarContrastEnforced = false
                 window.isStatusBarContrastEnforced = false
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 window.attributes = window.attributes.apply {
-                    layoutInDisplayCutoutMode = if (isCompactCover && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    layoutInDisplayCutoutMode = if (isCompactCover) {
+                        // Khối vuông vức trên Màn hình ngoài -> KHÔNG tràn vào thanh điều hướng & cụm camera góc trái!
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
                     } else {
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     }
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                window.setDecorFitsSystemWindows(false)
+                window.setDecorFitsSystemWindows(isCompactCover)
                 window.insetsController?.let { controller ->
                     if (isCompactCover) {
-                        controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                        controller.hide(WindowInsets.Type.statusBars())
+                        controller.show(WindowInsets.Type.navigationBars())
                         controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     } else {
                         controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
@@ -669,7 +730,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun routeToInnerDisplayIfNeeded(profile: DisplayProfile) {
-        if (profile.displayId != Display.DEFAULT_DISPLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        val innerScreenAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
+        // CHỈ đẩy sang Display.DEFAULT_DISPLAY khi máy ĐANG MỞ màn hình trong; khi gập máy thì giữ nguyên giả lập Màn trong ngay trên màn ngoài!
+        if (innerScreenAwake && profile.displayId != Display.DEFAULT_DISPLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val intent = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(EXTRA_FORCE_INNER, true)

@@ -74,6 +74,7 @@ fun PixdeskApp(
     displayProfile: DisplayProfile,
     appRepository: AppRepository,
     quickActions: QuickActionsController,
+    isEmulatingInnerOnCover: Boolean = false,
     onSetWindowBrightness: (Float) -> Unit,
     onLaunchDexDesktop: (Int) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
@@ -126,6 +127,13 @@ fun PixdeskApp(
     val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
+    val innerMirrorSnap by FlipControlAccessibilityService.innerScreenMirrorFlow.collectAsState()
+
+    LaunchedEffect(isEmulatingInnerOnCover) {
+        if (isEmulatingInnerOnCover) {
+            FlipControlAccessibilityService.refreshInnerScreenSnapshotNow()
+        }
+    }
 
     // Nguồn chân lý duy nhất cho HorizontalPager -> loại bỏ 100% xung đột nhảy ngược / khựng khi bấm chuyển tab từng bước!
     val mainTabs = PixdeskTab.entries
@@ -319,8 +327,9 @@ fun PixdeskApp(
     }
 
     val baseDensity = LocalDensity.current
-    val scaledDensity = remember(baseDensity, settings.uiScalePercent) {
-        val factor = (settings.uiScalePercent / 100f).coerceIn(0.70f, 1.20f)
+    val scaledDensity = remember(baseDensity, settings.uiScalePercent, isEmulatingInnerOnCover) {
+        val rawFactor = (settings.uiScalePercent / 100f).coerceIn(0.70f, 1.20f)
+        val factor = if (isEmulatingInnerOnCover) (rawFactor * 0.84f).coerceIn(0.66f, 0.98f) else rawFactor
         Density(density = baseDensity.density * factor, fontScale = baseDensity.fontScale)
     }
 
@@ -348,9 +357,13 @@ fun PixdeskApp(
             uiStyle = settings.uiStyle
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                modifier = if (isEmulatingInnerOnCover) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                }
             ) {
                 // Chuyển cảnh mượt 120Hz (slide + fade đồng bộ GPU giữa Trang chính / Lái xe One UI 9 / Cài đặt đầy đủ / Chuột DeX!)
                 AnimatedContent(
@@ -486,6 +499,122 @@ fun PixdeskApp(
                         else -> Column(
                             modifier = Modifier.fillMaxSize()
                         ) {
+                            // Thanh Giả lập Màn hình trong gọn đẹp khi mở Màn trong lúc gập máy + cầu nối bấm thẳng hộp thoại màn trong!
+                            if (isEmulatingInnerOnCover) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (effectiveIsDark) Color(0xCC111827) else Color(0xE6FFFFFF))
+                                        .border(0.7.dp, if (effectiveIsDark) Color(0x3360A5FA) else Color(0x332563EB), RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF22C55E))
+                                        )
+                                        Text(
+                                            text = "Giả lập Màn trong · Mở 100% app",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (effectiveIsDark) Color(0xFFE2E8F0) else Color(0xFF0F172A),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF2563EB))
+                                            .clickable {
+                                                CoverSessionStore.selectTab(CoverTab.APPS)
+                                                onOpenCoverWorkspace()
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text("Về Màn ngoài", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                                    }
+                                }
+                                innerMirrorSnap?.let { snap ->
+                                    if (snap.packageName.isNotBlank()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(if (effectiveIsDark) Color(0xD91E293B) else Color(0xF0EFF6FF))
+                                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Đang chờ ở màn trong: ${snap.appLabel}",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (effectiveIsDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
+                                                    maxLines = 1,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color(0xFF059669))
+                                                        .clickable {
+                                                            CoverAppLauncher.launchAppDetailed(
+                                                                context = context,
+                                                                packageName = snap.packageName,
+                                                                targetDisplayId = displayProfile.displayId,
+                                                                placement = DexWindowPlacement.FULLSCREEN
+                                                            )
+                                                        }
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                ) {
+                                                    Text("Kéo ra đây", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                }
+                                            }
+                                            if (snap.actionButtons.isNotEmpty()) {
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    items(snap.actionButtons, key = { "inner_btn_$it" }) { btnLabel ->
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(if (effectiveIsDark) Color(0xFF334155) else Color.White)
+                                                                .clickable {
+                                                                    val clicked = FlipControlAccessibilityService.clickInnerDisplayButton(btnLabel)
+                                                                    if (clicked) {
+                                                                        Toast.makeText(context, "Đã bấm '$btnLabel' trên màn trong!", Toast.LENGTH_SHORT).show()
+                                                                    }
+                                                                }
+                                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = btnLabel,
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (effectiveIsDark) Color.White else Color(0xFF0F172A),
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if (isAppllama) {
                                 AppllamaMobileTopBar(
                                     activeTab = activeTab,

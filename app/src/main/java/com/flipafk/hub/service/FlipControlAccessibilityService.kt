@@ -85,6 +85,14 @@ interface DexVirtualKeyboardConsumer {
     fun onVirtualEnter()
 }
 
+data class InnerScreenMirrorSnapshot(
+    val packageName: String,
+    val appLabel: String,
+    val summaryText: String,
+    val actionButtons: List<String>,
+    val updatedAtMs: Long
+)
+
 /**
  * Trung tâm Trợ năng Pixdesk v11.0:
  * 1. Bật/tắt Quick Settings One UI TRỰC TIẾP 3 tầng (Collapsed -> Expanded -> Page 2 + ưu tiên click icon trái thay vì mở detail)
@@ -403,7 +411,33 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 2. Tự chuyển app/hộp thoại mở vào màn trong lúc gập máy ra màn ngoài Flex Window!
+        // 2. BẮT & PHÁ CHẶN "MỞ ĐIỆN THOẠI ĐỂ TIẾP TỤC" + ĐỒNG BỘ MÀN TRONG ẢO KHI ĐANG GẬP MÁY!
+        val eventTextJoinedForUnfold = event.text?.joinToString(" ").orEmpty().lowercase()
+        val looksLikeUnfoldPrompt = eventTextJoinedForUnfold.contains("mở điện thoại") ||
+            eventTextJoinedForUnfold.contains("mở máy để tiếp tục") ||
+            eventTextJoinedForUnfold.contains("open phone to continue") ||
+            eventTextJoinedForUnfold.contains("unfold your phone") ||
+            eventTextJoinedForUnfold.contains("unfold phone")
+        if (looksLikeUnfoldPrompt && !eventIsFromInnerDisplay) {
+            val pendingPkg = CoverSessionStore.state.value.lastCoverUserAppPkg
+            if (!pendingPkg.isNullOrBlank() && pendingPkg != packageName && (now - lastRedirectMs) > 1500L) {
+                lastRedirectedPkg = pendingPkg
+                lastRedirectMs = now
+                mainHandler.post {
+                    CoverAppLauncher.launchAppDetailed(
+                        context = this,
+                        packageName = pendingPkg,
+                        targetDisplayId = coverId,
+                        placement = DexWindowPlacement.FULLSCREEN
+                    )
+                }
+            }
+        }
+
+        // Tự chuyển app/hộp thoại mở vào màn trong lúc gập máy ra màn ngoài Flex Window & cập nhật ảnh chụp Màn trong ảo!
+        if (eventDisplayId == Display.DEFAULT_DISPLAY) {
+            refreshInnerScreenMirrorSnapshot()
+        }
         if (pkg.isNotBlank() && settings.autoMoveToCoverEnabled && !isSystemUiOrLauncher(pkg)) {
             val allowedOnCover = settings.coverAllowedPackages.isEmpty() || pkg in settings.coverAllowedPackages
             if (allowedOnCover && eventDisplayId == Display.DEFAULT_DISPLAY) {
@@ -421,6 +455,88 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    private fun refreshInnerScreenMirrorSnapshot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val wins = windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY)
+            if (wins.isNullOrEmpty()) {
+                _innerScreenMirrorFlow.value = null
+                return
+            }
+            val topWin = wins.firstOrNull { w ->
+                val p = w.root?.packageName?.toString().orEmpty()
+                p.isNotBlank() && p != packageName && !isSystemUiOrLauncher(p)
+            } ?: wins.firstOrNull { w ->
+                val p = w.root?.packageName?.toString().orEmpty()
+                p.isNotBlank() && p != packageName && (p.contains("permission") || p.contains("installer") || p.contains("biometrics") || p.contains("settings"))
+            }
+            val rootNode = topWin?.root
+            if (rootNode == null) {
+                _innerScreenMirrorFlow.value = null
+                return
+            }
+            val innerPkg = rootNode.packageName?.toString().orEmpty()
+            val label = runCatching {
+                val ai = packageManager.getApplicationInfo(innerPkg, 0)
+                packageManager.getApplicationLabel(ai).toString()
+            }.getOrDefault(innerPkg.substringAfterLast('.'))
+
+            val texts = LinkedHashSet<String>()
+            val buttons = LinkedHashSet<String>()
+            fun walk(node: android.view.accessibility.AccessibilityNodeInfo?, depth: Int) {
+                if (node == null || depth > 8 || (texts.size >= 4 && buttons.size >= 6)) return
+                val t = node.text?.toString()?.trim().orEmpty()
+                val cd = node.contentDescription?.toString()?.trim().orEmpty()
+                val caption = t.ifBlank { cd }
+                if (caption.isNotBlank() && caption.length <= 48) {
+                    if (node.isClickable && caption.length <= 24) {
+                        buttons.add(caption)
+                    } else if (texts.size < 4) {
+                        texts.add(caption)
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    walk(node.getChild(i), depth + 1)
+                }
+            }
+            walk(rootNode, 0)
+            _innerScreenMirrorFlow.value = InnerScreenMirrorSnapshot(
+                packageName = innerPkg,
+                appLabel = label,
+                summaryText = texts.take(2).joinToString(" · "),
+                actionButtons = buttons.take(5),
+                updatedAtMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    private fun clickInnerDisplayButtonInternal(buttonLabel: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || buttonLabel.isBlank()) return false
+        return runCatching {
+            val wins = windowsOnAllDisplays.get(Display.DEFAULT_DISPLAY) ?: return false
+            for (w in wins) {
+                val root = w.root ?: continue
+                val matches = root.findAccessibilityNodeInfosByText(buttonLabel)
+                for (m in matches) {
+                    var target: android.view.accessibility.AccessibilityNodeInfo? = m
+                    var hops = 0
+                    while (target != null && !target.isClickable && hops < 4) {
+                        target = target.parent
+                        hops++
+                    }
+                    if (target != null && target.isClickable) {
+                        val ok = target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                        if (ok) {
+                            mainHandler.postDelayed({ refreshInnerScreenMirrorSnapshot() }, 350L)
+                            return true
+                        }
+                    }
+                }
+            }
+            false
+        }.getOrDefault(false)
     }
 
     private fun detectTopPackageOnDisplay(displayId: Int): String {
@@ -1506,6 +1622,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         activeBankingPackage = pkg
         bankingSafeModeEnteredMs = System.currentTimeMillis()
         _bankingSafeModeActiveFlow.value = true
+        CoverWorkspaceService.setCoverNavGuardPausedForBanking(true)
         // Thu gọn tối thiểu cờ AccessibilityServiceInfo (không giữ FLAG_REPORT_VIEW_IDS / FLAG_RETRIEVE_INTERACTIVE_WINDOWS)
         // để giảm tối đa khả năng bị app Ngân hàng / Game đánh dấu cảnh báo!
         runCatching {
@@ -1534,6 +1651,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (activeBankingPackage == null) return
         activeBankingPackage = null
         _bankingSafeModeActiveFlow.value = false
+        CoverWorkspaceService.setCoverNavGuardPausedForBanking(false)
         // Khôi phục lại đầy đủ cờ AccessibilityServiceInfo khi thoát app nhạy cảm
         runCatching {
             val curInfo = serviceInfo
@@ -1771,17 +1889,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         val params = WindowManager.LayoutParams(
-            24,
-            140,
+            18,
+            108,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
+            // Đặt ở nửa trên mép trái khối vuông -> TUYỆT ĐỐI tránh xa góc trái camera & thanh điều hướng!
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             x = 0
-            y = 0
+            y = -88
             windowAnimations = 0
         }
 
@@ -1916,12 +2035,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
             ).apply { marginEnd = 8 }
             setOnClickListener {
                 hideCoverDrawerSync()
+                val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+                val innerAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
+                val launchDispId = if (innerAwake) Display.DEFAULT_DISPLAY else targetDisplayId
                 val innerIntent = Intent(this@FlipControlAccessibilityService, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra(MainActivity.EXTRA_FORCE_INNER, true)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val opts = ActivityOptions.makeBasic().apply { launchDisplayId = Display.DEFAULT_DISPLAY }
+                    val opts = ActivityOptions.makeBasic().apply { launchDisplayId = launchDispId }
                     runCatching { startActivity(innerIntent, opts.toBundle()) }
                 } else {
                     runCatching { startActivity(innerIntent) }
@@ -2178,11 +2300,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val scale = (taskScalePct / 100f).coerceIn(0.70f, 1.40f)
         fun sdp(v: Int): Int = (v * density * scale).toInt().coerceAtLeast(1)
 
+        val isCoverNavTarget = targetDisp.displayId != Display.DEFAULT_DISPLAY
         val sysNavInset = getSystemNavBarBottomInsetPx(targetDisp, targetCtx)
         val minSafeY = if (targetDisp.displayId == Display.DEFAULT_DISPLAY) {
             sysNavInset + (14 * density).toInt()
         } else {
-            (10 * density).toInt()
+            (6 * density).toInt()
         }
         val maxSafeY = (screenH * 0.72f).toInt().coerceAtLeast(minSafeY + (120 * density).toInt())
         virtualNavBarMinSafeY = minSafeY
@@ -2190,15 +2313,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val bar = LinearLayout(targetCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(sdp(12), sdp(5), sdp(12), sdp(5))
+            setPadding(if (isCoverNavTarget) sdp(6) else sdp(12), if (isCoverNavTarget) sdp(3) else sdp(5), if (isCoverNavTarget) sdp(6) else sdp(12), if (isCoverNavTarget) sdp(3) else sdp(5))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#EB101520"))
-                cornerRadius = sdp(26).toFloat()
+                cornerRadius = sdp(22).toFloat()
                 setStroke(sdp(1), Color.parseColor("#4DFFFFFF"))
             }
         }
 
-        // BỎ FLAG_LAYOUT_IN_SCREEN + nâng y vượt trên thanh điều hướng hệ thống -> KHÔNG BAO GIỜ nằm đè lên thanh điều hướng mặc định!
+        // Trên Màn hình ngoài: neo siêu gọn ở góc trái dưới cạnh camera (KHÔNG đè lên khối vuông ứng dụng!)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -2207,9 +2330,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            x = virtualNavBarSavedX.coerceIn(-(screenW / 3), screenW / 3)
-            y = if (virtualNavBarSavedY >= minSafeY) virtualNavBarSavedY.coerceIn(minSafeY, maxSafeY) else minSafeY
+            gravity = if (isCoverNavTarget) (Gravity.BOTTOM or Gravity.START) else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            x = if (isCoverNavTarget) (8 * density).toInt() else virtualNavBarSavedX.coerceIn(-(screenW / 3), screenW / 3)
+            y = if (isCoverNavTarget) (6 * density).toInt() else if (virtualNavBarSavedY >= minSafeY) virtualNavBarSavedY.coerceIn(minSafeY, maxSafeY) else minSafeY
             windowAnimations = 0
         }
 
@@ -3034,6 +3157,19 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         private val _bankingSafeModeActiveFlow = MutableStateFlow(false)
         val bankingSafeModeActiveFlow: StateFlow<Boolean> = _bankingSafeModeActiveFlow.asStateFlow()
+
+        private val _innerScreenMirrorFlow = MutableStateFlow<InnerScreenMirrorSnapshot?>(null)
+        val innerScreenMirrorFlow: StateFlow<InnerScreenMirrorSnapshot?> = _innerScreenMirrorFlow.asStateFlow()
+
+        fun refreshInnerScreenSnapshotNow() {
+            instanceRef?.get()?.let { svc ->
+                svc.mainHandler.post { svc.refreshInnerScreenMirrorSnapshot() }
+            }
+        }
+
+        fun clickInnerDisplayButton(label: String): Boolean {
+            return instanceRef?.get()?.clickInnerDisplayButtonInternal(label) == true
+        }
 
         fun enterBankingSafeMode(packageName: String) {
             instanceRef?.get()?.enterBankingSafeModeInternal(packageName)

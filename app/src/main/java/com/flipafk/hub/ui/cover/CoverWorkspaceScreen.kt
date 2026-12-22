@@ -151,6 +151,7 @@ fun CoverWorkspaceScreen(
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
     val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
+    val innerMirrorSnap by FlipControlAccessibilityService.innerScreenMirrorFlow.collectAsState()
 
     // Tự động biến màn ngoài điện thoại thành Remote & Bàn di chuột ngay khi xuất Samsung DeX lên TV/Màn rời!
     LaunchedEffect(displayProfile.hasExternalDexDisplay, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
@@ -300,10 +301,9 @@ fun CoverWorkspaceScreen(
         val factor = (settings.coverUiScalePercent / 100f).coerceIn(0.65f, 1.25f)
         Density(density = baseDensity.density * factor, fontScale = baseDensity.fontScale)
     }
-    val coverExtraBottomPad = 0.dp
     val coverExtraHorizPad = when (settings.coverLayoutMode) {
         "safe_4_3" -> 4.dp
-        else -> 0.dp
+        else -> 2.dp
     }
 
     val timeStr = remember(nowMillis) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis)) }
@@ -327,13 +327,45 @@ fun CoverWorkspaceScreen(
     val isQuarterTurn = normalizedRot == 90 || normalizedRot == 270
 
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val cutoutBottomInset = WindowInsets.displayCutout.asPaddingValues().calculateBottomPadding()
+        val systemBottomInset = maxOf(navBottomInset, cutoutBottomInset)
+
+        // Khung nền AMOLED đen thuần tuyệt đối: Màn hình ngoài luôn nằm gọn trong 1 KHỐI HÌNH VUÔNG VỨC
+        // phía trên thanh điều hướng & cụm camera góc trái đáy, KHÔNG tràn hay ảnh hưởng thanh điều hướng!
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .clipToBounds()
-                .background(if (isDark) Color(0xFF141414) else Color(0xFFF5F5F5)),
-            contentAlignment = Alignment.Center
+                .background(Color.Black),
+            contentAlignment = Alignment.TopCenter
         ) {
+            val rawW = maxWidth
+            val rawH = maxHeight
+            val fallbackCameraTabReserve = if (displayProfile.isCompactCover && rawH > rawW * 1.005f) {
+                maxOf(rawH - rawW + 28.dp, 46.dp)
+            } else {
+                0.dp
+            }
+            val safeBottomPad = maxOf(systemBottomInset, fallbackCameraTabReserve)
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = 2.dp,
+                        end = 2.dp,
+                        top = 2.dp,
+                        bottom = safeBottomPad + 2.dp
+                    )
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(
+                        width = 0.75.dp,
+                        color = if (isDark) Color(0x30FFFFFF) else Color(0x28000000),
+                        shape = RoundedCornerShape(20.dp)
+                    )
+                    .background(if (isDark) Color(0xFF141414) else Color(0xFFF5F5F5)),
+                contentAlignment = Alignment.Center
+            ) {
             val containerW = maxWidth
             val containerH = maxHeight
             val rotContentModifier = if (isQuarterTurn) {
@@ -402,32 +434,32 @@ fun CoverWorkspaceScreen(
                             start = coverExtraHorizPad,
                             end = coverExtraHorizPad,
                             top = if (normalizedRot == 0) 2.dp else 4.dp,
-                            bottom = coverExtraBottomPad
+                            bottom = 2.dp
                         )
                 ) {
-                    // 1. THANH TRẠNG THÁI + NÚT CHUYỂN MÀN TRONG RÕ RÀNG + 4 TAB ĐIỀU HƯỚNG (NHẤP 2 LẦN VÀO GIỜ ĐỂ TẮT MÀN!)
+                    // 1. THANH TRẠNG THÁI GỌN ĐẸP + NÚT GIẢ LẬP MÀN TRONG + 4 TAB ĐIỀU HƯỚNG (NHẤP 2 LẦN VÀO GIỜ ĐỂ TẮT MÀN!)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Góc trên bên trái: Đồng hồ + Chế độ mạng (5G/4G/3G/Wi-Fi/Máy bay) + Pin + Biểu tượng nhỏ các chế độ đang bật!
                         Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(cardBg)
                                 .border(
-                                    width = 0.8.dp,
+                                    width = 0.7.dp,
                                     color = if (isDark) Color(0x2AFFFFFF) else Color(0x1E000000),
-                                    shape = RoundedCornerShape(16.dp)
+                                    shape = RoundedCornerShape(14.dp)
                                 )
                                 .pointerInput(settings.doubleTapToSleepEnabled) {
                                     detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
                                 }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.5.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -505,23 +537,23 @@ fun CoverWorkspaceScreen(
                             }
                         }
 
-                        // Nút chuyển thẳng từ Màn ngoài -> Màn trong siêu gọn rõ ràng!
+                        // Nút Giả lập / Chuyển thẳng sang Màn trong siêu gọn rõ ràng!
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(15.dp))
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(PixdeskColors.ActiveGlowBrush)
                                 .clickable { onExpandToInnerScreen() }
-                                .padding(horizontal = 7.dp),
+                                .padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Outlined.OpenInFull, null, Modifier.size(12.dp), tint = Color(0xFF111827))
+                            Icon(Icons.Outlined.OpenInFull, null, Modifier.size(11.dp), tint = Color(0xFF111827))
                             Spacer(Modifier.width(3.dp))
                             Text(
                                 text = "Màn trong",
-                                fontSize = 9.5.sp,
+                                fontSize = 9.2.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF111827),
                                 maxLines = 1,
@@ -605,14 +637,56 @@ fun CoverWorkspaceScreen(
                                         }
                                     }
 
+                                    // Cầu nối Màn trong ảo gọn đẹp (hiện khi có app/hộp thoại đang chờ ở màn trong -> kéo ra đây hoặc bấm thẳng không cần mở máy!)
+                                    innerMirrorSnap?.let { snap ->
+                                        if (snap.packageName.isNotBlank()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 4.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (isDark) Color(0xCC1E293B) else Color(0xE6EFF6FF))
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Màn trong: ${snap.appLabel}",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(9.dp))
+                                                        .background(Color(0xFF059669))
+                                                        .clickable {
+                                                            CoverAppLauncher.launchAppDetailed(
+                                                                context = context,
+                                                                packageName = snap.packageName,
+                                                                targetDisplayId = targetCoverDisplayId,
+                                                                placement = DexWindowPlacement.FULLSCREEN
+                                                            )
+                                                        }
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text("Mở ở đây", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                         val maxColsByWidth = ((maxWidth.value - 2f) / (iconSize.value + 10f)).toInt().coerceIn(3, 5)
                                         val effectiveCols = minOf(coverCols, maxColsByWidth)
                                         val rows = remember(allowedCoverApps, effectiveCols) { allowedCoverApps.chunked(effectiveCols) }
                                         LazyColumn(
                                             modifier = Modifier.fillMaxSize(),
-                                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                                            contentPadding = PaddingValues(top = 1.dp, bottom = 12.dp)
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp)
                                         ) {
                                             items(rows.size, key = { "covrow_${effectiveCols}_$it" }) { idx ->
                                                 val rowApps = rows[idx]
@@ -1496,6 +1570,7 @@ fun CoverWorkspaceScreen(
                 }
             }
             }
+        }
         }
         }
     }

@@ -384,18 +384,45 @@ object CoverAppLauncher {
                         return
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val launcherCtx = resolveLaunchContext(context)
                         launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                         val coverOpts = buildDisplayOptions(currentDisplayId, null)
-                        val cn = resolveLauncherComponent(context, packageName, resolvedActivity)
+                        val cn = resolveLauncherComponent(launcherCtx, packageName, resolvedActivity)
                         if (cn != null) {
-                            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+                            val launcherApps = launcherCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
                             if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, coverOpts.toBundle()); true }.getOrDefault(false)) {
                                 return
                             }
                         }
-                        if (runCatching { context.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)) {
+                        if (runCatching { launcherCtx.startActivity(launchIntent, coverOpts.toBundle()); true }.getOrDefault(false)) {
                             return
                         }
+                        // Dự phòng PendingIntent kèm launchDisplayId + MULTIPLE_TASK cho các app chặn mở màn ngoài!
+                        if (!isBankingApp) {
+                            val multiIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity)?.apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                            }
+                            if (multiIntent != null && runCatching { launcherCtx.startActivity(multiIntent, coverOpts.toBundle()); true }.getOrDefault(false)) {
+                                return
+                            }
+                        }
+                        val piOk = runCatching {
+                            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                            val pi = PendingIntent.getActivity(
+                                launcherCtx,
+                                (packageName.hashCode() and 0x7FFF) + 6000,
+                                launchIntent,
+                                piFlags
+                            )
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                pi.send(launcherCtx, 0, null, null, null, null, coverOpts.toBundle())
+                            } else {
+                                pi.send()
+                            }
+                            true
+                        }.getOrDefault(false)
+                        if (piOk) return
                     }
                 }
 

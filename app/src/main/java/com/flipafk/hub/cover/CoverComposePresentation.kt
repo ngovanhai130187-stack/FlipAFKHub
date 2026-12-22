@@ -158,29 +158,27 @@ class CoverComposePresentation(
             decor.setViewTreeSavedStateRegistryOwner(this)
         }
 
-        // Bật tràn viền 100% xuống sát mép đáy màn hình ngoài Flex Window
+        // Đóng khung hình vuông vức an toàn trên Màn hình ngoài Flex Window — KHÔNG tràn vào góc trái camera & thanh điều hướng!
         @Suppress("DEPRECATION")
         runCatching {
             window?.let { w ->
-                w.statusBarColor = android.graphics.Color.TRANSPARENT
-                w.navigationBarColor = android.graphics.Color.TRANSPARENT
+                w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+                w.statusBarColor = android.graphics.Color.BLACK
+                w.navigationBarColor = android.graphics.Color.BLACK
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     w.isNavigationBarContrastEnforced = false
                     w.isStatusBarContrastEnforced = false
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     w.attributes = w.attributes.apply {
-                        layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                        } else {
-                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                        }
+                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
                     }
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    w.setDecorFitsSystemWindows(false)
+                    w.setDecorFitsSystemWindows(true)
                     w.insetsController?.let { c ->
-                        c.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                        c.hide(WindowInsets.Type.statusBars())
+                        c.show(WindowInsets.Type.navigationBars())
                         c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     }
                 }
