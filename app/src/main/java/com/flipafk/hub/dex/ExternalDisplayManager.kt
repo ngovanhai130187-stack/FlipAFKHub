@@ -133,8 +133,8 @@ object ExternalDisplayManager {
     private const val PREFS_NAME = "pixdesk_external_display_profiles"
     private const val WATCHDOG_SECONDS = 15
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+    private val ioScope: CoroutineScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
 
     private val _state = MutableStateFlow(ExternalDisplaySnapshot())
     val state: StateFlow<ExternalDisplaySnapshot> = _state.asStateFlow()
@@ -147,14 +147,16 @@ object ExternalDisplayManager {
     @Volatile private var overriddenDisplayId: Int? = null
     @Volatile private var mirrorDisplay0Enabled: Boolean = false
 
-    private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = refreshNow("added_$displayId")
-        override fun onDisplayChanged(displayId: Int) = refreshNow("changed_$displayId")
-        override fun onDisplayRemoved(displayId: Int) {
-            if (overriddenDisplayId == displayId) {
-                revertGeometryImmediately("display_removed_$displayId")
+    private val displayListener: DisplayManager.DisplayListener by lazy {
+        object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = refreshNow("added_$displayId")
+            override fun onDisplayChanged(displayId: Int) = refreshNow("changed_$displayId")
+            override fun onDisplayRemoved(displayId: Int) {
+                if (overriddenDisplayId == displayId) {
+                    revertGeometryImmediately("display_removed_$displayId")
+                }
+                refreshNow("removed_$displayId")
             }
-            refreshNow("removed_$displayId")
         }
     }
 

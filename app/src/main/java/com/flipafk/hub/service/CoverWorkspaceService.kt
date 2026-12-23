@@ -45,6 +45,7 @@ import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.data.DexWindowPlacement
+import com.flipafk.hub.dex.DexDesktopActivity
 import com.flipafk.hub.dex.DexDesktopHost
 import com.flipafk.hub.dex.DexOverlayPopupHost
 import com.flipafk.hub.dex.DexPcPresentation
