@@ -107,11 +107,13 @@ class DexWindowCaptionOverlay(
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E6141926"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#E6131D33"), Color.parseColor("#EE0A1020"))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
             }
         }
 
@@ -126,14 +128,14 @@ class DexWindowCaptionOverlay(
 
         // 2. Tên ứng dụng + tay cầm kéo di chuyển cửa sổ / bấm thu gọn thanh
         val titleLabel = TextView(ctx).apply {
-            text = "Pixdesk DeX"
+            text = "One UI 9 DeX"
             setTextColor(Color.WHITE)
-            textSize = 11.5f
+            textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(8), dp(2), dp(8), dp(2))
-            maxWidth = dp(160)
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            maxWidth = dp(190)
         }
         attachDragAndCollapseHandler(titleLabel)
         titleView = titleLabel
@@ -309,12 +311,12 @@ class DexWindowCaptionOverlay(
             text = glyph
             contentDescription = desc
             setTextColor(tint)
-            textSize = 12f
+            textSize = 14f
             gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(6), dp(3), dp(6), dp(3))
-            minWidth = dp(28)
-            minHeight = dp(26)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            minWidth = dp(34)
+            minHeight = dp(32)
             setOnClickListener { onClick() }
         }
     }

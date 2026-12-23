@@ -1095,25 +1095,25 @@ class CoverWorkspaceService : Service() {
             placement = placement,
             activityName = app.activityName
         ) { res ->
-            if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
+            if (res.launched && res.landedOnTargetDisplay) {
                 CoverSessionStore.recordSession(
-                    WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX")
+                    WindowSessionCard(
+                        app.packageName,
+                        app.label,
+                        if (res.mirroredOnExternal) "Đang mở trên DeX" else "Độc lập trên DeX"
+                    )
                 )
-                // Với kiến trúc Modular V1.2.0: KHÔNG cần ẩn Desktop vì DexDesktopActivity đã ở lớp đáy!
-                // Chỉ ẩn nếu đang ở chế độ dự phòng Smart View Presentation.
-                if (dexModularDisplayId != extDisplayId) {
+                if (res.mirroredOnExternal) {
+                    CoverSessionStore.notifyMirroredAppLaunched()
+                } else if (dexModularDisplayId != extDisplayId) {
                     val disp = displayManager.getDisplay(extDisplayId)
                     if (disp != null) hideDexForLaunchedApp(disp, false)
                 }
                 systemTaskbar?.refresh()
                 raiseOverlayCursorToTopSync()
-            } else {
+            } else if (!res.message.isNullOrBlank()) {
                 mainHandler.post {
-                    Toast.makeText(
-                        this,
-                        res.message ?: "Không mở được ${app.label} trên màn hình rời #$extDisplayId. Hãy kiểm tra Gỡ lỗi Wi-Fi.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
                 }
             }
         }

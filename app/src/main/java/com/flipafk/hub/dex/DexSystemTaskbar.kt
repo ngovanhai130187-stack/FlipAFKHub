@@ -100,7 +100,7 @@ class DexSystemTaskbar(
     private var allApps: List<AppItem> = emptyList()
     private var lastAppsSignature = ""
 
-    val heightPx: Int get() = sdp(48)
+    val heightPx: Int get() = sdp(60)
     val rootView: View? get() = root
     val isShowing: Boolean get() = root?.isAttachedToWindow == true
 
@@ -142,12 +142,15 @@ class DexSystemTaskbar(
     }
 
     private fun buildGlassBackground(blurActive: Boolean): GradientDrawable {
-        val topHex = if (blurActive) "#B8141822" else "#F2131417"
-        val botHex = if (blurActive) "#CE0B0E16" else "#F20C0D10"
+        val topHex = if (blurActive) "#C4121A2E" else "#EB111829"
+        val botHex = if (blurActive) "#DA090F1E" else "#F2090D18"
         return GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.parseColor(topHex), Color.parseColor(botHex))
-        )
+        ).apply {
+            cornerRadius = sdp(22).toFloat()
+            setStroke(dp(1), Color.parseColor("#4DFFFFFF"))
+        }
     }
 
     fun show(): Boolean {
@@ -167,14 +170,13 @@ class DexSystemTaskbar(
         overscanPadX = initPadX
         overscanPadY = initPadY
 
-        val container = FrameLayout(ctx)
+        val container = FrameLayout(ctx).apply {
+            setPadding(sdp(10) + initPadX, sdp(2), sdp(10) + initPadX, sdp(4))
+        }
         val bar = FrameLayout(ctx).apply {
-            setPadding(sdp(8) + initPadX, 0, sdp(10) + initPadX, 0)
+            setPadding(sdp(10), 0, sdp(12), 0)
             background = buildGlassBackground(blurAllowed)
         }
-        // Vạch sáng mảnh cạnh trên giống kính lỏng One UI 9 DeX
-        bar.addView(View(ctx).apply { setBackgroundColor(Color.parseColor("#2EFFFFFF")) },
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 1, Gravity.TOP))
 
         // 1. TRÁI: Đa nhiệm · Trang chủ · Quay lại
         val left = LinearLayout(ctx).apply {
@@ -281,12 +283,13 @@ class DexSystemTaskbar(
         right.addView(divider())
 
         clockText = TextView(ctx).apply {
-            textSize = 10.5f * scale
+            textSize = 12f * scale
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setLineSpacing(0f, 1.05f)
-            setPadding(sdp(4), 0, sdp(4), 0)
-            background = DexGlyphView.pressableBackground(sdp(12).toFloat())
+            setPadding(sdp(6), 0, sdp(6), 0)
+            background = DexGlyphView.pressableBackground(sdp(14).toFloat())
             isClickable = true
             setOnClickListener { actions.onNotifications() }
         }
@@ -478,8 +481,11 @@ class DexSystemTaskbar(
 
     private fun appIcon(app: AppItem, isRunning: Boolean): View {
         val cell = FrameLayout(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(sdp(42), sdp(46))
-            background = DexGlyphView.pressableBackground(sdp(12).toFloat())
+            layoutParams = LinearLayout.LayoutParams(sdp(52), sdp(52)).apply {
+                marginStart = sdp(2)
+                marginEnd = sdp(2)
+            }
+            background = DexGlyphView.pressableBackground(sdp(16).toFloat())
             isClickable = true
             contentDescription = app.label
             setOnClickListener { actions.onLaunchApp(app) }
@@ -488,14 +494,14 @@ class DexSystemTaskbar(
             app.iconBitmap?.let { setImageBitmap(it) }
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        cell.addView(icon, FrameLayout.LayoutParams(sdp(30), sdp(30), Gravity.CENTER))
+        cell.addView(icon, FrameLayout.LayoutParams(sdp(40), sdp(40), Gravity.CENTER))
         if (isRunning) {
             cell.addView(View(ctx).apply {
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#5EA2FF"))
-                    cornerRadius = sdp(2).toFloat()
+                    setColor(Color.parseColor("#38BDF8"))
+                    cornerRadius = sdp(3).toFloat()
                 }
-            }, FrameLayout.LayoutParams(sdp(14), sdp(3), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            }, FrameLayout.LayoutParams(sdp(18), sdp(4), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                 bottomMargin = sdp(2)
             })
         }
@@ -504,8 +510,8 @@ class DexSystemTaskbar(
 
     private fun glyphButton(glyph: DexGlyph, label: String, onClick: () -> Unit): DexGlyphView =
         DexGlyphView(ctx, glyph).apply {
-            layoutParams = LinearLayout.LayoutParams(sdp(42), sdp(40))
-            background = DexGlyphView.pressableBackground(sdp(12).toFloat())
+            layoutParams = LinearLayout.LayoutParams(sdp(46), sdp(46))
+            background = DexGlyphView.pressableBackground(sdp(14).toFloat())
             isClickable = true
             contentDescription = label
             setOnClickListener { onClick() }

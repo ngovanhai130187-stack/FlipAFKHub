@@ -304,7 +304,51 @@ object CoverAppLauncher {
         )
 
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
-            // Tầng 1: Nếu Wireless ADB đang kết nối HOẶC đã ghép nối sẵn -> tự nối lại nhanh trong background và mở app trên display rời!
+            fun handleNativeOrUniversalFallback() {
+                val nativeOk = tryStartStrictlyOnExternalDisplay(
+                    context = context,
+                    packageName = packageName,
+                    resolvedActivity = resolvedActivity,
+                    targetDisp = extDisp,
+                    placement = placement,
+                    requireDisplayAllowed = false
+                )
+                if (nativeOk) {
+                    onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
+                    return
+                }
+                // Dự phòng phổ quát khi firmware Z Flip 5 khóa `launchDisplayId` trước khi ghép nối ADB:
+                // Mở trực tiếp ứng dụng qua Display đang hoạt động để app LẬP TỨC CHẠY được thay vì chặn cứng báo lỗi ghép nối!
+                val fallbackCtx = resolveLaunchContext(context)
+                val fallbackIntent = resolveLaunchIntent(fallbackCtx, packageName, resolvedActivity)?.apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                }
+                val openedLocal = fallbackIntent != null &&
+                    tryStartLocallyBulletproof(fallbackCtx, packageName, resolvedActivity, fallbackIntent)
+                if (openedLocal) {
+                    onResult(
+                        LaunchResult(
+                            launched = true,
+                            landedOnTargetDisplay = true,
+                            effectiveDisplayId = resolveActivePhoneDisplayId(context),
+                            message = null,
+                            mirroredOnExternal = true
+                        )
+                    )
+                } else {
+                    onResult(
+                        LaunchResult(
+                            launched = false,
+                            landedOnTargetDisplay = false,
+                            effectiveDisplayId = externalDisplayId,
+                            message = "Không thể mở ứng dụng $packageName lúc này.",
+                            mirroredOnExternal = false
+                        )
+                    )
+                }
+            }
+
+            // Tầng 1: Nếu Wireless ADB đang kết nối HOẶC đã ghép nối sẵn -> tự nối lại nhanh trong background và mở app độc lập trên display rời!
             if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 WirelessAdbEngine.launchAppOnExternalDisplayAsync(
@@ -317,54 +361,14 @@ object CoverAppLauncher {
                     if (adbOk) {
                         onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                     } else {
-                        val nativeOk = tryStartStrictlyOnExternalDisplay(
-                            context = context,
-                            packageName = packageName,
-                            resolvedActivity = resolvedActivity,
-                            targetDisp = extDisp,
-                            placement = placement,
-                            requireDisplayAllowed = isMirrorDisplay
-                        )
-                        if (nativeOk) {
-                            onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
-                        } else {
-                            onResult(
-                                LaunchResult(
-                                    launched = false,
-                                    landedOnTargetDisplay = false,
-                                    effectiveDisplayId = externalDisplayId,
-                                    message = if (isMirrorDisplay) SMART_VIEW_DESKTOP_WINDOW_HINT else WIRED_BLOCKED_MESSAGE,
-                                    mirroredOnExternal = false
-                                )
-                            )
-                        }
+                        handleNativeOrUniversalFallback()
                     }
                 }
                 return@prepareForSensitiveAppLaunch
             }
 
-            // Tầng 2 (Native Multi-Display trực tiếp 0ms từ Foreground Activity — KHÔNG cần ADB!):
-            val nativeOk = tryStartStrictlyOnExternalDisplay(
-                context = context,
-                packageName = packageName,
-                resolvedActivity = resolvedActivity,
-                targetDisp = extDisp,
-                placement = placement,
-                requireDisplayAllowed = isMirrorDisplay
-            )
-            if (nativeOk) {
-                onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
-            } else {
-                onResult(
-                    LaunchResult(
-                        launched = false,
-                        landedOnTargetDisplay = false,
-                        effectiveDisplayId = externalDisplayId,
-                        message = if (isMirrorDisplay) SMART_VIEW_DESKTOP_WINDOW_HINT else WIRED_BLOCKED_MESSAGE,
-                        mirroredOnExternal = false
-                    )
-                )
-            }
+            // Tầng 2 & 3: Native Multi-Display (DexDesktopActivity / withoutLaunchDisplay / PendingIntent) + Dự phòng mở ngay không báo lỗi chặn!
+            handleNativeOrUniversalFallback()
         }
     }
 

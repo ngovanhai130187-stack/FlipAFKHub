@@ -464,9 +464,9 @@ class DexOverlayPopupHost(
         val (screenW, screenH) = displaySizePx()
         val cols = when {
             screenH > screenW -> 3
-            screenW.toFloat() / screenH.coerceAtLeast(1) >= 2.0f -> 7
+            screenW.toFloat() / screenH.coerceAtLeast(1) >= 2.0f -> 6
             screenW / density < 780f -> 4
-            else -> 6
+            else -> 5
         }
         filtered.chunked(cols).forEach { rowApps ->
             val row = LinearLayout(ctx).apply {
@@ -474,14 +474,14 @@ class DexOverlayPopupHost(
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
+                ).apply { bottomMargin = dp(12) }
             }
             rowApps.forEach { app ->
                 val cell = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(dp(4), dp(8), dp(4), dp(8))
-                    background = DexGlyphView.pressableBackground(dp(14).toFloat())
+                    setPadding(dp(6), dp(10), dp(6), dp(10))
+                    background = DexGlyphView.pressableBackground(dp(20).toFloat())
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     isClickable = true
                     setOnClickListener {
@@ -490,24 +490,33 @@ class DexOverlayPopupHost(
                         onLaunchApp(app, placement)
                     }
                 }
+                val iconWrap = FrameLayout(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#2EFFFFFF"))
+                        cornerRadius = dp(18).toFloat()
+                        setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
+                    }
+                }
                 val icon = ImageView(ctx).apply {
                     app.iconBitmap?.let { setImageBitmap(it) }
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
                 }
+                iconWrap.addView(icon, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
                 val label = TextView(ctx).apply {
                     text = app.label
-                    textSize = 10.5f
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
                     setTextColor(Color.WHITE)
                     gravity = Gravity.CENTER
-                    maxLines = 1
+                    maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(5) }
+                    ).apply { topMargin = dp(7) }
                 }
-                cell.addView(icon)
+                cell.addView(iconWrap)
                 cell.addView(label)
                 row.addView(cell)
             }
@@ -980,10 +989,10 @@ class DexOverlayPopupHost(
 
     private fun buildGlassPanelBg(): GradientDrawable = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(Color.parseColor("#EA121826"), Color.parseColor("#F20B101B"))
+        intArrayOf(Color.parseColor("#E810192D"), Color.parseColor("#F4080E1B"))
     ).apply {
-        cornerRadius = dp(20).toFloat()
-        setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
+        cornerRadius = dp(28).toFloat()
+        setStroke(dp(1), Color.parseColor("#52FFFFFF"))
     }
 
     private fun pillBg(hex: String, radiusDp: Int): GradientDrawable = GradientDrawable().apply {

@@ -3111,11 +3111,11 @@ private class DexDesktopSurface(
         if (!::appsDrawerGrid.isInitialized) return
         appsDrawerGrid.removeAllViews()
         val list = getFilteredAppsForQuery()
-        val iconDpVal = (44f * dexScaleFactor() * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(24, 84)
+        val iconDpVal = (60f * dexScaleFactor() * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(44, 92)
         val iconPx = dp(iconDpVal)
         // Tự điều chỉnh số cột theo kích thước icon để tăng/giảm size icon hoạt động rõ rệt không bị khung cột ép lại!
-        val cols = (560 / (iconDpVal + 24).coerceAtLeast(48)).coerceIn(4, 8)
-        val labelSp = (9.5f + (currentSettings.iconScalePercent - 50) * 0.03f).coerceIn(9.5f, 13f) * dexScaleFactor()
+        val cols = (580 / (iconDpVal + 32).coerceAtLeast(64)).coerceIn(4, 6)
+        val labelSp = (12.5f + (currentSettings.iconScalePercent - 80) * 0.03f).coerceIn(11.5f, 15f) * dexScaleFactor()
         list.chunked(cols).forEach { rowApps ->
             val row = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -3174,7 +3174,7 @@ private class DexDesktopSurface(
         val pinnedTop = pinnedList.take(5)
         val pinnedPkgs = pinnedTop.map { it.packageName }.toSet()
         val extraRunning = runningApps.filterNot { it.packageName in pinnedPkgs }.take(4)
-        val iconPx = (taskDp(28) * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(taskDp(20), taskDp(38))
+        val iconPx = (taskDp(36) * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(taskDp(28), taskDp(44))
 
         fun addTaskbarIcon(app: AppItem, isRunning: Boolean) {
             val wrap = LinearLayout(uiContext).apply {

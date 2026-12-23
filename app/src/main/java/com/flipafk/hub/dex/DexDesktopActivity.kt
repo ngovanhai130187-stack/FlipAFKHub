@@ -263,9 +263,10 @@ private fun DexSecondaryHomeBackdrop(
         val pinned = loaded.filter { it.isPinned }
         val defaults = listOf(
             "com.android.chrome", "com.google.android.youtube", "com.sec.android.app.myfiles",
-            "com.sec.android.gallery3d", "com.android.settings", "com.zing.zalo"
+            "com.sec.android.gallery3d", "com.android.settings", "com.zing.zalo",
+            "com.facebook.katana", "com.samsung.android.app.notes", "com.google.android.apps.maps"
         ).mapNotNull { pkg -> loaded.firstOrNull { it.packageName == pkg } }
-        shortcutApps = (pinned + defaults + loaded).distinctBy { it.packageName }.take(12)
+        shortcutApps = (pinned + defaults + loaded).distinctBy { it.packageName }.take(15)
     }
 
     LaunchedEffect(Unit) {
@@ -295,21 +296,21 @@ private fun DexSecondaryHomeBackdrop(
                     )
                 )
                 .padding(
-                    start = 28.dp + overscanDpX,
-                    top = 28.dp + overscanDpY,
-                    end = 28.dp + overscanDpX,
-                    bottom = 68.dp + overscanDpY
+                    start = 32.dp + overscanDpX,
+                    top = 32.dp + overscanDpY,
+                    end = 32.dp + overscanDpX,
+                    bottom = 82.dp + overscanDpY
                 )
         ) {
-            // Lưới shortcut ứng dụng góc trái chuẩn Desktop PC (nhấp chuột trái để mở ngay lên màn rời!)
+            // Lưới shortcut ứng dụng góc trái chuẩn One UI 9 DeX — Icon TO RÕ 64dp trong khung kính lỏng!
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(3),
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .width(210.dp)
+                    .width(380.dp)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 items(shortcutApps, key = { "desk_${it.packageName}" }) { app ->
                     val bmp = remember(app.packageName, app.iconImageBitmap, app.iconBitmap) {
@@ -317,68 +318,97 @@ private fun DexSecondaryHomeBackdrop(
                     }
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0x2810182B))
+                            .border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(22.dp))
                             .clickable { onLaunchApp(app) }
-                            .padding(6.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = app.label,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-                            )
+                        Box(
+                            modifier = Modifier
+                                .size(66.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0x36FFFFFF))
+                                .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = app.label,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(58.dp).clip(RoundedCornerShape(16.dp))
+                                )
+                            }
                         }
                         Text(
                             text = app.label,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
+                            lineHeight = 16.sp,
                             style = TextStyle(
-                                shadow = Shadow(Color(0xCC000000), Offset(0f, 1.5f), 4f)
+                                shadow = Shadow(Color(0xE6000000), Offset(0f, 1.5f), 5f)
                             )
                         )
                     }
                 }
             }
 
-            // Đồng hồ & trạng thái One UI 9 DeX góc trên phải (tối giản, không che cửa sổ app)
+            // Thẻ đồng hồ & bảng điều khiển One UI 9 Liquid Glass góc trên phải
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0x4A0B1120))
-                    .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xA6131C31), Color(0xBA0A1020))
+                        )
+                    )
+                    .border(
+                        1.2.dp,
+                        Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x1EFFFFFF))),
+                        RoundedCornerShape(28.dp)
+                    )
+                    .padding(horizontal = 26.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.End
             ) {
                 Text(
+                    text = "ONE UI 9 · DeX",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF7DD3FC),
+                    letterSpacing = 1.6.sp
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
                     text = timeStr,
-                    fontSize = 42.sp,
+                    fontSize = 52.sp,
                     fontWeight = FontWeight.Light,
                     color = Color.White,
-                    letterSpacing = 1.sp
+                    letterSpacing = 1.2.sp
                 )
                 Text(
                     text = dateStr.replaceFirstChar { it.uppercase() },
-                    fontSize = 13.sp,
-                    color = Color(0xFFDCE7F9)
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFE2E8F0)
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (extSnap.activeDisplay.isConnected) extSnap.activeDisplay.statusBadgeText() else "Open Android DeX · Display #$targetDisplayId",
-                    fontSize = 11.sp,
-                    color = Color(0xFF7DD3FC),
+                    text = if (extSnap.activeDisplay.isConnected) extSnap.activeDisplay.statusBadgeText() else "One UI 9 DeX · Display #$targetDisplayId",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF93C5FD),
                     fontWeight = FontWeight.SemiBold
                 )
-                Spacer(Modifier.height(10.dp))
-                // Bộ chọn chế độ cửa sổ mặc định kiểu Open Android DeX (Cửa sổ nổi + Nhớ vị trí / Chia đôi / Toàn màn)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(12.dp))
+                // Bộ chọn chế độ cửa sổ chuẩn One UI 9 Liquid Glass (Cửa sổ nổi + Nhớ vị trí / Chia đôi / Toàn màn)
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     listOf(
                         DexWindowPlacement.FLOATING to "Cửa sổ",
                         DexWindowPlacement.LEFT_HALF to "Trái 50%",
@@ -388,29 +418,52 @@ private fun DexSecondaryHomeBackdrop(
                         val selected = activePlacement == mode
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) Color(0xFF2563EB) else Color(0x441E293B))
-                                .border(0.8.dp, if (selected) Color(0xFF93C5FD) else Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (selected) Brush.horizontalGradient(listOf(Color(0xFF2563EB), Color(0xFF0EA5E9)))
+                                    else Brush.horizontalGradient(listOf(Color(0x4D1E293B), Color(0x4D1E293B)))
+                                )
+                                .border(1.dp, if (selected) Color(0xAA93C5FD) else Color(0x38FFFFFF), RoundedCornerShape(14.dp))
                                 .clickable {
                                     activePlacement = mode
                                     CoverWorkspaceService.activeDexPlacement = mode
                                 }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = lbl,
-                                fontSize = 10.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                // Lối tắt nhanh One UI 9 ngay trên Desktop (Ứng dụng · Alily AI · Bảng nhanh)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "⊞ Ứng dụng" to { CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() },
+                        "✦ Alily AI" to { CoverWorkspaceService.activeDexPresentation?.openAlilyAiFromRemote() },
+                        "⚙ Bảng nhanh" to { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() }
+                    ).forEach { (title, action) ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0x3DFFFFFF))
+                                .border(0.9.dp, Color(0x4DFFFFFF), RoundedCornerShape(14.dp))
+                                .clickable { action() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(title, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
                 if (rememberedCount > 0) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = "Đã nhớ vị trí $rememberedCount cửa sổ · Bấm để đặt lại",
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         color = Color(0xFFCBD5E1),
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
