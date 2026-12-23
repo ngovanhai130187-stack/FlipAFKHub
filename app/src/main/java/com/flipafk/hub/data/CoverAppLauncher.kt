@@ -251,7 +251,14 @@ object CoverAppLauncher {
         val resolvedActivity = activityName?.takeIf { it.isNotBlank() }
             ?: resolveLauncherComponent(context, packageName)?.className
         val isMirrorDisplay = isWirelessOrMirrorDisplay(extDisp)
-        val targetBounds = computeDesktopPlacementBounds(extDisp, placement, reserveTaskbar = true)
+        val targetBounds = computeDesktopPlacementBounds(
+            display = extDisp,
+            placement = placement,
+            reserveTaskbar = true,
+            context = context,
+            packageName = packageName,
+            activityName = resolvedActivity
+        )
 
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
             // Tầng 1 (CHỈ chạy khi ADB Wi-Fi đang kết nối THẬT -> 0ms chờ timeout khi không bật ADB!):
@@ -357,7 +364,10 @@ object CoverAppLauncher {
         val bounds = if (isSensitive) null else computeDesktopPlacementBounds(
             display = targetDisp,
             placement = placement,
-            reserveTaskbar = true
+            reserveTaskbar = true,
+            context = launcherCtx,
+            packageName = packageName,
+            activityName = resolvedActivity
         )
         val optsWithBounds = buildDisplayOptions(targetDisplayId, bounds).toBundle()
         val optsPlain = buildDisplayOptions(targetDisplayId, null).toBundle()
@@ -846,7 +856,10 @@ object CoverAppLauncher {
     private fun computeDesktopPlacementBounds(
         display: Display?,
         placement: DexWindowPlacement,
-        reserveTaskbar: Boolean = true
+        reserveTaskbar: Boolean = true,
+        context: Context? = null,
+        packageName: String? = null,
+        activityName: String? = null
     ): Rect? {
         if (display == null) return null
         if (placement == DexWindowPlacement.FULLSCREEN && !reserveTaskbar) return null
@@ -858,6 +871,21 @@ object CoverAppLauncher {
 
         val taskScale = (AppRepository.settingsFlow.value.taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
         val taskbarPx = if (reserveTaskbar) (48f * dm.density.coerceAtLeast(1f) * taskScale).toInt() else 0
+
+        // Kiến trúc Open Android DeX: ở chế độ Cửa sổ nổi, khôi phục đúng vị trí/kích thước cũ của ứng dụng (WindowMemory)
+        // hoặc xếp tầng (Cascade) tự động để không chồng khít các cửa sổ!
+        if (placement == DexWindowPlacement.FLOATING && context != null && !packageName.isNullOrBlank()) {
+            val key = com.flipafk.hub.dex.DexWindowMemory.keyFor(context, packageName, activityName)
+            val recalled = com.flipafk.hub.dex.DexWindowMemory.recall(context, key, w, h, taskbarPx)
+            if (recalled != null) return recalled
+            return com.flipafk.hub.dex.DexWindowMemory.nextCascadeBounds(
+                displayWidth = w,
+                displayHeight = h,
+                bottomInsetPx = taskbarPx,
+                density = dm.density
+            ).toAndroidRect()
+        }
+
         val overscanPct = com.flipafk.hub.dex.ExternalDisplayManager.state.value.profile.overscanPercent
         return com.flipafk.hub.dex.ExternalDisplayManager.computeResponsiveLaunchBounds(
             widthPx = w,

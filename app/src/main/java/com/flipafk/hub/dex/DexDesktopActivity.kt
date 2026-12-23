@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
@@ -211,8 +212,11 @@ private fun DexSecondaryHomeBackdrop(
 ) {
     val settings by AppRepository.settingsFlow.collectAsState()
     val extSnap by ExternalDisplayManager.state.collectAsState()
+    val desktopCtx = androidx.compose.ui.platform.LocalContext.current
     var shortcutApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var activePlacement by remember { mutableStateOf(CoverWorkspaceService.activeDexPlacement) }
+    var rememberedCount by remember(refreshTick) { mutableIntStateOf(DexWindowMemory.rememberedCount(desktopCtx)) }
 
     LaunchedEffect(appRepository, refreshTick) {
         val loaded = withContext(Dispatchers.IO) {
@@ -329,11 +333,56 @@ private fun DexSecondaryHomeBackdrop(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (extSnap.activeDisplay.isConnected) extSnap.activeDisplay.statusBadgeText() else "One UI 9 DeX · Display #$targetDisplayId",
+                    text = if (extSnap.activeDisplay.isConnected) extSnap.activeDisplay.statusBadgeText() else "Open Android DeX · Display #$targetDisplayId",
                     fontSize = 11.sp,
                     color = Color(0xFF7DD3FC),
                     fontWeight = FontWeight.SemiBold
                 )
+                Spacer(Modifier.height(10.dp))
+                // Bộ chọn chế độ cửa sổ mặc định kiểu Open Android DeX (Cửa sổ nổi + Nhớ vị trí / Chia đôi / Toàn màn)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        DexWindowPlacement.FLOATING to "Cửa sổ",
+                        DexWindowPlacement.LEFT_HALF to "Trái 50%",
+                        DexWindowPlacement.RIGHT_HALF to "Phải 50%",
+                        DexWindowPlacement.FULLSCREEN to "Toàn màn"
+                    ).forEach { (mode, lbl) ->
+                        val selected = activePlacement == mode
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Color(0xFF2563EB) else Color(0x441E293B))
+                                .border(0.8.dp, if (selected) Color(0xFF93C5FD) else Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    activePlacement = mode
+                                    CoverWorkspaceService.activeDexPlacement = mode
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = lbl,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                if (rememberedCount > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Đã nhớ vị trí $rememberedCount cửa sổ · Bấm để đặt lại",
+                        fontSize = 10.sp,
+                        color = Color(0xFFCBD5E1),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                DexWindowMemory.forgetAll(desktopCtx)
+                                rememberedCount = 0
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
     }

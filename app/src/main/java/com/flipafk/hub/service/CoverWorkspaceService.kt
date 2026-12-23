@@ -52,6 +52,7 @@ import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.ExternalDisplayManager
 import com.flipafk.hub.dex.DexSystemTaskbar
 import com.flipafk.hub.dex.DexTaskbarActions
+import com.flipafk.hub.dex.DexWindowCaptionOverlay
 import com.flipafk.hub.dex.DexWindowOverlayHost
 import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
@@ -88,6 +89,7 @@ class CoverWorkspaceService : Service() {
     private var overlayReturnBarView: View? = null
     private var overlayReturnBarWm: WindowManager? = null
     private var systemTaskbar: DexSystemTaskbar? = null
+    private var windowCaptionOverlay: DexWindowCaptionOverlay? = null
     private var dexPopupHost: DexOverlayPopupHost? = null
     private var dexModularDisplayId: Int? = null
     // Lớp phủ AMOLED bảo vệ khối hình vuông trên Màn hình ngoài (Display #1):
@@ -983,10 +985,7 @@ class CoverWorkspaceService : Service() {
                     after(bridge)
                 } else {
                     dexPopupHost?.hide()
-                    if (WirelessAdbEngine.isConnected()) {
-                        WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplayId, KeyEvent.KEYCODE_HOME)
-                    }
-                    CoverAppLauncher.launchDexDesktopOnDisplay(this, extDisplayId, allowFallbackToCurrent = false)
+                    com.flipafk.hub.dex.DexFreeformWindowManager.toggleShowDesktopAsync(this, extDisplayId)
                 }
                 return
             }
@@ -1023,6 +1022,17 @@ class CoverWorkspaceService : Service() {
         if (taskbar.show()) {
             systemTaskbar = taskbar
             isSystemTaskbarActive = true
+            // Hiển thị thêm Thanh tiêu đề cửa sổ nổi chuẩn Open Android DeX trên màn hình rời vật lý
+            if (!isMirrorModeActive && barDisplay.displayId != Display.DEFAULT_DISPLAY) {
+                val caption = DexWindowCaptionOverlay(
+                    hostContext = this,
+                    display = barDisplay,
+                    windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                )
+                if (caption.show()) {
+                    windowCaptionOverlay = caption
+                }
+            }
             raiseOverlayCursorToTopSync()
         } else {
             isSystemTaskbarActive = false
@@ -1033,6 +1043,8 @@ class CoverWorkspaceService : Service() {
         mainHandler.removeCallbacks(pendingTaskbarRunnable)
         systemTaskbar?.dismiss()
         systemTaskbar = null
+        windowCaptionOverlay?.dismiss()
+        windowCaptionOverlay = null
         isSystemTaskbarActive = false
     }
 

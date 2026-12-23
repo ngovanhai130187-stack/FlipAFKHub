@@ -14,6 +14,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
+data class DexTaskRecord(
+    val taskId: Int,
+    val packageName: String,
+    val bounds: WindowBoundsPx?,
+    val isFullscreen: Boolean
+)
 
 enum class OneUi9SnapMode(val id: String, val label: String) {
     FLOATING_CENTER("floating", "Cửa sổ nổi"),
@@ -45,8 +53,10 @@ enum class DexResolutionPreset(val id: String, val label: String, val width: Int
  */
 object DexFreeformWindowManager {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val restoreBoundsByTask = ConcurrentHashMap<Int, WindowBoundsPx>()
+    private val minimizedDesktopPackages = ConcurrentHashMap<Int, List<String>>()
 
     @Suppress("DEPRECATION")
     fun computeWindowBounds(
@@ -107,7 +117,10 @@ object DexFreeformWindowManager {
                 return@launch
             }
 
-            val taskId = findTopTaskIdOnDisplaySync(externalDisplayId, packageFilter)
+            val topTask = listTasksOnDisplaySync(externalDisplayId).firstOrNull {
+                packageFilter.isNullOrBlank() || it.packageName.contains(packageFilter, ignoreCase = true)
+            }
+            val taskId = topTask?.taskId ?: findTopTaskIdOnDisplaySync(externalDisplayId, packageFilter)
             if (taskId == null) {
                 postResult(onDone, false, "Chưa có ứng dụng nào đang mở trên màn hình DeX #$externalDisplayId.")
                 return@launch
@@ -116,6 +129,13 @@ object DexFreeformWindowManager {
             val cmd = "am task resize $taskId ${r.left} ${r.top} ${r.right} ${r.bottom}"
             val ok = WirelessAdbEngine.execShellOk(cmd)
             if (ok) {
+                if (topTask != null && snapMode != OneUi9SnapMode.MAXIMIZE_ABOVE_TASKBAR) {
+                    val dmMetrics = DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    runCatching { extDisp.getRealMetrics(dmMetrics) }
+                    val key = DexWindowMemory.keyFor(context, topTask.packageName)
+                    DexWindowMemory.remember(context, key, r, dmMetrics.widthPixels, dmMetrics.heightPixels)
+                }
                 postResult(onDone, true, "Đã sắp xếp cửa sổ #$taskId sang ${snapMode.label}.")
             } else {
                 postResult(onDone, false, "Không thể đổi kích thước cửa sổ #$taskId (hãy chắc đã bật Freeform & khởi động lại máy 1 lần).")
@@ -220,6 +240,264 @@ object DexFreeformWindowManager {
                 }
 
                 else -> postResult(onDone, false, "Không nhận diện được kịch bản $workflowId.")
+            }
+        }
+    }
+
+    /**
+     * Liệt kê danh sách cửa sổ ứng dụng (topmost-first) trên màn hình rời [displayId]
+     * theo mô hình Open Android DeX (`dumpsys activity containers`).
+     */
+    fun listTasksOnDisplaySync(displayId: Int): List<DexTaskRecord> {
+        val dump = WirelessAdbEngine.execShell("dumpsys activity containers") ?: return emptyList()
+        return parseTasksOnDisplay(dump, displayId)
+    }
+
+    /**
+     * Hàm parse thuần Kotlin (test được trên JVM) trích danh sách task + bounds trên [displayId].
+     */
+    fun parseTasksOnDisplay(dump: String, displayId: Int): List<DexTaskRecord> {
+        val result = ArrayList<DexTaskRecord>()
+        var onTargetDisplay = false
+        val taskRegex = Regex("""Task\{[0-9a-fA-F]+\s+#(\d+)\s+type=standard\s+A=\d+:([^\s\}]+)""")
+        val boundsRegex = Regex("""bounds=Rect\((-?\d+),\s*(-?\d+)\s*-\s*(-?\d+),\s*(-?\d+)\)""")
+        val seenIds = HashSet<Int>()
+
+        for (line in dump.lines()) {
+            if (line.contains("Display #")) {
+                onTargetDisplay = line.contains("Display #$displayId ")
+            } else if (onTargetDisplay && line.contains("Task{")) {
+                val m = taskRegex.find(line) ?: continue
+                val tid = m.groupValues[1].toIntOrNull() ?: continue
+                val pkg = m.groupValues[2]
+                if (pkg.contains("com.flipafk.hub") || !seenIds.add(tid)) continue
+                val bm = boundsRegex.find(line)
+                val rect = if (bm != null) {
+                    val l = bm.groupValues[1].toIntOrNull() ?: 0
+                    val t = bm.groupValues[2].toIntOrNull() ?: 0
+                    val r = bm.groupValues[3].toIntOrNull() ?: 0
+                    val b = bm.groupValues[4].toIntOrNull() ?: 0
+                    if (r > l && b > t) WindowBoundsPx(l, t, r, b) else null
+                } else null
+                val isFull = line.contains("mode=fullscreen") || rect == null
+                result.add(DexTaskRecord(tid, pkg, rect, isFull))
+            }
+        }
+        return result
+    }
+
+    /**
+     * Di chuyển / đổi kích thước cửa sổ trực tiếp theo khung [targetBounds] (dùng khi kéo thanh tiêu đề
+     * hoặc kéo viền kiểu Open Android DeX) và tự động lưu vào [DexWindowMemory].
+     */
+    fun resizeTaskBoundsAsync(
+        context: Context,
+        externalDisplayId: Int,
+        taskId: Int,
+        targetBounds: WindowBoundsPx,
+        packageName: String? = null,
+        onDone: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        scope.launch {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val extDisp = dm.getDisplay(externalDisplayId)
+            if (extDisp == null || externalDisplayId == Display.DEFAULT_DISPLAY || DisplayProfile.isBuiltInCoverDisplay(extDisp)) {
+                postResult(onDone, false, "Màn hình rời DeX không hợp lệ.")
+                return@launch
+            }
+            if (!WirelessAdbEngine.isConnected()) {
+                postResult(onDone, false, "Cần kết nối Gỡ lỗi Wi-Fi (ADB) để di chuyển & đổi kích thước cửa sổ.")
+                return@launch
+            }
+            val ok = WirelessAdbEngine.execShellOk(
+                "am task resize $taskId ${targetBounds.left} ${targetBounds.top} ${targetBounds.right} ${targetBounds.bottom}"
+            )
+            if (ok && !packageName.isNullOrBlank()) {
+                val metrics = DisplayMetrics()
+                @Suppress("DEPRECATION")
+                runCatching { extDisp.getRealMetrics(metrics) }
+                val key = DexWindowMemory.keyFor(context, packageName)
+                DexWindowMemory.remember(context, key, targetBounds.toAndroidRect(), metrics.widthPixels, metrics.heightPixels)
+            }
+            postResult(onDone, ok, if (ok) "Đã cập nhật vị trí cửa sổ #$taskId" else "Không thể đổi kích thước cửa sổ #$taskId")
+        }
+    }
+
+    /**
+     * Phóng to / Khôi phục kích thước cũ (giống nút □ Maximize/Restore của Open Android DeX).
+     */
+    fun toggleMaximizeRestoreAsync(
+        context: Context,
+        externalDisplayId: Int,
+        taskbarHeightDp: Int = 48,
+        onDone: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        scope.launch {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val extDisp = dm.getDisplay(externalDisplayId)
+            if (extDisp == null || externalDisplayId == Display.DEFAULT_DISPLAY || DisplayProfile.isBuiltInCoverDisplay(extDisp)) {
+                postResult(onDone, false, "Không tìm thấy màn hình rời DeX.")
+                return@launch
+            }
+            if (!WirelessAdbEngine.isConnected()) {
+                postResult(onDone, false, "Cần kết nối ADB Wi-Fi để phóng to/khôi phục cửa sổ.")
+                return@launch
+            }
+            val top = listTasksOnDisplaySync(externalDisplayId).firstOrNull()
+            if (top == null) {
+                postResult(onDone, false, "Chưa có cửa sổ ứng dụng nào trên màn hình DeX.")
+                return@launch
+            }
+            val maxRect = computeWindowBounds(extDisp, OneUi9SnapMode.MAXIMIZE_ABOVE_TASKBAR, taskbarHeightDp)
+            val cur = top.bounds
+            val isAlreadyMax = cur != null &&
+                kotlin.math.abs(cur.width - maxRect.width()) <= 24 &&
+                kotlin.math.abs(cur.height - maxRect.height()) <= 24
+
+            val targetRect = if (isAlreadyMax) {
+                restoreBoundsByTask.remove(top.taskId)?.toAndroidRect()
+                    ?: computeWindowBounds(extDisp, OneUi9SnapMode.FLOATING_CENTER, taskbarHeightDp)
+            } else {
+                if (cur != null) restoreBoundsByTask[top.taskId] = cur
+                maxRect
+            }
+            val ok = WirelessAdbEngine.execShellOk(
+                "am task resize ${top.taskId} ${targetRect.left} ${targetRect.top} ${targetRect.right} ${targetRect.bottom}"
+            )
+            postResult(
+                onDone,
+                ok,
+                if (ok) (if (isAlreadyMax) "Đã khôi phục kích thước cửa sổ" else "Đã phóng to cửa sổ") else "Không thể đổi trạng thái cửa sổ"
+            )
+        }
+    }
+
+    /**
+     * Chuyển đổi 1 chạm giữa kích thước **Điện thoại (412×915 dp)** và **Máy tính bảng (1280×800 dp)**
+     * bằng toán học `DexCaptionMath.sizeFor` của Open Android DeX!
+     */
+    fun applyFormFactorPresetAsync(
+        context: Context,
+        externalDisplayId: Int,
+        tablet: Boolean,
+        taskbarHeightDp: Int = 48,
+        onDone: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        scope.launch {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val extDisp = dm.getDisplay(externalDisplayId)
+            if (extDisp == null || externalDisplayId == Display.DEFAULT_DISPLAY || DisplayProfile.isBuiltInCoverDisplay(extDisp)) {
+                postResult(onDone, false, "Không tìm thấy màn hình rời DeX.")
+                return@launch
+            }
+            if (!WirelessAdbEngine.isConnected()) {
+                postResult(onDone, false, "Cần kết nối ADB Wi-Fi để đổi tỷ lệ cửa sổ.")
+                return@launch
+            }
+            val top = listTasksOnDisplaySync(externalDisplayId).firstOrNull()
+            if (top == null) {
+                postResult(onDone, false, "Chưa có cửa sổ ứng dụng nào đang mở.")
+                return@launch
+            }
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            runCatching { extDisp.getRealMetrics(metrics) }
+            val density = metrics.density.coerceAtLeast(1f)
+            val barPx = (36 * density).toInt()
+            val maxAndroidRect = computeWindowBounds(extDisp, OneUi9SnapMode.MAXIMIZE_ABOVE_TASKBAR, taskbarHeightDp)
+            val maxArea = WindowBoundsPx(maxAndroidRect.left, maxAndroidRect.top, maxAndroidRect.right, maxAndroidRect.bottom)
+            val cur = top.bounds ?: maxArea
+            val isMax = kotlin.math.abs(cur.width - maxArea.width) <= 24 && kotlin.math.abs(cur.height - maxArea.height) <= 24
+
+            val target = when (val res = DexCaptionMath.sizeFor(tablet, cur, maxArea, barPx, density, isMax)) {
+                is DexCaptionMath.FormFactorResult.Bounds -> res.rect
+                DexCaptionMath.FormFactorResult.Maximise -> maxArea
+                DexCaptionMath.FormFactorResult.NoOp -> {
+                    postResult(onDone, false, "Màn hình hiện tại quá nhỏ cho tỷ lệ này.")
+                    return@launch
+                }
+            }
+            val ok = WirelessAdbEngine.execShellOk(
+                "am task resize ${top.taskId} ${target.left} ${target.top} ${target.right} ${target.bottom}"
+            )
+            if (ok) {
+                val key = DexWindowMemory.keyFor(context, top.packageName)
+                DexWindowMemory.remember(context, key, target.toAndroidRect(), metrics.widthPixels, metrics.heightPixels)
+            }
+            val label = if (tablet) "Máy tính bảng (1280×800)" else "Điện thoại (412×915)"
+            postResult(onDone, ok, if (ok) "Đã chuyển cửa sổ sang kích thước $label" else "Không thể đổi kích thước cửa sổ")
+        }
+    }
+
+    /**
+     * Đóng cửa sổ ứng dụng đang nổi trên cùng ở màn hình rời DeX (nút ✕ trên thanh tiêu đề).
+     */
+    fun closeTopTaskAsync(
+        context: Context,
+        externalDisplayId: Int,
+        onDone: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        scope.launch {
+            if (!WirelessAdbEngine.isConnected()) {
+                postResult(onDone, false, "Cần kết nối ADB Wi-Fi để đóng trực tiếp cửa sổ.")
+                return@launch
+            }
+            val top = listTasksOnDisplaySync(externalDisplayId).firstOrNull()
+            if (top == null) {
+                postResult(onDone, false, "Không có cửa sổ ứng dụng nào để đóng.")
+                return@launch
+            }
+            restoreBoundsByTask.remove(top.taskId)
+            val ok = WirelessAdbEngine.execShellOk("am stack remove ${top.taskId}") ||
+                WirelessAdbEngine.execShellOk("am force-stop ${top.packageName}")
+            postResult(onDone, ok, if (ok) "Đã đóng ${top.packageName}" else "Không thể đóng cửa sổ #${top.taskId}")
+        }
+    }
+
+    /**
+     * Hiện Desktop (Show Desktop toggle kiểu Open Android DeX):
+     * - Lần 1: Thu nhỏ toàn bộ cửa sổ đang mở trên màn rời về Desktop (ghi nhớ danh sách app).
+     * - Lần 2 (khi đang ở Desktop): Mở khôi phục lại các ứng dụng vừa thu nhỏ!
+     */
+    fun toggleShowDesktopAsync(
+        context: Context,
+        externalDisplayId: Int,
+        onDone: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        scope.launch {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val extDisp = dm.getDisplay(externalDisplayId) ?: return@launch
+            val openTasks = if (WirelessAdbEngine.isConnected()) listTasksOnDisplaySync(externalDisplayId) else emptyList()
+            if (openTasks.isNotEmpty()) {
+                minimizedDesktopPackages[externalDisplayId] = openTasks.map { it.packageName }.distinct().take(4)
+                WirelessAdbEngine.sendKeyEventOnDisplayAsync(externalDisplayId, android.view.KeyEvent.KEYCODE_HOME)
+                mainHandler.post {
+                    com.flipafk.hub.data.CoverAppLauncher.launchDexDesktopOnDisplay(context, externalDisplayId, allowFallbackToCurrent = false)
+                }
+                postResult(onDone, true, "Đã ẩn ${openTasks.size} cửa sổ về Desktop")
+            } else {
+                val toRestore = minimizedDesktopPackages.remove(externalDisplayId).orEmpty()
+                if (toRestore.isNotEmpty()) {
+                    toRestore.asReversed().forEach { pkg ->
+                        val metrics = DisplayMetrics()
+                        @Suppress("DEPRECATION")
+                        runCatching { extDisp.getRealMetrics(metrics) }
+                        val recalled = DexWindowMemory.recall(
+                            context,
+                            DexWindowMemory.keyFor(context, pkg),
+                            metrics.widthPixels,
+                            metrics.heightPixels,
+                            (48 * metrics.density).toInt()
+                        )
+                        WirelessAdbEngine.launchAppOnExternalDisplay(pkg, null, externalDisplayId, freeform = true, boundsRect = recalled)
+                    }
+                    postResult(onDone, true, "Đã khôi phục ${toRestore.size} cửa sổ")
+                } else {
+                    mainHandler.post {
+                        com.flipafk.hub.data.CoverAppLauncher.launchDexDesktopOnDisplay(context, externalDisplayId, allowFallbackToCurrent = false)
+                    }
+                    postResult(onDone, true, "Đang ở màn hình Desktop DeX")
+                }
             }
         }
     }
