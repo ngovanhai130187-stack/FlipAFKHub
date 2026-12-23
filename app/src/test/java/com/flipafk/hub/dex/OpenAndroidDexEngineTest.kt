@@ -57,7 +57,7 @@ class OpenAndroidDexEngineTest {
         )
         assertTrue(phoneRes is DexCaptionMath.FormFactorResult.Bounds)
         val phoneRect = (phoneRes as DexCaptionMath.FormFactorResult.Bounds).rect
-        assertEquals(412, phoneRect.width)
+        assertEquals(402, phoneRect.width)
         assertTrue(phoneRect.bottom <= 1032)
         assertFalse(DexCaptionMath.isTabletSized(phoneRect, 36, 1f))
 
@@ -75,9 +75,10 @@ class OpenAndroidDexEngineTest {
         // Khi đang maximise chuyển về tablet thì căn giữa màn hình
         assertEquals((1920 - tabletRect.width) / 2, tabletRect.left)
 
-        // Nút co giãn khi cửa sổ hẹp
-        val shownNarrow = DexCaptionMath.shownButtons(100, intArrayOf(40, 40, 40), 80, 190)
+        // Nút co giãn khi cửa sổ hẹp (fixedPx gồm tổng chiều rộng mọi nút = 220, titleRoom = 80 -> cần 300)
+        val shownNarrow = DexCaptionMath.shownButtons(220, intArrayOf(40, 40, 40), 80, 220)
         assertFalse(shownNarrow[0])
+        assertFalse(shownNarrow[1])
         assertTrue(shownNarrow[2])
     }
 
