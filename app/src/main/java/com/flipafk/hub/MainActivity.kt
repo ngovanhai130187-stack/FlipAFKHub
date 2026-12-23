@@ -72,6 +72,7 @@ import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
+import com.flipafk.hub.dex.ExternalDisplayManager
 import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
@@ -151,6 +152,7 @@ class MainActivity : ComponentActivity() {
         DeviceFoldStateMachine.start(applicationContext)
         foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this)
         DexPeripheralManager.start(applicationContext)
+        ExternalDisplayManager.start(applicationContext)
         WirelessAdbEngine.init(applicationContext)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -615,7 +617,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // 1. Nếu đã có quyền Overlay -> giao duy nhất cho CoverWorkspaceService (chống trùng 2 cửa sổ DeX và không tắt khi thu nhỏ app!)
+        // 1. Nếu đã có quyền Overlay -> giao duy nhất cho CoverWorkspaceService (chạy DexDesktopActivity lớp đáy + Taskbar/Popup nổi không che app!)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
             dismissExternalPresentation()
             sendCoverServiceAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
@@ -624,14 +626,22 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // 2. Chưa có quyền Overlay -> hiển thị ngay Native View DexPcPresentation bằng Activity token!
+        // 2. Chưa có quyền Overlay -> ưu tiên mở DexDesktopActivity (SECONDARY_HOME, không che khuất app bên thứ 3!) trên màn hình rời có dây
+        if (!CoverAppLauncher.isWirelessOrMirrorDisplay(extDisplay) &&
+            CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)
+        ) {
+            launchedDexDisplayId = extId
+            Toast.makeText(this, "Đã mở Desktop DeX trên ${profile.externalDisplayName ?: "màn hình rời"}!", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // 3. Dự phòng Presentation cho màn phản chiếu không dây
         if (showDexPcPresentationLocal(extDisplay)) {
             launchedDexDisplayId = extId
             Toast.makeText(this, "Đã xuất Pixdesk DeX PC lên ${profile.externalDisplayName ?: "màn hình rời"}!", Toast.LENGTH_SHORT).show()
             return
         }
 
-        // 3. Dự phòng cuối nếu thiết bị hỗ trợ Activity đa màn hình thực
         CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)
     }
 

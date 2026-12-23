@@ -97,7 +97,7 @@
             android:turnScreenOn="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|keyboardHidden" />
 
-        <!-- Activity Desktop PC chuẩn Samsung DeX chạy độc lập trên Màn hình rời (HDMI / USB-C / TV) -->
+        <!-- Activity Desktop PC chuẩn Samsung DeX chạy làm lớp đáy (SECONDARY_HOME) trên Màn hình rời (HDMI / USB-C / TV) -->
         <activity
             android:name=".dex.DexDesktopActivity"
             android:exported="true"
@@ -106,7 +106,13 @@
             android:taskAffinity=".dex_desktop"
             android:resizeableActivity="true"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode" />
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.SECONDARY_HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- FileProvider hỗ trợ cập nhật trực tiếp file APK mới ngay trong Pixdesk -->
         <provider

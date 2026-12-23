@@ -295,6 +295,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
             scheduleOverlaySync(force = true)
         }
         override fun onDisplayChanged(displayId: Int) {
+            if (isMouseOverlayVisible && displayId == cursorDisplayId) {
+                refreshCursorDisplayMetrics(cursorDisplayId)
+            }
             // KHÔNG BAO GIỜ trì hoãn 260ms khi màn hình trong (Display #0) vừa bật sáng (mở gập máy)!
             val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
             val innerNowOn = defDisp != null && defDisp.state == Display.STATE_ON
@@ -2188,6 +2191,17 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val y = cursorY
         mainHandler.post { cursorView?.triggerClickPulse() }
 
+        // Trên màn hình rời HDMI/TV (displayId != 0), One UI thường nuốt dispatchGesture() mà vẫn trả true!
+        // Ưu tiên bắn chạm trực tiếp bằng ADB `input -d <displayId> tap/swipe` khi ADB đang kết nối -> ăn 100% trên mọi app bên thứ 3!
+        if (cursorDisplayId != Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
+            if (durationMs >= 300L) {
+                WirelessAdbEngine.dispatchSwipeOnDisplayAsync(cursorDisplayId, x, y, x, y, durationMs)
+            } else {
+                WirelessAdbEngine.dispatchTapOnDisplayAsync(cursorDisplayId, x, y)
+            }
+            return
+        }
+
         val path = Path().apply { moveTo(x, y) }
         val gesture = buildGestureForCursorDisplay(GestureDescription.StrokeDescription(path, 0L, durationMs))
         val dispatched = runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
@@ -2202,10 +2216,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatchScrollAtCursorInternal(deltaX: Float, deltaY: Float) {
-        val startX = cursorX.coerceIn(40f, (cursorScreenW - 40).toFloat())
-        val startY = cursorY.coerceIn(80f, (cursorScreenH - 80).toFloat())
-        val endX = (startX + deltaX).coerceIn(20f, (cursorScreenW - 20).toFloat())
-        val endY = (startY + deltaY).coerceIn(40f, (cursorScreenH - 40).toFloat())
+        val startX = cursorX.coerceIn(40f, (cursorScreenW - 40).coerceAtLeast(80).toFloat())
+        val startY = cursorY.coerceIn(80f, (cursorScreenH - 80).coerceAtLeast(160).toFloat())
+        val endX = (startX + deltaX).coerceIn(20f, (cursorScreenW - 20).coerceAtLeast(40).toFloat())
+        val endY = (startY + deltaY).coerceIn(40f, (cursorScreenH - 40).coerceAtLeast(80).toFloat())
+
+        if (cursorDisplayId != Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
+            WirelessAdbEngine.dispatchSwipeOnDisplayAsync(cursorDisplayId, startX, startY, endX, endY, 110L)
+            return
+        }
 
         val path = Path().apply {
             moveTo(startX, startY)

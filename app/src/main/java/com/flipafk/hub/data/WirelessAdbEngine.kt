@@ -1589,11 +1589,12 @@ object WirelessAdbEngine {
         activityName: String?,
         displayId: Int,
         freeform: Boolean = false,
+        boundsRect: android.graphics.Rect? = null,
         onResult: (Boolean) -> Unit = {}
     ) {
         ioScope.launch {
             val ok = if (ensureConnectedFast()) {
-                launchAppOnExternalDisplay(packageName, activityName, displayId, freeform)
+                launchAppOnExternalDisplay(packageName, activityName, displayId, freeform, boundsRect)
             } else {
                 false
             }
@@ -1605,7 +1606,8 @@ object WirelessAdbEngine {
         packageName: String,
         activityName: String?,
         displayId: Int,
-        freeform: Boolean = false
+        freeform: Boolean = false,
+        boundsRect: android.graphics.Rect? = null
     ): Boolean {
         if (!isConnected()) return false
         val resolvedComponent = if (!activityName.isNullOrBlank()) {
@@ -1621,24 +1623,50 @@ object WirelessAdbEngine {
         val multiFlags = "0x18200000"
         val singleTaskFlags = "0x10200000"
         val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
-        val alreadyOnExt = isPackageVisibleOnDisplay(packageName, displayId)
+
+        fun applyBoundsIfNeeded() {
+            val rect = boundsRect ?: return
+            if (!freeform || isSensitive) return
+            val dump = execShell("dumpsys activity containers") ?: return
+            var onTarget = false
+            val taskRegex = Regex("""Task\{[0-9a-fA-F]+\s+#(\d+)\s+type=standard\s+A=\d+:([^\s\}]+)""")
+            for (line in dump.lines()) {
+                if (line.contains("Display #")) {
+                    onTarget = line.contains("Display #$displayId ")
+                } else if (onTarget && line.contains("Task{")) {
+                    val m = taskRegex.find(line) ?: continue
+                    val tid = m.groupValues[1].toIntOrNull() ?: continue
+                    val pkg = m.groupValues[2]
+                    if (pkg == packageName) {
+                        execShellOk("am task resize $tid ${rect.left} ${rect.top} ${rect.right} ${rect.bottom}")
+                        break
+                    }
+                }
+            }
+        }
 
         fun tryStartAndVerify(cmd: String): Boolean {
             val out = execShellWithFastRetry(cmd)
             if (!isAmStartSuccessful(out)) return false
             val notStarted = out?.contains("Warning: Activity not started", ignoreCase = true) == true
             if (notStarted && !isPackageVisibleOnDisplay(packageName, displayId)) return false
-            // Chờ nhịp 1 (280ms) rồi xác minh; nếu app nặng (Chrome/YouTube/Game) đang khởi tạo lạnh thì kiểm tra thêm nhịp 2 (420ms)!
-            try { Thread.sleep(280L) } catch (_: InterruptedException) {}
-            if (isPackageVisibleOnDisplay(packageName, displayId)) return true
-            try { Thread.sleep(420L) } catch (_: InterruptedException) {}
-            if (isPackageVisibleOnDisplay(packageName, displayId)) return true
-            // Nếu am start báo Status: ok + Complete và app KHÔNG bị đẩy nhầm về điện thoại (Display 0/1) -> chấp nhận thành công!
+            // Chờ nhịp 1 (240ms) rồi xác minh; nếu app nặng (Chrome/YouTube/Game) đang khởi tạo lạnh thì kiểm tra thêm nhịp 2 (380ms)!
+            try { Thread.sleep(240L) } catch (_: InterruptedException) {}
+            if (isPackageVisibleOnDisplay(packageName, displayId)) {
+                applyBoundsIfNeeded()
+                return true
+            }
+            try { Thread.sleep(380L) } catch (_: InterruptedException) {}
+            if (isPackageVisibleOnDisplay(packageName, displayId)) {
+                applyBoundsIfNeeded()
+                return true
+            }
             val cleanOk = out?.contains("Status: ok", ignoreCase = true) == true &&
                 out.contains("Complete", ignoreCase = true) &&
                 !notStarted &&
                 !isPackageVisibleOnDisplay(packageName, 0) &&
                 !isPackageVisibleOnDisplay(packageName, 1)
+            if (cleanOk) applyBoundsIfNeeded()
             return cleanOk
         }
 

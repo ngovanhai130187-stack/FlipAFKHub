@@ -138,22 +138,42 @@ object CoverAppLauncher {
     }
 
     fun launchDexDesktopOnDisplay(context: Context, targetDisplayId: Int, allowFallbackToCurrent: Boolean = false): Boolean {
-        val intent = Intent(context, DexDesktopActivity::class.java).apply {
+        val launcherCtx = resolveLaunchContext(context)
+        val intent = Intent(launcherCtx, DexDesktopActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                if (targetDisplayId != Display.DEFAULT_DISPLAY) Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
         }
 
         if (targetDisplayId != Display.DEFAULT_DISPLAY) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val opts = buildDisplayOptions(targetDisplayId, null)
-                val ok = runCatching {
-                    context.startActivity(intent, opts.toBundle())
+                val bundle = opts.toBundle()
+                // Ưu tiên gọi trực tiếp từ Foreground Activity (MainActivity/CoverActivity) để không bị BAL chặn!
+                if (launcherCtx is Activity) {
+                    if (runCatching { launcherCtx.startActivity(intent, bundle); true }.getOrDefault(false)) {
+                        return true
+                    }
+                }
+                // Dự phòng PendingIntent BAL-safe khi gọi từ CoverWorkspaceService
+                val piOk = runCatching {
+                    val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                    val pi = PendingIntent.getActivity(launcherCtx, 8801, intent, piFlags, bundle)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        pi.send(launcherCtx, 0, null, null, null, null, bundle)
+                    } else {
+                        pi.send()
+                    }
                     true
                 }.getOrDefault(false)
-                if (ok) return true
+                if (piOk) return true
+                if (runCatching { launcherCtx.startActivity(intent, bundle); true }.getOrDefault(false)) {
+                    return true
+                }
             }
-            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
+            if (WirelessAdbEngine.isConnected()) {
                 WirelessAdbEngine.launchDexDesktopActivityOnDisplayAsync(targetDisplayId)
                 return true
             }
@@ -161,21 +181,39 @@ object CoverAppLauncher {
         }
 
         return runCatching {
-            val localIntent = Intent(context, DexDesktopActivity::class.java).apply {
+            val localIntent = Intent(launcherCtx, DexDesktopActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
-            context.startActivity(localIntent)
+            launcherCtx.startActivity(localIntent)
             true
         }.getOrDefault(false)
     }
 
     /**
-     * Khởi chạy ứng dụng ĐỘC LẬP 100% TRÊN MÀN HÌNH RỜI ONE UI 9 DeX:
-     * - TUYỆT ĐỐI KHÔNG BAO GIỜ mở ngược ứng dụng về màn hình điện thoại kết nối (Display.DEFAULT_DISPLAY)!
-     * - Ưu tiên Wireless ADB (am start --display <id> với FLAG_ACTIVITY_MULTIPLE_TASK), trả kết quả qua callback [onResult]
-     *   để DeX chỉ ẩn lớp nền khi app THỰC SỰ đã lên màn hình rời (chống màn đen).
-     * - Nếu chưa có Wireless ADB, tự thử trực tiếp ActivityOptions.launchDisplayId & LauncherApps.startMainActivity trên đúng màn DeX.
+     * Khởi chạy ứng dụng lên màn hình ngoài (DELL E2314H / HDMI / USB-C / Smart View) chuẩn V1.2.0:
+     * - Ưu tiên gọi `startActivity(intent, options.toBundle())` từ Foreground Activity (`MainActivity`/`CoverActivity`) để KHÔNG bị BAL Android 14+ chặn.
+     * - Gắn đầy đủ cờ `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_MULTIPLE_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`, đặt `options.launchDisplayId = externalDisplayId`.
+     * - Tính `options.launchBounds` trừ đúng chiều cao thanh Taskbar cho cả 4 chế độ (`Toàn màn`, `Cửa sổ`, `Trái`, `Phải`), không dùng reflection ép windowing mode.
+     * - Chỉ đi nhánh ADB khi socket đang kết nối thật (`isConnected()`), tránh bị treo chờ timeout khi chưa bật ADB!
      */
+    fun launchAppOnExternalDisplay(
+        context: Context,
+        packageName: String,
+        externalDisplayId: Int,
+        placement: DexWindowPlacement = DexWindowPlacement.FULLSCREEN,
+        activityName: String? = null,
+        onResult: (LaunchResult) -> Unit = {}
+    ) {
+        launchAppIndependentOnDex(
+            context = context,
+            packageName = packageName,
+            externalDisplayId = externalDisplayId,
+            placement = placement,
+            activityName = activityName,
+            onResult = onResult
+        )
+    }
+
     fun launchAppIndependentOnDex(
         context: Context,
         packageName: String,
@@ -212,21 +250,20 @@ object CoverAppLauncher {
 
         val resolvedActivity = activityName?.takeIf { it.isNotBlank() }
             ?: resolveLauncherComponent(context, packageName)?.className
-
-        // BẮT BUỘC 100% CHẠY TRÊN MÀN HÌNH RỜI DeX (TUYỆT ĐỐI KHÔNG BAO GIỜ MỞ NGƯỢC VỀ MÀN HÌNH ĐIỆN THOẠI!):
-        // Nếu màn rời không cho phép chạy Activity độc lập -> trả launched=false để giao diện DeX trên TV mở cửa sổ PC trực tiếp
-        // mà KHÔNG làm gián đoạn Remote/Chuột trên điện thoại!
         val isMirrorDisplay = isWirelessOrMirrorDisplay(extDisp)
+        val targetBounds = computeDesktopPlacementBounds(extDisp, placement, reserveTaskbar = true)
+
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
-            // Tầng 1 (Ưu tiên cao nhất cho CẢ màn rời HDMI lẫn TV Smart View):
-            // Wireless ADB (am start --display <id> kèm xác minh chính xác app nằm trên Display #<id>!)
-            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
+            // Tầng 1 (CHỈ chạy khi ADB Wi-Fi đang kết nối THẬT -> 0ms chờ timeout khi không bật ADB!):
+            // Mở bằng `am start --display <extId>` và căn đúng `bounds` trừ chiều cao Taskbar cho cả 4 chế độ!
+            if (WirelessAdbEngine.isConnected()) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 WirelessAdbEngine.launchAppOnExternalDisplayAsync(
                     packageName = packageName,
                     activityName = resolvedActivity,
                     displayId = externalDisplayId,
-                    freeform = useFreeform
+                    freeform = useFreeform,
+                    boundsRect = targetBounds
                 ) { adbOk ->
                     if (adbOk) {
                         onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
@@ -257,7 +294,7 @@ object CoverAppLauncher {
                 return@prepareForSensitiveAppLaunch
             }
 
-            // Tầng 2: Native Multi-Display (với màn rời có dây HDMI/USB-C thử trực tiếp không bị chặn oan bởi isActivityStartAllowedOnDisplay!)
+            // Tầng 2 (Native Multi-Display trực tiếp 0ms từ Foreground Activity — KHÔNG cần ADB!):
             val nativeOk = tryStartStrictlyOnExternalDisplay(
                 context = context,
                 packageName = packageName,
@@ -312,67 +349,83 @@ object CoverAppLauncher {
                 Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
 
-        // Tránh báo thành công giả trên màn rời có dây khi One UI chặn khởi chạy đa màn hình từ tiến trình app.
         if (requireDisplayAllowed && !canStartActivityOnDisplay(launcherCtx, targetDisplayId, launchIntent)) {
             return false
         }
 
-        // Không ép launchBounds khi placement == FULLSCREEN để tránh lỗi từ chối khởi chạy trên One UI / trước khi khởi động lại.
-        val bounds = if (isSensitive || placement == DexWindowPlacement.FULLSCREEN) null else computeDesktopPlacementBounds(
-            targetDisp,
-            placement,
-            reserveTaskbar = isDesktopWindowingEnabled(launcherCtx)
+        // Tính launchBounds trừ chiều cao Taskbar cho ĐỦ CẢ 4 CHẾ ĐỘ (Toàn màn / Cửa sổ / Trái / Phải), không dùng reflection!
+        val bounds = if (isSensitive) null else computeDesktopPlacementBounds(
+            display = targetDisp,
+            placement = placement,
+            reserveTaskbar = true
         )
-        val cn = resolveLauncherComponent(launcherCtx, packageName, resolvedActivity)
-        if (cn != null) {
-            val launcherApps = launcherCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-            val opts = buildDisplayOptions(targetDisplayId, bounds)
-            if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), bounds, opts.toBundle()); true }.getOrDefault(false)) {
+        val optsWithBounds = buildDisplayOptions(targetDisplayId, bounds).toBundle()
+        val optsPlain = buildDisplayOptions(targetDisplayId, null).toBundle()
+
+        // 1. Ưu tiên cao nhất: Gọi startActivity() TRỰC TIẾP từ Foreground Activity (MainActivity/CoverActivity đang mở Touchpad)
+        //    -> Android 14/15/16 KHÔNG BAO GIỜ chặn BAL!
+        if (launcherCtx is Activity) {
+            if (runCatching { launcherCtx.startActivity(launchIntent, optsWithBounds); true }.getOrDefault(false)) {
                 return true
             }
-            if (bounds != null) {
-                val plainOpts = buildDisplayOptions(targetDisplayId, null)
-                if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, plainOpts.toBundle()); true }.getOrDefault(false)) {
-                    return true
-                }
+            if (bounds != null && runCatching { launcherCtx.startActivity(launchIntent, optsPlain); true }.getOrDefault(false)) {
+                return true
             }
         }
 
-        val opts = buildDisplayOptions(targetDisplayId, bounds)
-        if (runCatching { launcherCtx.startActivity(launchIntent, opts.toBundle()); true }.getOrDefault(false)) {
-            return true
-        }
-        if (bounds != null) {
-            val plainOpts = buildDisplayOptions(targetDisplayId, null)
-            if (runCatching { launcherCtx.startActivity(launchIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
-                return true
+        // 2. Đường chuẩn vượt BAL khi gọi từ Service / Taskbar: PendingIntent.send() kèm launchDisplayId + launchBounds!
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val piWithBoundsOk = runCatching {
+            val pi = PendingIntent.getActivity(
+                launcherCtx,
+                (packageName.hashCode() and 0x7FFF) + 9000,
+                launchIntent,
+                piFlags,
+                optsWithBounds
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                pi.send(launcherCtx, 0, null, null, null, null, optsWithBounds)
+            } else {
+                pi.send()
             }
-        }
-        // Đường chuẩn Android 14/15/16 (targetSdk 35) khi khởi chạy app từ CoverWorkspaceService / DexSystemTaskbar:
-        // PendingIntent.send() kèm launchDisplayId + MODE_BACKGROUND_ACTIVITY_START_ALLOWED vượt BAL hợp lệ 100%!
-        val cleanIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        }
-        if (cleanIntent != null) {
-            val plainOpts = buildDisplayOptions(targetDisplayId, null)
-            val piOk = runCatching {
-                val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            true
+        }.getOrDefault(false)
+        if (piWithBoundsOk) return true
+
+        if (bounds != null) {
+            val piPlainOk = runCatching {
                 val pi = PendingIntent.getActivity(
                     launcherCtx,
-                    (packageName.hashCode() and 0x7FFF) + 9000,
-                    cleanIntent,
-                    piFlags
+                    (packageName.hashCode() and 0x7FFF) + 9500,
+                    launchIntent,
+                    piFlags,
+                    optsPlain
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    pi.send(launcherCtx, 0, null, null, null, null, plainOpts.toBundle())
+                    pi.send(launcherCtx, 0, null, null, null, null, optsPlain)
                 } else {
                     pi.send()
                 }
                 true
             }.getOrDefault(false)
-            if (piOk) return true
-            if (runCatching { launcherCtx.startActivity(cleanIntent, plainOpts.toBundle()); true }.getOrDefault(false)) {
+            if (piPlainOk) return true
+        }
+
+        // 3. Dự phòng startActivity trực tiếp từ context + LauncherApps.startMainActivity
+        if (runCatching { launcherCtx.startActivity(launchIntent, optsWithBounds); true }.getOrDefault(false)) {
+            return true
+        }
+        if (bounds != null && runCatching { launcherCtx.startActivity(launchIntent, optsPlain); true }.getOrDefault(false)) {
+            return true
+        }
+        val cn = resolveLauncherComponent(launcherCtx, packageName, resolvedActivity)
+        if (cn != null) {
+            val launcherApps = launcherCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+            if (runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), bounds, optsWithBounds); true }.getOrDefault(false)) {
+                return true
+            }
+            if (bounds != null && runCatching { launcherApps.startMainActivity(cn, Process.myUserHandle(), null, optsPlain); true }.getOrDefault(false)) {
                 return true
             }
         }
@@ -793,7 +846,7 @@ object CoverAppLauncher {
     private fun computeDesktopPlacementBounds(
         display: Display?,
         placement: DexWindowPlacement,
-        reserveTaskbar: Boolean = false
+        reserveTaskbar: Boolean = true
     ): Rect? {
         if (display == null) return null
         if (placement == DexWindowPlacement.FULLSCREEN && !reserveTaskbar) return null
@@ -801,17 +854,18 @@ object CoverAppLauncher {
         runCatching { display.getRealMetrics(dm) }
         val w = dm.widthPixels
         val h = dm.heightPixels
-        if (w <= 0 || h <= 0 || maxOf(w, h) <= 1150) return null
+        if (w <= 0 || h <= 0) return null
 
         val taskScale = (AppRepository.settingsFlow.value.taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
-        val taskbarPx = (48f * dm.density.coerceAtLeast(1f) * taskScale).toInt()
-        val usableH = (h - taskbarPx).coerceAtLeast(h / 2)
-        return when (placement) {
-            DexWindowPlacement.FULLSCREEN -> Rect(0, 0, w, usableH)
-            DexWindowPlacement.FLOATING -> Rect((w * 0.12f).toInt(), (usableH * 0.06f).toInt(), (w * 0.88f).toInt(), (usableH * 0.94f).toInt())
-            DexWindowPlacement.LEFT_HALF -> Rect(12, 12, (w / 2) - 6, usableH - 8)
-            DexWindowPlacement.RIGHT_HALF -> Rect((w / 2) + 6, 12, w - 12, usableH - 8)
-        }
+        val taskbarPx = if (reserveTaskbar) (48f * dm.density.coerceAtLeast(1f) * taskScale).toInt() else 0
+        val overscanPct = com.flipafk.hub.dex.ExternalDisplayManager.state.value.profile.overscanPercent
+        return com.flipafk.hub.dex.ExternalDisplayManager.computeResponsiveLaunchBounds(
+            widthPx = w,
+            heightPx = h,
+            taskbarHeightPx = taskbarPx,
+            overscanPercent = overscanPct,
+            placement = placement
+        )
     }
 
     fun moveHubToDisplay(context: Context, targetDisplayId: Int): Boolean {

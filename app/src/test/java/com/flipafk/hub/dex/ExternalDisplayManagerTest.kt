@@ -1,0 +1,93 @@
+package com.flipafk.hub.dex
+
+import com.flipafk.hub.data.DexWindowPlacement
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Unit test kiểm chứng toàn bộ logic responsive cho 4 bộ màn hình chuẩn:
+ * 1. 16:9 Full HD Monitor (1920×1080, DELL E2314H)
+ * 2. 16:9 4K TV (3840×2160 + TV Overscan 4%)
+ * 3. 21:9 Ultrawide Monitor (2560×1080)
+ * 4. 9:16 Portrait Display (1080×1920 — tự chuyển chia Trái/Phải sang Trên/Dưới)
+ */
+class ExternalDisplayManagerTest {
+
+    @Test
+    fun profile1_16by9_1080p_monitor() {
+        assertEquals("16:9", ExternalDisplayManager.classifyAspectRatioLabel(1920, 1080))
+        assertEquals(180, ExternalDisplayManager.computeSmartAutoDpi(1920, 1080, isTv = false))
+
+        val full = ExternalDisplayManager.computeResponsiveBoundsPx(1920, 1080, 48, 0, DexWindowPlacement.FULLSCREEN)
+        assertEquals(WindowBoundsPx(0, 0, 1920, 1032), full)
+
+        val left = ExternalDisplayManager.computeResponsiveBoundsPx(1920, 1080, 48, 0, DexWindowPlacement.LEFT_HALF)
+        val right = ExternalDisplayManager.computeResponsiveBoundsPx(1920, 1080, 48, 0, DexWindowPlacement.RIGHT_HALF)
+        assertEquals(WindowBoundsPx(0, 0, 960, 1032), left)
+        assertEquals(WindowBoundsPx(960, 0, 1920, 1032), right)
+
+        val floating = ExternalDisplayManager.computeResponsiveBoundsPx(1920, 1080, 48, 0, DexWindowPlacement.FLOATING)
+        assertTrue(floating.left > 0 && floating.right < 1920 && floating.bottom < 1032)
+
+        assertEquals(0f to 0f, ExternalDisplayManager.mapNormalizedToDisplayPx(0f, 0f, 1920, 1080))
+        assertEquals(1919f to 1079f, ExternalDisplayManager.mapNormalizedToDisplayPx(1f, 1f, 1920, 1080))
+    }
+
+    @Test
+    fun profile2_16by9_4k_tv_with_overscan() {
+        assertEquals("16:9", ExternalDisplayManager.classifyAspectRatioLabel(3840, 2160))
+        assertEquals(360, ExternalDisplayManager.computeSmartAutoDpi(3840, 2160, isTv = true))
+        assertTrue(ExternalDisplayManager.looksLikeTvDisplay("Samsung Smart TV 4K", 3840, 2160, isWireless = true))
+
+        val (padX, padY) = ExternalDisplayManager.computeOverscanInsetsPx(3840, 2160, 4)
+        assertEquals(77, padX)
+        assertEquals(43, padY)
+
+        val full = ExternalDisplayManager.computeResponsiveBoundsPx(3840, 2160, 96, 4, DexWindowPlacement.FULLSCREEN)
+        assertEquals(WindowBoundsPx(77, 43, 3840 - 77, 2160 - 43 - 96), full)
+
+        val (maxX, maxY) = ExternalDisplayManager.mapNormalizedToDisplayPx(1f, 1f, 3840, 2160)
+        assertEquals(3839f, maxX, 0.01f)
+        assertEquals(2159f, maxY, 0.01f)
+    }
+
+    @Test
+    fun profile3_21by9_ultrawide_2560x1080() {
+        assertEquals("21:9", ExternalDisplayManager.classifyAspectRatioLabel(2560, 1080))
+        assertEquals(180, ExternalDisplayManager.computeSmartAutoDpi(2560, 1080, isTv = false))
+
+        val (tw, th) = ExternalDisplayManager.resolveTargetSizePx(1920, 1080, DexAspectPreset.RATIO_21_9, DexResolutionOption.RES_1080P)
+        assertEquals(2520, tw)
+        assertEquals(1080, th)
+
+        val left = ExternalDisplayManager.computeResponsiveBoundsPx(2560, 1080, 48, 0, DexWindowPlacement.LEFT_HALF)
+        val right = ExternalDisplayManager.computeResponsiveBoundsPx(2560, 1080, 48, 0, DexWindowPlacement.RIGHT_HALF)
+        assertEquals(1280, left.width)
+        assertEquals(1280, right.width)
+        assertEquals(left.right, right.left)
+
+        val (midX, midY) = ExternalDisplayManager.mapNormalizedToDisplayPx(0.5f, 0.5f, 2560, 1080)
+        assertEquals(1279.5f, midX, 0.1f)
+        assertEquals(539.5f, midY, 0.1f)
+    }
+
+    @Test
+    fun profile4_9by16_portrait_1080x1920_vertical_split() {
+        assertEquals("9:16", ExternalDisplayManager.classifyAspectRatioLabel(1080, 1920))
+        assertEquals(180, ExternalDisplayManager.computeSmartAutoDpi(1080, 1920, isTv = false))
+
+        val topHalf = ExternalDisplayManager.computeResponsiveBoundsPx(1080, 1920, 48, 2, DexWindowPlacement.LEFT_HALF)
+        val bottomHalf = ExternalDisplayManager.computeResponsiveBoundsPx(1080, 1920, 48, 2, DexWindowPlacement.RIGHT_HALF)
+
+        // Màn hình dọc 9:16 -> LEFT_HALF thành nửa TRÊN, RIGHT_HALF thành nửa DƯỚI (trải hết bề ngang an toàn)
+        assertEquals(topHalf.left, bottomHalf.left)
+        assertEquals(topHalf.right, bottomHalf.right)
+        assertEquals(topHalf.bottom, bottomHalf.top)
+        assertTrue(topHalf.height > 800 && bottomHalf.height > 800)
+
+        val (maxX, maxY) = ExternalDisplayManager.mapNormalizedToDisplayPx(1f, 1f, 1080, 1920)
+        assertEquals(1079f, maxX, 0.01f)
+        assertEquals(1919f, maxY, 0.01f)
+    }
+}

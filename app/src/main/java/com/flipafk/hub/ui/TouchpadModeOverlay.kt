@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.dex.ExternalDisplayManager
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.mouse.AirMouseGyroController
 import com.flipafk.hub.service.CoverWorkspaceService
@@ -99,11 +101,16 @@ fun TouchpadModeOverlay(
     val context = LocalContext.current
     val hostView = LocalView.current
 
-    remember(context) { DexPeripheralManager.start(context) }
+    remember(context) {
+        DexPeripheralManager.start(context)
+        ExternalDisplayManager.start(context)
+    }
     val peripherals by DexPeripheralManager.state.collectAsState()
+    val extDisplaySnap by ExternalDisplayManager.state.collectAsState()
     val appSettings by AppRepository.settingsFlow.collectAsState()
     val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
     val appRepo = remember(context) { AppRepository(context.applicationContext) }
+    var selectedPlacement by remember { mutableStateOf(CoverWorkspaceService.activeDexPlacement) }
 
     var sensitivity by remember(initialSensitivity) { mutableFloatStateOf(initialSensitivity.coerceIn(0.6f, 3.0f)) }
     var naturalScrolling by remember { mutableStateOf(true) }
@@ -125,14 +132,17 @@ fun TouchpadModeOverlay(
         { rawDx, rawDy ->
             val dxPx = if (rotatePad90) rawDy else rawDx
             val dyPx = if (rotatePad90) -rawDx else rawDy
-            val sysNorm = FlipControlAccessibilityService.moveSystemCursorBy(dxPx, dyPx)
-                ?: CoverWorkspaceService.moveOverlayCursorBy(dxPx, dyPx)
-            if (sysNorm != null) {
-                cursorXNorm = sysNorm.first
-                cursorYNorm = sysNorm.second
+            val liveDisp = ExternalDisplayManager.state.value.activeDisplay
+            val targetW = liveDisp.widthPx.takeIf { it > 0 }?.toFloat() ?: 1280f
+            val targetH = liveDisp.heightPx.takeIf { it > 0 }?.toFloat() ?: 720f
+            val overlayNorm = CoverWorkspaceService.moveOverlayCursorBy(dxPx, dyPx)
+                ?: FlipControlAccessibilityService.moveSystemCursorBy(dxPx, dyPx)
+            if (overlayNorm != null) {
+                cursorXNorm = overlayNorm.first
+                cursorYNorm = overlayNorm.second
             } else {
-                cursorXNorm = (cursorXNorm + dxPx / 1280f).coerceIn(0f, 1f)
-                cursorYNorm = (cursorYNorm + dyPx / 720f).coerceIn(0f, 1f)
+                cursorXNorm = (cursorXNorm + dxPx / targetW).coerceIn(0f, 1f)
+                cursorYNorm = (cursorYNorm + dyPx / targetH).coerceIn(0f, 1f)
             }
             onCursorMove(cursorXNorm, cursorYNorm)
         }
@@ -158,7 +168,7 @@ fun TouchpadModeOverlay(
                     val accOk = FlipControlAccessibilityService.doubleClickAtSystemCursor()
                     if (!accOk && WirelessAdbEngine.isConnected()) {
                         val px = CoverWorkspaceService.getOverlayCursorPx()
-                            ?: (cursorXNorm * 1920f to cursorYNorm * 1080f)
+                            ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
                         CoverWorkspaceService.pulseOverlayCursorClick()
                         WirelessAdbEngine.dispatchTapOnDisplayAsync(targetMouseDisplayId, px.first, px.second)
                     }
@@ -169,7 +179,7 @@ fun TouchpadModeOverlay(
                     val accOk = FlipControlAccessibilityService.clickAtSystemCursor()
                     if (!accOk && WirelessAdbEngine.isConnected()) {
                         val px = CoverWorkspaceService.getOverlayCursorPx()
-                            ?: (cursorXNorm * 1920f to cursorYNorm * 1080f)
+                            ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
                         CoverWorkspaceService.pulseOverlayCursorClick()
                         WirelessAdbEngine.dispatchTapOnDisplayAsync(targetMouseDisplayId, px.first, px.second)
                     }
@@ -185,7 +195,7 @@ fun TouchpadModeOverlay(
                 val accOk = FlipControlAccessibilityService.longPressAtSystemCursor()
                 if (!accOk && WirelessAdbEngine.isConnected()) {
                     val px = CoverWorkspaceService.getOverlayCursorPx()
-                        ?: (cursorXNorm * 1920f to cursorYNorm * 1080f)
+                        ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
                     WirelessAdbEngine.dispatchSwipeOnDisplayAsync(
                         targetMouseDisplayId, px.first, px.second, px.first, px.second, 520L
                     )
@@ -204,12 +214,15 @@ fun TouchpadModeOverlay(
                 val accOk = FlipControlAccessibilityService.scrollAtSystemCursor(sx * dir, sy * dir)
                 if (!accOk && WirelessAdbEngine.isConnected()) {
                     val px = CoverWorkspaceService.getOverlayCursorPx()
-                        ?: (cursorXNorm * 1920f to cursorYNorm * 1080f)
+                        ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
+                    val liveDisp = ExternalDisplayManager.state.value.activeDisplay
+                    val maxX = (liveDisp.widthPx.takeIf { it > 0 } ?: 1280) - 10f
+                    val maxY = (liveDisp.heightPx.takeIf { it > 0 } ?: 720) - 10f
                     WirelessAdbEngine.dispatchSwipeOnDisplayAsync(
                         targetMouseDisplayId,
                         px.first, px.second,
-                        (px.first + sx * dir).coerceAtLeast(10f),
-                        (px.second + sy * dir).coerceAtLeast(10f),
+                        (px.first + sx * dir).coerceIn(10f, maxX),
+                        (px.second + sy * dir).coerceIn(10f, maxY),
                         100L
                     )
                 }
@@ -219,8 +232,8 @@ fun TouchpadModeOverlay(
 
     val recenterPointer: () -> Unit = remember {
         {
-            val norm = FlipControlAccessibilityService.recenterSystemCursor()
-                ?: CoverWorkspaceService.recenterOverlayCursor()
+            val norm = CoverWorkspaceService.recenterOverlayCursor()
+                ?: FlipControlAccessibilityService.recenterSystemCursor()
             cursorXNorm = norm?.first ?: 0.5f
             cursorYNorm = norm?.second ?: 0.5f
             onCursorMove(cursorXNorm, cursorYNorm)
@@ -229,9 +242,9 @@ fun TouchpadModeOverlay(
     }
 
     DisposableEffect(pointerScale, targetMouseDisplayId) {
-        val accShown = FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
-        if (!accShown) {
-            CoverWorkspaceService.setOverlayMouseVisible(true, pointerScale, targetMouseDisplayId)
+        CoverWorkspaceService.setOverlayMouseVisible(true, pointerScale, targetMouseDisplayId)
+        if (!CoverWorkspaceService.isOverlayCursorActive) {
+            FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
         }
         onCursorMove(cursorXNorm, cursorYNorm)
         onDispose {
@@ -240,7 +253,6 @@ fun TouchpadModeOverlay(
                 runCatching { captureHostView?.releasePointerCapture() }
             }
             FlipControlAccessibilityService.setSystemMouseVisible(false)
-            CoverWorkspaceService.setOverlayMouseVisible(false)
         }
     }
 
@@ -613,10 +625,16 @@ fun TouchpadModeOverlay(
                         .background(Color(0xFF22C55E))
                 )
                 Text(
-                    text = if (peripherals.hasAnyExternalInput) "DeX · ${peripherals.shortSummaryVi()}" else "DeX · $connectedTargetName",
-                    fontSize = 11.5.sp,
-                    color = if (peripherals.hasAnyExternalInput) Color(0xFF93C5FD) else Color(0xFF94A3B8),
-                    maxLines = 1
+                    text = when {
+                        extDisplaySnap.activeDisplay.isConnected -> extDisplaySnap.activeDisplay.statusBadgeText()
+                        peripherals.hasAnyExternalInput -> "DeX · ${peripherals.shortSummaryVi()}"
+                        else -> "DeX · $connectedTargetName"
+                    },
+                    fontSize = 10.5.sp,
+                    color = if (extDisplaySnap.activeDisplay.isConnected || peripherals.hasAnyExternalInput) Color(0xFF93C5FD) else Color(0xFF94A3B8),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 210.dp)
                 )
                 IconButton(
                     onClick = { showGuideAndSettings = true },
@@ -723,56 +741,126 @@ fun TouchpadModeOverlay(
                 .background(Color(0xFF07090D))
                 .border(0.5.dp, Color(0xFF1A1F2B))
         ) {
-            // Thanh chọn nhanh ứng dụng trực tiếp từ Remote điện thoại để mở thẳng lên giao diện Samsung DeX TV!
-            AnimatedVisibility(visible = showRemoteAppsBar && pinnedApps.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+            // Banner Auto-Revert Watchdog 15 giây hiển thị ngay trên điện thoại khi áp wm size / wm density!
+            if (extDisplaySnap.watchdog.active) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF0C101B))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(Color(0xFF172554))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    pinnedApps.forEach { app ->
-                        val bmp = remember(app.packageName, app.iconImageBitmap, app.iconBitmap) {
-                            app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-                        }
-                        Column(
-                            modifier = Modifier
-                                .width(54.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onLaunchAppExternal(app)
-                                    subtleStatusText = "Đang mở ${app.label} trên DeX"
-                                    showRemoteAppsBar = false
-                                }
-                                .padding(vertical = 3.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = app.label,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1E293B)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Outlined.Apps, null, Modifier.size(16.dp), tint = Color.White)
-                                }
+                    Text(
+                        text = "${extDisplaySnap.watchdog.summaryText} · Tự hoàn tác ${extDisplaySnap.watchdog.secondsRemaining}s",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFBAE6FD),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF16A34A))
+                            .clickable { ExternalDisplayManager.confirmKeepGeometry() }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text("✓ Giữ", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFDC2626))
+                            .clickable { ExternalDisplayManager.revertGeometryImmediately("touchpad_revert") }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text("↺ Hủy", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+
+            // Thanh chọn nhanh ứng dụng + 4 chế độ cửa sổ trực tiếp từ Remote điện thoại!
+            AnimatedVisibility(visible = showRemoteAppsBar && pinnedApps.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+                Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF0C101B))) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isPort = extDisplaySnap.activeDisplay.isPortrait
+                        listOf(
+                            DexWindowPlacement.FULLSCREEN to "Toàn màn",
+                            DexWindowPlacement.FLOATING to "Cửa sổ",
+                            DexWindowPlacement.LEFT_HALF to if (isPort) "Trên" else "Trái",
+                            DexWindowPlacement.RIGHT_HALF to if (isPort) "Dưới" else "Phải"
+                        ).forEach { (mode, lbl) ->
+                            val sel = selectedPlacement == mode
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (sel) Color(0xFF2563EB) else Color(0xFF1E293B))
+                                    .clickable {
+                                        selectedPlacement = mode
+                                        CoverWorkspaceService.activeDexPlacement = mode
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(lbl, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
-                            Text(
-                                text = app.label,
-                                fontSize = 9.sp,
-                                color = Color(0xFFE2E8F0),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        pinnedApps.forEach { app ->
+                            val bmp = remember(app.packageName, app.iconImageBitmap, app.iconBitmap) {
+                                app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .width(54.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onLaunchAppExternal(app)
+                                        subtleStatusText = "Đang mở ${app.label} trên DeX"
+                                        showRemoteAppsBar = false
+                                    }
+                                    .padding(vertical = 3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = app.label,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1E293B)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Outlined.Apps, null, Modifier.size(16.dp), tint = Color.White)
+                                    }
+                                }
+                                Text(
+                                    text = app.label,
+                                    fontSize = 9.sp,
+                                    color = Color(0xFFE2E8F0),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

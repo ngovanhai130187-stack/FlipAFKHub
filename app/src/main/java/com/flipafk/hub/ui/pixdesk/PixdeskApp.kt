@@ -453,52 +453,122 @@ fun PixdeskApp(
                             onCursorScroll = onExternalCursorScroll,
                             onCursorDragHold = onExternalCursorDragHold,
                             onShowDesktopDex = {
-                                onShowDexDesktopClean()
-                                displayProfile.externalDisplayId?.let(onLaunchDexDesktop)
+                                val host = CoverWorkspaceService.activeDexPresentation
+                                if (host != null) {
+                                    host.showDesktopFromTouchpad()
+                                } else {
+                                    onShowDexDesktopClean()
+                                    displayProfile.externalDisplayId?.let(onLaunchDexDesktop)
+                                }
                             },
-                            onToggleDexStartMenu = onToggleDexStartMenu,
-                            onToggleDexSearch = { CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() },
-                            onToggleDexQuickPanel = { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() },
-                            onToggleDexNotifications = { CoverWorkspaceService.activeDexPresentation?.toggleNotificationsFromTouchpad() },
+                            onToggleDexStartMenu = {
+                                val host = CoverWorkspaceService.activeDexPresentation
+                                if (host != null) {
+                                    host.toggleStartMenuFromTouchpad()
+                                } else {
+                                    val extId = displayProfile.externalDisplayId
+                                    if (extId != null) {
+                                        CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
+                                        scope.launch {
+                                            delay(260L)
+                                            CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
+                                        }
+                                    } else {
+                                        onToggleDexStartMenu()
+                                    }
+                                }
+                            },
+                            onToggleDexSearch = {
+                                val host = CoverWorkspaceService.activeDexPresentation
+                                if (host != null) {
+                                    host.toggleSearchFromTouchpad()
+                                } else {
+                                    val extId = displayProfile.externalDisplayId
+                                    if (extId != null) {
+                                        CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
+                                        scope.launch {
+                                            delay(260L)
+                                            CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad()
+                                        }
+                                    }
+                                }
+                            },
+                            onToggleDexQuickPanel = {
+                                val host = CoverWorkspaceService.activeDexPresentation
+                                if (host != null) {
+                                    host.toggleQuickPanelFromTouchpad()
+                                } else {
+                                    val extId = displayProfile.externalDisplayId
+                                    if (extId != null) {
+                                        CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
+                                        scope.launch {
+                                            delay(260L)
+                                            CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad()
+                                        }
+                                    }
+                                }
+                            },
+                            onToggleDexNotifications = {
+                                val host = CoverWorkspaceService.activeDexPresentation
+                                if (host != null) {
+                                    host.toggleNotificationsFromTouchpad()
+                                } else {
+                                    val extId = displayProfile.externalDisplayId
+                                    if (extId != null) {
+                                        CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
+                                        scope.launch {
+                                            delay(260L)
+                                            CoverWorkspaceService.activeDexPresentation?.toggleNotificationsFromTouchpad()
+                                        }
+                                    }
+                                }
+                            },
                             onSendBackDex = {
                                 val handled = CoverWorkspaceService.activeDexPresentation?.handleBackFromRemote() == true
                                 if (!handled) {
                                     val extId = displayProfile.externalDisplayId
-                                    if (extId != null) FlipControlAccessibilityService.performBack(extId)
+                                    if (extId != null) {
+                                        if (WirelessAdbEngine.isConnected()) {
+                                            WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, android.view.KeyEvent.KEYCODE_BACK)
+                                        } else {
+                                            FlipControlAccessibilityService.performBack(extId)
+                                        }
+                                    }
                                 }
                             },
                             onSendRecentsDex = {
                                 val extId = displayProfile.externalDisplayId
-                                if (extId != null) FlipControlAccessibilityService.performRecents(extId)
+                                if (extId != null) {
+                                    if (WirelessAdbEngine.isConnected()) {
+                                        WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, android.view.KeyEvent.KEYCODE_APP_SWITCH)
+                                    } else {
+                                        FlipControlAccessibilityService.performRecents(extId)
+                                    }
+                                }
                             },
                             onLaunchAppExternal = { app ->
                                 val extId = displayProfile.externalDisplayId
                                 if (extId == null) {
                                     Toast.makeText(context, "Chưa phát hiện màn hình rời One UI 9 DeX.", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    val activeHost = CoverWorkspaceService.activeDexPresentation
-                                    if (activeHost != null && activeHost.isHostShowing) {
-                                        activeHost.launchAppFromRemote(app)
-                                    } else {
-                                        val placement = if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
-                                        CoverAppLauncher.launchAppIndependentOnDex(
-                                            context = context,
-                                            packageName = app.packageName,
-                                            externalDisplayId = extId,
-                                            placement = placement,
-                                            activityName = app.activityName
-                                        ) { res ->
-                                            if (res.launched && res.landedOnTargetDisplay) {
-                                                CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
-                                                CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
-                                            } else {
-                                                onLaunchDexDesktop(extId)
-                                                Toast.makeText(
-                                                    context,
-                                                    res.message ?: "Đang mở trên giao diện DeX TV — giữ điện thoại làm Remote/Chuột",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }
+                                    // Gọi trực tiếp từ Foreground Activity (MainActivity) -> KHÔNG bị chặn BAL Android 14+!
+                                    CoverAppLauncher.launchAppOnExternalDisplay(
+                                        context = context,
+                                        packageName = app.packageName,
+                                        externalDisplayId = extId,
+                                        placement = CoverWorkspaceService.activeDexPlacement,
+                                        activityName = app.activityName
+                                    ) { res ->
+                                        if (res.launched && res.landedOnTargetDisplay) {
+                                            CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
+                                            CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
+                                            CoverWorkspaceService.refreshDexTaskbar()
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                res.message ?: "Không mở được ${app.label} trên màn rời #$extId. Hãy kiểm tra Gỡ lỗi Wi-Fi.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
                                         }
                                     }
                                 }

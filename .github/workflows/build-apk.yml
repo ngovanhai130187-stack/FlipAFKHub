@@ -58,12 +58,12 @@ jobs:
               -destkeystore app/release.jks -deststoretype PKCS12 -deststorepass pixdesk2026 -destalias pixdesk -destkeypass pixdesk2026
           fi
 
-      - name: Build Signed Release & Debug APKs (Cùng 1 chữ ký cố định + tự tăng versionCode)
+      - name: Run Unit Tests & Build Signed Release + Debug APKs (Cùng 1 chữ ký cố định + tự tăng versionCode)
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASS: ${{ secrets.KEY_PASS }}
-        run: gradle assembleRelease assembleDebug
+        run: gradle testDebugUnitTest assembleRelease assembleDebug
 
       - name: Rename Direct APK Files & Generate Auto-Update Manifest
         run: |
@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Auto-DND & Unfolded Inner Screen Touch/Taskbar" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Multi-Display DeX Secondary Home, Auto-DPI/Overscan & Touchpad 1:1" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Auto-DND & Unfolded Inner Screen Touch/Taskbar" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Multi-Display DeX Secondary Home, Auto-DPI/Overscan & Touchpad 1:1" \
               --notes-file release-notes.md \
               --latest
           fi

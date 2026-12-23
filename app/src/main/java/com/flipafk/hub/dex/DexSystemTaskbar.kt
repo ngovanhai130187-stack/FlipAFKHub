@@ -86,6 +86,8 @@ class DexSystemTaskbar(
     private var contentRow: FrameLayout? = null
     private var autoHideHandle: View? = null
     private var isCollapsedAutoHide = false
+    private var overscanPadX: Int = 0
+    private var overscanPadY: Int = 0
     private lateinit var appsRow: LinearLayout
     private lateinit var netGlyph: DexGlyphView
     private lateinit var btGlyph: DexGlyphView
@@ -155,9 +157,19 @@ class DexSystemTaskbar(
             thermal.blurRadiusPx > 0 &&
             runCatching { wm.isCrossWindowBlurEnabled }.getOrDefault(false)
 
+        val initOverscan = ExternalDisplayManager.state.value.profile.overscanPercent
+        val dmMetrics = ctx.resources.displayMetrics
+        val (initPadX, initPadY) = ExternalDisplayManager.computeOverscanInsetsPx(
+            dmMetrics.widthPixels,
+            dmMetrics.heightPixels,
+            initOverscan
+        )
+        overscanPadX = initPadX
+        overscanPadY = initPadY
+
         val container = FrameLayout(ctx)
         val bar = FrameLayout(ctx).apply {
-            setPadding(sdp(8), 0, sdp(10), 0)
+            setPadding(sdp(8) + initPadX, 0, sdp(10) + initPadX, 0)
             background = buildGlassBackground(blurAllowed)
         }
         // Vạch sáng mảnh cạnh trên giống kính lỏng One UI 9 DeX
@@ -319,6 +331,7 @@ class DexSystemTaskbar(
         autoHideHandle = peekHandle
 
         val lpFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
             if (blurAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0
@@ -331,6 +344,7 @@ class DexSystemTaskbar(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM
+            y = overscanPadY
             windowAnimations = 0
             title = "PixdeskDexTaskbar"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -503,6 +517,83 @@ class DexSystemTaskbar(
             marginStart = sdp(6)
             marginEnd = sdp(6)
         }
+    }
+
+    /** Cập nhật trực tiếp lề an toàn TV Overscan (0%–8%) không cần tạo lại cửa sổ Taskbar. */
+    fun applyOverscanMargin(overscanPercent: Int) {
+        mainHandler.post {
+            val dmMetrics = ctx.resources.displayMetrics
+            val (px, py) = ExternalDisplayManager.computeOverscanInsetsPx(
+                dmMetrics.widthPixels,
+                dmMetrics.heightPixels,
+                overscanPercent
+            )
+            overscanPadX = px
+            overscanPadY = py
+            contentRow?.setPadding(sdp(8) + px, 0, sdp(10) + px, 0)
+            val lp = rootLayoutParams
+            val bar = root
+            if (lp != null && bar != null && bar.isAttachedToWindow) {
+                lp.y = py
+                runCatching { wm.updateViewLayout(bar, lp) }
+            }
+        }
+    }
+
+    /** Kiểm tra tọa độ con trỏ (pixel trên Display rời) có nằm trong vùng Thanh Taskbar đáy không. */
+    fun isPointInsideTaskbar(screenX: Float, screenY: Float, displayHeightPx: Int): Boolean {
+        val bar = root ?: return false
+        if (!bar.isAttachedToWindow) return false
+        val activeH = if (isCollapsedAutoHide) dp(12) else bar.height.takeIf { it > 0 } ?: heightPx
+        val bottomY = (displayHeightPx - overscanPadY).coerceAtLeast(activeH)
+        val topY = (bottomY - activeH).coerceAtLeast(0)
+        return screenY in topY.toFloat()..bottomY.toFloat() && screenX >= 0f
+    }
+
+    /**
+     * Hit-test & click trực tiếp vào nút tương ứng trên Thanh Taskbar (hoạt động 100% với Bàn di chuột trên điện thoại
+     * ngay cả khi app bên thứ 3 đang mở hoặc chưa bật ADB!).
+     */
+    fun hitTestAndClick(screenX: Float, screenY: Float, displayHeightPx: Int): Boolean {
+        val bar = root ?: return false
+        if (!bar.isAttachedToWindow) return false
+        val activeH = if (isCollapsedAutoHide) dp(12) else bar.height.takeIf { it > 0 } ?: heightPx
+        val bottomY = (displayHeightPx - overscanPadY).coerceAtLeast(activeH)
+        val topY = (bottomY - activeH).coerceAtLeast(0)
+        if (screenY < topY || screenY > bottomY) return false
+        val localX = screenX
+        val localY = (screenY - topY).coerceIn(0f, activeH.toFloat())
+        mainHandler.post {
+            if (isCollapsedAutoHide) {
+                setAutoHideCollapsed(false)
+                scheduleAutoHideIfEnabled()
+                return@post
+            }
+            val hit = findClickableAt(bar, localX, localY)
+            hit?.performClick()
+        }
+        return true
+    }
+
+    private fun findClickableAt(view: View, xInRoot: Float, yInRoot: Float): View? {
+        if (view.visibility != View.VISIBLE) return null
+        val bar = root ?: return null
+        val rootLoc = IntArray(2)
+        val viewLoc = IntArray(2)
+        bar.getLocationOnScreen(rootLoc)
+        view.getLocationOnScreen(viewLoc)
+        val relX = (viewLoc[0] - rootLoc[0]).toFloat()
+        val relY = (viewLoc[1] - rootLoc[1]).toFloat()
+        if (xInRoot < relX || xInRoot > relX + view.width || yInRoot < relY || yInRoot > relY + view.height) {
+            return null
+        }
+        if (view is android.view.ViewGroup) {
+            for (i in view.childCount - 1 downTo 0) {
+                val childHit = findClickableAt(view.getChildAt(i), xInRoot, yInRoot)
+                if (childHit != null) return childHit
+            }
+        }
+        return if (view.isClickable && view.isEnabled && view !== bar) view else null
     }
 
     @Suppress("unused")
