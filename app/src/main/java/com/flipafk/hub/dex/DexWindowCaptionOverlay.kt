@@ -116,7 +116,7 @@ class DexWindowCaptionOverlay(
         })
 
         // 2. Tên ứng dụng + tay cầm kéo di chuyển cửa sổ / bấm thu gọn thanh
-        val title = TextView(ctx).apply {
+        val titleLabel = TextView(ctx).apply {
             text = "Pixdesk DeX"
             setTextColor(Color.WHITE)
             textSize = 11.5f
@@ -126,9 +126,9 @@ class DexWindowCaptionOverlay(
             setPadding(dp(8), dp(2), dp(8), dp(2))
             maxWidth = dp(160)
         }
-        attachDragAndCollapseHandler(title)
-        titleView = title
-        row.addView(title)
+        attachDragAndCollapseHandler(titleLabel)
+        titleView = titleLabel
+        row.addView(titleLabel)
 
         // 3. Cỡ Điện thoại (412×915 dp) & Cỡ Tablet (1280×800 dp) — đặc sản Open Android DeX
         row.addView(makeActionButton("📱", "Cỡ điện thoại", Color.parseColor("#93C5FD")) {
@@ -196,7 +196,7 @@ class DexWindowCaptionOverlay(
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(6)
-            title = "PixdeskDexCaptionBar"
+            setTitle("PixdeskDexCaptionBar")
         }
 
         val added = runCatching {
