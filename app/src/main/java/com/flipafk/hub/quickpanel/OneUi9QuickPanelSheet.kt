@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.cover.CoverCutoutRatioMode
+import com.flipafk.hub.cover.CoverTaskGuard
 import com.flipafk.hub.cover.InnerScreenRescueBridge
 import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AppRepository
@@ -819,20 +820,40 @@ fun OneUi9QuickPanelSheet(
                             }
                         }
 
-                        // 6. NHÓM TÁC VỤ NHANH, ĐIỀU HƯỚNG, SAMSUNG DeX & ALILY AI
+                        // 6. NHÓM TÁC VỤ NHANH, ĐÓNG / ÉP DỪNG APP TREO, ĐIỀU HƯỚNG, SAMSUNG DeX & ALILY AI
                         item(key = "grp_nav_dex_ai") {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                // Hàng ưu tiên cao nhất: luôn đóng / ép dừng được app đang chạy hoặc bị treo!
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    SheetActionChip("✕ Đóng app này", true, Modifier.weight(1.1f)) {
+                                        controller.collapseImmediately()
+                                        CoverTaskGuard.closeForegroundAppOnCoverAsync(
+                                            context = context,
+                                            coverDisplayId = targetCoverDisplayId,
+                                            forceStopImmediately = false
+                                        ) { _, msg -> showActionHint(msg) }
+                                    }
+                                    SheetActionChip("⚡ Ép dừng", false, Modifier.weight(0.9f)) {
+                                        controller.collapseImmediately()
+                                        CoverTaskGuard.closeForegroundAppOnCoverAsync(
+                                            context = context,
+                                            coverDisplayId = targetCoverDisplayId,
+                                            forceStopImmediately = true
+                                        ) { _, msg -> showActionHint(msg) }
+                                    }
+                                    SheetActionChip("● Màn chính", false, Modifier.weight(1f)) {
+                                        controller.collapseImmediately()
+                                        CoverTaskGuard.bringCoverLauncherToFront(context, targetCoverDisplayId)
+                                    }
+                                }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     SheetActionChip("◀ Back", false, Modifier.weight(1f)) {
                                         controller.collapseImmediately()
                                         FlipControlAccessibilityService.performBack(targetCoverDisplayId)
                                     }
-                                    SheetActionChip("● Home", false, Modifier.weight(1f)) {
-                                        controller.collapseImmediately()
-                                        FlipControlAccessibilityService.performHome()
-                                    }
                                     SheetActionChip("▢ Đóng hết", false, Modifier.weight(1f)) {
                                         CoverSessionStore.closeAllSessions()
+                                        CoverTaskGuard.resetCoverGeometryCleanAsync(context, targetCoverDisplayId, force = false)
                                         showActionHint("Đã đóng toàn bộ thẻ đa nhiệm")
                                     }
                                 }

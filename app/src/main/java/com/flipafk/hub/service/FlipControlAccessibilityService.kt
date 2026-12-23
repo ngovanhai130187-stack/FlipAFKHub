@@ -45,6 +45,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.cover.CoverTaskGuard
 import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
@@ -250,9 +251,17 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private var innerLockView: View? = null
     private var innerLockOwnedByDeadMode: Boolean = false
 
-    // --- Full Cover OS Emergency Hardware Volume Keys (V1.1.1) ---
+    // --- Full Cover OS Emergency Hardware Volume Keys (V1.1.3: thêm giữ Vol- >= 800ms giải cứu treo ANR!) ---
     private var lastVolDownTapMs: Long = 0L
     private var volDownTapCount: Int = 0
+    private var volDownDownAtMs: Long = 0L
+    private var volDownLongFired: Boolean = false
+    private val volDownLongRunnable = Runnable {
+        if (volDownDownAtMs > 0L && !volDownLongFired) {
+            volDownLongFired = true
+            emergencyResetCoverDisplayAndHome()
+        }
+    }
     private var lastVolUpTapMs: Long = 0L
     private var volUpTapCount: Int = 0
     private var volUpDownAtMs: Long = 0L
@@ -496,7 +505,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (pkg.isNotBlank() && msSinceAppLaunch > 2_500L && (settings.autoMoveToCoverEnabled || settings.deadInnerScreenLockEnabled) && !isSystemUiOrLauncher(pkg)) {
             val allowedOnCover = settings.coverAllowedPackages.isEmpty() || pkg in settings.coverAllowedPackages
             if (allowedOnCover && eventDisplayId == Display.DEFAULT_DISPLAY) {
-                if (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 4500L) {
+                if (!CoverTaskGuard.shouldDebounceEvent("redirect:$coverId:$pkg", 300L) &&
+                    (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 4500L)
+                ) {
                     lastRedirectedPkg = pkg
                     lastRedirectMs = now
                     mainHandler.post {
@@ -626,6 +637,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    volDownDownAtMs = now
+                    volDownLongFired = false
+                    mainHandler.removeCallbacks(volDownLongRunnable)
+                    mainHandler.postDelayed(volDownLongRunnable, 800L)
+
                     if (now - lastVolDownTapMs < 420L) {
                         volDownTapCount += 1
                     } else {
@@ -634,9 +650,17 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     lastVolDownTapMs = now
                     if (volDownTapCount >= 2) {
                         volDownTapCount = 0
+                        mainHandler.removeCallbacks(volDownLongRunnable)
+                        volDownDownAtMs = 0L
                         bringCoverHomeEmergency()
                         return true
                     }
+                } else if (event.action == KeyEvent.ACTION_UP) {
+                    mainHandler.removeCallbacks(volDownLongRunnable)
+                    val firedLong = volDownLongFired
+                    volDownDownAtMs = 0L
+                    volDownLongFired = false
+                    if (firedLong) return true
                 }
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
@@ -695,17 +719,18 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun emergencyResetCoverDisplayAndHome() {
-        val coverId = findAnyBuiltInCoverDisplayId()
-        SafeRollbackWatchdog.rollbackNow()
-        if (coverId != null && coverId != Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
-            WirelessAdbEngine.execShellAsync("wm density reset -d $coverId; wm size reset -d $coverId")
-        }
-        mainHandler.post {
-            if (coverId != null) {
-                launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
+        CoverTaskGuard.emergencyUnfreezeCoverAsync(
+            context = this,
+            onBeforeHome = {
+                topPullDownHost?.collapseAll()
+                hideCoverDrawerSync()
+                hideVirtualNavBarSync()
+                hideFloatingKeyboardSync()
+            },
+            onDone = { msg ->
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
-            Toast.makeText(this, "Đã khôi phục DPI gốc & đưa Cover OS về màn hình chính!", Toast.LENGTH_SHORT).show()
-        }
+        )
     }
 
     override fun onInterrupt() {}

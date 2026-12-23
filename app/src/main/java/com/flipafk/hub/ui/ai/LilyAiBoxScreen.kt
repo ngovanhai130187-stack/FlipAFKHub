@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.ai.AlilyPendingToolAction
 import com.flipafk.hub.ai.AlilySecureKeyVault
+import com.flipafk.hub.ai.GeminiRestClient
 import com.flipafk.hub.ai.LilyAiBoxEngine
 import com.flipafk.hub.ai.LilyAiConfig
 import com.flipafk.hub.ai.LilyAiProvider
@@ -1850,7 +1851,10 @@ private fun LilyProSettingsStudio(
     var cloudProjectId by remember(config) { mutableStateOf(config.cloudProjectId) }
     var showApiKey by remember { mutableStateOf(false) }
     var keyVerifyStatus by remember { mutableStateOf<String?>(null) }
+    var keyVerifyOk by remember { mutableStateOf(false) }
+    var discoveredModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var verifyingKey by remember { mutableStateOf(false) }
+    var geminiDeepThinking by remember(config) { mutableStateOf(config.geminiDeepThinking) }
     var baseUrl by remember(config) { mutableStateOf(config.customBaseUrl) }
     var model by remember(config) { mutableStateOf(config.customModel) }
     var nickname by remember(config) { mutableStateOf(config.userNickname) }
@@ -1995,30 +1999,100 @@ private fun LilyProSettingsStudio(
                             }
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1.25f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color(0xFF14532D))
                                     .clickable(enabled = !verifyingKey && apiKey.isNotBlank()) {
                                         verifyingKey = true
+                                        keyVerifyStatus = null
                                         studioScope.launch {
-                                            val (_, msg) = AlilySecureKeyVault.validateGeminiKeyOnline(apiKey)
-                                            keyVerifyStatus = msg
+                                            val diag = GeminiRestClient.testApiConnection(
+                                                context = studioContext,
+                                                rawApiKey = apiKey,
+                                                requestedModel = model.ifBlank { GeminiRestClient.DEFAULT_GEMINI_MODEL },
+                                                cloudProjectId = cloudProjectId
+                                            )
+                                            keyVerifyOk = diag.ok
+                                            keyVerifyStatus = diag.summaryVi
+                                            discoveredModels = diag.availableModels
                                             verifyingKey = false
                                         }
                                     }
-                                    .padding(vertical = 7.dp),
+                                    .padding(vertical = 7.dp, horizontal = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    if (verifyingKey) "Đang kiểm tra..." else "Kiểm tra Key ✓",
-                                    fontSize = 10.5.sp,
+                                    if (verifyingKey) "Đang kiểm tra..." else "Kiểm tra Gemini 2.5 ✓",
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFBBF7D0)
+                                    color = Color(0xFFBBF7D0),
+                                    maxLines = 1
                                 )
                             }
                         }
                         keyVerifyStatus?.let { statusTxt ->
-                            Text(statusTxt, fontSize = 10.sp, color = Color(0xFFFDE68A), lineHeight = 13.5.sp)
+                            Text(
+                                text = statusTxt,
+                                fontSize = 10.sp,
+                                color = if (keyVerifyOk) Color(0xFF86EFAC) else Color(0xFFFCA5A5),
+                                lineHeight = 13.5.sp
+                            )
+                        }
+                        // Nếu API trả danh sách model thực tế mà key truy cập được -> cho phép chọn 1 chạm!
+                        if (discoveredModels.isNotEmpty()) {
+                            Text(
+                                "Model thực tế key truy cập được (chạm chọn):",
+                                fontSize = 9.5.sp,
+                                color = Color(0xFF93C5FD)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                discoveredModels.forEach { mId ->
+                                    val selM = GeminiRestClient.normalizeModelId(model) == mId
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selM) Color(0xFF10B981) else Color(0xFF1E293B))
+                                            .clickable { model = mId }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            mId,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selM) Color(0xFF052E16) else Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Tùy chọn Suy luận sâu Gemini 2.5 (mặc định TẮT -> thinkingBudget = 0 siêu nhanh, không nuốt token!)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF131B2E))
+                                .clickable { geminiDeepThinking = !geminiDeepThinking }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Suy luận sâu Gemini 2.5 (Thinking 1024)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(
+                                    if (geminiDeepThinking) "BẬT: tư duy sâu (thinkingBudget=1024, maxTokens=4096)"
+                                    else "TẮT (Khuyên dùng): thinkingBudget=0 — phản hồi tức thì, không bao giờ trả rỗng!",
+                                    fontSize = 9.sp,
+                                    color = Color(0xFF94A3B8),
+                                    lineHeight = 12.sp
+                                )
+                            }
+                            Switch(checked = geminiDeepThinking, onCheckedChange = { geminiDeepThinking = it })
                         }
 
                         // Chọn nhanh Model động (Gemini 2.5 Flash / 3.8 Flash / 4 Hydrogen — tự fallback an toàn!)
@@ -2260,6 +2334,7 @@ private fun LilyProSettingsStudio(
                                 cloudProjectId = cloudProjectId.trim(),
                                 customBaseUrl = baseUrl.trim(),
                                 customModel = model.trim(),
+                                geminiDeepThinking = geminiDeepThinking,
                                 userNickname = nickname.trim().ifBlank { "Bạn" },
                                 autoSpeakReplies = autoSpeak,
                                 voiceSpeechRate = voiceRate,

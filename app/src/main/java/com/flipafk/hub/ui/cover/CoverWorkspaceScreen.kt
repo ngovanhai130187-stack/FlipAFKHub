@@ -81,6 +81,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.R
 import com.flipafk.hub.cover.AppDisplayProfileStore
 import com.flipafk.hub.cover.CoverCutoutRatioMode
+import com.flipafk.hub.cover.CoverTaskGuard
 import com.flipafk.hub.cover.InnerScreenRescueBridge
 import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.*
@@ -1014,7 +1015,17 @@ fun CoverWorkspaceScreen(
                                                     .padding(8.dp)
                                             ) {
                                                 IconButton(
-                                                    onClick = { CoverSessionStore.closeSession(card.packageName) },
+                                                    onClick = {
+                                                        CoverSessionStore.closeSession(card.packageName)
+                                                        if (card.packageName != "com.flipafk.hub") {
+                                                            CoverTaskGuard.closeForegroundAppOnCoverAsync(
+                                                                context = context,
+                                                                coverDisplayId = targetCoverDisplayId,
+                                                                packageNameHint = card.packageName,
+                                                                forceStopImmediately = false
+                                                            )
+                                                        }
+                                                    },
                                                     modifier = Modifier.align(Alignment.TopEnd).size(22.dp)
                                                 ) {
                                                     Icon(Icons.Outlined.Close, "Đóng", Modifier.size(14.dp), tint = textSub)
@@ -1041,7 +1052,18 @@ fun CoverWorkspaceScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(20.dp))
                                             .background(cardBg)
-                                            .clickable { CoverSessionStore.closeAllSessions() }
+                                            .clickable {
+                                                val toClose = sharedState.sessions.map { it.packageName }.filter { it != "com.flipafk.hub" }
+                                                CoverSessionStore.closeAllSessions()
+                                                toClose.firstOrNull()?.let { pkg ->
+                                                    CoverTaskGuard.closeForegroundAppOnCoverAsync(
+                                                        context = context,
+                                                        coverDisplayId = targetCoverDisplayId,
+                                                        packageNameHint = pkg,
+                                                        forceStopImmediately = true
+                                                    )
+                                                } ?: CoverTaskGuard.resetCoverGeometryCleanAsync(context, targetCoverDisplayId, force = false)
+                                            }
                                             .padding(horizontal = 20.dp, vertical = 7.dp)
                                     ) {
                                         Text("Đóng tất cả", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textMain)
@@ -1104,7 +1126,7 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Full Cover OS · V1.1.2",
+                                                text = "Full Cover OS · V1.1.3",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = textMain
@@ -1186,7 +1208,7 @@ fun CoverWorkspaceScreen(
                                         }
                                         if (settings.emergencyHardwareKeysEnabled) {
                                             Text(
-                                                text = "2× Vol−: Về Cover Home · Giữ Vol+: Alily Voice · 3× Vol+: Reset DPI",
+                                                text = "2× Vol−: Home · Giữ Vol−: Giải cứu treo · Giữ Vol+: Alily · 3× Vol+: Reset DPI",
                                                 fontSize = 8.5.sp,
                                                 color = textSub
                                             )

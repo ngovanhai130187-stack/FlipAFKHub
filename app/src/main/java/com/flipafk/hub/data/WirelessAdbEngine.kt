@@ -1498,18 +1498,36 @@ object WirelessAdbEngine {
      * - Nếu app có `launchMode=singleTask` đang bị kẹt ở màn hình trong (Display 0) khiến `am start` báo
      *   `Warning: Activity not started` hoặc không lên Display #1 -> tự động khởi tạo sạch (`-S`) ngay trên màn hình ngoài!
      */
+    @Volatile private var coverLaunchJob: kotlinx.coroutines.Job? = null
+    @Volatile private var lastCoverLaunchKey: String = ""
+    @Volatile private var lastCoverLaunchAtMs: Long = 0L
+
     fun launchAppOnCoverDisplayAsync(
         packageName: String,
         activityName: String?,
         coverDisplayId: Int,
         onResult: (Boolean) -> Unit = {}
     ) {
-        ioScope.launch {
-            val ok = if (ensureConnectedFast()) {
-                launchAppOnCoverDisplay(packageName, activityName, coverDisplayId)
-            } else {
-                false
-            }
+        val now = System.currentTimeMillis()
+        val key = "$coverDisplayId:$packageName"
+        // Debounce 300ms chống nhấn đúp mở trùng task gây giật lag / co khung hình
+        if (key == lastCoverLaunchKey && (now - lastCoverLaunchAtMs) < 300L) {
+            mainHandler.post { onResult(true) }
+            return
+        }
+        lastCoverLaunchKey = key
+        lastCoverLaunchAtMs = now
+
+        // Hủy job mở app cũ nếu người dùng chuyển app liên tục -> chống nghẽn ADB socket & treo ANR!
+        coverLaunchJob?.cancel()
+        coverLaunchJob = ioScope.launch {
+            val ok = kotlinx.coroutines.withTimeoutOrNull(1800L) {
+                if (ensureConnectedFast()) {
+                    launchAppOnCoverDisplay(packageName, activityName, coverDisplayId)
+                } else {
+                    false
+                }
+            } ?: false
             mainHandler.post { onResult(ok) }
         }
     }
@@ -1531,54 +1549,31 @@ object WirelessAdbEngine {
         } ?: return false
 
         val cleanCoverFlags = "0x10200000"
-        val multiCoverFlags = "0x18200000"
-        val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
 
-        fun tryCoverCmd(cmd: String, verify: Boolean = true): Boolean {
-            val out = execShellWithFastRetry(cmd)
-            if (!isAmStartSuccessful(out)) return false
-            val trapped = out?.contains("Warning: Activity not started", ignoreCase = true) == true
-            if (trapped) return false
-            if (!verify) return true
-            try { Thread.sleep(170L) } catch (_: InterruptedException) {}
-            return isPackageVisibleOnDisplay(packageName, coverDisplayId)
-        }
-
-        // 1. Khởi chạy chuẩn toàn khung trên màn hình ngoài (Display #1) kèm xác minh thực tế
-        if (tryCoverCmd(
-                "am start -W --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
-            )
-        ) return true
-
-        // 2. Nếu app đang bị kẹt singleTask ở màn hình trong (Display 0) -> tạo phiên sạch (-S) ép lên màn hình ngoài!
-        if (tryCoverCmd(
-                "am start -S -W --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
-            )
-        ) return true
-
-        // 3. Mở bằng cửa sổ đa nhiệm Freeform (windowingMode 5) để VƯỢT CHẶN 100% app không resizeable / app bắt buộc mở màn trong!
-        if (!isSensitive) {
-            if (tryCoverCmd(
-                    "am start -W --user 0 --display $coverDisplayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiCoverFlags -n \"$resolvedComponent\""
-                )
-            ) return true
-            if (tryCoverCmd(
-                    "am start -S -W --user 0 --display $coverDisplayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
-                )
-            ) return true
-        }
-
-        // 4. Dự phòng không ép windowingMode & lệnh activity service trực tiếp
-        if (tryCoverCmd(
-                "am start -W --user 0 --display $coverDisplayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\"",
-                verify = false
-            )
-        ) return true
-
-        val outCmd = execShellWithFastRetry(
-            "cmd activity start-activity --user 0 --display $coverDisplayId -f $cleanCoverFlags -n \"$resolvedComponent\""
+        // FIX LỖI 1 (V1.1.3): TUYỆT ĐỐI CHỈ DÙNG WINDOWING_MODE_FULLSCREEN (1) TRÊN MÀN HÌNH PHỤ!
+        // Loại bỏ hoàn toàn nhánh --windowingMode 5 (FREEFORM) và -W (blocking wait) từng ép game/app dọc
+        // vào khung chữ nhật nhỏ nổi lệch giữa màn hình kèm 2 viền nền lớn và gây kẹt/treo ANR!
+        val out1 = execShellWithFastRetry(
+            "am start --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
         )
-        return isAmStartSuccessful(outCmd)
+        val trapped1 = out1?.contains("Warning: Activity not started", ignoreCase = true) == true
+        if (isAmStartSuccessful(out1) && !trapped1) {
+            return true
+        }
+
+        // Nếu app singleTask đang bị kẹt ở màn hình trong (Display #0) -> tạo phiên sạch (-S) ở chế độ FULLSCREEN (1)!
+        val out2 = execShellWithFastRetry(
+            "am start -S --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
+        )
+        if (isAmStartSuccessful(out2) && out2?.contains("Warning: Activity not started", ignoreCase = true) != true) {
+            return true
+        }
+
+        // Dự phòng chuẩn Android 14/15 không ép Freeform
+        val out3 = execShellWithFastRetry(
+            "cmd activity start-activity --user 0 --display $coverDisplayId --windowingMode 1 -f $cleanCoverFlags -n \"$resolvedComponent\""
+        )
+        return isAmStartSuccessful(out3)
     }
 
     /**

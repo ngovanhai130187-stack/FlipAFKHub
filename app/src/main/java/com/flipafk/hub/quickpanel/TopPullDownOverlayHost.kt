@@ -33,6 +33,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.flipafk.hub.cover.CoverCutoutRatioMode
+import com.flipafk.hub.cover.CoverTaskGuard
 import com.flipafk.hub.cover.InnerScreenRescueBridge
 import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AppRepository
@@ -615,6 +616,31 @@ class TopPullDownOverlayHost(
                 })
                 body.addView(mediaRow)
 
+                // Hàng ưu tiên cao nhất trên app đang chạy: Đóng app này / Ép dừng (Treo) / Về màn hình chính!
+                val closeAppRow = LinearLayout(dispCtx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(4)
+                    }
+                }
+                closeAppRow.addView(makeTileChip("✕ Đóng app này", true) {
+                    dismissNativeSheetSync()
+                    CoverTaskGuard.closeForegroundAppOnCoverAsync(hostContext, coverDisp.displayId, forceStopImmediately = false) { _, msg ->
+                        Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
+                    }
+                })
+                closeAppRow.addView(makeTileChip("⚡ Ép dừng", false) {
+                    dismissNativeSheetSync()
+                    CoverTaskGuard.closeForegroundAppOnCoverAsync(hostContext, coverDisp.displayId, forceStopImmediately = true) { _, msg ->
+                        Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
+                    }
+                })
+                closeAppRow.addView(makeTileChip("● Màn chính", false) {
+                    dismissNativeSheetSync()
+                    CoverTaskGuard.bringCoverLauncherToFront(hostContext, coverDisp.displayId)
+                })
+                body.addView(closeAppRow)
+
                 val navRow = LinearLayout(dispCtx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -624,10 +650,6 @@ class TopPullDownOverlayHost(
                 navRow.addView(makeTileChip("◀ Back", false) {
                     dismissNativeSheetSync()
                     FlipControlAccessibilityService.performBack(coverDisp.displayId)
-                })
-                navRow.addView(makeTileChip("● Home", false) {
-                    dismissNativeSheetSync()
-                    onRequestCoverHome(coverDisp.displayId)
                 })
                 navRow.addView(makeTileChip("▢ Đa nhiệm", false) {
                     dismissNativeSheetSync()

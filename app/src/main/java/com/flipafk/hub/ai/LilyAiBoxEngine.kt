@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -169,6 +170,7 @@ data class LilyAiConfig(
     val cloudProjectId: String = "",
     val customBaseUrl: String = "",
     val customModel: String = "",
+    val geminiDeepThinking: Boolean = false,
     val autoSpeakReplies: Boolean = true,
     val voiceSpeechRate: Float = 0.90f,
     val continuousVoiceMode: Boolean = false,
@@ -204,6 +206,7 @@ object LilyAiBoxEngine {
     private const val KEY_API_KEY = "lily_api_key"
     private const val KEY_BASE_URL = "lily_base_url"
     private const val KEY_MODEL = "lily_model"
+    private const val KEY_DEEP_THINKING = "lily_gemini_deep_thinking"
     private const val KEY_AUTO_SPEAK = "lily_auto_speak"
     private const val KEY_VOICE_RATE = "lily_voice_rate"
     private const val KEY_CONTINUOUS_VOICE = "lily_continuous_voice"
@@ -238,6 +241,7 @@ object LilyAiBoxEngine {
             cloudProjectId = AlilySecureKeyVault.readCloudProjectId(ctx),
             customBaseUrl = prefs.getString(KEY_BASE_URL, "") ?: "",
             customModel = prefs.getString(KEY_MODEL, "") ?: "",
+            geminiDeepThinking = prefs.getBoolean(KEY_DEEP_THINKING, false),
             autoSpeakReplies = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             voiceSpeechRate = prefs.getFloat(KEY_VOICE_RATE, 0.90f).coerceIn(0.72f, 1.15f),
             continuousVoiceMode = prefs.getBoolean(KEY_CONTINUOUS_VOICE, false),
@@ -255,7 +259,15 @@ object LilyAiBoxEngine {
     }
 
     fun updateConfig(context: Context, next: LilyAiConfig) {
-        val clamped = next.copy(voiceSpeechRate = next.voiceSpeechRate.coerceIn(0.72f, 1.15f))
+        val normalizedModel = if (next.provider == LilyAiProvider.GEMINI && next.customModel.isNotBlank()) {
+            GeminiRestClient.normalizeModelId(next.customModel)
+        } else {
+            next.customModel.trim()
+        }
+        val clamped = next.copy(
+            customModel = normalizedModel,
+            voiceSpeechRate = next.voiceSpeechRate.coerceIn(0.72f, 1.15f)
+        )
         val ctx = context.applicationContext
         val encryptedOk = AlilySecureKeyVault.saveApiKeyEncrypted(ctx, clamped.apiKey.trim())
         AlilySecureKeyVault.saveCloudProjectId(ctx, clamped.cloudProjectId)
@@ -263,7 +275,8 @@ object LilyAiBoxEngine {
             .putString(KEY_PROVIDER, clamped.provider.id)
             .putString(KEY_PERSONA, clamped.persona.id)
             .putString(KEY_BASE_URL, clamped.customBaseUrl.trim())
-            .putString(KEY_MODEL, clamped.customModel.trim())
+            .putString(KEY_MODEL, clamped.customModel)
+            .putBoolean(KEY_DEEP_THINKING, clamped.geminiDeepThinking)
             .putBoolean(KEY_AUTO_SPEAK, clamped.autoSpeakReplies)
             .putFloat(KEY_VOICE_RATE, clamped.voiceSpeechRate)
             .putBoolean(KEY_CONTINUOUS_VOICE, clamped.continuousVoiceMode)
@@ -389,26 +402,47 @@ object LilyAiBoxEngine {
         saveMessages(ctx, updatedWithUser)
 
         scope.launch {
-            // Tầng 1: Kiểm tra Kỹ năng cục bộ (Điều khiển điện thoại, ghi nhớ Memory, máy tính, giờ/pin, biển báo VN!)
-            val localSkill = tryExecuteLocalSkill(ctx, quickActions, text)
-            if (localSkill != null) {
-                appendAssistantReply(ctx, localSkill.first, localSkill.second)
-                return@launch
+            var replied = false
+            try {
+                // Tầng 1: Kiểm tra Kỹ năng cục bộ (Điều khiển điện thoại, ghi nhớ Memory, máy tính, giờ/pin, biển báo VN!)
+                val localSkill = runCatching { tryExecuteLocalSkill(ctx, quickActions, text) }.getOrNull()
+                if (localSkill != null) {
+                    appendAssistantReply(ctx, localSkill.first, localSkill.second)
+                    replied = true
+                    return@launch
+                }
+
+                // Tầng 2: Nếu người dùng đã cấu hình API (Gemini / OpenAI / Groq / DeepSeek / Custom) -> gọi LLM trực tiếp!
+                val cfg = _state.value.config
+                val hasCloudProvider = cfg.provider != LilyAiProvider.BUILT_IN_FREE &&
+                    (!cfg.provider.requiresApiKey || cfg.apiKey.isNotBlank())
+
+                val replyPair: Pair<String, String?> = withTimeout(32_000L) {
+                    if (hasCloudProvider) {
+                        callConfiguredLlm(ctx, cfg, updatedWithUser, _state.value.memories)
+                    } else {
+                        // Tầng 3: Chế độ Lily Miễn phí tích hợp (Tra cứu kiến thức trực tuyến Wikipedia VN + Trả lời thông minh!)
+                        answerWithBuiltInSmartAssistant(text, cfg, _state.value.memories)
+                    }
+                }
+
+                appendAssistantReply(ctx, replyPair.first, replyPair.second)
+                replied = true
+            } catch (t: Throwable) {
+                val cfg = _state.value.config
+                val errDetail = GeminiRestClient.formatFriendlyErrorVi(
+                    t,
+                    GeminiRestClient.normalizeModelId(cfg.customModel.ifBlank { cfg.provider.defaultModel }),
+                    GeminiRestClient.getSigningCertSha1Hex(ctx)
+                )
+                appendAssistantReply(ctx, "Alily gặp sự cố khi phản hồi:\n$errDetail", "Lỗi kết nối")
+                replied = true
+            } finally {
+                // Đảm bảo TUYỆT ĐỐI không bao giờ kẹt trạng thái loading (`isThinking = true`)!
+                if (!replied || _state.value.isThinking) {
+                    _state.update { it.copy(isThinking = false) }
+                }
             }
-
-            // Tầng 2: Nếu người dùng đã cấu hình API (Gemini / OpenAI / Groq / DeepSeek / Custom) -> gọi LLM trực tiếp!
-            val cfg = _state.value.config
-            val hasCloudProvider = cfg.provider != LilyAiProvider.BUILT_IN_FREE &&
-                (!cfg.provider.requiresApiKey || cfg.apiKey.isNotBlank())
-
-            val replyPair: Pair<String, String?> = if (hasCloudProvider) {
-                callConfiguredLlm(cfg, updatedWithUser, _state.value.memories)
-            } else {
-                // Tầng 3: Chế độ Lily Miễn phí tích hợp (Tra cứu kiến thức trực tuyến Wikipedia VN + Trả lời thông minh!)
-                answerWithBuiltInSmartAssistant(text, cfg, _state.value.memories)
-            }
-
-            appendAssistantReply(ctx, replyPair.first, replyPair.second)
         }
     }
 
@@ -704,83 +738,37 @@ object LilyAiBoxEngine {
     }
 
     private fun callConfiguredLlm(
+        ctx: Context,
         cfg: LilyAiConfig,
         history: List<LilyChatMessage>,
         memories: List<LilyMemoryNote>
     ): Pair<String, String?> {
         return runCatching {
             when (cfg.provider) {
-                LilyAiProvider.GEMINI -> callGeminiRest(cfg, history, memories) to "Gemini AI"
+                LilyAiProvider.GEMINI -> {
+                    val res = GeminiRestClient.generateContent(
+                        context = ctx,
+                        apiKey = cfg.apiKey,
+                        requestedModel = cfg.customModel.ifBlank { cfg.provider.defaultModel },
+                        systemPrompt = buildSystemPrompt(cfg, memories),
+                        history = history,
+                        deepThinking = cfg.geminiDeepThinking,
+                        cloudProjectId = cfg.cloudProjectId,
+                        oauthBearerToken = AlilySecureKeyVault.readOAuthBearerDecrypted(ctx)
+                    )
+                    res.text to "Gemini (${res.modelUsed})"
+                }
                 else -> callOpenAiCompatibleRest(cfg, history, memories) to cfg.provider.label.substringBefore(" ")
             }
         }.getOrElse { ex ->
-            val errMsg = ex.message?.take(120) ?: ex.javaClass.simpleName
-            "Lily chưa kết nối được tới **${cfg.provider.label}** ($errMsg).\nBạn hãy kiểm tra lại API Key hoặc mạng Wi-Fi/4G trong biểu tượng ⚙️ nhé!" to "Lỗi kết nối"
-        }
-    }
-
-    private fun callGeminiRest(
-        cfg: LilyAiConfig,
-        history: List<LilyChatMessage>,
-        memories: List<LilyMemoryNote>
-    ): String {
-        val preferredModel = cfg.customModel.ifBlank { cfg.provider.defaultModel }
-        val modelsToTry = listOf(preferredModel, "gemini-2.5-flash").distinct()
-
-        val contents = JSONArray()
-        history.takeLast(12).forEach { msg ->
-            contents.put(
-                JSONObject().apply {
-                    put("role", if (msg.isUser) "user" else "model")
-                    put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
-                }
-            )
-        }
-        val payload = JSONObject().apply {
-            put(
-                "systemInstruction",
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", buildSystemPrompt(cfg, memories))))
-            )
-            put("contents", contents)
-            put(
-                "generationConfig",
-                JSONObject().apply {
-                    put("temperature", 0.7)
-                    put("maxOutputTokens", 750)
-                }
-            )
-        }.toString()
-
-        val headers = buildMap {
-            put("x-goog-api-key", cfg.apiKey.trim())
-            if (cfg.cloudProjectId.isNotBlank()) {
-                put("x-goog-user-project", cfg.cloudProjectId.trim())
+            val modelLabel = GeminiRestClient.normalizeModelId(cfg.customModel.ifBlank { cfg.provider.defaultModel })
+            val friendly = if (cfg.provider == LilyAiProvider.GEMINI) {
+                GeminiRestClient.formatFriendlyErrorVi(ex, modelLabel, GeminiRestClient.getSigningCertSha1Hex(ctx))
+            } else {
+                ex.message?.take(150) ?: ex.javaClass.simpleName
             }
+            "Alily chưa kết nối được tới **${cfg.provider.label}**:\n$friendly\n\nMở biểu tượng ⚙️ → bấm **Kiểm tra kết nối Gemini 2.5 Flash** để chẩn đoán chi tiết!" to "Lỗi kết nối"
         }
-
-        var lastError: Throwable? = null
-        for (modelId in modelsToTry) {
-            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
-            val attempt = runCatching { postJson(endpoint, payload, headers = headers) }
-            if (attempt.isSuccess) {
-                val root = JSONObject(attempt.getOrThrow())
-                val cand = root.optJSONArray("candidates")?.optJSONObject(0)
-                val parts = cand?.optJSONObject("content")?.optJSONArray("parts")
-                val text = buildString {
-                    if (parts != null) {
-                        for (i in 0 until parts.length()) {
-                            append(parts.optJSONObject(i)?.optString("text").orEmpty())
-                        }
-                    }
-                }.trim()
-                return text.ifBlank { "Gemini không trả về nội dung lúc này. Bạn hãy thử hỏi lại nhé!" }
-            }
-            lastError = attempt.exceptionOrNull()
-            val errMsg = lastError?.message.orEmpty()
-            // Chỉ thử model dự phòng khi gặp 404 (model preview chưa mở cho tài khoản)
-            if (!errMsg.contains("404")) break
-        }
-        throw lastError ?: RuntimeException("Không thể kết nối Gemini API")
     }
 
     private fun callOpenAiCompatibleRest(

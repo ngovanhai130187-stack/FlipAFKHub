@@ -246,12 +246,15 @@ class CoverActivity : ComponentActivity() {
         PixdeskAutoUpdater.checkForUpdatesAsync(force = false)
         CoverSessionStore.markPixdeskCoverActive()
         AccessibilityGuardManager.restoreIfSuspended(this)
-        if (!repairedCoverGeometryOnce) {
-            repairedCoverGeometryOnce = true
-            val coverId = displayProfileState.value?.coverDisplayId
-                ?: runCatching { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.displayId else null }.getOrNull()
-            if (coverId != null && coverId != Display.DEFAULT_DISPLAY) {
-                WirelessAdbEngine.resetCoverDisplayGeometrySafeAsync(coverId)
+        val activeCoverId = displayProfileState.value?.coverDisplayId
+            ?: runCatching { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.displayId else null }.getOrNull()
+        if (activeCoverId != null && activeCoverId != Display.DEFAULT_DISPLAY) {
+            if (!repairedCoverGeometryOnce) {
+                repairedCoverGeometryOnce = true
+                WirelessAdbEngine.resetCoverDisplayGeometrySafeAsync(activeCoverId)
+            } else if (appRepository.loadPixdeskSettings().coverCutoutMode != CoverCutoutRatioMode.MINI_DESKTOP.id) {
+                // Idempotent: chỉ reset wm size/density khi trước đó có override (không làm nháy màn!)
+                CoverTaskGuard.resetCoverGeometryCleanAsync(applicationContext, activeCoverId, force = false)
             }
         }
     }

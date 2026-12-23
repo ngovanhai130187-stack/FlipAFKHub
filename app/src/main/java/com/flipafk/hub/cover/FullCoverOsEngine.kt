@@ -205,6 +205,7 @@ object SafeRollbackWatchdog {
         val token = "/data/local/tmp/pixdesk_wm_ok_${System.currentTimeMillis()}"
         activeTokenPath = token
         activeDisplayId = coverDisplayId
+        CoverTaskGuard.markCustomGeometryApplied(true)
 
         WirelessAdbEngine.execShellAsync(
             "wm density $safeDpi -d $coverDisplayId; " +
@@ -248,6 +249,7 @@ object SafeRollbackWatchdog {
         }
         activeTokenPath = null
         activeDisplayId = Display.INVALID_DISPLAY
+        CoverTaskGuard.markCustomGeometryApplied(false)
         _state.value = RollbackGuardState()
     }
 }

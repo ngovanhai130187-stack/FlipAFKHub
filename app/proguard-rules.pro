@@ -1,4 +1,19 @@
+# Giữ nguyên toàn bộ lớp của Pixdesk (bao gồm DTO Gemini REST, CoverTaskGuard, QuickPanel, Keystore)
 -keep class com.flipafk.hub.** { *; }
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
+
+# Giữ nguyên các mô hình phản hồi JSON / Kotlin Coroutines / Metadata trong bản Release (chống crash R8)
+-keepattributes Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, *Annotation*
+-keep class org.json.** { *; }
+-keep class kotlinx.coroutines.** { *; }
+-dontwarn kotlinx.coroutines.**
+-keepclassmembers class kotlinx.coroutines.android.AndroidDispatcherFactory { *; }
+-keepclassmembers class kotlinx.coroutines.android.AndroidExceptionPreHandler { *; }
+
+# Giữ nguyên thư viện Wireless ADB, TLS/Conscrypt & Android Keystore Crypto
 -keep class io.github.muntashirakon.adb.** { *; }
 -dontwarn io.github.muntashirakon.adb.**
 -keep class io.github.muntashirakon.crypto.** { *; }

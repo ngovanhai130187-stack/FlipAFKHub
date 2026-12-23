@@ -415,11 +415,15 @@ object CoverAppLauncher {
         if (targetDisplayId == currentDisplayId) {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             val isOnCoverDisplay = currentDisplayId != Display.DEFAULT_DISPLAY
+            if (isOnCoverDisplay && com.flipafk.hub.cover.CoverTaskGuard.shouldDebounceEvent("launch:$currentDisplayId:$packageName", 300L)) {
+                return LaunchResult(true, true, currentDisplayId)
+            }
 
             fun performCoverOrLocalStart() {
                 if (isOnCoverDisplay) {
                     CoverSessionStore.recordCoverUserAppLaunch(packageName)
-                    // CHỈ dùng Wireless ADB khi THỰC SỰ đang kết nối (isConnected), KHÔNG chờ timeout khi chỉ mới ghép nối gây giật/trễ!
+                    // CHỈ dùng Wireless ADB khi THỰC SỰ đang kết nối (isConnected), luôn dùng WINDOWING_MODE_FULLSCREEN (1),
+                    // TUYỆT ĐỐI không gán launchBounds hay Freeform trên màn hình ngoài!
                     if (WirelessAdbEngine.isConnected()) {
                         WirelessAdbEngine.launchAppOnCoverDisplayAsync(
                             packageName = packageName,
@@ -433,6 +437,7 @@ object CoverAppLauncher {
                                     Intent.FLAG_ACTIVITY_NO_ANIMATION
                                 val coverOpts = ActivityOptions.makeCustomAnimation(launcherCtx, 0, 0).apply {
                                     launchDisplayId = currentDisplayId
+                                    setLaunchBounds(null)
                                 }
                                 runCatching { launcherCtx.startActivity(launchIntent, coverOpts.toBundle()) }
                             }
@@ -441,12 +446,13 @@ object CoverAppLauncher {
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         val launcherCtx = resolveLaunchContext(context)
-                        // Mở app mượt 0ms không nhảy giựt/co khung pop-up trên Màn hình ngoài Flex Window!
+                        // Mở app Fullscreen 100% vừa khít khung Màn hình ngoài Flex Window (KHÔNG launchBounds / KHÔNG Freeform!)
                         launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                             Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
                             Intent.FLAG_ACTIVITY_NO_ANIMATION
                         val coverOpts = ActivityOptions.makeCustomAnimation(launcherCtx, 0, 0).apply {
                             launchDisplayId = currentDisplayId
+                            setLaunchBounds(null)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                                 runCatching {
                                     setPendingIntentBackgroundActivityStartMode(
@@ -560,8 +566,10 @@ object CoverAppLauncher {
 
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val targetDisp = dm.getDisplay(targetDisplayId)
+        val targetIsCoverDisplay = targetDisp != null && com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(targetDisp)
         if (targetDisp != null && targetDisp.state != Display.STATE_OFF) {
-            if (tryStartStrictlyOnExternalDisplay(context, packageName, resolvedActivity, targetDisp, placement)) {
+            val effectivePlacement = if (targetIsCoverDisplay) DexWindowPlacement.FULLSCREEN else placement
+            if (tryStartStrictlyOnExternalDisplay(context, packageName, resolvedActivity, targetDisp, effectivePlacement)) {
                 return LaunchResult(true, true, targetDisplayId)
             }
         }

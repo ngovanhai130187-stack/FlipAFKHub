@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — One UI 9 Top Pull-Down Panel · Full Cover OS · DeX" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Cover Fullscreen/ANR & Gemini 2.5 Flash" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — One UI 9 Top Pull-Down Panel · Full Cover OS · DeX" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Cover Fullscreen/ANR & Gemini 2.5 Flash" \
               --notes-file release-notes.md \
               --latest
           fi
