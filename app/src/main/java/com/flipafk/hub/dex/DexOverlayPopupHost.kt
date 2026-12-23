@@ -651,7 +651,7 @@ class DexOverlayPopupHost(
         }
 
         tileRow(listOf(
-            Triple(if (st.wifiEnabled) "Wi-Fi · Bật" else "Wi-Fi", st.wifiEnabled) { quickActions.toggleWifiDirect(onRefreshed = {}) },
+            Triple(if (st.wifiConnected) "Wi-Fi · Bật" else "Wi-Fi", st.wifiConnected) { quickActions.toggleWifiDirect(onRefreshed = {}) },
             Triple(if (st.bluetoothEnabled) "BT · Bật" else "Bluetooth", st.bluetoothEnabled) { quickActions.toggleBluetoothDirect(onRefreshed = {}) },
             Triple("K.làm phiền", st.dndEnabled) { quickActions.toggleDnd() }
         ))
