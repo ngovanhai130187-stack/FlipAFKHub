@@ -566,9 +566,12 @@ fun PixdeskApp(
                                         } else {
                                             Toast.makeText(
                                                 context,
-                                                res.message ?: "Không mở được ${app.label} trên màn rời #$extId. Hãy kiểm tra Gỡ lỗi Wi-Fi.",
+                                                res.message ?: "Không mở được ${app.label} trên màn rời #$extId. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần.",
                                                 Toast.LENGTH_LONG
                                             ).show()
+                                            if (!WirelessAdbEngine.isConnected()) {
+                                                showWirelessAdbDialog = true
+                                            }
                                         }
                                     }
                                 }

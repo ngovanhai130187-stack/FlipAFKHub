@@ -95,6 +95,7 @@ class DexDesktopActivity : ComponentActivity() {
             finish()
             return
         }
+        CoverAppLauncher.registerExternalDesktopActivity(this, currentDisplayId)
 
         runCatching { enableEdgeToEdge() }
         runCatching { enterImmersiveDesktopMode() }
@@ -149,6 +150,9 @@ class DexDesktopActivity : ComponentActivity() {
         super.onResume()
         val dispId = safeDisplayId()
         activeDisplayId = dispId
+        if (dispId != Display.DEFAULT_DISPLAY) {
+            CoverAppLauncher.registerExternalDesktopActivity(this, dispId)
+        }
         // Đảm bảo Taskbar nổi + PopupHost + Con trỏ luôn sẵn sàng trên màn hình rời khi quay về Desktop!
         if (dispId != Display.DEFAULT_DISPLAY &&
             !CoverWorkspaceService.isSystemTaskbarActive &&
@@ -161,6 +165,7 @@ class DexDesktopActivity : ComponentActivity() {
     override fun onDestroy() {
         if (activeDisplayId == safeDisplayId()) {
             activeDisplayId = null
+            CoverAppLauncher.registerExternalDesktopActivity(null, Display.INVALID_DISPLAY)
         }
         super.onDestroy()
     }

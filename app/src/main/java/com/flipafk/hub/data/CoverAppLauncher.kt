@@ -52,8 +52,30 @@ object CoverAppLauncher {
     @Volatile
     private var foregroundActivityRef: WeakReference<Activity>? = null
 
+    @Volatile
+    private var externalDesktopActivityRef: WeakReference<Activity>? = null
+
+    @Volatile
+    private var externalDesktopActivityDisplayId: Int = Display.INVALID_DISPLAY
+
     fun registerForegroundActivity(activity: Activity?) {
         foregroundActivityRef = activity?.let { WeakReference(it) }
+    }
+
+    fun registerExternalDesktopActivity(activity: Activity?, displayId: Int) {
+        if (activity == null || displayId == Display.INVALID_DISPLAY || displayId == Display.DEFAULT_DISPLAY) {
+            externalDesktopActivityRef = null
+            externalDesktopActivityDisplayId = Display.INVALID_DISPLAY
+        } else {
+            externalDesktopActivityRef = WeakReference(activity)
+            externalDesktopActivityDisplayId = displayId
+        }
+    }
+
+    fun getExternalDesktopActivity(displayId: Int): Activity? {
+        if (displayId != externalDesktopActivityDisplayId) return null
+        val live = externalDesktopActivityRef?.get()
+        return if (live != null && !live.isFinishing && !live.isDestroyed) live else null
     }
 
     fun getForegroundActivity(): Activity? {
@@ -261,9 +283,8 @@ object CoverAppLauncher {
         )
 
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
-            // Tầng 1 (CHỈ chạy khi ADB Wi-Fi đang kết nối THẬT -> 0ms chờ timeout khi không bật ADB!):
-            // Mở bằng `am start --display <extId>` và căn đúng `bounds` trừ chiều cao Taskbar cho cả 4 chế độ!
-            if (WirelessAdbEngine.isConnected()) {
+            // Tầng 1: Nếu Wireless ADB đang kết nối HOẶC đã ghép nối sẵn -> tự nối lại nhanh trong background và mở app trên display rời!
+            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 WirelessAdbEngine.launchAppOnExternalDisplayAsync(
                     packageName = packageName,
@@ -345,10 +366,15 @@ object CoverAppLauncher {
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val targetDisplayId = targetDisp.displayId
-        val launcherCtx = resolveLaunchContext(context)
+        // Ưu tiên Activity ĐANG CHẠY TRỰC TIẾP trên màn hình rời (DexDesktopActivity) -> vượt kiểm tra cross-display của Android 14/15/16 KHÔNG cần ADB!
+        val dexActivityOnTarget = getExternalDesktopActivity(targetDisplayId)
+        val launcherCtx = dexActivityOnTarget ?: resolveLaunchContext(context)
         val isSensitive = BankingAppCompat.isBankingOrSensitiveApp(packageName)
         val launchIntent = resolveLaunchIntent(launcherCtx, packageName, resolvedActivity) ?: return false
-        launchIntent.flags = if (isSensitive) {
+        val cleanIntent = Intent(launchIntent).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        }
+        launchIntent.flags = if (isSensitive || placement == DexWindowPlacement.FULLSCREEN) {
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         } else {
             Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -356,7 +382,7 @@ object CoverAppLauncher {
                 Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
 
-        if (requireDisplayAllowed && !canStartActivityOnDisplay(launcherCtx, targetDisplayId, launchIntent)) {
+        if (requireDisplayAllowed && dexActivityOnTarget == null && !canStartActivityOnDisplay(launcherCtx, targetDisplayId, cleanIntent)) {
             return false
         }
 
@@ -372,13 +398,27 @@ object CoverAppLauncher {
         val optsWithBounds = buildDisplayOptions(targetDisplayId, bounds).toBundle()
         val optsPlain = buildDisplayOptions(targetDisplayId, null).toBundle()
 
-        // 1. Ưu tiên cao nhất: Gọi startActivity() TRỰC TIẾP từ Foreground Activity (MainActivity/CoverActivity đang mở Touchpad)
-        //    -> Android 14/15/16 KHÔNG BAO GIỜ chặn BAL!
+        // 1. Ưu tiên cao nhất: Gọi startActivity() TRỰC TIẾP từ DexDesktopActivity (trên màn rời) hoặc Foreground Activity
+        //    Thử đủ 3 mức: có bounds -> không bounds -> cleanIntent bỏ MULTIPLE_TASK (tương thích One UI chưa bật Freeform)!
         if (launcherCtx is Activity) {
             if (runCatching { launcherCtx.startActivity(launchIntent, optsWithBounds); true }.getOrDefault(false)) {
                 return true
             }
             if (bounds != null && runCatching { launcherCtx.startActivity(launchIntent, optsPlain); true }.getOrDefault(false)) {
+                return true
+            }
+            if (runCatching { launcherCtx.startActivity(cleanIntent, optsPlain); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+
+        // 1.5 Dự phòng DisplayContext gắn trực tiếp vào targetDisp
+        val dispCtx = runCatching { context.createDisplayContext(targetDisp) }.getOrNull()
+        if (dispCtx != null) {
+            if (runCatching { dispCtx.startActivity(cleanIntent, optsWithBounds); true }.getOrDefault(false)) {
+                return true
+            }
+            if (runCatching { dispCtx.startActivity(cleanIntent, optsPlain); true }.getOrDefault(false)) {
                 return true
             }
         }
