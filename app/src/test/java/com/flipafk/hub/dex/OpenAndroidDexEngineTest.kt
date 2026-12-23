@@ -124,8 +124,8 @@ class OpenAndroidDexEngineTest {
               Task{abc123 #10 type=standard A=10100:com.android.settings bounds=Rect(0, 0 - 1080, 2640) mode=fullscreen}
             Display #2 (activities from top to bottom):
               Task{def456 #42 type=standard A=10200:com.android.chrome bounds=Rect(120, 40 - 1120, 920) mode=freeform}
-              Task{ghi789 #41 type=standard A=10201:com.flipafk.hub bounds=Rect(0, 0 - 1920, 1080) mode=fullscreen}
-              Task{jkl012 #40 type=standard A=10202:com.google.android.youtube bounds=Rect(960, 0 - 1920, 1032) mode=freeform}
+              Task{789abc #41 type=standard A=10201:com.flipafk.hub bounds=Rect(0, 0 - 1920, 1080) mode=fullscreen}
+              Task{012fed #40 type=standard A=10202:com.google.android.youtube bounds=Rect(960, 0 - 1920, 1032) mode=freeform}
         """.trimIndent()
 
         val tasks = DexFreeformWindowManager.parseTasksOnDisplay(sampleDump, displayId = 2)
