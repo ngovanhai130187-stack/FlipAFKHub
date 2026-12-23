@@ -60,9 +60,12 @@ import com.flipafk.hub.keyboard.VietnameseTelexEngine
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.dex.DexSystemTaskbar
 import com.flipafk.hub.dex.DexTaskbarActions
+import com.flipafk.hub.fold.DeviceFoldMode
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.WindowSessionCard
+import com.flipafk.hub.quickpanel.OneUi9QuickPanelBus
 import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.quickpanel.TopPullDownOverlayHost
 import kotlinx.coroutines.CoroutineScope
@@ -274,9 +277,83 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = scheduleOverlaySync(force = true)
-        override fun onDisplayRemoved(displayId: Int) = scheduleOverlaySync(force = true)
-        override fun onDisplayChanged(displayId: Int) = scheduleOverlaySync(force = false)
+        override fun onDisplayAdded(displayId: Int) {
+            DeviceFoldStateMachine.evaluateNow("a11y_added_$displayId")
+            scheduleOverlaySync(force = true)
+        }
+        override fun onDisplayRemoved(displayId: Int) {
+            DeviceFoldStateMachine.evaluateNow("a11y_removed_$displayId")
+            scheduleOverlaySync(force = true)
+        }
+        override fun onDisplayChanged(displayId: Int) {
+            // KHÔNG BAO GIỜ trì hoãn 260ms khi màn hình trong (Display #0) vừa bật sáng (mở gập máy)!
+            val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            val innerNowOn = defDisp != null && defDisp.state == Display.STATE_ON
+            if (displayId == Display.DEFAULT_DISPLAY && innerNowOn) {
+                DeviceFoldStateMachine.evaluateNow("a11y_inner_awake")
+                if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL) {
+                    restoreInnerScreenImmediately()
+                }
+                syncAllDisplayOverlays(force = true)
+                return
+            }
+            scheduleOverlaySync(force = false)
+        }
+    }
+
+    private val restoreInnerCallback: () -> Unit = { restoreInnerScreenImmediately() }
+
+    /**
+     * KHÔI PHỤC 100% MÀN HÌNH TRONG NGAY TỨC THÌ (< 50ms) KHI MỞ GẬP Z FLIP 5:
+     * - Gỡ sạch toàn bộ lớp phủ (innerLockView, TopPullDown, Drawer, Bàn phím phủ màn ngoài, Con trỏ màn trong)
+     * - Trả quyền chạm, tiêu điểm và phím cứng về trạng thái bình thường của hệ thống!
+     */
+    private fun restoreInnerScreenImmediately() {
+        if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) return
+        val action = Runnable {
+            mainHandler.removeCallbacks(pendingHideNavBarRunnable)
+            mainHandler.removeCallbacks(volDownLongRunnable)
+            mainHandler.removeCallbacks(volUpLongRunnable)
+            volDownDownAtMs = 0L
+            volUpDownAtMs = 0L
+            cachedFoldedCoverId = null
+            wasCoverAwakeFolded = false
+
+            // 1. Gỡ sạch 100% lớp khóa cảm ứng màn trong (nếu có!)
+            innerLockOwnedByDeadMode = false
+            innerLockView?.let { runCatching { defaultWindowManager.removeViewImmediate(it) } }
+            innerLockView = null
+            val curSettings = AppRepository.settingsFlow.value
+            if (curSettings.innerTouchLocked) {
+                appRepository.savePixdeskSettings(curSettings.copy(innerTouchLocked = false))
+                cachedSettings = AppRepository.settingsFlow.value
+            }
+
+            // 2. Gỡ sạch vùng kéo cạnh trên, bảng kéo xuống & ngăn kéo màn ngoài
+            OneUi9QuickPanelBus.collapseActiveCoverPanel()
+            topPullDownHost?.detach()
+            edgePillView?.let { v -> runCatching { edgePillWm?.removeViewImmediate(v) } }
+            edgePillView = null
+            edgePillWm = null
+            _flexEdgePillActiveFlow.value = false
+            hideCoverDrawerSync()
+
+            // 3. Nếu bàn phím nổi đang gắn trên màn ngoài hoặc con trỏ chuột dính trên Display #0 -> gỡ ngay!
+            if (floatingKeyboardView != null && floatingKeyboardDisplayId != Display.DEFAULT_DISPLAY) {
+                hideFloatingKeyboardSync()
+            }
+            if (isMouseOverlayVisible && cursorDisplayId == Display.DEFAULT_DISPLAY) {
+                hideMouseCursorSync()
+            }
+            if (virtualNavBarView != null && virtualNavBarDisplayId != Display.DEFAULT_DISPLAY) {
+                hideVirtualNavBarSync()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run()
+        } else {
+            mainHandler.postAtFrontOfQueue(action)
+        }
     }
 
     private fun scheduleOverlaySync(force: Boolean) {
@@ -298,6 +375,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         cachedSettings = appRepository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
         QuickTileOrderStore.init(applicationContext)
+        DeviceFoldStateMachine.start(applicationContext)
+        DeviceFoldStateMachine.registerRestoreInnerCallback(restoreInnerCallback)
         topPullDownHost = TopPullDownOverlayHost(
             hostContext = this,
             appRepository = appRepository,
@@ -344,10 +423,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (event == null) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
-        // Siêu nhẹ 0.001ms: đọc từ biến bộ nhớ đệm thay vì đọc 30 SharedPreferences & DisplayManager IPC trên Main Thread!
+        // Siêu nhẹ 0.001ms: nếu máy đang MỞ GẬP BÌNH THƯỜNG (UNFOLDED_NORMAL) -> TUYỆT ĐỐI không can thiệp màn hình trong!
+        val foldMode = DeviceFoldStateMachine.state.value.mode
+        if (foldMode == DeviceFoldMode.UNFOLDED_NORMAL || foldMode == DeviceFoldMode.DEX_EXTERNAL_ACTIVE) return
         val settings = cachedSettings
         if (!settings.pixdeskEnabled) return
-        val coverId = cachedFoldedCoverId ?: if (settings.deadInnerScreenLockEnabled) {
+        val coverId = cachedFoldedCoverId ?: if (foldMode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK && settings.deadInnerScreenLockEnabled) {
             findAnyBuiltInCoverDisplayId()
         } else {
             null
@@ -628,7 +709,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (keyguardManager.isKeyguardLocked) {
             return super.onKeyEvent(event)
         }
-        val coverActiveOrDeadLock = cachedFoldedCoverId != null || settings.deadInnerScreenLockEnabled
+        // Khi mở gập màn trong bình thường -> TUYỆT ĐỐI trả nguyên sự kiện phím âm lượng về hệ thống Android!
+        val foldMode = DeviceFoldStateMachine.state.value.mode
+        if (foldMode == DeviceFoldMode.UNFOLDED_NORMAL || foldMode == DeviceFoldMode.DEX_EXTERNAL_ACTIVE) {
+            return super.onKeyEvent(event)
+        }
+        val coverActiveOrDeadLock = cachedFoldedCoverId != null ||
+            (foldMode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK && settings.deadInnerScreenLockEnabled)
         if (!coverActiveOrDeadLock) {
             return super.onKeyEvent(event)
         }
@@ -736,6 +823,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        DeviceFoldStateMachine.unregisterRestoreInnerCallback(restoreInnerCallback)
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         if (screenWakeReceiverRegistered) {
             runCatching { unregisterReceiver(screenWakeReceiver) }
@@ -866,8 +954,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
             val activeCover = findActiveCoverDisplay()
             val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
-            val isNowCoverAwakeFolded = activeCover != null && (defaultDisp == null || defaultDisp.state != Display.STATE_ON)
+            val foldMode = DeviceFoldStateMachine.state.value.mode
+            val isNowCoverAwakeFolded = foldMode != DeviceFoldMode.UNFOLDED_NORMAL &&
+                activeCover != null &&
+                (defaultDisp == null || defaultDisp.state != Display.STATE_ON)
             cachedFoldedCoverId = if (isNowCoverAwakeFolded) activeCover?.displayId else null
+
+            // ƯU TIÊN CAO NHẤT: Nếu máy đang MỞ GẬP BÌNH THƯỜNG (UNFOLDED_NORMAL) -> khôi phục 100% màn hình trong ngay lập tức!
+            if (foldMode == DeviceFoldMode.UNFOLDED_NORMAL) {
+                restoreInnerScreenImmediately()
+            }
 
             // Nếu đang trong Chế độ An toàn Ngân hàng -> giữ toàn bộ lớp phủ Pixdesk ẩn sạch để app ngân hàng nhận chạm 100%!
             if (activeBankingPackage != null && settings.bankingSafeModeEnabled) {
@@ -926,12 +1022,13 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // 1.7. Chế độ Khóa màn trong hỏng (Full Cover OS — Dead Inner Screen Lock):
-            if (settings.pixdeskEnabled && settings.deadInnerScreenLockEnabled) {
+            // 1.7. Chế độ Khóa màn trong hỏng (CHỈ bật khi trạng thái là INNER_BROKEN_MANUAL_LOCK đã xác nhận 2 bước!):
+            if (settings.pixdeskEnabled && foldMode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK && settings.deadInnerScreenLockEnabled) {
                 if (innerLockView == null) {
                     innerLockOwnedByDeadMode = true
                     showInnerTouchLockInternal {
                         innerLockOwnedByDeadMode = false
+                        DeviceFoldStateMachine.setManualInnerBrokenLock(false)
                         val cur = AppRepository.settingsFlow.value
                         if (cur.deadInnerScreenLockEnabled) {
                             appRepository.savePixdeskSettings(cur.copy(deadInnerScreenLockEnabled = false))
@@ -939,7 +1036,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-            } else if (innerLockOwnedByDeadMode) {
+            } else if (innerLockOwnedByDeadMode || (foldMode == DeviceFoldMode.UNFOLDED_NORMAL && innerLockView != null)) {
                 innerLockOwnedByDeadMode = false
                 hideInnerTouchLockInternal()
             }
@@ -1761,23 +1858,58 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private fun showInnerTouchLockInternal(onUnlockedByUser: () -> Unit) {
         mainHandler.post {
             if (innerLockView != null) return@post
+            val settings = AppRepository.settingsFlow.value
+            val foldMode = DeviceFoldStateMachine.state.value.mode
+            // An toàn tuyệt đối: nếu đang mở gập bình thường và người dùng không chủ động bật khoá -> không gắn overlay!
+            if (foldMode == DeviceFoldMode.UNFOLDED_NORMAL && !settings.deadInnerScreenLockEnabled && !settings.innerTouchLocked) {
+                return@post
+            }
             val container = FrameLayout(this).apply {
                 setBackgroundColor(Color.parseColor("#E6000000"))
             }
-            val hint = TextView(this).apply {
-                text = "Đang khoá cảm ứng màn trong\nNhấn GIỮ vào đây để mở khoá"
-                textSize = 14f
-                setTextColor(Color.parseColor("#E2E8F0"))
-                gravity = Gravity.CENTER
-                setPadding(36, 24, 36, 24)
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(40, 32, 40, 32)
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#FF111827"))
                     cornerRadius = 40f
                     setStroke(2, Color.parseColor("#334155"))
                 }
             }
+            val hint = TextView(this).apply {
+                text = "Đang khoá cảm ứng màn hình trong"
+                textSize = 14f
+                setTextColor(Color.parseColor("#E2E8F0"))
+                gravity = Gravity.CENTER
+            }
+            val unlockBtn = TextView(this).apply {
+                text = "MỞ KHÓA MÀN TRONG NGAY"
+                textSize = 13.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding(42, 22, 42, 22)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#FFEF4444"))
+                    cornerRadius = 32f
+                }
+                setOnClickListener {
+                    DeviceFoldStateMachine.setManualInnerBrokenLock(false)
+                    hideInnerTouchLockInternal()
+                    onUnlockedByUser()
+                }
+            }
+            box.addView(hint)
+            box.addView(
+                unlockBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = 24 }
+            )
             container.addView(
-                hint,
+                box,
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -1785,7 +1917,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 )
             )
             container.setOnTouchListener { _, _ -> true }
-            hint.setOnLongClickListener {
+            box.setOnLongClickListener {
+                DeviceFoldStateMachine.setManualInnerBrokenLock(false)
                 hideInnerTouchLockInternal()
                 onUnlockedByUser()
                 true
@@ -1807,8 +1940,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun hideInnerTouchLockInternal() {
-        mainHandler.post {
-            innerLockView?.let { runCatching { defaultWindowManager.removeView(it) } }
+        mainHandler.postAtFrontOfQueue {
+            innerLockView?.let { runCatching { defaultWindowManager.removeViewImmediate(it) } }
             innerLockView = null
         }
     }
@@ -3391,14 +3524,26 @@ class FlipControlAccessibilityService : AccessibilityService() {
             return instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false
         }
 
+        fun getTopUserPackageOnDisplay(displayId: Int): String? {
+            val svc = instanceRef?.get() ?: return null
+            val top = svc.detectTopPackageOnDisplay(displayId)
+            return top.takeIf { it.isNotBlank() && it != svc.packageName && !svc.isSystemUiOrLauncher(it) }
+        }
+
         fun performHome(): Boolean {
             val svc = instanceRef?.get() ?: return false
             val cover = svc.findActiveCoverDisplay()
             val def = svc.displayManager.getDisplay(Display.DEFAULT_DISPLAY)
             val folded = cover != null && (def == null || def.state != Display.STATE_ON)
             val settings = svc.cachedSettings
-            if (folded && settings.replaceSamsungCoverHome) {
-                svc.launchCoverWorkspaceOnDisplay(cover!!.displayId, resetToDefault = true)
+            if (folded) {
+                // Luôn gửi GLOBAL_ACTION_HOME để thoát hẳn game/app đang chiếm màn hình ngoài TRƯỚC, rồi đưa CoverActivity lên trên!
+                svc.performGlobalAction(GLOBAL_ACTION_HOME)
+                if (settings.replaceSamsungCoverHome) {
+                    svc.mainHandler.postDelayed({
+                        svc.launchCoverWorkspaceOnDisplay(cover!!.displayId, resetToDefault = true)
+                    }, 90L)
+                }
                 return true
             }
             return svc.performGlobalAction(GLOBAL_ACTION_HOME)

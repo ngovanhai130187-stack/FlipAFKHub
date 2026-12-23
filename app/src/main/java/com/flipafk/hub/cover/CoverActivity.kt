@@ -39,6 +39,8 @@ import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
+import com.flipafk.hub.fold.DeviceFoldMode
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.quickpanel.QuickTileOrderStore
@@ -70,6 +72,17 @@ class CoverActivity : ComponentActivity() {
     private var coverServiceStartedOnce = false
     private var dexPresentation: DexPcPresentation? = null
     private var launchedDexDisplayId: Int? = null
+    private var foldingFeatureJob: kotlinx.coroutines.Job? = null
+    private val unfoldRestoreCallback: () -> Unit = {
+        val prof = displayProfileState.value
+        val onInnerDisplay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            runCatching { display?.displayId == Display.DEFAULT_DISPLAY }.getOrDefault(false)
+        if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL &&
+            (onInnerDisplay || (prof != null && !prof.isCompactCover)) && !isFinishing
+        ) {
+            finish()
+        }
+    }
     private val debouncedProfileRunnable = Runnable { refreshProfile(force = false) }
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -107,6 +120,9 @@ class CoverActivity : ComponentActivity() {
         SnapdragonThermalRamGovernor.start(applicationContext)
         AppDisplayProfileStore.init(applicationContext)
         QuickTileOrderStore.init(applicationContext)
+        DeviceFoldStateMachine.start(applicationContext)
+        DeviceFoldStateMachine.registerRestoreInnerCallback(unfoldRestoreCallback)
+        foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this)
         DexPeripheralManager.start(applicationContext)
         WirelessAdbEngine.init(applicationContext)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
@@ -116,13 +132,18 @@ class CoverActivity : ComponentActivity() {
         CoverSessionStore.markPixdeskCoverActive()
         refreshProfile()
 
-        // CHẶN 100% LỖI NHẢY QUA NHẢY LẠI: Bấm nút Back ở Màn hình ngoài KHÔNG ĐÓNG CoverActivity về màn mặc định Samsung!
+        // CHỈ giữ Back ở Màn hình ngoài khi máy thực sự đang gập! Nếu đã mở màn trong -> thoát gọn để trả 100% quyền cho màn trong!
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (displayProfileState.value?.isCompactCover != true ||
+                    DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL
+                ) {
+                    finish()
+                    return
+                }
                 if (CoverSessionStore.state.value.activeCoverTab != CoverTab.APPS) {
                     CoverSessionStore.selectTab(CoverTab.APPS)
                 }
-                // Đã ở tab Ứng dụng mặc định -> giữ nguyên màn hình Pixdesk, không thoát ra Samsung Cover Home!
             }
         })
 
@@ -287,6 +308,8 @@ class CoverActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        DeviceFoldStateMachine.unregisterRestoreInnerCallback(unfoldRestoreCallback)
+        foldingFeatureJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         dismissExternalPresentation()
         super.onDestroy()

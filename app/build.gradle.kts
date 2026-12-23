@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // Tự động tăng versionCode mỗi lượt build GitHub Actions để Android luôn cho phép "Cập nhật" đè không cần gỡ app cũ!
         versionCode = 10 + ciRunNumber
-        versionName = "V1.1.3"
+        versionName = "V1.1.4"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -99,6 +99,7 @@ dependencies {
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.window:window:1.3.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")

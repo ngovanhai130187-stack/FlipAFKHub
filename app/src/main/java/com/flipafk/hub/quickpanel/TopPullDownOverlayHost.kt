@@ -39,6 +39,8 @@ import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.fold.DeviceFoldMode
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.QuickToolId
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -92,6 +94,11 @@ class TopPullDownOverlayHost(
 
     fun attach(coverDisplay: Display) {
         mainHandler.post {
+            // TUYỆT ĐỐI KHÔNG gắn lớp phủ kéo màn ngoài khi máy đang mở gập màn trong bình thường!
+            if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL) {
+                detach()
+                return@post
+            }
             QuickTileOrderStore.init(hostContext)
             val cfg = QuickTileOrderStore.config.value
             if (!cfg.pullEnabled) {
@@ -276,25 +283,22 @@ class TopPullDownOverlayHost(
                             if (routingToCompose) {
                                 composeCtrl?.updateViewportHeight(screenH)
                                 composeCtrl?.beginTopPull(activeChannel, startOffsetPx = dy)
-                            } else {
-                                showNativeLiquidGlassSheet(dispCtx, coverDisp, activeChannel, expanded = false)
-                                updateNativeDragOffset(dy, screenH)
+                            } else if (cfg.hapticFeedbackEnabled) {
+                                // Không add Window chiếm focus giữa lúc kéo trên app thứ 3 (tránh cướp chuỗi chạm ACTION_UP!)
+                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             }
                         }
                         if (pulling) {
                             if (routingToCompose) {
                                 OneUi9QuickPanelBus.activeCoverController()?.updatePullOffset(dy, cfg.hapticFeedbackEnabled)
-                            } else {
-                                updateNativeDragOffset(dy, screenH)
-                                if (cfg.hapticFeedbackEnabled) {
-                                    if (!crossedStage1 && dy >= screenH * 0.32f) {
-                                        crossedStage1 = true
-                                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    }
-                                    if (!crossedStage2 && dy >= screenH * 0.65f) {
-                                        crossedStage2 = true
-                                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    }
+                            } else if (cfg.hapticFeedbackEnabled) {
+                                if (!crossedStage1 && dy >= screenH * 0.25f) {
+                                    crossedStage1 = true
+                                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                                if (!crossedStage2 && dy >= screenH * 0.55f) {
+                                    crossedStage2 = true
+                                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 }
                             }
                         }
@@ -310,8 +314,8 @@ class TopPullDownOverlayHost(
                                 OneUi9QuickPanelBus.activeCoverController()?.settleAfterDrag(vy)
                             } else {
                                 when {
-                                    vy <= -950f || (dy < screenH * 0.18f && vy < 800f) -> dismissNativeSheetSync()
-                                    vy >= 1050f || dy >= screenH * 0.52f -> showNativeLiquidGlassSheet(dispCtx, coverDisp, activeChannel, expanded = true)
+                                    vy <= -950f || (dy < screenH * 0.10f && vy < 600f) -> dismissNativeSheetSync()
+                                    vy >= 950f || dy >= screenH * 0.42f -> showNativeLiquidGlassSheet(dispCtx, coverDisp, activeChannel, expanded = true)
                                     else -> showNativeLiquidGlassSheet(dispCtx, coverDisp, activeChannel, expanded = false)
                                 }
                             }
@@ -462,6 +466,48 @@ class TopPullDownOverlayHost(
             if (expanded) dismissNativeSheetSync() else showNativeLiquidGlassSheet(dispCtx, coverDisp, channel, expanded = true)
         })
         card.addView(header)
+
+        // THANH ĐÓNG APP ƯU TIÊN CAO NHẤT — LUÔN HIỆN Ở CẢ NẤC 1 (PEEK) LẪN NẤC 2 (EXPANDED)!
+        // Giúp người dùng 1 kéo + 1 chạm là đóng dứt điểm BẤT KỲ ứng dụng/game nào đang chạy trên màn hình ngoài!
+        val instantCloseBar = LinearLayout(dispCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        }
+        fun topActionBtn(lbl: String, bgHex: String, weight: Float, onTap: () -> Unit): TextView = TextView(dispCtx).apply {
+            text = lbl
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(bgHex))
+                cornerRadius = dp(13).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), weight).apply { setMargins(dp(2), 0, dp(2), 0) }
+            setOnClickListener { onTap() }
+        }
+        instantCloseBar.addView(topActionBtn("✕ Đóng app", "#DC2626", 1.3f) {
+            dismissNativeSheetSync()
+            CoverTaskGuard.closeForegroundAppOnCoverAsync(
+                context = hostContext,
+                coverDisplayId = coverDisp.displayId,
+                forceStopImmediately = true
+            ) { _, msg ->
+                Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
+            }
+        })
+        instantCloseBar.addView(topActionBtn("◀ Back", "#33FFFFFF", 0.85f) {
+            dismissNativeSheetSync()
+            FlipControlAccessibilityService.performBack(coverDisp.displayId)
+        })
+        instantCloseBar.addView(topActionBtn("● Màn chính", "#2563EB", 1.1f) {
+            dismissNativeSheetSync()
+            FlipControlAccessibilityService.performHome()
+            CoverTaskGuard.bringCoverLauncherToFront(hostContext, coverDisp.displayId)
+        })
+        card.addView(instantCloseBar)
 
         // Chế độ Tách đôi: chuyển nhanh Điều khiển <-> Thông báo
         if (cfg.pullMode == TopPullMode.SPLIT_PULL) {
@@ -809,8 +855,19 @@ class TopPullDownOverlayHost(
             FlipControlAccessibilityService.toggleFloatingKeyboard(coverDispId)
         }
         QuickToolId.INNER_LOCK.id -> Triple("Khóa #0", settings.deadInnerScreenLockEnabled) {
-            appRepository.savePixdeskSettings(settings.copy(deadInnerScreenLockEnabled = !settings.deadInnerScreenLockEnabled))
-            FlipControlAccessibilityService.syncCoverConfig()
+            if (settings.deadInnerScreenLockEnabled || settings.innerTouchLocked) {
+                DeviceFoldStateMachine.setManualInnerBrokenLock(false)
+                appRepository.savePixdeskSettings(settings.copy(deadInnerScreenLockEnabled = false, innerTouchLocked = false))
+                FlipControlAccessibilityService.syncCoverConfig()
+                DeviceFoldStateMachine.dispatchRestoreInnerImmediately("pulldown_unlock")
+                Toast.makeText(appContext, "Đã mở khóa màn hình trong hoàn toàn!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(
+                    appContext,
+                    "Để bật Khóa màn trong hỏng, hãy mở Tổng quan → Full Cover OS (xác nhận 2 bước).",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
         QuickToolId.SCREENSHOT.id -> Triple("Chụp", false) { dismissNativeSheetSync(); FlipControlAccessibilityService.performTakeScreenshot() }
         QuickToolId.LOCK_SCREEN.id -> Triple("Tắt màn", false) { dismissNativeSheetSync(); FlipControlAccessibilityService.performLockScreen() }

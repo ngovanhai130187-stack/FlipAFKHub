@@ -85,6 +85,8 @@ import com.flipafk.hub.cover.CoverTaskGuard
 import com.flipafk.hub.cover.InnerScreenRescueBridge
 import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.*
+import com.flipafk.hub.fold.DeviceFoldMode
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.quickpanel.OneUi9QuickPanelBus
 import com.flipafk.hub.quickpanel.OneUi9QuickPanelSheet
@@ -209,6 +211,8 @@ fun CoverWorkspaceScreen(
     val rollbackState by SafeRollbackWatchdog.state.collectAsState()
     val rescueState by InnerScreenRescueBridge.state.collectAsState()
     val thermalSnap by SnapdragonThermalRamGovernor.state.collectAsState()
+    val foldSnap by DeviceFoldStateMachine.state.collectAsState()
+    var pendingConfirmDeadInnerLock by remember { mutableStateOf(false) }
     val quickPanelCfg by QuickTileOrderStore.config.collectAsState()
     val coverHaptic = LocalHapticFeedback.current
     val topPullController = remember {
@@ -1022,13 +1026,16 @@ fun CoverWorkspaceScreen(
                                                                 context = context,
                                                                 coverDisplayId = targetCoverDisplayId,
                                                                 packageNameHint = card.packageName,
-                                                                forceStopImmediately = false
+                                                                forceStopImmediately = true,
+                                                                onDone = { _, msg ->
+                                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                                }
                                                             )
                                                         }
                                                     },
-                                                    modifier = Modifier.align(Alignment.TopEnd).size(22.dp)
+                                                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp)
                                                 ) {
-                                                    Icon(Icons.Outlined.Close, "Đóng", Modifier.size(14.dp), tint = textSub)
+                                                    Icon(Icons.Outlined.Close, "Đóng", Modifier.size(15.dp), tint = Color(0xFFEF4444))
                                                 }
                                                 Column(
                                                     modifier = Modifier.align(Alignment.Center).padding(top = 8.dp),
@@ -1051,22 +1058,20 @@ fun CoverWorkspaceScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(20.dp))
-                                            .background(cardBg)
+                                            .background(Color(0x28EF4444))
+                                            .border(0.8.dp, Color(0x66EF4444), RoundedCornerShape(20.dp))
                                             .clickable {
-                                                val toClose = sharedState.sessions.map { it.packageName }.filter { it != "com.flipafk.hub" }
-                                                CoverSessionStore.closeAllSessions()
-                                                toClose.firstOrNull()?.let { pkg ->
-                                                    CoverTaskGuard.closeForegroundAppOnCoverAsync(
-                                                        context = context,
-                                                        coverDisplayId = targetCoverDisplayId,
-                                                        packageNameHint = pkg,
-                                                        forceStopImmediately = true
-                                                    )
-                                                } ?: CoverTaskGuard.resetCoverGeometryCleanAsync(context, targetCoverDisplayId, force = false)
+                                                CoverTaskGuard.closeAllCoverAppsAsync(
+                                                    context = context,
+                                                    coverDisplayId = targetCoverDisplayId,
+                                                    onDone = { msg ->
+                                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
                                             }
                                             .padding(horizontal = 20.dp, vertical = 7.dp)
                                     ) {
-                                        Text("Đóng tất cả", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                                        Text("✕ Đóng tất cả", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
                                     }
                                 }
                             }
@@ -1126,16 +1131,26 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Full Cover OS · V1.1.3",
+                                                text = "Full Cover OS · V1.1.4",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = textMain
                                             )
+                                            val foldBadge = when (foldSnap.mode) {
+                                                DeviceFoldMode.UNFOLDED_NORMAL -> "Mở gập · Tự do"
+                                                DeviceFoldMode.FOLDED_COVER_OS -> "Gập · Flex OS"
+                                                DeviceFoldMode.DEX_EXTERNAL_ACTIVE -> "DeX rời"
+                                                DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK -> "Khóa #0"
+                                            }
                                             Text(
-                                                text = thermalSnap.shortBadgeVi,
+                                                text = "$foldBadge · ${thermalSnap.shortBadgeVi}",
                                                 fontSize = 8.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = Color(0xFF38BDF8),
+                                                color = if (foldSnap.mode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) {
+                                                    Color(0xFFF97316)
+                                                } else {
+                                                    Color(0xFF38BDF8)
+                                                },
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -1199,9 +1214,49 @@ fun CoverWorkspaceScreen(
                                             }
                                         }
 
-                                        // Các công tắc cốt lõi Full Cover OS
-                                        CoverSwitchLine("Khóa màn trong hỏng (Dead Inner Lock)", settings.deadInnerScreenLockEnabled, textMain) {
-                                            updateSettings(settings.copy(deadInnerScreenLockEnabled = it))
+                                        // Các công tắc cốt lõi Full Cover OS (Khóa màn trong yêu cầu xác nhận 2 bước!)
+                                        CoverSwitchLine("Khóa màn trong hỏng (Xác nhận 2 bước)", settings.deadInnerScreenLockEnabled, textMain) { wantEnable ->
+                                            if (!wantEnable) {
+                                                pendingConfirmDeadInnerLock = false
+                                                DeviceFoldStateMachine.setManualInnerBrokenLock(false)
+                                                updateSettings(settings.copy(deadInnerScreenLockEnabled = false, innerTouchLocked = false))
+                                                DeviceFoldStateMachine.dispatchRestoreInnerImmediately("cover_switch_off")
+                                                Toast.makeText(context, "Đã MỞ KHÓA màn hình trong hoàn toàn!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                pendingConfirmDeadInnerLock = true
+                                            }
+                                        }
+                                        if (pendingConfirmDeadInnerLock && !settings.deadInnerScreenLockEnabled) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color(0x28F97316))
+                                                    .border(0.9.dp, Color(0x88F97316), RoundedCornerShape(14.dp))
+                                                    .padding(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "⚠ CHỈ bật nếu màn hình trong đã hỏng hoàn toàn! Khi bật, màn hình trong sẽ bị chặn chạm. (Nhấn giữ Vol− hoặc mở lại công tắc này để hủy)",
+                                                    fontSize = 9.sp,
+                                                    color = Color(0xFFFED7AA),
+                                                    lineHeight = 12.sp
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    CoverPillBtn("Hủy", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                        pendingConfirmDeadInnerLock = false
+                                                    }
+                                                    CoverPillBtn("Xác nhận khóa (2/2)", true, Color(0xFFEA580C), Color.White, Modifier.weight(1.4f)) {
+                                                        pendingConfirmDeadInnerLock = false
+                                                        DeviceFoldStateMachine.setManualInnerBrokenLock(true)
+                                                        updateSettings(settings.copy(deadInnerScreenLockEnabled = true))
+                                                        Toast.makeText(context, "Đã bật chế độ Khóa màn trong (Xác nhận 2/2)", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
                                         }
                                         CoverSwitchLine("Phím âm lượng khẩn cấp (Vol−/Vol+)", settings.emergencyHardwareKeysEnabled, textMain) {
                                             updateSettings(settings.copy(emergencyHardwareKeysEnabled = it))

@@ -53,6 +53,8 @@ import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.fold.DeviceFoldMode
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.*
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -114,7 +116,17 @@ fun PixdeskApp(
     val sessions = coverSharedState.sessions
 
     var localInnerLockOverlayVisible by remember { mutableStateOf(false) }
+    var showConfirmInnerLockDialog by remember { mutableStateOf(false) }
+    val foldSnap by DeviceFoldStateMachine.state.collectAsState()
     var isMouseModeActive by remember { mutableStateOf(false) }
+
+    // Bắt buộc tự gỡ màn khóa cảm ứng nếu máy chuyển sang UNFOLDED_NORMAL
+    LaunchedEffect(foldSnap.mode, foldSnap.unfoldRestoreNonce) {
+        if (foldSnap.mode == DeviceFoldMode.UNFOLDED_NORMAL && localInnerLockOverlayVisible) {
+            localInnerLockOverlayVisible = false
+            showConfirmInnerLockDialog = false
+        }
+    }
     var mouseCountdownSeconds by remember { mutableStateOf<Int?>(null) }
 
     var showFullControlScreen by remember { mutableStateOf(false) }
@@ -194,15 +206,34 @@ fun PixdeskApp(
         quickActions.refreshNowAsync()
     }
 
-    fun setInnerTouchLocked(enable: Boolean) {
-        updateSettings(settings.copy(innerTouchLocked = enable))
+    fun applyInnerTouchLockedConfirmed(enable: Boolean) {
+        if (!enable) {
+            DeviceFoldStateMachine.setManualInnerBrokenLock(false)
+            updateSettings(settings.copy(innerTouchLocked = false, deadInnerScreenLockEnabled = false))
+            localInnerLockOverlayVisible = false
+            FlipControlAccessibilityService.setInnerTouchLockOverlay(false)
+            DeviceFoldStateMachine.dispatchRestoreInnerImmediately("pixdesk_unlock")
+            return
+        }
+        updateSettings(settings.copy(innerTouchLocked = true))
         if (FlipControlAccessibilityService.isEnabled) {
             localInnerLockOverlayVisible = false
-            FlipControlAccessibilityService.setInnerTouchLockOverlay(enable) {
-                updateSettings(settings.copy(innerTouchLocked = false))
+            FlipControlAccessibilityService.setInnerTouchLockOverlay(true) {
+                DeviceFoldStateMachine.setManualInnerBrokenLock(false)
+                updateSettings(settings.copy(innerTouchLocked = false, deadInnerScreenLockEnabled = false))
             }
         } else {
-            localInnerLockOverlayVisible = enable
+            localInnerLockOverlayVisible = true
+        }
+    }
+
+    fun setInnerTouchLocked(enable: Boolean) {
+        if (!enable) {
+            showConfirmInnerLockDialog = false
+            applyInnerTouchLockedConfirmed(false)
+        } else {
+            // Bắt buộc xác nhận 2 bước tránh bấm nhầm làm khóa/đơ màn hình trong!
+            showConfirmInnerLockDialog = true
         }
     }
 
@@ -981,6 +1012,34 @@ fun PixdeskApp(
                     )
                 }
 
+                if (showConfirmInnerLockDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showConfirmInnerLockDialog = false },
+                        title = { Text("Xác nhận khóa cảm ứng màn hình trong (2/2)") },
+                        text = {
+                            Text(
+                                "Chế độ này sẽ phủ màn hình đen chặn cảm ứng trên màn hình trong (hữu ích khi bỏ túi hoặc khi màn trong bị loạn cảm ứng).\n\n" +
+                                    "Bạn luôn có thể mở khóa ngay bằng nút đỏ trên màn hình, hoặc mở lại nắp máy / nhấn giữ nút Giảm âm lượng."
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showConfirmInnerLockDialog = false
+                                    applyInnerTouchLockedConfirmed(true)
+                                }
+                            ) {
+                                Text("Xác nhận khóa", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showConfirmInnerLockDialog = false }) {
+                                Text("Hủy")
+                            }
+                        }
+                    )
+                }
+
                 AnimatedVisibility(
                     visible = localInnerLockOverlayVisible,
                     enter = fadeIn(tween(180)),
@@ -988,8 +1047,7 @@ fun PixdeskApp(
                 ) {
                     InnerTouchLockOverlay(
                         onUnlock = {
-                            localInnerLockOverlayVisible = false
-                            updateSettings(settings.copy(innerTouchLocked = false))
+                            applyInnerTouchLockedConfirmed(false)
                         }
                     )
                 }

@@ -52,6 +52,7 @@ import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.QuickToolId
@@ -271,9 +272,14 @@ fun OneUi9QuickPanelSheet(
             QuickToolId.INNER_LOCK.id to VerticalQuickTileSpec(
                 QuickToolId.INNER_LOCK.id, "Khóa trong", Icons.Outlined.DoNotTouch, settings.deadInnerScreenLockEnabled, Color(0xFFF97316),
                 onClick = {
-                    val next = !settings.deadInnerScreenLockEnabled
-                    onUpdateSettings(settings.copy(deadInnerScreenLockEnabled = next))
-                    showActionHint(if (next) "Đã bật Khóa chỉ dùng màn phụ" else "Đã tắt Khóa màn trong")
+                    if (settings.deadInnerScreenLockEnabled) {
+                        DeviceFoldStateMachine.setManualInnerBrokenLock(false)
+                        onUpdateSettings(settings.copy(deadInnerScreenLockEnabled = false, innerTouchLocked = false))
+                        DeviceFoldStateMachine.dispatchRestoreInnerImmediately()
+                        showActionHint("Đã TẮT khóa màn trong — khôi phục cảm ứng màn trong 100%!")
+                    } else {
+                        showActionHint("Để tránh khóa nhầm màn trong: vào tab Trạng thái → Full Cover OS xác nhận 2 bước!")
+                    }
                 }
             ),
             QuickToolId.SCREENSHOT.id to VerticalQuickTileSpec(
@@ -852,9 +858,10 @@ fun OneUi9QuickPanelSheet(
                                         FlipControlAccessibilityService.performBack(targetCoverDisplayId)
                                     }
                                     SheetActionChip("▢ Đóng hết", false, Modifier.weight(1f)) {
-                                        CoverSessionStore.closeAllSessions()
-                                        CoverTaskGuard.resetCoverGeometryCleanAsync(context, targetCoverDisplayId, force = false)
-                                        showActionHint("Đã đóng toàn bộ thẻ đa nhiệm")
+                                        controller.collapseImmediately()
+                                        CoverTaskGuard.closeAllCoverAppsAsync(context, targetCoverDisplayId) { msg ->
+                                            showActionHint(msg)
+                                        }
                                     }
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

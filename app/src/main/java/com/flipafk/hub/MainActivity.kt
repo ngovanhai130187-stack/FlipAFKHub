@@ -72,6 +72,7 @@ import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.quickpanel.QuickTileOrderStore
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private var coverServiceStartedOnce = false
     private var repairedCoverGeometryOnce = false
     private var lastDisplayTopologySig: String = ""
+    private var foldingFeatureJob: kotlinx.coroutines.Job? = null
     private val debouncedRefreshRunnable = Runnable { refreshDisplayAndRouting(force = false) }
 
     private val runtimePermissionsLauncher = registerForActivityResult(
@@ -145,6 +147,8 @@ class MainActivity : ComponentActivity() {
         SnapdragonThermalRamGovernor.start(applicationContext)
         AppDisplayProfileStore.init(applicationContext)
         QuickTileOrderStore.init(applicationContext)
+        DeviceFoldStateMachine.start(applicationContext)
+        foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this)
         DexPeripheralManager.start(applicationContext)
         WirelessAdbEngine.init(applicationContext)
         WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
@@ -426,6 +430,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Không gọi lại configureCoverWindowEdgeToEdge trên mỗi onResume -> loại bỏ hoàn toàn hiện tượng giật/chớp khung khi mở & thoát app!
         CoverAppLauncher.registerForegroundActivity(this)
+        DeviceFoldStateMachine.evaluateNow("main_resume")
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         PixdeskAutoUpdater.checkForUpdatesAsync(force = false)
         AccessibilityGuardManager.restoreIfSuspended(this)
@@ -464,6 +469,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        foldingFeatureJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         dismissExternalPresentation()
         dismissCoverPresentation()
@@ -484,6 +490,7 @@ class MainActivity : ComponentActivity() {
             applyMainCoverOrientation(coverAutoRotateOn, coverManualRotDeg)
         } else {
             coverFallbackRotation.intValue = 0
+            DeviceFoldStateMachine.evaluateNow("main_config_unfolded")
         }
     }
 

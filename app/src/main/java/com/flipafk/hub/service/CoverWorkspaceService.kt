@@ -50,6 +50,8 @@ import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexSystemTaskbar
 import com.flipafk.hub.dex.DexTaskbarActions
 import com.flipafk.hub.dex.DexWindowOverlayHost
+import com.flipafk.hub.fold.DeviceFoldMode
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.WindowSessionCard
@@ -120,9 +122,43 @@ class CoverWorkspaceService : Service() {
     }
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = scheduleDisplaySync(force = true)
-        override fun onDisplayRemoved(displayId: Int) = scheduleDisplaySync(force = true)
-        override fun onDisplayChanged(displayId: Int) = scheduleDisplaySync(force = false)
+        override fun onDisplayAdded(displayId: Int) {
+            DeviceFoldStateMachine.evaluateNow("svc_added_$displayId")
+            scheduleDisplaySync(force = true)
+        }
+        override fun onDisplayRemoved(displayId: Int) {
+            DeviceFoldStateMachine.evaluateNow("svc_removed_$displayId")
+            scheduleDisplaySync(force = true)
+        }
+        override fun onDisplayChanged(displayId: Int) {
+            val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            if (displayId == Display.DEFAULT_DISPLAY && defDisp != null && defDisp.state == Display.STATE_ON) {
+                // Mở gập máy -> lập tức dọn sạch CoverPresentation & lớp phủ (KHÔNG chờ 260ms!)
+                DeviceFoldStateMachine.evaluateNow("svc_inner_awake")
+                restoreInnerScreenFromService()
+                syncDisplaysOnChange(force = true)
+                return
+            }
+            scheduleDisplaySync(force = false)
+        }
+    }
+
+    private val serviceRestoreInnerCallback: () -> Unit = { restoreInnerScreenFromService() }
+
+    private fun restoreInnerScreenFromService() {
+        if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) return
+        val runCleanup = Runnable {
+            dismissCoverPresentation()
+            hideCoverSquareGuardSync()
+            if (overlayCursorDisplayId == Display.DEFAULT_DISPLAY) {
+                hideOverlayMouseCursorSync()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCleanup.run()
+        } else {
+            mainHandler.postAtFrontOfQueue(runCleanup)
+        }
     }
 
     private fun scheduleDisplaySync(force: Boolean) {
@@ -146,6 +182,8 @@ class CoverWorkspaceService : Service() {
         quickActions = QuickActionsController(applicationContext)
         AccessibilityGuardManager.init(applicationContext)
         SnapdragonThermalRamGovernor.start(applicationContext)
+        DeviceFoldStateMachine.start(applicationContext)
+        DeviceFoldStateMachine.registerRestoreInnerCallback(serviceRestoreInnerCallback)
         createChannel()
         if (!listenerRegistered) {
             displayManager.registerDisplayListener(displayListener, mainHandler)
@@ -201,6 +239,7 @@ class CoverWorkspaceService : Service() {
     }
 
     override fun onDestroy() {
+        DeviceFoldStateMachine.unregisterRestoreInnerCallback(serviceRestoreInnerCallback)
         mainHandler.removeCallbacksAndMessages(null)
         if (listenerRegistered) {
             runCatching { displayManager.unregisterDisplayListener(displayListener) }

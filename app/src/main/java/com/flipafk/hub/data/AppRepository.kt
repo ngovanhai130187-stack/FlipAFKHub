@@ -91,6 +91,15 @@ class AppRepository(private val context: Context) {
                 .putBoolean(KEY_V112_DEX_TV_MIGRATED, true)
                 .apply()
         }
+        // V1.1.4 safety migration: đặt lại mặc định MỞ KHÓA màn hình trong 1 lần khi nâng cấp
+        // để giải cứu ngay mọi máy Z Flip 5 từng lỡ bật Khóa màn trong ở phiên bản cũ!
+        if (!prefs.getBoolean(KEY_V114_UNLOCK_INNER_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_INNER_LOCK, false)
+                .putBoolean(KEY_DEAD_INNER_LOCK, false)
+                .putBoolean(KEY_V114_UNLOCK_INNER_MIGRATED, true)
+                .apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -627,6 +636,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_V101_TOOLS_MIGRATED = "pix_v101_tools_migrated"
         private const val KEY_V111_LILY_MIGRATED = "pix_v111_lily_migrated"
         private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
+        private const val KEY_V114_UNLOCK_INNER_MIGRATED = "pix_v114_unlock_inner_migrated"
         private const val KEY_DEX_AUTO_HIDE_TASKBAR = "pix_dex_auto_hide_taskbar"
         private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"
         private const val KEY_DEAD_INNER_LOCK = "pix_dead_inner_lock"
