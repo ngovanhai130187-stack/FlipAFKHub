@@ -362,6 +362,9 @@ private class DexDesktopSurface(
     val rootLayout: FrameLayout
     private val wallpaperImage: ImageView
     private val peripheralBadgeTop: TextView
+    private lateinit var desktopShortcutsGrid: LinearLayout
+    private lateinit var desktopClockTime: TextView
+    private lateinit var desktopClockDate: TextView
 
     private lateinit var taskbarContainer: FrameLayout
     private lateinit var taskbarAppsRow: LinearLayout
@@ -515,6 +518,95 @@ private class DexDesktopSurface(
         }
         rootLayout.addView(wallpaperImage)
 
+        // 1.2. Lớp Desktop Samsung Galaxy S24 Ultra One UI 9 (Lưới icon 60dp bên trái + Widget Đồng hồ Kính lỏng góc trên phải!)
+        val desktopLayer = FrameLayout(uiContext).apply {
+            setPadding(dp(28), dp(24), dp(28), taskDp(76))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        desktopShortcutsGrid = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        desktopLayer.addView(
+            desktopShortcutsGrid,
+            FrameLayout.LayoutParams(dp(360), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+        )
+
+        val s24ClockCard = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#B80F182D"), Color.parseColor("#CC080E1C"))
+            ).apply {
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), Color.parseColor("#58FFFFFF"))
+            }
+            setOnClickListener { toggleQuickPanel() }
+        }
+        s24ClockCard.addView(TextView(uiContext).apply {
+            text = "SAMSUNG DeX · S24 ULTRA"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+            letterSpacing = 0.14f
+        })
+        desktopClockTime = TextView(uiContext).apply {
+            text = "12:00"
+            textSize = 48f
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            setTextColor(Color.WHITE)
+        }
+        s24ClockCard.addView(desktopClockTime)
+        desktopClockDate = TextView(uiContext).apply {
+            text = "One UI 9 Desktop · TV / Màn hình rời"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        s24ClockCard.addView(desktopClockDate)
+        val widgetQuickRow = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        fun widgetChip(label: String, bgHex: String, onTap: () -> Unit): TextView = TextView(uiContext).apply {
+            text = label
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(bgHex))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#48FFFFFF"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) }
+            setOnClickListener { onTap() }
+        }
+        widgetQuickRow.addView(widgetChip("⊞ Ứng dụng", "#38FFFFFF") { toggleAppsDrawer() })
+        widgetQuickRow.addView(widgetChip("✦ Alily AI", "#552563EB") { openAlilyAiOnDex() })
+        widgetQuickRow.addView(widgetChip("⚙ Bảng nhanh", "#38FFFFFF") { toggleQuickPanel() })
+        s24ClockCard.addView(widgetQuickRow)
+        desktopLayer.addView(
+            s24ClockCard,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            )
+        )
+        rootLayout.addView(desktopLayer)
+
         // 1.5. Cửa sổ Ứng dụng PC tích hợp chạy 100% trên màn hình Samsung DeX TV (giữ nguyên điện thoại làm Remote/Chuột!)
         buildDexPcWindowOverlay()
         rootLayout.addView(
@@ -523,7 +615,7 @@ private class DexDesktopSurface(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             ).apply {
-                bottomMargin = taskDp(48)
+                bottomMargin = taskDp(64)
             }
         )
 
@@ -554,7 +646,7 @@ private class DexDesktopSurface(
         )
 
         // 3. Bỏ hàng lối tắt dư thừa trên màn nền Desktop để giao diện One UI 9 DeX sạch đẹp, tập trung toàn diện vào Taskbar & Ngăn kéo!
-        // 4. Popup Tìm kiếm (One UI 9 Finder)
+        // 4. Popup Tìm kiếm (S24 Ultra One UI 9 Finder)
         buildSearchPopupOverlay()
         rootLayout.addView(
             searchPopupOverlay,
@@ -563,73 +655,34 @@ private class DexDesktopSurface(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             ).apply {
-                bottomMargin = taskDp(56)
+                bottomMargin = taskDp(72)
             }
         )
 
-        // 5. Ngăn kéo Ứng dụng căn giữa (One UI 8 Apps Drawer — khớp ảnh mẫu số 2 & số 5!)
+        // 5. Ngăn kéo Ứng dụng căn giữa (Samsung S24 Ultra One UI 9 Apps Drawer)
         buildAppsDrawerOverlay()
         rootLayout.addView(
             appsDrawerOverlay,
             FrameLayout.LayoutParams(
-                dp(600),
-                dp(450),
+                dp(620),
+                dp(460),
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             ).apply {
-                bottomMargin = taskDp(56)
+                bottomMargin = taskDp(72)
             }
         )
 
-        // 6. Bảng Cài đặt nhanh One UI 9 Liquid Glass TRƯỢT DỌC TỪ GÓC TRÊN BÊN PHẢI (V1.1.2 — đồng bộ Cover OS!)
+        // 6. Bảng Cài đặt nhanh Samsung Galaxy S24 Ultra (One UI 9 Liquid Glass) góc dưới phải
         buildQuickPanelOverlay()
-        // Thanh kéo trạng thái mảnh góc trên phải DeX (kéo dọc hoặc bấm để trượt bảng One UI 9 xuống!)
-        val dexTopPullTrigger = TextView(uiContext).apply {
-            text = "▾ Điều khiển One UI 9"
-            textSize = 9.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#E2E8F0"))
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(5), dp(12), dp(5))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#B30F172A"))
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
-            }
-            var pullDownY = 0f
-            setOnTouchListener { _, ev ->
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { pullDownY = ev.rawY; false }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (ev.rawY - pullDownY > dp(20) && quickPanelOverlay.visibility != View.VISIBLE) {
-                            toggleQuickPanel()
-                            true
-                        } else false
-                    }
-                    else -> false
-                }
-            }
-            setOnClickListener { toggleQuickPanel() }
-        }
-        rootLayout.addView(
-            dexTopPullTrigger,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
-            ).apply {
-                topMargin = dp(8)
-                rightMargin = dp(14)
-            }
-        )
         rootLayout.addView(
             quickPanelOverlay,
             FrameLayout.LayoutParams(
-                dp(360),
+                dp(384),
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
+                Gravity.BOTTOM or Gravity.END
             ).apply {
-                topMargin = dp(38)
                 rightMargin = dp(14)
+                bottomMargin = taskDp(68)
             }
         )
 
@@ -638,12 +691,12 @@ private class DexDesktopSurface(
         rootLayout.addView(
             notifPanelOverlay,
             FrameLayout.LayoutParams(
-                dp(324),
-                dp(360),
+                dp(340),
+                dp(380),
                 Gravity.BOTTOM or Gravity.END
             ).apply {
                 rightMargin = dp(14)
-                bottomMargin = taskDp(56)
+                bottomMargin = taskDp(72)
             }
         )
 
@@ -654,15 +707,19 @@ private class DexDesktopSurface(
             FrameLayout.LayoutParams(dp(236), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
         )
 
-        // 9. Thanh Taskbar One UI 9 Samsung DeX ở cạnh đáy
+        // 9. Thanh Taskbar Samsung Galaxy S24 Ultra (One UI 9 Liquid Glass) nổi ở cạnh đáy
         taskbarContainer = buildOneUi8Taskbar()
         rootLayout.addView(
             taskbarContainer,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                taskDp(48),
+                taskDp(62),
                 Gravity.BOTTOM
-            )
+            ).apply {
+                leftMargin = dp(10)
+                rightMargin = dp(10)
+                bottomMargin = dp(5)
+            }
         )
 
         // 10. Lớp con trỏ Chuột PC chuẩn mũi tên đen viền trắng
@@ -1666,29 +1723,47 @@ private class DexDesktopSurface(
 
     private fun buildOneUi8Taskbar(): FrameLayout {
         val bar = FrameLayout(uiContext).apply {
-            setPadding(dp(8), 0, dp(10), 0)
+            setPadding(dp(12), 0, dp(14), 0)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#F2131417"), Color.parseColor("#F20C0D10"))
-            )
+                intArrayOf(Color.parseColor("#EB0E1628"), Color.parseColor("#F5070B16"))
+            ).apply {
+                cornerRadius = taskDp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#58FFFFFF"))
+            }
         }
-        bar.addView(View(uiContext).apply { setBackgroundColor(Color.parseColor("#1FFFFFFF")) },
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 1, Gravity.TOP))
 
-        // Nút biểu tượng vector sắc nét chuẩn One UI 9 DeX (thay toàn bộ ký tự chữ / emoji cũ)
+        // Nút biểu tượng vector sắc nét chuẩn Samsung Galaxy S24 Ultra One UI 9 DeX
         fun glyphBtn(glyph: DexGlyph, label: String, onClick: () -> Unit): DexGlyphView = DexGlyphView(uiContext, glyph).apply {
-            layoutParams = LinearLayout.LayoutParams(taskDp(42), taskDp(40))
-            background = DexGlyphView.pressableBackground(taskDp(12).toFloat())
+            layoutParams = LinearLayout.LayoutParams(taskDp(44), taskDp(44))
+            background = DexGlyphView.pressableBackground(taskDp(14).toFloat())
             isClickable = true
             contentDescription = label
             setOnClickListener { onClick() }
         }
 
-        // 1. BÊN TRÁI: Cụm điều hướng Samsung One UI 9 (III  ○  <) ĐỘC LẬP trên màn rời!
+        // 1. BÊN TRÁI CHUẨN S24 ULTRA: [9 chấm Ứng dụng] [Tìm kiếm] | [Đa nhiệm] [Trang chủ] [Quay lại]
         val leftCluster = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        taskbarAppsBtn = NineDotsIconView(uiContext).apply {
+            layoutParams = LinearLayout.LayoutParams(taskDp(38), taskDp(38)).apply { marginEnd = dp(4) }
+            setOnClickListener { toggleAppsDrawer() }
+        }
+        taskbarSearchBtn = SearchLensIconView(uiContext).apply {
+            layoutParams = LinearLayout.LayoutParams(taskDp(38), taskDp(38)).apply { marginEnd = dp(4) }
+            setOnClickListener { toggleSearchPopup() }
+        }
+        leftCluster.addView(taskbarAppsBtn)
+        leftCluster.addView(taskbarSearchBtn)
+        leftCluster.addView(View(uiContext).apply {
+            setBackgroundColor(Color.parseColor("#33FFFFFF"))
+            layoutParams = LinearLayout.LayoutParams(dp(1), taskDp(20)).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+        })
         leftCluster.addView(glyphBtn(DexGlyph.RECENTS, "Đa nhiệm") { FlipControlAccessibilityService.performRecents(externalDisplay.displayId) })
         leftCluster.addView(glyphBtn(DexGlyph.HOME, "Màn hình chính") { showDesktopFromTouchpad() })
         leftCluster.addView(glyphBtn(DexGlyph.BACK, "Quay lại") { handleBackFromRemote() })
@@ -1701,22 +1776,11 @@ private class DexDesktopSurface(
             )
         )
 
-        // 2. CHÍNH GIỮA: [🔍 Tìm kiếm] [⋮⋮⋮ 9 chấm] + App ghim + App đang chạy (có vạch sáng phía trên!)
+        // 2. CHÍNH GIỮA: App ghim + App đang chạy to rõ 40dp với vạch sáng cyan S24 Ultra!
         val centerCluster = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        taskbarSearchBtn = SearchLensIconView(uiContext).apply {
-            layoutParams = LinearLayout.LayoutParams(taskDp(34), taskDp(34)).apply { marginEnd = dp(2) }
-            setOnClickListener { toggleSearchPopup() }
-        }
-        taskbarAppsBtn = NineDotsIconView(uiContext).apply {
-            layoutParams = LinearLayout.LayoutParams(taskDp(34), taskDp(34)).apply { marginEnd = dp(6) }
-            setOnClickListener { toggleAppsDrawer() }
-        }
-        centerCluster.addView(taskbarSearchBtn)
-        centerCluster.addView(taskbarAppsBtn)
-
         val appsScroll = HorizontalScrollView(uiContext).apply {
             isHorizontalScrollBarEnabled = false
         }
@@ -1736,18 +1800,34 @@ private class DexDesktopSurface(
             )
         )
 
-        // 3. BÊN PHẢI: [Chụp màn hình] [Loa] [Thông báo] | [Thiết bị] [Wi-Fi] [Pin viên thuốc trắng 96] | [Giờ / Ngày]
+        // 3. BÊN PHẢI: [✦ Alily AI] [Chụp màn] [Phím ảo] [Loa] [Thông báo] | [Wi-Fi Pin 96] | [Giờ / Ngày]
         val rightCluster = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         fun vDivider(): View = View(uiContext).apply {
-            setBackgroundColor(Color.parseColor("#2EFFFFFF"))
-            layoutParams = LinearLayout.LayoutParams(dp(1), taskDp(18)).apply {
+            setBackgroundColor(Color.parseColor("#33FFFFFF"))
+            layoutParams = LinearLayout.LayoutParams(dp(1), taskDp(20)).apply {
                 marginStart = dp(5)
                 marginEnd = dp(5)
             }
         }
+
+        val alilyPill = TextView(uiContext).apply {
+            text = "✦"
+            textSize = 14f * taskScaleFactor()
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#382563EB"))
+                cornerRadius = taskDp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            layoutParams = LinearLayout.LayoutParams(taskDp(36), taskDp(34)).apply { marginEnd = dp(4) }
+            setOnClickListener { openAlilyAiOnDex() }
+        }
+        rightCluster.addView(alilyPill)
 
         rightCluster.addView(glyphBtn(DexGlyph.SCREENSHOT, "Chụp màn hình") {
             hideAllPopups()
@@ -1910,11 +1990,11 @@ private class DexDesktopSurface(
         if (opening) {
             quickPanelOverlay.visibility = View.VISIBLE
             quickPanelOverlay.alpha = 0f
-            quickPanelOverlay.translationY = -dp(90).toFloat()
+            quickPanelOverlay.translationY = dp(36).toFloat()
             quickPanelOverlay.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .setDuration(200L)
+                .setDuration(180L)
                 .start()
         }
     }
@@ -1993,20 +2073,25 @@ private class DexDesktopSurface(
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FA121620"))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
+                setColor(Color.parseColor("#FA0D1322"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#667DD3FC"))
             }
             setOnClickListener { /* Giữ cửa sổ PC đang mở */ }
         }
 
-        // Thanh tiêu đề cửa sổ PC chuẩn Samsung DeX (Icon · Tên app · ← → ↻ · Thanh địa chỉ · Phóng to/Thu gọn · Ẩn · Đóng)
+        // Thanh tiêu đề cửa sổ PC chuẩn Samsung Galaxy S24 Ultra DeX
         val titleBar = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#FF181D2B"))
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FF162036"), Color.parseColor("#FF0F172A"))
+            ).apply {
+                cornerRadii = floatArrayOf(dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), 0f, 0f, 0f, 0f)
+            }
+            setPadding(dp(12), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44))
         }
 
         dexWinIconView = ImageView(uiContext).apply {
@@ -2097,15 +2182,15 @@ private class DexDesktopSurface(
             lp.width = FrameLayout.LayoutParams.MATCH_PARENT
             lp.height = FrameLayout.LayoutParams.MATCH_PARENT
             lp.gravity = Gravity.TOP or Gravity.START
-            lp.setMargins(0, 0, 0, taskDp(48))
+            lp.setMargins(dp(8), dp(8), dp(8), taskDp(70))
             if (::dexWinMaximizeBtn.isInitialized) dexWinMaximizeBtn.text = "❐"
         } else {
-            val w = (rootLayout.width * 0.80f).toInt().coerceAtLeast(dp(560))
-            val h = ((rootLayout.height - taskDp(48)) * 0.82f).toInt().coerceAtLeast(dp(360))
+            val w = (rootLayout.width * 0.82f).toInt().coerceAtLeast(dp(560))
+            val h = ((rootLayout.height - taskDp(70)) * 0.84f).toInt().coerceAtLeast(dp(360))
             lp.width = w
             lp.height = h
             lp.gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-            lp.setMargins(0, dp(26), 0, taskDp(54))
+            lp.setMargins(0, dp(24), 0, taskDp(72))
             if (::dexWinMaximizeBtn.isInitialized) dexWinMaximizeBtn.text = "□"
         }
         dexPcWindowOverlay.layoutParams = lp
@@ -2321,29 +2406,19 @@ private class DexDesktopSurface(
                 }
                 setOnClickListener { onTap() }
             }
-            btnRow.addView(actionChip("▶ Chạy App gốc lên TV", "#16A34A") {
+            btnRow.addView(actionChip("🌐 Mở trên Trình duyệt DeX", "#2563EB") {
+                val targetApp = dexActiveWindowApp
+                val q = targetApp?.label ?: ""
+                val url = if (q.isNotBlank()) "https://www.google.com/search?q=${android.net.Uri.encode(q)}" else "https://www.google.com/?hl=vi"
+                openWebUrlInDexWindow(url, "${targetApp?.label ?: "Trình duyệt"} · DeX", targetApp)
+            })
+            btnRow.addView(actionChip("↺ Thử mở lại trên màn rời", "#0EA5E9") {
                 val targetApp = dexActiveWindowApp ?: return@actionChip
                 dexPcWindowOverlay.visibility = View.GONE
-                val activePhoneDisplayId = CoverAppLauncher.resolveActivePhoneDisplayId(hostContext)
-                val res = CoverAppLauncher.launchAppDetailed(
-                    context = hostContext,
-                    packageName = targetApp.packageName,
-                    targetDisplayId = activePhoneDisplayId,
-                    placement = DexWindowPlacement.FULLSCREEN,
-                    activityName = targetApp.activityName,
-                    allowFallbackToPhone = true
-                )
-                if (res.launched) {
-                    CoverSessionStore.notifyMirroredAppLaunched()
-                    onAppLaunchedHide()
-                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = true)
-                }
+                launchAppFromDex(targetApp)
             })
-            btnRow.addView(actionChip("🌐 Trình duyệt PC", "#2563EB") {
-                openWebUrlInDexWindow("https://www.google.com/?hl=vi", "Trình duyệt PC · DeX", dexActiveWindowApp)
-            })
-            btnRow.addView(actionChip("⚙ Gỡ lỗi Wi-Fi", "#7C3AED") {
-                WirelessAdbEngine.openDeveloperWirelessDebugging(hostContext)
+            btnRow.addView(actionChip("✕ Đóng cửa sổ", "#334155") {
+                dexPcWindowOverlay.visibility = View.GONE
             })
             col.addView(titleTv)
             col.addView(descTv)
@@ -2680,7 +2755,7 @@ private class DexDesktopSurface(
 
     private fun applyLiveScaleUpdates() {
         (taskbarContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            lp.height = taskDp(46)
+            lp.height = taskDp(62)
             taskbarContainer.layoutParams = lp
         }
         renderAppViews()
@@ -2860,6 +2935,10 @@ private class DexDesktopSurface(
         val day = cal.get(Calendar.DAY_OF_MONTH)
         val month = cal.get(Calendar.MONTH) + 1
         taskbarClockDate.text = "$time24\n$dowShort, $day/$month"
+        if (::desktopClockTime.isInitialized) {
+            desktopClockTime.text = time24
+            desktopClockDate.text = "$dowShort, $day/$month · ${externalDisplay.name ?: "Samsung DeX"}"
+        }
     }
 
     private fun renderDexToolsEditor() {
@@ -3052,12 +3131,79 @@ private class DexDesktopSurface(
     }
 
     private fun renderAppViews() {
-        // 1. Hàng App căn giữa trên Taskbar One UI 9 (icon trong suốt, không lối tắt thừa trên màn nền!)
+        // 1. Lưới lối tắt ứng dụng to rõ 58dp ngay trên Desktop S24 Ultra (cho Smart View TV & Màn rời!)
+        renderDesktopShortcutsGrid()
+
+        // 2. Hàng App căn giữa trên Taskbar Samsung S24 Ultra One UI 9
         renderTaskbarApps(pickTaskbarPinnedApps())
 
-        // 2. Nội dung Popup Tìm kiếm & Ngăn kéo Ứng dụng
+        // 3. Nội dung Popup Tìm kiếm & Ngăn kéo Ứng dụng
         renderSearchSuggestedApps()
         renderAppsDrawerGrid()
+    }
+
+    private fun renderDesktopShortcutsGrid() {
+        if (!::desktopShortcutsGrid.isInitialized) return
+        desktopShortcutsGrid.removeAllViews()
+        val shortcuts = pickTaskbarPinnedApps().plus(allApps).distinctBy { it.packageName }.take(12)
+        shortcuts.chunked(3).forEach { rowApps ->
+            val row = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(14) }
+            }
+            rowApps.forEach { app ->
+                val cell = LinearLayout(uiContext).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(8), dp(10), dp(8), dp(10))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#2A0F182D"))
+                        cornerRadius = dp(20).toFloat()
+                        setStroke(dp(1), Color.parseColor("#32FFFFFF"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(10)
+                    }
+                    isClickable = true
+                    setOnClickListener { launchAppFromDex(app) }
+                }
+                val iconWrap = FrameLayout(uiContext).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(60), dp(60))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#2EFFFFFF"))
+                        cornerRadius = dp(18).toFloat()
+                        setStroke(dp(1), Color.parseColor("#42FFFFFF"))
+                    }
+                }
+                iconWrap.addView(ImageView(uiContext).apply {
+                    app.iconBitmap?.let { setImageBitmap(it) }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER))
+                cell.addView(iconWrap)
+                cell.addView(TextView(uiContext).apply {
+                    text = app.label
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                })
+                row.addView(cell)
+            }
+            repeat(3 - rowApps.size) {
+                row.addView(View(uiContext).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+            }
+            desktopShortcutsGrid.addView(row)
+        }
     }
 
     private fun renderSearchSuggestedApps() {
@@ -3174,29 +3320,29 @@ private class DexDesktopSurface(
         val pinnedTop = pinnedList.take(5)
         val pinnedPkgs = pinnedTop.map { it.packageName }.toSet()
         val extraRunning = runningApps.filterNot { it.packageName in pinnedPkgs }.take(4)
-        val iconPx = (taskDp(36) * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(taskDp(28), taskDp(44))
+        val iconPx = (taskDp(40) * (currentSettings.iconScalePercent / 100f)).toInt().coerceIn(taskDp(32), taskDp(48))
 
         fun addTaskbarIcon(app: AppItem, isRunning: Boolean) {
             val wrap = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setBackgroundColor(Color.TRANSPARENT)
-                setPadding(taskDp(5), taskDp(2), taskDp(5), taskDp(2))
+                setPadding(taskDp(6), taskDp(3), taskDp(6), taskDp(2))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(2) }
+                ).apply { marginEnd = dp(3) }
                 setOnClickListener { launchAppFromDex(app) }
             }
-            // Vạch sáng mảnh One UI 9 PHÍA TRÊN icon đang chạy
-            wrap.addView(View(uiContext).apply {
-                layoutParams = LinearLayout.LayoutParams(taskDp(14), dp(2)).apply { bottomMargin = dp(2) }
-                background = pillBg(if (isRunning) "#60A5FA" else "#00000000", 2)
-            })
             wrap.addView(ImageView(uiContext).apply {
                 app.iconBitmap?.let { setImageBitmap(it) }
                 setBackgroundColor(Color.TRANSPARENT)
                 layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
+            })
+            // Vạch sáng cyan S24 Ultra PHÍA DƯỚI icon đang chạy
+            wrap.addView(View(uiContext).apply {
+                layoutParams = LinearLayout.LayoutParams(taskDp(18), dp(3)).apply { topMargin = dp(3) }
+                background = pillBg(if (isRunning) "#38BDF8" else "#00000000", 3)
             })
             taskbarAppsRow.addView(wrap)
         }

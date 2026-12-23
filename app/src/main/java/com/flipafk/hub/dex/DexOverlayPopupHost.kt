@@ -14,12 +14,18 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.DisplayMetrics
+import android.view.ContextThemeWrapper
 import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -47,16 +53,17 @@ enum class DexPopupKind {
     APPS_DRAWER,
     SEARCH,
     QUICK_PANEL,
-    NOTIFICATIONS
+    NOTIFICATIONS,
+    APP_WINDOW
 }
 
 /**
- * Popup nổi gọn nhẹ cho màn hình ngoài One UI 9 DeX (App Drawer, Tìm kiếm, Cài đặt nhanh, Thông báo):
- * - Gắn qua `createDisplayContext(externalDisplay).createWindowContext(TYPE_APPLICATION_OVERLAY)` với cờ
- *   `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL` (KHÔNG phủ kín màn hình, KHÔNG che khuất các cửa sổ app bên thứ 3!).
- * - Chỉ bật focus tạm khi người dùng bấm vào ô "Tìm kiếm ứng dụng" để gõ phím, tự trả về `FLAG_NOT_FOCUSABLE` khi đóng.
- * - Có đủ 4 nút chế độ cửa sổ (`Toàn màn` · `Cửa sổ` · `Trái` · `Phải`) đồng bộ trực tiếp với launcher.
- * - Hỗ trợ hit-test click và cuộn trực tiếp từ Bàn di chuột trên điện thoại (hoạt động 100% không cần ADB).
+ * Hệ thống Popup & Cửa sổ PC nổi chuẩn Samsung Galaxy S24 Ultra (One UI 9 DeX):
+ * - Gắn trực tiếp lên màn hình rời qua `createDisplayContext(externalDisplay).createWindowContext(TYPE_APPLICATION_OVERLAY)`.
+ * - App Drawer kính lỏng với icon 64dp sắc nét + bộ chọn chế độ cửa sổ (Cửa sổ / Trái / Phải / Toàn màn) + Finder Search.
+ * - Quick Panel chuẩn S24 Ultra: 2 viên thuốc lớn Wi-Fi & Bluetooth + Lưới nút tròn phát sáng + Âm lượng / DPI / Overscan.
+ * - Cửa sổ ứng dụng PC tích hợp (`APP_WINDOW`): khi firmware chưa cấp phép mở app gốc trên màn rời, mở ứng dụng
+ *   ngay trên màn hình rời (Web/PC Window hoặc thẻ hướng dẫn) — TUYỆT ĐỐI KHÔNG mở ngược lên màn hình điện thoại!
  */
 class DexOverlayPopupHost(
     private val hostContext: Context,
@@ -89,6 +96,7 @@ class DexOverlayPopupHost(
     private var popupRoot: FrameLayout? = null
     private var popupLp: WindowManager.LayoutParams? = null
     private var activeScrollView: ScrollView? = null
+    private var activeWebView: WebView? = null
     private var appsGridContainer: LinearLayout? = null
     private var searchInput: EditText? = null
     private var modeButtons = mutableMapOf<DexWindowPlacement, TextView>()
@@ -152,6 +160,28 @@ class DexOverlayPopupHost(
         }
     }
 
+    fun openInDexAppWindow(app: AppItem, blockReason: String?) {
+        mainHandler.post {
+            val p = app.packageName.lowercase()
+            if (p == "com.android.settings" || p.contains("settings")) {
+                showQuickPanel()
+                return@post
+            }
+            val webUrl = resolveWebAppUrlForPackage(app)
+            if (webUrl != null) {
+                showWebWindow(webUrl, "${app.label} · Samsung DeX", app)
+            } else {
+                showBlockedAppCardWindow(app, blockReason)
+            }
+        }
+    }
+
+    fun openWebUrlInDexWindow(url: String, title: String, app: AppItem?) {
+        mainHandler.post {
+            showWebWindow(url, title, app)
+        }
+    }
+
     fun hide() {
         val runHide = Runnable {
             isTempFocusable = false
@@ -161,6 +191,14 @@ class DexOverlayPopupHost(
                     imm?.hideSoftInputFromWindow(et.windowToken, 0)
                 }
             }
+            activeWebView?.let { wv ->
+                runCatching {
+                    wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.destroy()
+                }
+            }
+            activeWebView = null
             val v = popupRoot
             popupRoot = null
             popupLp = null
@@ -202,29 +240,50 @@ class DexOverlayPopupHost(
     }
 
     /**
-     * Bắn click từ chuột Bàn di chuột vào đúng View bên trong popup.
-     * Nếu bấm ra ngoài popup -> tự đóng popup và trả `false` để người dùng điều khiển app bên dưới ngay!
+     * Bắn click từ chuột Bàn di chuột vào đúng View bên trong popup/cửa sổ.
+     * Nếu bấm ra ngoài popup (không phải APP_WINDOW) -> tự đóng popup và trả `false`.
      */
     fun hitTestAndClick(screenX: Float, screenY: Float): Boolean {
         if (!isShowing) return false
         val root = popupRoot ?: return false
         if (!popupBoundsOnScreen.contains(screenX.toInt(), screenY.toInt())) {
-            hide()
+            if (currentKind != DexPopupKind.APP_WINDOW) {
+                hide()
+            }
             return false
         }
         val localX = (screenX - popupBoundsOnScreen.left).coerceIn(0f, popupBoundsOnScreen.width().toFloat())
         val localY = (screenY - popupBoundsOnScreen.top).coerceIn(0f, popupBoundsOnScreen.height().toFloat())
         mainHandler.post {
             val hit = findClickableAt(root, localX, localY)
-            if (hit is EditText) {
-                setTempFocusable(true)
-                hit.requestFocus()
-                runCatching {
-                    val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.showSoftInput(hit, InputMethodManager.SHOW_IMPLICIT)
+            when {
+                hit is EditText -> {
+                    setTempFocusable(true)
+                    hit.requestFocus()
+                    runCatching {
+                        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                        imm?.showSoftInput(hit, InputMethodManager.SHOW_IMPLICIT)
+                    }
                 }
-            } else {
-                hit?.performClick()
+                hit != null && hit !is WebView -> {
+                    hit.performClick()
+                }
+                activeWebView != null -> {
+                    val wv = activeWebView ?: return@post
+                    val rootLoc = IntArray(2)
+                    val wvLoc = IntArray(2)
+                    root.getLocationOnScreen(rootLoc)
+                    wv.getLocationOnScreen(wvLoc)
+                    val wx = (localX - (wvLoc[0] - rootLoc[0])).coerceIn(0f, wv.width.toFloat())
+                    val wy = (localY - (wvLoc[1] - rootLoc[1])).coerceIn(0f, wv.height.toFloat())
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, wx, wy, 0)
+                    val up = android.view.MotionEvent.obtain(now, now + 24L, android.view.MotionEvent.ACTION_UP, wx, wy, 0)
+                    wv.dispatchTouchEvent(down)
+                    wv.dispatchTouchEvent(up)
+                    down.recycle()
+                    up.recycle()
+                }
             }
         }
         return true
@@ -233,6 +292,11 @@ class DexOverlayPopupHost(
     fun dispatchScroll(screenX: Float, screenY: Float, deltaY: Float): Boolean {
         if (!isShowing) return false
         if (!popupBoundsOnScreen.contains(screenX.toInt(), screenY.toInt())) return false
+        val wv = activeWebView
+        if (wv != null && wv.visibility == View.VISIBLE) {
+            mainHandler.post { wv.scrollBy(0, (-deltaY * 1.6f).toInt()) }
+            return true
+        }
         val sv = activeScrollView ?: return true
         mainHandler.post {
             sv.smoothScrollBy(0, (-deltaY * 1.8f).toInt())
@@ -252,14 +316,18 @@ class DexOverlayPopupHost(
         if (xInRoot < relX || xInRoot > relX + view.width || yInRoot < relY || yInRoot > relY + view.height) {
             return null
         }
-        if (view is ViewGroup) {
+        if (view is ViewGroup && view !is WebView) {
             for (i in view.childCount - 1 downTo 0) {
                 val childHit = findClickableAt(view.getChildAt(i), xInRoot, yInRoot)
                 if (childHit != null) return childHit
             }
         }
-        return if ((view.isClickable || view is EditText) && view.isEnabled && view !== root) view else null
+        return if ((view.isClickable || view is EditText || view is WebView) && view.isEnabled && view !== root) view else null
     }
+
+    // =========================================================================
+    // 1. NGĂN KÉO ỨNG DỤNG & TÌM KIẾM FINDER CHUẨN SAMSUNG GALAXY S24 ULTRA
+    // =========================================================================
 
     private fun showAppsOrSearch(focusSearch: Boolean) {
         hide()
@@ -270,52 +338,61 @@ class DexOverlayPopupHost(
         val isPortrait = screenH > screenW
         val overscanPct = ExternalDisplayManager.state.value.profile.overscanPercent
         val (padX, padY) = ExternalDisplayManager.computeOverscanInsetsPx(screenW, screenH, overscanPct)
-        val widthRatio = if (isPortrait) 0.90f else if (screenW.toFloat() / screenH.coerceAtLeast(1) > 2.0f) 0.50f else 0.64f
-        val popupW = ((screenW - padX * 2) * widthRatio).toInt().coerceIn(dp(300), (screenW - padX * 2 - dp(16)).coerceAtLeast(dp(300)))
-        val popupH = ((screenH - padY * 2) * if (isPortrait) 0.64f else 0.72f).toInt().coerceIn(dp(300), (screenH - padY * 2 - dp(76)).coerceAtLeast(dp(280)))
-        val taskbarGap = dp(58) + padY
+        val widthRatio = if (isPortrait) 0.92f else if (screenW.toFloat() / screenH.coerceAtLeast(1) > 2.0f) 0.54f else 0.68f
+        val popupW = ((screenW - padX * 2) * widthRatio).toInt().coerceIn(dp(340), (screenW - padX * 2 - dp(16)).coerceAtLeast(dp(340)))
+        val popupH = ((screenH - padY * 2) * if (isPortrait) 0.66f else 0.74f).toInt().coerceIn(dp(320), (screenH - padY * 2 - dp(80)).coerceAtLeast(dp(300)))
+        val taskbarGap = dp(68) + padY
 
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(20), dp(16), dp(20), dp(16))
             background = buildGlassPanelBg()
         }
 
-        // 1. Tiêu đề + 4 nút chế độ cửa sổ (Toàn màn · Cửa sổ · Trái · Phải) + Nút đóng
+        // Tiêu đề Samsung DeX + 4 nút chế độ cửa sổ + Đóng
         val header = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+            ).apply { bottomMargin = dp(12) }
         }
-        header.addView(TextView(ctx).apply {
-            text = if (focusSearch) "Tìm kiếm ứng dụng DeX" else "Ứng dụng One UI 9 DeX"
-            textSize = 14f
+        val titleCol = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(ctx).apply {
+            text = if (focusSearch) "Finder · Tìm kiếm Samsung DeX" else "Tất cả ứng dụng"
+            textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
+        titleCol.addView(TextView(ctx).apply {
+            text = "Galaxy S24 Ultra · One UI 9 DeX"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#7DD3FC"))
+        })
+        header.addView(titleCol)
 
         modeButtons.clear()
         val modes = listOf(
-            DexWindowPlacement.FULLSCREEN to "Toàn màn",
             DexWindowPlacement.FLOATING to "Cửa sổ",
             DexWindowPlacement.LEFT_HALF to if (isPortrait) "Trên" else "Trái",
-            DexWindowPlacement.RIGHT_HALF to if (isPortrait) "Dưới" else "Phải"
+            DexWindowPlacement.RIGHT_HALF to if (isPortrait) "Dưới" else "Phải",
+            DexWindowPlacement.FULLSCREEN to "Toàn màn"
         )
         modes.forEach { (mode, label) ->
             val btn = TextView(ctx).apply {
                 text = label
-                textSize = 11f
+                textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setPadding(dp(11), dp(6), dp(11), dp(6))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(5) }
+                ).apply { marginEnd = dp(6) }
                 isClickable = true
                 setOnClickListener {
                     onPlacementChanged(mode)
@@ -329,18 +406,18 @@ class DexOverlayPopupHost(
 
         header.addView(TextView(ctx).apply {
             text = "✕"
-            textSize = 13f
+            textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = pillBg("#33FFFFFF", 14)
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(4) }
+            background = pillBg("#2EFFFFFF", 16)
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
             isClickable = true
             setOnClickListener { hide() }
         })
         card.addView(header)
 
-        // 2. Lưới ứng dụng cuộn dọc (mở bằng 1 chạm / 1 click chuột trái!)
+        // Lưới ứng dụng cuộn dọc (icon lớn 64dp siêu sắc nét chuẩn One UI 9)
         val gridContainer = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
@@ -357,22 +434,26 @@ class DexOverlayPopupHost(
         activeScrollView = scroll
         card.addView(scroll)
 
-        // 3. Thanh tìm kiếm ứng dụng ở đáy (chỉ bật focus tạm khi người dùng bấm vào gõ!)
+        // Thanh Finder Search viên thuốc đáy ngăn kéo (chuẩn S24 Ultra One UI DeX)
         val searchRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(4), dp(10), dp(4))
-            background = pillBg("#26FFFFFF", 16)
+            setPadding(dp(16), dp(4), dp(12), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#24FFFFFF"))
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(40)
-            ).apply { topMargin = dp(10) }
+                dp(44)
+            ).apply { topMargin = dp(12) }
         }
         val edit = EditText(ctx).apply {
-            hint = "Tìm kiếm ứng dụng..."
+            hint = "Tìm kiếm ứng dụng trên Samsung DeX..."
             setHintTextColor(Color.parseColor("#94A3B8"))
             setTextColor(Color.WHITE)
-            textSize = 12.5f
+            textSize = 13f
             background = null
             isSingleLine = true
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
@@ -393,9 +474,10 @@ class DexOverlayPopupHost(
         searchRow.addView(edit)
         searchRow.addView(TextView(ctx).apply {
             text = "Xóa"
-            textSize = 11f
-            setTextColor(Color.parseColor("#93C5FD"))
-            setPadding(dp(8), dp(4), dp(4), dp(4))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+            setPadding(dp(10), dp(4), dp(6), dp(4))
             isClickable = true
             setOnClickListener {
                 edit.setText("")
@@ -436,7 +518,11 @@ class DexOverlayPopupHost(
         val active = getPlacement()
         modeButtons.forEach { (mode, tv) ->
             val selected = mode == active
-            tv.background = pillBg(if (selected) "#2563EB" else "#24FFFFFF", 12)
+            tv.background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (selected) "#2563EB" else "#20FFFFFF"))
+                cornerRadius = dp(14).toFloat()
+                if (selected) setStroke(dp(1), Color.parseColor("#93C5FD"))
+            }
             tv.setTextColor(if (selected) Color.WHITE else Color.parseColor("#CBD5E1"))
         }
     }
@@ -452,11 +538,11 @@ class DexOverlayPopupHost(
         }
         if (filtered.isEmpty()) {
             container.addView(TextView(ctx).apply {
-                text = if (cachedApps.isEmpty()) "Đang tải danh sách ứng dụng..." else "Không tìm thấy ứng dụng phù hợp"
-                textSize = 12.5f
+                text = if (cachedApps.isEmpty()) "Đang tải ứng dụng..." else "Không tìm thấy ứng dụng phù hợp"
+                textSize = 13f
                 setTextColor(Color.parseColor("#94A3B8"))
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(36), dp(12), dp(36))
+                setPadding(dp(12), dp(40), dp(12), dp(40))
             })
             return
         }
@@ -481,7 +567,7 @@ class DexOverlayPopupHost(
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dp(6), dp(10), dp(6), dp(10))
-                    background = DexGlyphView.pressableBackground(dp(20).toFloat())
+                    background = DexGlyphView.pressableBackground(dp(22).toFloat())
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     isClickable = true
                     setOnClickListener {
@@ -491,18 +577,18 @@ class DexOverlayPopupHost(
                     }
                 }
                 val iconWrap = FrameLayout(ctx).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+                    layoutParams = LinearLayout.LayoutParams(dp(66), dp(66))
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#2EFFFFFF"))
-                        cornerRadius = dp(18).toFloat()
-                        setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
+                        setColor(Color.parseColor("#2AFFFFFF"))
+                        cornerRadius = dp(20).toFloat()
+                        setStroke(dp(1), Color.parseColor("#42FFFFFF"))
                     }
                 }
                 val icon = ImageView(ctx).apply {
                     app.iconBitmap?.let { setImageBitmap(it) }
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                iconWrap.addView(icon, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
+                iconWrap.addView(icon, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
                 val label = TextView(ctx).apply {
                     text = app.label
                     textSize = 13f
@@ -529,6 +615,10 @@ class DexOverlayPopupHost(
         }
     }
 
+    // =========================================================================
+    // 2. BẢNG CÀI ĐẶT NHANH CHUẨN SAMSUNG GALAXY S24 ULTRA (ONE UI 9 QUICK PANEL)
+    // =========================================================================
+
     private fun showQuickPanel() {
         hide()
         currentKind = DexPopupKind.QUICK_PANEL
@@ -538,40 +628,52 @@ class DexOverlayPopupHost(
         val telemetry = extSnap.activeDisplay
         val watchdog = extSnap.watchdog
         val (padX, padY) = ExternalDisplayManager.computeOverscanInsetsPx(screenW, screenH, profile.overscanPercent)
-        val popupW = dp(410).coerceAtMost((screenW - padX * 2 - dp(16)).coerceAtLeast(dp(300)))
-        val popupH = dp(540).coerceAtMost((screenH - padY * 2 - dp(76)).coerceAtLeast(dp(320)))
-        val taskbarGap = dp(58) + padY
+        val popupW = dp(400).coerceAtMost((screenW - padX * 2 - dp(16)).coerceAtLeast(dp(320)))
+        val popupH = dp(560).coerceAtMost((screenH - padY * 2 - dp(84)).coerceAtLeast(dp(340)))
+        val taskbarGap = dp(68) + padY
 
         val st = QuickActionsController.stateFlow.value
+        val peripherals = DexPeripheralManager.state.value
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             background = buildGlassPanelBg()
         }
 
+        // Header S24 Ultra: Màn hình kết nối + Pin viên thuốc + Nút đóng
         val header = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(12)
             }
         }
-        header.addView(TextView(ctx).apply {
-            text = "${telemetry.statusBadgeText()} · Pin ${st.batteryPercent}%"
-            textSize = 11.5f
+        val hdrText = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hdrText.addView(TextView(ctx).apply {
+            text = "Bảng điều khiển Samsung DeX"
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
+        })
+        hdrText.addView(TextView(ctx).apply {
+            text = "${telemetry.statusBadgeText()} · Pin ${st.batteryPercent}%"
+            textSize = 11f
+            setTextColor(Color.parseColor("#7DD3FC"))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
+        header.addView(hdrText)
         header.addView(TextView(ctx).apply {
             text = "✕"
-            textSize = 12f
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = pillBg("#33FFFFFF", 12)
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            background = pillBg("#2CFFFFFF", 16)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             isClickable = true
             setOnClickListener { hide() }
         })
@@ -583,32 +685,32 @@ class DexOverlayPopupHost(
         if (watchdog.active) {
             val wdBox = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                background = pillBg("#3D2563EB", 14)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = pillBg("#402563EB", 18)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8)
+                    bottomMargin = dp(10)
                 }
             }
             wdBox.addView(TextView(ctx).apply {
-                text = "Đã áp ${watchdog.summaryText} — Tự hoàn tác sau ${watchdog.secondsRemaining}s"
-                textSize = 11f
+                text = "Đã áp ${watchdog.summaryText} · Tự hoàn tác sau ${watchdog.secondsRemaining}s"
+                textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#BAE6FD"))
+                setTextColor(Color.parseColor("#E0F2FE"))
             })
             val wdBtns = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(6)
+                    topMargin = dp(8)
                 }
             }
             wdBtns.addView(TextView(ctx).apply {
                 text = "✓ Giữ cấu hình"
-                textSize = 11f
+                textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                background = pillBg("#16A34A", 12)
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
+                background = pillBg("#16A34A", 14)
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(8) }
                 isClickable = true
                 setOnClickListener {
                     ExternalDisplayManager.confirmKeepGeometry()
@@ -616,13 +718,13 @@ class DexOverlayPopupHost(
                 }
             })
             wdBtns.addView(TextView(ctx).apply {
-                text = "↺ Hoàn tác ngay"
-                textSize = 11f
+                text = "↺ Hoàn tác"
+                textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                background = pillBg("#DC2626", 12)
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f)
+                background = pillBg("#DC2626", 14)
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
                 isClickable = true
                 setOnClickListener {
                     ExternalDisplayManager.revertGeometryImmediately("quick_panel_revert")
@@ -633,106 +735,229 @@ class DexOverlayPopupHost(
             body.addView(wdBox)
         }
 
-        fun tileRow(items: List<Triple<String, Boolean, () -> Unit>>) {
-            val row = LinearLayout(ctx).apply {
+        // HÀNG 1 CHUẨN S24 ULTRA: 2 thẻ viên thuốc lớn Wi-Fi & Bluetooth
+        val heroRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        fun makeS24HeroPill(glyph: String, title: String, subtitle: String, active: Boolean, marginEndDp: Int, onClick: () -> Unit): LinearLayout {
+            val pill = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(7)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (active) "#363B82F6" else "#22FFFFFF"))
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), Color.parseColor(if (active) "#7060A5FA" else "#24FFFFFF"))
+                }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (marginEndDp > 0) marginEnd = dp(marginEndDp)
+                }
+                isClickable = true
+                setOnClickListener {
+                    onClick()
+                    mainHandler.postDelayed({ if (currentKind == DexPopupKind.QUICK_PANEL) showQuickPanel() }, 240L)
                 }
             }
-            items.forEach { (label, active, onTap) ->
-                row.addView(TextView(ctx).apply {
-                    text = label
-                    textSize = 10.5f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                    gravity = Gravity.CENTER
-                    background = pillBg(if (active) "#2563EB" else "#24FFFFFF", 12)
-                    layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
-                    isClickable = true
-                    setOnClickListener {
-                        onTap()
-                        mainHandler.postDelayed({ if (currentKind == DexPopupKind.QUICK_PANEL) showQuickPanel() }, 240L)
-                    }
-                })
+            pill.addView(TextView(ctx).apply {
+                text = glyph
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setTextColor(if (active) Color.parseColor("#0B1120") else Color.WHITE)
+                background = pillBg(if (active) "#F8FAFC" else "#38FFFFFF", 19)
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+            })
+            val col = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            body.addView(row)
+            col.addView(TextView(ctx).apply {
+                text = title
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                maxLines = 1
+            })
+            col.addView(TextView(ctx).apply {
+                text = subtitle
+                textSize = 10.5f
+                setTextColor(Color.parseColor(if (active) "#BAE6FD" else "#94A3B8"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            pill.addView(col)
+            return pill
         }
+        heroRow.addView(
+            makeS24HeroPill(
+                glyph = "◔",
+                title = "Wi-Fi",
+                subtitle = if (st.wifiConnected) "Đã kết nối" else "Đang tắt",
+                active = st.wifiConnected,
+                marginEndDp = 8
+            ) { quickActions.toggleWifiDirect(onRefreshed = {}) }
+        )
+        val btSub = when {
+            peripherals.hasAnyExternalInput -> peripherals.shortSummaryVi()
+            st.bluetoothEnabled -> "Đang bật"
+            else -> "Đang tắt"
+        }
+        heroRow.addView(
+            makeS24HeroPill(
+                glyph = "ᛒ",
+                title = "Bluetooth",
+                subtitle = btSub,
+                active = st.bluetoothEnabled,
+                marginEndDp = 0
+            ) { quickActions.toggleBluetoothDirect(onRefreshed = {}) }
+        )
+        body.addView(heroRow)
 
-        tileRow(listOf(
-            Triple(if (st.wifiConnected) "Wi-Fi · Bật" else "Wi-Fi", st.wifiConnected) { quickActions.toggleWifiDirect(onRefreshed = {}) },
-            Triple(if (st.bluetoothEnabled) "BT · Bật" else "Bluetooth", st.bluetoothEnabled) { quickActions.toggleBluetoothDirect(onRefreshed = {}) },
-            Triple("K.làm phiền", st.dndEnabled) { quickActions.toggleDnd() }
-        ))
-        tileRow(listOf(
-            Triple("Âm thanh", st.ringerMode != AudioManager.RINGER_MODE_SILENT) { quickActions.cycleSoundMode() },
-            Triple("Phím ảo", FlipControlAccessibilityService.isFloatingKeyboardActive) {
+        // HÀNG 2 CHUẨN S24 ULTRA: Thẻ bo tròn chứa 8 nút tròn (2 hàng × 4 cột)
+        val circleCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(12), dp(10), dp(10))
+            background = pillBg("#1CFFFFFF", 24)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val circleToggles = listOf(
+            S24CircleToggle("🔊", "Âm thanh", st.ringerMode != AudioManager.RINGER_MODE_SILENT) { quickActions.cycleSoundMode() },
+            S24CircleToggle("⊘", "K.làm phiền", st.dndEnabled) { quickActions.toggleDnd() },
+            S24CircleToggle("⌨", "Phím ảo", FlipControlAccessibilityService.isFloatingKeyboardActive) {
                 hide()
                 FlipControlAccessibilityService.toggleFloatingKeyboard(display.displayId)
             },
-            Triple(if (WirelessAdbEngine.isConnected()) "ADB ✓" else "Bật ADB", WirelessAdbEngine.isConnected()) {
+            S24CircleToggle("⊞", "Chụp màn", false) {
+                hide()
+                mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 160L)
+            },
+            S24CircleToggle("✦", "Alily AI", false) {
+                openWebUrlInDexWindow("https://gemini.google.com", "Alily AI · Samsung DeX", null)
+            },
+            S24CircleToggle("ADB", if (WirelessAdbEngine.isConnected()) "ADB ✓" else "Gỡ lỗi Wi-Fi", WirelessAdbEngine.isConnected()) {
                 hide()
                 WirelessAdbEngine.openDeveloperWirelessDebugging(hostContext)
+            },
+            S24CircleToggle("↺", "Reset màn", false) {
+                ExternalDisplayManager.saveProfileForActiveDisplay(hostContext) {
+                    PerDisplayDexProfile(displayKey = it.displayKey)
+                }
+                ExternalDisplayManager.revertGeometryImmediately("quick_panel_reset")
+                onOverscanChanged(0)
+            },
+            S24CircleToggle("DeX", "Thoát DeX", true) {
+                hide()
+                onExitDesktop()
             }
-        ))
-
-        // Tỉ lệ khung hình (Auto / 16:9 / 16:10 / 21:9 / 4:3)
-        body.addView(TextView(ctx).apply {
-            text = "Tỉ lệ màn hình (Auto Aspect · Tự hoàn tác 15s)"
-            textSize = 10.5f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(dp(2), dp(4), 0, dp(4))
-        })
-        tileRow(DexAspectPreset.entries.map { preset ->
-            Triple(preset.labelVi, profile.aspectPreset == preset) {
-                val saved = ExternalDisplayManager.saveProfileForActiveDisplay(hostContext) {
-                    it.copy(aspectPreset = preset)
-                }
-                ExternalDisplayManager.applyProfileWithWatchdogAsync(hostContext, saved) { _, msg ->
-                    android.widget.Toast.makeText(hostContext, msg, android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }
-        })
-
-        // Độ phân giải đích (Auto / 4K / 2K / 1080p / 720p)
-        body.addView(TextView(ctx).apply {
-            text = "Độ phân giải (Tự tính Auto-DPI: ${telemetry.recommendedAutoDpi} dpi)"
-            textSize = 10.5f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(dp(2), dp(2), 0, dp(4))
-        })
-        tileRow(DexResolutionOption.entries.map { resOpt ->
-            Triple(resOpt.labelVi, profile.resolutionOption == resOpt) {
-                val saved = ExternalDisplayManager.saveProfileForActiveDisplay(hostContext) {
-                    it.copy(resolutionOption = resOpt)
-                }
-                ExternalDisplayManager.applyProfileWithWatchdogAsync(hostContext, saved) { _, msg ->
-                    android.widget.Toast.makeText(hostContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+        )
+        circleToggles.chunked(4).forEachIndexed { idx, rowItems ->
+            val r = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    if (idx > 0) topMargin = dp(10)
                 }
             }
-        })
+            rowItems.forEach { item ->
+                val col = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    isClickable = true
+                    setOnClickListener {
+                        item.onTap()
+                        mainHandler.postDelayed({ if (currentKind == DexPopupKind.QUICK_PANEL) showQuickPanel() }, 240L)
+                    }
+                }
+                col.addView(TextView(ctx).apply {
+                    text = item.glyph
+                    textSize = if (item.glyph.length > 2) 10.5f else 14f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setTextColor(if (item.active) Color.parseColor("#0B1120") else Color.WHITE)
+                    background = pillBg(if (item.active) "#F8FAFC" else "#2EFFFFFF", 22)
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                })
+                col.addView(TextView(ctx).apply {
+                    text = item.label
+                    textSize = 10f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(5)
+                    }
+                })
+                r.addView(col)
+            }
+            circleCard.addView(r)
+        }
+        body.addView(circleCard)
 
-        // Thanh trượt Tỉ lệ hiển thị / DPI (Auto = 0 hoặc 140..380 dpi)
+        // HÀNG 3: Thanh trượt Âm lượng, DPI & Lề Tivi trong thẻ kính S24 Ultra
+        val slidersCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = pillBg("#1CFFFFFF", 22)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+
+        // Âm lượng
+        val volRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36))
+        }
+        volRow.addView(TextView(ctx).apply {
+            text = "🔊 Âm lượng"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(86), LinearLayout.LayoutParams.WRAP_CONTENT)
+        })
+        volRow.addView(SeekBar(ctx).apply {
+            max = 100
+            progress = (st.mediaVolumeFraction * 100f).toInt().coerceIn(0, 100)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) quickActions.setMediaVolumeFraction(p / 100f)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+        slidersCard.addView(volRow)
+
+        // DPI
         val activeDpi = if (profile.customDpi in 120..440) profile.customDpi else telemetry.recommendedAutoDpi
         val dpiLabel = TextView(ctx).apply {
-            text = if (profile.customDpi == 0) "DPI: Auto ($activeDpi)" else "DPI: $activeDpi"
-            textSize = 10.5f
+            text = if (profile.customDpi == 0) "DPI Auto ($activeDpi)" else "DPI $activeDpi"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(86), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         val dpiRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            background = pillBg("#20FFFFFF", 12)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply { bottomMargin = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36))
             addView(dpiLabel)
             addView(SeekBar(ctx).apply {
-                max = 26 // 140..400 bước 10
+                max = 26
                 progress = ((activeDpi - 140) / 10).coerceIn(0, 26)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                        if (fromUser) dpiLabel.text = "DPI: ${140 + p * 10}"
+                        if (fromUser) dpiLabel.text = "DPI ${140 + p * 10}"
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) {}
                     override fun onStopTrackingTouch(sb: SeekBar?) {
@@ -745,29 +970,29 @@ class DexOverlayPopupHost(
                 })
             })
         }
-        body.addView(dpiRow)
+        slidersCard.addView(dpiRow)
 
-        // Thanh trượt Lề an toàn Tivi (TV Overscan 0% – 8%) lưu riêng theo tên Tivi/Màn hình!
+        // Lề Tivi (TV Overscan 0% - 8%)
         val ovLabel = TextView(ctx).apply {
-            text = "Lề Tivi: ${profile.overscanPercent}%"
-            textSize = 10.5f
+            text = "Lề Tivi ${profile.overscanPercent}%"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(86), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         val ovRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            background = pillBg("#20FFFFFF", 12)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply { bottomMargin = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36))
             addView(ovLabel)
             addView(SeekBar(ctx).apply {
                 max = 8
                 progress = profile.overscanPercent.coerceIn(0, 8)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                         if (fromUser) {
-                            ovLabel.text = "Lề Tivi: $p%"
+                            ovLabel.text = "Lề Tivi $p%"
                             ExternalDisplayManager.saveProfileForActiveDisplay(hostContext) { it.copy(overscanPercent = p) }
                             onOverscanChanged(p)
                         }
@@ -777,50 +1002,64 @@ class DexOverlayPopupHost(
                 })
             })
         }
-        body.addView(ovRow)
+        slidersCard.addView(ovRow)
+        body.addView(slidersCard)
 
-        // Thanh trượt âm lượng
-        val volRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            background = pillBg("#20FFFFFF", 12)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
-                bottomMargin = dp(8)
-            }
-        }
-        volRow.addView(TextView(ctx).apply {
-            text = "Âm lượng"
-            textSize = 10.5f
-            setTextColor(Color.WHITE)
-        })
-        volRow.addView(SeekBar(ctx).apply {
-            max = 100
-            progress = (st.mediaVolumeFraction * 100f).toInt().coerceIn(0, 100)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) }
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) quickActions.setMediaVolumeFraction(p / 100f)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+        // HÀNG 4: Tỉ lệ khung hình & Độ phân giải (Tự hoàn tác 15s)
+        fun chipRow(title: String, items: List<Triple<String, Boolean, () -> Unit>>) {
+            body.addView(TextView(ctx).apply {
+                text = title
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(4), dp(2), 0, dp(5))
             })
-        })
-        body.addView(volRow)
-
-        tileRow(listOf(
-            Triple("↺ Reset gốc", false) {
-                ExternalDisplayManager.saveProfileForActiveDisplay(hostContext) {
-                    PerDisplayDexProfile(displayKey = it.displayKey)
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
                 }
-                ExternalDisplayManager.revertGeometryImmediately("quick_panel_reset")
-                onOverscanChanged(0)
-            },
-            Triple("Thoát DeX", false) {
-                hide()
-                onExitDesktop()
             }
-        ))
+            items.forEach { (label, active, onTap) ->
+                row.addView(TextView(ctx).apply {
+                    text = label
+                    textSize = 10.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    background = pillBg(if (active) "#2563EB" else "#22FFFFFF", 13)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+                    isClickable = true
+                    setOnClickListener {
+                        onTap()
+                        mainHandler.postDelayed({ if (currentKind == DexPopupKind.QUICK_PANEL) showQuickPanel() }, 240L)
+                    }
+                })
+            }
+            body.addView(row)
+        }
+
+        chipRow("Tỉ lệ khung hình", DexAspectPreset.entries.map { preset ->
+            Triple(preset.labelVi, profile.aspectPreset == preset) {
+                val saved = ExternalDisplayManager.saveProfileForActiveDisplay(hostContext) {
+                    it.copy(aspectPreset = preset)
+                }
+                ExternalDisplayManager.applyProfileWithWatchdogAsync(hostContext, saved) { _, msg ->
+                    android.widget.Toast.makeText(hostContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+
+        chipRow("Độ phân giải (Auto-DPI: ${telemetry.recommendedAutoDpi})", DexResolutionOption.entries.map { resOpt ->
+            Triple(resOpt.labelVi, profile.resolutionOption == resOpt) {
+                val saved = ExternalDisplayManager.saveProfileForActiveDisplay(hostContext) {
+                    it.copy(resolutionOption = resOpt)
+                }
+                ExternalDisplayManager.applyProfileWithWatchdogAsync(hostContext, saved) { _, msg ->
+                    android.widget.Toast.makeText(hostContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
 
         val scroll = ScrollView(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -829,22 +1068,26 @@ class DexOverlayPopupHost(
         activeScrollView = scroll
         card.addView(scroll)
 
-        val xPos = (screenW - padX - popupW - dp(10)).coerceAtLeast(padX)
+        val xPos = (screenW - padX - popupW - dp(12)).coerceAtLeast(padX)
         val yPos = (screenH - taskbarGap - popupH).coerceAtLeast(padY + dp(8))
         attachPopupWindow(card, popupW, popupH, xPos, yPos, initialFocusable = false)
     }
+
+    // =========================================================================
+    // 3. TRUNG TÂM THÔNG BÁO CHUẨN SAMSUNG GALAXY S24 ULTRA
+    // =========================================================================
 
     private fun showNotifications() {
         hide()
         currentKind = DexPopupKind.NOTIFICATIONS
         val (screenW, screenH) = displaySizePx()
-        val popupW = dp(370).coerceAtMost(screenW - dp(24))
-        val popupH = dp(400).coerceAtMost(screenH - dp(84))
-        val taskbarGap = dp(58)
+        val popupW = dp(380).coerceAtMost(screenW - dp(24))
+        val popupH = dp(420).coerceAtMost(screenH - dp(92))
+        val taskbarGap = dp(68)
 
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             background = buildGlassPanelBg()
         }
         val header = LinearLayout(ctx).apply {
@@ -855,19 +1098,20 @@ class DexOverlayPopupHost(
             }
         }
         header.addView(TextView(ctx).apply {
-            text = "Thông báo DeX"
-            textSize = 13.5f
+            text = "Thông báo Samsung DeX"
+            textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         header.addView(TextView(ctx).apply {
             text = "✕"
-            textSize = 12f
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = pillBg("#33FFFFFF", 12)
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            background = pillBg("#2CFFFFFF", 16)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             isClickable = true
             setOnClickListener { hide() }
         })
@@ -878,19 +1122,19 @@ class DexOverlayPopupHost(
         if (items.isEmpty()) {
             listCol.addView(TextView(ctx).apply {
                 text = "Không có thông báo mới"
-                textSize = 12f
+                textSize = 12.5f
                 setTextColor(Color.parseColor("#94A3B8"))
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(40), dp(12), dp(40))
+                setPadding(dp(12), dp(48), dp(12), dp(48))
             })
         } else {
             items.take(12).forEach { n ->
                 val itemCard = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    background = pillBg("#22FFFFFF", 14)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = pillBg("#22FFFFFF", 16)
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(6)
+                        bottomMargin = dp(8)
                     }
                     isClickable = true
                     setOnClickListener {
@@ -901,7 +1145,7 @@ class DexOverlayPopupHost(
                 }
                 itemCard.addView(TextView(ctx).apply {
                     text = "${n.appName} · ${n.title}".trim()
-                    textSize = 11.5f
+                    textSize = 12f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(Color.WHITE)
                     maxLines = 1
@@ -910,7 +1154,7 @@ class DexOverlayPopupHost(
                 if (n.text.isNotBlank()) {
                     itemCard.addView(TextView(ctx).apply {
                         text = n.text
-                        textSize = 11f
+                        textSize = 11.5f
                         setTextColor(Color.parseColor("#CBD5E1"))
                         maxLines = 2
                         ellipsize = TextUtils.TruncateAt.END
@@ -931,6 +1175,321 @@ class DexOverlayPopupHost(
         val yPos = (screenH - taskbarGap - popupH).coerceAtLeast(dp(14))
         attachPopupWindow(card, popupW, popupH, xPos, yPos, initialFocusable = false)
     }
+
+    // =========================================================================
+    // 4. CỬA SỔ ỨNG DỤNG PC TÍCH HỢP NGAY TRÊN MÀN HÌNH RỜI (KHÔNG MỞ VỀ ĐIỆN THOẠI!)
+    // =========================================================================
+
+    @Suppress("SetJavaScriptEnabled")
+    private fun showWebWindow(url: String, title: String, app: AppItem?) {
+        hide()
+        currentKind = DexPopupKind.APP_WINDOW
+        val (screenW, screenH) = displaySizePx()
+        val overscanPct = ExternalDisplayManager.state.value.profile.overscanPercent
+        val (padX, padY) = ExternalDisplayManager.computeOverscanInsetsPx(screenW, screenH, overscanPct)
+        val taskbarGap = dp(66) + padY
+        val placement = getPlacement()
+        val availW = (screenW - padX * 2 - dp(16)).coerceAtLeast(dp(360))
+        val availH = (screenH - taskbarGap - padY - dp(14)).coerceAtLeast(dp(280))
+
+        val (winW, winH, xPos, yPos) = when (placement) {
+            DexWindowPlacement.LEFT_HALF -> Quad(availW / 2 - dp(4), availH, padX + dp(8), padY + dp(8))
+            DexWindowPlacement.RIGHT_HALF -> Quad(availW / 2 - dp(4), availH, padX + dp(8) + availW / 2 + dp(4), padY + dp(8))
+            DexWindowPlacement.FULLSCREEN -> Quad(availW, availH, padX + dp(8), padY + dp(8))
+            DexWindowPlacement.FLOATING -> {
+                val w = (availW * 0.84f).toInt().coerceAtLeast(dp(420))
+                val h = (availH * 0.88f).toInt().coerceAtLeast(dp(320))
+                Quad(w, h, (screenW - w) / 2, padY + dp(18))
+            }
+        }
+
+        val frame = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FA0D1322"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#667DD3FC"))
+            }
+        }
+
+        val titleBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(6), dp(10), dp(6))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FF162036"), Color.parseColor("#FF0F172A"))
+            ).apply {
+                cornerRadii = floatArrayOf(dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), 0f, 0f, 0f, 0f)
+            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44))
+        }
+
+        if (app?.iconBitmap != null) {
+            titleBar.addView(ImageView(ctx).apply {
+                setImageBitmap(app.iconBitmap)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(8) }
+            })
+        }
+
+        titleBar.addView(TextView(ctx).apply {
+            text = title
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(10)
+            }
+        })
+
+        fun barBtn(glyph: String, bgHex: String = "#26FFFFFF", onTap: () -> Unit): TextView = TextView(ctx).apply {
+            text = glyph
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = pillBg(bgHex, 10)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(28)).apply { marginEnd = dp(6) }
+            isClickable = true
+            setOnClickListener { onTap() }
+        }
+
+        var urlBarView: TextView? = null
+        val wv = runCatching {
+            val themed = ContextThemeWrapper(ctx, android.R.style.Theme_Material_NoActionBar)
+            WebView(themed)
+        }.getOrElse {
+            runCatching { WebView(hostContext.applicationContext) }.getOrNull()
+        }
+
+        titleBar.addView(barBtn("←") { if (wv?.canGoBack() == true) wv.goBack() })
+        titleBar.addView(barBtn("→") { if (wv?.canGoForward() == true) wv.goForward() })
+        titleBar.addView(barBtn("↻") { wv?.reload() })
+
+        urlBarView = TextView(ctx).apply {
+            text = url
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = pillBg("#1CFFFFFF", 14)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(4)
+                marginEnd = dp(8)
+            }
+            isClickable = true
+            setOnClickListener { wv?.loadUrl("https://www.google.com/?hl=vi") }
+        }
+        titleBar.addView(urlBarView)
+        titleBar.addView(barBtn("✕", "#CCDC2626") { hide() })
+        frame.addView(titleBar)
+
+        if (wv != null) {
+            wv.apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                setBackgroundColor(Color.WHITE)
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+                settings.mediaPlaybackRequiresUserGesture = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                settings.userAgentString =
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val u = request?.url?.toString().orEmpty()
+                        if (u.startsWith("http://") || u.startsWith("https://")) {
+                            mainHandler.post { urlBarView?.text = u }
+                            return false
+                        }
+                        return true
+                    }
+                    override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                        super.onPageFinished(view, pageUrl)
+                        if (!pageUrl.isNullOrBlank() && pageUrl != "about:blank") {
+                            mainHandler.post { urlBarView?.text = pageUrl }
+                        }
+                    }
+                }
+                loadUrl(url)
+            }
+            activeWebView = wv
+            frame.addView(wv)
+        }
+
+        attachPopupWindow(frame, winW, winH, xPos, yPos, initialFocusable = true)
+    }
+
+    private fun showBlockedAppCardWindow(app: AppItem, blockReason: String?) {
+        hide()
+        currentKind = DexPopupKind.APP_WINDOW
+        val (screenW, screenH) = displaySizePx()
+        val popupW = dp(520).coerceAtMost(screenW - dp(32))
+        val popupH = dp(310).coerceAtMost(screenH - dp(100))
+        val xPos = ((screenW - popupW) / 2).coerceAtLeast(0)
+        val yPos = ((screenH - dp(68) - popupH) / 2).coerceAtLeast(dp(20))
+
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(20), dp(24), dp(20))
+            background = buildGlassPanelBg()
+        }
+        val topRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        if (app.iconBitmap != null) {
+            topRow.addView(ImageView(ctx).apply {
+                setImageBitmap(app.iconBitmap)
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
+            })
+        }
+        topRow.addView(TextView(ctx).apply {
+            text = "${app.label} · Samsung DeX"
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        topRow.addView(TextView(ctx).apply {
+            text = "✕"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = pillBg("#2CFFFFFF", 16)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            isClickable = true
+            setOnClickListener { hide() }
+        })
+        card.addView(topRow)
+
+        val adbStatus = if (WirelessAdbEngine.isConnected()) "Đã kết nối" else "Chưa ghép nối"
+        card.addView(TextView(ctx).apply {
+            text = buildString {
+                append("Pixdesk đã giữ '${app.label}' KHÔNG mở trên màn hình điện thoại để điện thoại luôn là Bàn di chuột Samsung DeX.\n\n")
+                append("• Trạng thái Gỡ lỗi Wi-Fi (ADB): $adbStatus · Màn rời #${display.displayId}\n")
+                append("• Ghép nối Gỡ lỗi Wi-Fi 1 lần để mở 100% ứng dụng Android gốc dạng cửa sổ tự do trên màn rời.")
+                if (!blockReason.isNullOrBlank()) append("\n$blockReason")
+            }
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setLineSpacing(dp(4).toFloat(), 1f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+
+        val btnRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            }
+        }
+        fun btn(label: String, bgHex: String, onTap: () -> Unit): TextView = TextView(ctx).apply {
+            text = label
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = pillBg(bgHex, 14)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(4), 0, dp(4), 0)
+            }
+            isClickable = true
+            setOnClickListener { onTap() }
+        }
+        btnRow.addView(btn("🌐 Trình duyệt DeX", "#2563EB") {
+            showWebWindow("https://www.google.com/search?q=${android.net.Uri.encode(app.label)}", "${app.label} · Web DeX", app)
+        })
+        btnRow.addView(btn("↺ Thử lại màn rời", "#0EA5E9") {
+            hide()
+            onLaunchApp(app, getPlacement())
+        })
+        btnRow.addView(btn("Đóng", "#334155") { hide() })
+        card.addView(btnRow)
+
+        attachPopupWindow(card, popupW, popupH, xPos, yPos, initialFocusable = false)
+    }
+
+    private fun resolveWebAppUrlForPackage(app: AppItem): String? {
+        val p = app.packageName.lowercase()
+        val l = app.label.lowercase()
+        return when {
+            p.contains("chrome") || p.contains("sbrowser") || p.contains("browser") || p.contains("firefox") ||
+                p.contains("opera") || p.contains("edge") || p.contains("coccoc") || p == "com.google.android.googlequicksearchbox" ->
+                "https://www.google.com/?hl=vi"
+            p == "com.android.vending" || l.contains("ch play") || l.contains("play store") ->
+                "https://play.google.com/store/apps?hl=vi"
+            p.contains("youtube") -> "https://www.youtube.com"
+            p.contains("facebook.katana") || p.contains("facebook.lite") -> "https://www.facebook.com"
+            p.contains("facebook.orca") -> "https://www.messenger.com"
+            p.contains("tiktok") || p.contains("musically") -> "https://www.tiktok.com"
+            p.contains("zalo") -> "https://chat.zalo.me"
+            p.contains("maps") -> "https://www.google.com/maps?hl=vi"
+            p.contains("gm") && p.contains("google") -> "https://mail.google.com"
+            p.contains("docs") && p.contains("google") -> "https://docs.google.com"
+            p.contains("sheets") && p.contains("google") -> "https://sheets.google.com"
+            p.contains("slides") && p.contains("google") -> "https://slides.google.com"
+            p.contains("drive") -> "https://drive.google.com"
+            p.contains("photos") && p.contains("google") -> "https://photos.google.com"
+            p.contains("calendar") -> "https://calendar.google.com"
+            p.contains("keep") -> "https://keep.google.com"
+            p.contains("translate") -> "https://translate.google.com/?sl=auto&tl=vi"
+            p.contains("openai") || l.contains("chatgpt") -> "https://chatgpt.com"
+            p.contains("bard") || l.contains("gemini") -> "https://gemini.google.com"
+            p.contains("anthropic") || l.contains("claude") -> "https://claude.ai"
+            p.contains("perplexity") -> "https://www.perplexity.ai"
+            p.contains("canva") -> "https://www.canva.com"
+            p.contains("notion") -> "https://www.notion.so"
+            p.contains("instagram") -> "https://www.instagram.com"
+            p.contains("barcelona") || l.contains("threads") -> "https://www.threads.net"
+            p.contains("telegram") -> "https://web.telegram.org"
+            p.contains("whatsapp") -> "https://web.whatsapp.com"
+            p.contains("discord") -> "https://discord.com/app"
+            p.contains("shopee") -> "https://shopee.vn"
+            p.contains("lazada") -> "https://www.lazada.vn"
+            p.contains("tiki") -> "https://tiki.vn"
+            p.contains("chotot") || l.contains("chợ tốt") -> "https://www.chotot.com"
+            p.contains("netflix") -> "https://www.netflix.com"
+            p.contains("fptplay") || l.contains("fpt play") -> "https://fptplay.vn"
+            p.contains("vieon") -> "https://vieon.vn"
+            p.contains("tv360") -> "https://tv360.vn"
+            p.contains("vtvgo") -> "https://vtvgo.vn"
+            p.contains("spotify") -> "https://open.spotify.com"
+            p.contains("zing") && p.contains("mp3") -> "https://zingmp3.vn"
+            p.contains("nhaccuatui") -> "https://www.nhaccuatui.com"
+            p.contains("office") || p.contains("word") || p.contains("excel") -> "https://www.office.com"
+            p.contains("teams") -> "https://teams.microsoft.com"
+            p.contains("zoom") -> "https://app.zoom.us/wc"
+            p.contains("meet") -> "https://meet.google.com"
+            p.contains("github") -> "https://github.com"
+            p.contains("twitter") -> "https://x.com"
+            p.contains("reddit") -> "https://www.reddit.com"
+            p.contains("wikipedia") -> "https://vi.wikipedia.org"
+            p.contains("vnexpress") -> "https://vnexpress.net"
+            p.contains("tuoitre") -> "https://tuoitre.vn"
+            p.contains("thanhnien") -> "https://thanhnien.vn"
+            p.contains("dantri") -> "https://dantri.com.vn"
+            p.contains("baomoi") -> "https://baomoi.com"
+            else -> null
+        }
+    }
+
+    private data class Quad(val a: Int, val b: Int, val c: Int, val d: Int)
+    private data class S24CircleToggle(val glyph: String, val label: String, val active: Boolean, val onTap: () -> Unit)
 
     private fun attachPopupWindow(
         content: View,
@@ -971,7 +1530,7 @@ class DexOverlayPopupHost(
             x = xPos
             y = yPos
             windowAnimations = 0
-            title = "PixdeskDexPopup"
+            setTitle("PixdeskDexPopup")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 blurBehindRadius = if (blurAllowed) thermal.blurRadiusPx else 0
             }
@@ -989,10 +1548,10 @@ class DexOverlayPopupHost(
 
     private fun buildGlassPanelBg(): GradientDrawable = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(Color.parseColor("#E810192D"), Color.parseColor("#F4080E1B"))
+        intArrayOf(Color.parseColor("#EC0D162A"), Color.parseColor("#F5070C18"))
     ).apply {
         cornerRadius = dp(28).toFloat()
-        setStroke(dp(1), Color.parseColor("#52FFFFFF"))
+        setStroke(dp(1), Color.parseColor("#58FFFFFF"))
     }
 
     private fun pillBg(hex: String, radiusDp: Int): GradientDrawable = GradientDrawable().apply {

@@ -100,7 +100,7 @@ class DexSystemTaskbar(
     private var allApps: List<AppItem> = emptyList()
     private var lastAppsSignature = ""
 
-    val heightPx: Int get() = sdp(60)
+    val heightPx: Int get() = sdp(64)
     val rootView: View? get() = root
     val isShowing: Boolean get() = root?.isAttachedToWindow == true
 
@@ -142,14 +142,14 @@ class DexSystemTaskbar(
     }
 
     private fun buildGlassBackground(blurActive: Boolean): GradientDrawable {
-        val topHex = if (blurActive) "#C4121A2E" else "#EB111829"
-        val botHex = if (blurActive) "#DA090F1E" else "#F2090D18"
+        val topHex = if (blurActive) "#D20E172B" else "#EE0E1628"
+        val botHex = if (blurActive) "#E6070C18" else "#F5070B16"
         return GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.parseColor(topHex), Color.parseColor(botHex))
         ).apply {
-            cornerRadius = sdp(22).toFloat()
-            setStroke(dp(1), Color.parseColor("#4DFFFFFF"))
+            cornerRadius = sdp(24).toFloat()
+            setStroke(dp(1), Color.parseColor("#58FFFFFF"))
         }
     }
 
@@ -178,24 +178,27 @@ class DexSystemTaskbar(
             background = buildGlassBackground(blurAllowed)
         }
 
-        // 1. TRÁI: Đa nhiệm · Trang chủ · Quay lại
+        // 1. TRÁI CHUẨN SAMSUNG GALAXY S24 ULTRA DeX: Ứng dụng (9 chấm) · Tìm kiếm · | · Đa nhiệm · Trang chủ · Quay lại
         val left = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        left.addView(glyphButton(DexGlyph.RECENTS, "Đa nhiệm") { actions.onRecents() })
-        left.addView(glyphButton(DexGlyph.HOME, "Màn hình chính DeX") { actions.onHome() })
-        left.addView(glyphButton(DexGlyph.BACK, "Quay lại") { actions.onBack() })
+        left.addView(glyphButton(DexGlyph.APPS, "Tất cả ứng dụng") { actions.onAppsDrawer() })
+        left.addView(glyphButton(DexGlyph.SEARCH, "Tìm kiếm Finder") { actions.onSearch() })
+        if (!compact) {
+            left.addView(divider())
+            left.addView(glyphButton(DexGlyph.RECENTS, "Đa nhiệm") { actions.onRecents() })
+            left.addView(glyphButton(DexGlyph.HOME, "Màn hình chính DeX") { actions.onHome() })
+            left.addView(glyphButton(DexGlyph.BACK, "Quay lại") { actions.onBack() })
+        }
         bar.addView(left, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START or Gravity.CENTER_VERTICAL))
 
-        // 2. GIỮA: Tìm kiếm · Ứng dụng · App ghim + đang chạy
+        // 2. GIỮA: Ứng dụng ghim & đang chạy (icon 42dp to rõ chuẩn S24 Ultra, vạch sáng cyan dưới app đang chạy)
         val center = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        center.addView(glyphButton(DexGlyph.SEARCH, "Tìm kiếm") { actions.onSearch() })
-        center.addView(glyphButton(DexGlyph.APPS, "Ứng dụng") { actions.onAppsDrawer() })
         appsRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -481,9 +484,9 @@ class DexSystemTaskbar(
 
     private fun appIcon(app: AppItem, isRunning: Boolean): View {
         val cell = FrameLayout(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(sdp(52), sdp(52)).apply {
-                marginStart = sdp(2)
-                marginEnd = sdp(2)
+            layoutParams = LinearLayout.LayoutParams(sdp(54), sdp(54)).apply {
+                marginStart = sdp(3)
+                marginEnd = sdp(3)
             }
             background = DexGlyphView.pressableBackground(sdp(16).toFloat())
             isClickable = true
@@ -494,14 +497,14 @@ class DexSystemTaskbar(
             app.iconBitmap?.let { setImageBitmap(it) }
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        cell.addView(icon, FrameLayout.LayoutParams(sdp(40), sdp(40), Gravity.CENTER))
+        cell.addView(icon, FrameLayout.LayoutParams(sdp(42), sdp(42), Gravity.CENTER))
         if (isRunning) {
             cell.addView(View(ctx).apply {
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#38BDF8"))
                     cornerRadius = sdp(3).toFloat()
                 }
-            }, FrameLayout.LayoutParams(sdp(18), sdp(4), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            }, FrameLayout.LayoutParams(sdp(20), sdp(4), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                 bottomMargin = sdp(2)
             })
         }

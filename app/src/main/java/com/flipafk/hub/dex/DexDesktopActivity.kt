@@ -379,8 +379,8 @@ private fun DexSecondaryHomeBackdrop(
                 horizontalAlignment = Alignment.End
             ) {
                 Text(
-                    text = "ONE UI 9 · DeX",
-                    fontSize = 10.5.sp,
+                    text = "SAMSUNG DeX · S24 ULTRA",
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color(0xFF7DD3FC),
                     letterSpacing = 1.6.sp
@@ -440,12 +440,13 @@ private fun DexSecondaryHomeBackdrop(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                // Lối tắt nhanh One UI 9 ngay trên Desktop (Ứng dụng · Alily AI · Bảng nhanh)
+                // Lối tắt nhanh Samsung S24 Ultra ngay trên Desktop (Ứng dụng · Tìm kiếm · Alily AI · Bảng nhanh)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         "⊞ Ứng dụng" to { CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() },
+                        "🔍 Tìm" to { CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() },
                         "✦ Alily AI" to { CoverWorkspaceService.activeDexPresentation?.openAlilyAiFromRemote() },
-                        "⚙ Bảng nhanh" to { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() }
+                        "⚙ Nhanh" to { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() }
                     ).forEach { (title, action) ->
                         Box(
                             modifier = Modifier
@@ -453,7 +454,7 @@ private fun DexSecondaryHomeBackdrop(
                                 .background(Color(0x3DFFFFFF))
                                 .border(0.9.dp, Color(0x4DFFFFFF), RoundedCornerShape(14.dp))
                                 .clickable { action() }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
                         ) {
                             Text(title, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }

@@ -183,13 +183,8 @@ fun PixdeskApp(
     val appsByPackage = remember(allApps) { allApps.associateBy { it.packageName } }
     val pinnedApps = remember(allApps) { allApps.filter { it.isPinned } }
 
-    // Nếu ứng dụng DeX vừa mở qua chế độ Smart View Mirror (#71 -> chiếu từ màn chính #0),
-    // tự đóng màn đen Bàn di chuột để TV hiển thị ứng dụng ngay lập tức!
-    LaunchedEffect(coverSharedState.mirrorLaunchNonce) {
-        if (coverSharedState.mirrorLaunchNonce > 0L && isMouseModeActive) {
-            isMouseModeActive = false
-        }
-    }
+    // Khi DeX đang hoạt động, giữ nguyên màn hình điện thoại ở chế độ Bàn di chuột Samsung DeX S24 Ultra
+    // (không tự động thoát bàn di chuột khi mở app trên màn hình rời / TV).
 
     fun updateSettings(next: PixdeskSettings) {
         val rotChanged = next.coverAutoRotateEnabled != settings.coverAutoRotateEnabled ||
@@ -549,28 +544,34 @@ fun PixdeskApp(
                             onLaunchAppExternal = { app ->
                                 val extId = displayProfile.externalDisplayId
                                 if (extId == null) {
-                                    Toast.makeText(context, "Chưa phát hiện màn hình rời One UI 9 DeX.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Chưa phát hiện màn hình rời Samsung DeX.", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    // Gọi trực tiếp từ Foreground Activity (MainActivity) -> KHÔNG bị chặn BAL Android 14+!
-                                    CoverAppLauncher.launchAppOnExternalDisplay(
-                                        context = context,
-                                        packageName = app.packageName,
-                                        externalDisplayId = extId,
-                                        placement = CoverWorkspaceService.activeDexPlacement,
-                                        activityName = app.activityName
-                                    ) { res ->
-                                        if (res.launched && res.landedOnTargetDisplay) {
-                                            CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
-                                            CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
-                                            CoverWorkspaceService.refreshDexTaskbar()
-                                        } else {
-                                            Toast.makeText(
-                                                context,
-                                                res.message ?: "Không mở được ${app.label} trên màn rời #$extId. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần.",
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                            if (!WirelessAdbEngine.isConnected()) {
-                                                showWirelessAdbDialog = true
+                                    // Giữ nguyên điện thoại làm Bàn di chuột Samsung DeX — mở app 100% độc lập trên màn rời/TV!
+                                    val activeHost = CoverWorkspaceService.activeDexPresentation
+                                    if (activeHost != null && activeHost.isHostShowing) {
+                                        activeHost.launchAppFromRemote(app)
+                                    } else {
+                                        CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
+                                        scope.launch {
+                                            delay(220L)
+                                            val readyHost = CoverWorkspaceService.activeDexPresentation
+                                            if (readyHost != null) {
+                                                readyHost.launchAppFromRemote(app)
+                                            } else {
+                                                CoverAppLauncher.launchAppOnExternalDisplay(
+                                                    context = context,
+                                                    packageName = app.packageName,
+                                                    externalDisplayId = extId,
+                                                    placement = CoverWorkspaceService.activeDexPlacement,
+                                                    activityName = app.activityName
+                                                ) { res ->
+                                                    if (res.launched && res.landedOnTargetDisplay) {
+                                                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
+                                                        CoverWorkspaceService.refreshDexTaskbar()
+                                                    } else if (!res.message.isNullOrBlank()) {
+                                                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
                                             }
                                         }
                                     }

@@ -234,8 +234,8 @@ fun DexDesktopScreen(
         Density(density = baseDensity.density * factor, fontScale = baseDensity.fontScale)
     }
     val taskScale = (settings.taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
-    val iconDp = (46f * (settings.iconScalePercent / 100f)).coerceIn(24f, 84f).dp
-    val iconLabelSp = (9.5f + (settings.iconScalePercent - 50) * 0.032f).coerceIn(9.5f, 13f).sp
+    val iconDp = (58f * (settings.iconScalePercent / 100f)).coerceIn(40f, 88f).dp
+    val iconLabelSp = (11.5f + (settings.iconScalePercent - 80) * 0.032f).coerceIn(11f, 14.5f).sp
     var editingDexTools by remember { mutableStateOf(false) }
 
     val bgBrush = remember(settings.wallpaperPreset) {
@@ -331,7 +331,84 @@ fun DexDesktopScreen(
                 }
             }
 
-            // 3. Bỏ hàng lối tắt trên Desktop — giữ màn hình One UI 9 DeX sạch sẽ, gọn đẹp!
+            // 3. Lưới ứng dụng Desktop 60dp + Widget Đồng hồ Kính lỏng chuẩn Samsung Galaxy S24 Ultra One UI 9!
+            val desktopShortcuts = remember(visibleAllApps, pinnedApps) {
+                (pinnedApps + visibleAllApps).distinctBy { it.packageName }.take(12)
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 26.dp, top = 24.dp, bottom = (78f * taskScale).dp)
+                    .width(356.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(desktopShortcuts, key = { "s24_desk_${it.packageName}" }) { app ->
+                    val bmp = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0x2A0F182D))
+                            .border(0.8.dp, Color(0x32FFFFFF), RoundedCornerShape(20.dp))
+                            .clickable { launchOnMonitor(app) }
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0x2EFFFFFF))
+                                .border(0.8.dp, Color(0x42FFFFFF), RoundedCornerShape(18.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            bmp?.let {
+                                Image(bitmap = it, contentDescription = app.label, contentScale = ContentScale.Fit, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
+                            }
+                        }
+                        Text(
+                            text = app.label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(shadow = Shadow(Color(0xE6000000), Offset(0f, 1.5f), 4f))
+                        )
+                    }
+                }
+            }
+
+            // Widget Đồng hồ & Điều khiển nhanh Samsung Galaxy S24 Ultra góc trên phải
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 24.dp, end = 26.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xB80F182D), Color(0xCC080E1C))))
+                    .border(1.dp, Color(0x58FFFFFF), RoundedCornerShape(26.dp))
+                    .clickable { hideAllPanels(); showQuickPanel = true }
+                    .padding(horizontal = 22.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                Text("SAMSUNG DeX · S24 ULTRA", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF7DD3FC), letterSpacing = 1.5.sp)
+                Text(clockMeta.time24, fontSize = 46.sp, fontWeight = FontWeight.Light, color = Color.White)
+                Text("${clockMeta.shortDate} · Display #$targetDisplayId", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFFE2E8F0))
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(13.dp)).background(Color(0x38FFFFFF)).border(0.8.dp, Color(0x48FFFFFF), RoundedCornerShape(13.dp))
+                            .clickable { hideAllPanels(); showAppsDrawer = true }.padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) { Text("⊞ Ứng dụng", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(13.dp)).background(Color(0x38FFFFFF)).border(0.8.dp, Color(0x48FFFFFF), RoundedCornerShape(13.dp))
+                            .clickable { hideAllPanels(); showQuickPanel = true }.padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) { Text("⚙ Bảng nhanh", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                }
+            }
+
             // 4. POPUP TÌM KIẾM FINDER ONE UI 9 CĂN GIỮA
             AnimatedVisibility(
                 visible = showSearchPopup,
@@ -852,15 +929,17 @@ fun DexDesktopScreen(
                 }
             }
 
-            // 8. THANH TASKBAR ONE UI 8 SAMSUNG DeX (KHỚP 100% 5 ẢNH MẪU!)
+            // 8. THANH TASKBAR SAMSUNG GALAXY S24 ULTRA (ONE UI 9 LIQUID GLASS)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height((46f * taskScale).dp)
-                    .background(Color(0xF0141518))
-                    .border(0.6.dp, Color(0x1EFFFFFF))
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .height((58f * taskScale).dp)
+                    .clip(RoundedCornerShape((22f * taskScale).dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xEB0E1628), Color(0xF5070B16))))
+                    .border(1.dp, Color(0x58FFFFFF), RoundedCornerShape((22f * taskScale).dp))
+                    .padding(horizontal = 14.dp)
             ) {
                 // BÊN TRÁI: Cụm điều hướng III ○ <
                 Row(
@@ -1025,21 +1104,21 @@ private fun OneUi8TaskbarAppIcon(app: AppItem, isRunning: Boolean, taskScale: Fl
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 2.dp)
+            .padding(horizontal = 4.dp, vertical = 3.dp)
     ) {
+        cachedImg?.let {
+            Image(bitmap = it, contentDescription = app.label, modifier = Modifier.size((36f * taskScale).dp).clip(RoundedCornerShape(10.dp)))
+        }
+        Spacer(Modifier.height(3.dp))
         Box(
             modifier = Modifier
-                .width((12f * taskScale).dp)
-                .height(2.dp)
+                .width((16f * taskScale).dp)
+                .height(3.dp)
                 .clip(CircleShape)
-                .background(if (isRunning) Color(0xFFE2E8F0) else Color.Transparent)
+                .background(if (isRunning) Color(0xFF38BDF8) else Color.Transparent)
         )
-        Spacer(Modifier.height(2.dp))
-        cachedImg?.let {
-            Image(bitmap = it, contentDescription = app.label, modifier = Modifier.size((27f * taskScale).dp).clip(RoundedCornerShape(8.dp)))
-        }
     }
 }
 

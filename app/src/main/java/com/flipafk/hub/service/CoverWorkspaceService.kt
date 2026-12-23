@@ -911,18 +911,8 @@ class CoverWorkspaceService : Service() {
 
         override fun openAlilyAiFromRemote() {
             mainHandler.post {
-                dexPopupHost?.hide()
-                val chromePkg = listOf("com.android.chrome", "com.sec.android.app.sbrowser").firstOrNull {
-                    runCatching { packageManager.getLaunchIntentForPackage(it) != null }.getOrDefault(false)
-                }
-                if (chromePkg != null) {
-                    CoverAppLauncher.launchAppOnExternalDisplay(
-                        context = this@CoverWorkspaceService,
-                        packageName = chromePkg,
-                        externalDisplayId = extDisplay.displayId,
-                        placement = activeDexPlacement
-                    )
-                }
+                ensureDexPopupHostSync(extDisplay)
+                dexPopupHost?.openWebUrlInDexWindow("https://gemini.google.com", "Alily AI · Samsung DeX", null)
             }
         }
 
@@ -1095,25 +1085,29 @@ class CoverWorkspaceService : Service() {
             placement = placement,
             activityName = app.activityName
         ) { res ->
-            if (res.launched && res.landedOnTargetDisplay) {
+            if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
                 CoverSessionStore.recordSession(
-                    WindowSessionCard(
-                        app.packageName,
-                        app.label,
-                        if (res.mirroredOnExternal) "Đang mở trên DeX" else "Độc lập trên DeX"
-                    )
+                    WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX")
                 )
-                if (res.mirroredOnExternal) {
-                    CoverSessionStore.notifyMirroredAppLaunched()
-                } else if (dexModularDisplayId != extDisplayId) {
+                if (dexModularDisplayId != extDisplayId) {
                     val disp = displayManager.getDisplay(extDisplayId)
                     if (disp != null) hideDexForLaunchedApp(disp, false)
                 }
                 systemTaskbar?.refresh()
                 raiseOverlayCursorToTopSync()
-            } else if (!res.message.isNullOrBlank()) {
+            } else {
+                // TUYỆT ĐỐI KHÔNG mở ngược lên màn hình điện thoại! Mở ngay Cửa sổ Samsung DeX độc lập trên màn rời!
                 mainHandler.post {
-                    Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
+                    val disp = displayManager.getDisplay(extDisplayId)
+                    if (disp != null) {
+                        ensureDexPopupHostSync(disp)
+                        dexPopupHost?.openInDexAppWindow(app, res.message)
+                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Cửa sổ DeX"))
+                        systemTaskbar?.refresh()
+                        raiseOverlayCursorToTopSync()
+                    } else if (!res.message.isNullOrBlank()) {
+                        Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }

@@ -304,48 +304,36 @@ object CoverAppLauncher {
         )
 
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
-            fun handleNativeOrUniversalFallback() {
+            fun handleStrictExternalNative() {
+                // TUYỆT ĐỐI KHÔNG MỞ ỨNG DỤNG TRÊN MÀN HÌNH ĐIỆN THOẠI (#0) KHI ĐANG CHẠY SAMSUNG DeX!
+                // Chỉ mở ứng dụng gốc khi chắc chắn màn rời chấp nhận (canStartActivityOnDisplay == true hoặc có DexDesktopActivity trên màn rời).
                 val nativeOk = tryStartStrictlyOnExternalDisplay(
                     context = context,
                     packageName = packageName,
                     resolvedActivity = resolvedActivity,
                     targetDisp = extDisp,
                     placement = placement,
-                    requireDisplayAllowed = false
+                    requireDisplayAllowed = true
                 )
                 if (nativeOk) {
                     onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                     return
                 }
-                // Dự phòng phổ quát khi firmware Z Flip 5 khóa `launchDisplayId` trước khi ghép nối ADB:
-                // Mở trực tiếp ứng dụng qua Display đang hoạt động để app LẬP TỨC CHẠY được thay vì chặn cứng báo lỗi ghép nối!
-                val fallbackCtx = resolveLaunchContext(context)
-                val fallbackIntent = resolveLaunchIntent(fallbackCtx, packageName, resolvedActivity)?.apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                }
-                val openedLocal = fallbackIntent != null &&
-                    tryStartLocallyBulletproof(fallbackCtx, packageName, resolvedActivity, fallbackIntent)
-                if (openedLocal) {
-                    onResult(
-                        LaunchResult(
-                            launched = true,
-                            landedOnTargetDisplay = true,
-                            effectiveDisplayId = resolveActivePhoneDisplayId(context),
-                            message = null,
-                            mirroredOnExternal = true
-                        )
+                // Không rơi về màn hình điện thoại! Trả về kết quả để màn hình DeX tự mở Cửa sổ PC DeX độc lập trên TV/Màn rời,
+                // giữ nguyên điện thoại làm Bàn di chuột Samsung DeX S24 Ultra.
+                onResult(
+                    LaunchResult(
+                        launched = false,
+                        landedOnTargetDisplay = false,
+                        effectiveDisplayId = externalDisplayId,
+                        message = if (isMirrorDisplay) {
+                            "TV phản chiếu Smart View chặn chạy app Android gốc trực tiếp — đang mở trong cửa sổ Samsung DeX trên TV."
+                        } else {
+                            "Màn rời #$externalDisplayId đang cần Gỡ lỗi Wi-Fi để mở app gốc độc lập — đang mở trong cửa sổ Samsung DeX trên màn rời."
+                        },
+                        mirroredOnExternal = false
                     )
-                } else {
-                    onResult(
-                        LaunchResult(
-                            launched = false,
-                            landedOnTargetDisplay = false,
-                            effectiveDisplayId = externalDisplayId,
-                            message = "Không thể mở ứng dụng $packageName lúc này.",
-                            mirroredOnExternal = false
-                        )
-                    )
-                }
+                )
             }
 
             // Tầng 1: Nếu Wireless ADB đang kết nối HOẶC đã ghép nối sẵn -> tự nối lại nhanh trong background và mở app độc lập trên display rời!
@@ -361,14 +349,14 @@ object CoverAppLauncher {
                     if (adbOk) {
                         onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                     } else {
-                        handleNativeOrUniversalFallback()
+                        handleStrictExternalNative()
                     }
                 }
                 return@prepareForSensitiveAppLaunch
             }
 
-            // Tầng 2 & 3: Native Multi-Display (DexDesktopActivity / withoutLaunchDisplay / PendingIntent) + Dự phòng mở ngay không báo lỗi chặn!
-            handleNativeOrUniversalFallback()
+            // Tầng 2: Native Multi-Display nghiêm ngặt CHỈ trên màn hình rời (không bao giờ tràn về điện thoại!)
+            handleStrictExternalNative()
         }
     }
 
@@ -456,16 +444,13 @@ object CoverAppLauncher {
             }
         }
 
-        // 1.5 Dự phòng DisplayContext gắn trực tiếp vào targetDisp
+        // 1.5 Dự phòng DisplayContext gắn trực tiếp vào targetDisp (luôn kèm launchDisplayId để không bao giờ tràn về màn hình điện thoại!)
         val dispCtx = runCatching { context.createDisplayContext(targetDisp) }.getOrNull()
-        if (dispCtx != null) {
+        if (dispCtx != null && canStartActivityOnDisplay(dispCtx, targetDisplayId, cleanIntent)) {
             if (runCatching { dispCtx.startActivity(cleanIntent, optsWithBounds); true }.getOrDefault(false)) {
                 return true
             }
             if (runCatching { dispCtx.startActivity(cleanIntent, optsPlain); true }.getOrDefault(false)) {
-                return true
-            }
-            if (runCatching { dispCtx.startActivity(cleanIntent, optsNoDisplayIdPlain); true }.getOrDefault(false)) {
                 return true
             }
         }

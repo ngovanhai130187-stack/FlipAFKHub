@@ -110,10 +110,10 @@ class DexWindowCaptionOverlay(
             setPadding(dp(10), dp(6), dp(10), dp(6))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#E6131D33"), Color.parseColor("#EE0A1020"))
+                intArrayOf(Color.parseColor("#EE0E1628"), Color.parseColor("#F5070B16"))
             ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#58FFFFFF"))
             }
         }
 
@@ -128,7 +128,7 @@ class DexWindowCaptionOverlay(
 
         // 2. Tên ứng dụng + tay cầm kéo di chuyển cửa sổ / bấm thu gọn thanh
         val titleLabel = TextView(ctx).apply {
-            text = "One UI 9 DeX"
+            text = "Samsung DeX"
             setTextColor(Color.WHITE)
             textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
