@@ -1257,7 +1257,6 @@ class DexOverlayPopupHost(
             setOnClickListener { onTap() }
         }
 
-        var urlBarView: TextView? = null
         val wv = runCatching {
             val themed = ContextThemeWrapper(ctx, android.R.style.Theme_Material_NoActionBar)
             WebView(themed)
@@ -1269,7 +1268,7 @@ class DexOverlayPopupHost(
         titleBar.addView(barBtn("→") { if (wv?.canGoForward() == true) wv.goForward() })
         titleBar.addView(barBtn("↻") { wv?.reload() })
 
-        urlBarView = TextView(ctx).apply {
+        val urlBarView = TextView(ctx).apply {
             text = url
             textSize = 11f
             setTextColor(Color.parseColor("#CBD5E1"))
@@ -1307,7 +1306,7 @@ class DexOverlayPopupHost(
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val u = request?.url?.toString().orEmpty()
                         if (u.startsWith("http://") || u.startsWith("https://")) {
-                            mainHandler.post { urlBarView?.text = u }
+                            mainHandler.post { urlBarView.text = u }
                             return false
                         }
                         return true
@@ -1315,7 +1314,7 @@ class DexOverlayPopupHost(
                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
                         super.onPageFinished(view, pageUrl)
                         if (!pageUrl.isNullOrBlank() && pageUrl != "about:blank") {
-                            mainHandler.post { urlBarView?.text = pageUrl }
+                            mainHandler.post { urlBarView.text = pageUrl }
                         }
                     }
                 }

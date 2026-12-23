@@ -701,7 +701,7 @@ fun TouchpadModeOverlay(
                 )
 
                 // Biểu tượng chìm chuẩn bàn di chuột Samsung Galaxy S24 Ultra (tự mờ đi ngay khi chạm!)
-                AnimatedVisibility(visible = !hasTouchedOnce, enter = fadeIn(), exit = fadeOut()) {
+                androidx.compose.animation.AnimatedVisibility(visible = !hasTouchedOnce, enter = fadeIn(), exit = fadeOut()) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -768,7 +768,7 @@ fun TouchpadModeOverlay(
                 }
 
                 // Viên thuốc trạng thái phản hồi tinh tế (tự ẩn sau 1.6s)
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = subtleStatusText.isNotEmpty(),
                     enter = fadeIn(),
                     exit = fadeOut(),
