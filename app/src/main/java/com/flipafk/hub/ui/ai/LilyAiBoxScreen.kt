@@ -4,16 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -82,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.ai.AlilyPendingToolAction
 import com.flipafk.hub.ai.AlilySecureKeyVault
+import com.flipafk.hub.ai.AlilyVoiceController
 import com.flipafk.hub.ai.GeminiRestClient
 import com.flipafk.hub.ai.LilyAiBoxEngine
 import com.flipafk.hub.ai.LilyAiConfig
@@ -89,6 +81,7 @@ import com.flipafk.hub.ai.LilyAiProvider
 import com.flipafk.hub.ai.LilyChatMessage
 import com.flipafk.hub.ai.LilyMemoryNote
 import com.flipafk.hub.ai.LilyPersona
+import com.flipafk.hub.ai.VoiceSessionState
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import kotlinx.coroutines.launch
@@ -127,137 +120,45 @@ fun LilyAiBoxScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    LaunchedEffect(context) { LilyAiBoxEngine.init(context) }
+    LaunchedEffect(context) {
+        LilyAiBoxEngine.init(context)
+        AlilyVoiceController.init(context)
+    }
 
     val uiState by LilyAiBoxEngine.state.collectAsState()
+    val voiceState by AlilyVoiceController.state.collectAsState()
     val cfg = uiState.config
 
     var inputText by remember { mutableStateOf("") }
     var screenMode by remember(startInLiveVoice) {
         mutableStateOf(if (startInLiveVoice) LilyScreenMode.LIVE_VOICE else LilyScreenMode.CHAT)
     }
-    var isListening by remember { mutableStateOf(false) }
-    var isSpeaking by remember { mutableStateOf(false) }
-    var speakingMessageId by remember { mutableStateOf<String?>(null) }
-    var voiceRmsLevel by remember { mutableFloatStateOf(0f) }
-    var liveVoiceCaption by remember { mutableStateOf("Chạm vòng tròn Lily để bắt đầu trò chuyện") }
-    var lastSpokenNonce by remember { mutableLongStateOf(uiState.lastReplyNonce) }
-    var pendingAutoListenAfterSpeech by remember { mutableStateOf(false) }
 
-    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
-    var ttsReady by remember { mutableStateOf(false) }
-    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
-
-    val latestScreenMode by rememberUpdatedState(screenMode)
-    val latestContinuousVoice by rememberUpdatedState(cfg.continuousVoiceMode)
+    val isListening = voiceState.sessionState == VoiceSessionState.LISTENING
+    val isSpeaking = voiceState.sessionState == VoiceSessionState.SPEAKING
+    val isProcessingVoice = voiceState.sessionState == VoiceSessionState.PROCESSING
+    val speakingMessageId = voiceState.speakingMessageId
+    val voiceRmsLevel = voiceState.rmsLevel
+    val liveVoiceCaption = voiceState.liveCaption
 
     fun stopSpeaking() {
-        runCatching { ttsEngine?.stop() }
-        isSpeaking = false
-        speakingMessageId = null
-        pendingAutoListenAfterSpeech = false
+        AlilyVoiceController.stopSpeaking()
     }
 
-    val speakText: (String, String?) -> Unit = remember(ttsEngine, ttsReady, cfg.voiceSpeechRate) {
-        { text, msgId ->
-            val clean = LilyAiBoxEngine.stripMarkdownForVoice(text)
-            val engine = ttsEngine
-            if (clean.isNotBlank() && engine != null && ttsReady) {
-                runCatching {
-                    engine.stop()
-                    engine.setSpeechRate(cfg.voiceSpeechRate.coerceIn(0.72f, 1.15f))
-                    speakingMessageId = msgId
-                    engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "lily_ai_${System.currentTimeMillis()}")
-                }
-            }
-        }
-    }
-
-    // Đồng bộ tốc độ giọng đọc ngay lập tức khi người dùng đổi trong Cài đặt
-    LaunchedEffect(ttsEngine, ttsReady, cfg.voiceSpeechRate) {
-        if (ttsReady) {
-            runCatching { ttsEngine?.setSpeechRate(cfg.voiceSpeechRate.coerceIn(0.72f, 1.15f)) }
-        }
-    }
-
-    fun startVoiceListeningInternal() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            Toast.makeText(context, "Máy chưa bật dịch vụ Nhận dạng giọng nói Google", Toast.LENGTH_SHORT).show()
-            return
-        }
-        stopSpeaking()
-        runCatching { speechRecognizer?.destroy() }
-        val sr = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull() ?: return
-        speechRecognizer = sr
-        sr.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                mainHandler.post {
-                    isListening = true
-                    voiceRmsLevel = 0.15f
-                    liveVoiceCaption = "Lily đang lắng nghe..."
-                }
-            }
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {
-                val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                mainHandler.post { voiceRmsLevel = norm }
-            }
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {
-                mainHandler.post {
-                    isListening = false
-                    voiceRmsLevel = 0f
-                    liveVoiceCaption = "Đang hiểu câu nói của bạn..."
-                }
-            }
-            override fun onError(error: Int) {
-                mainHandler.post {
-                    isListening = false
-                    voiceRmsLevel = 0f
-                    liveVoiceCaption = "Chưa nghe rõ — chạm vào Lily để nói lại"
-                }
-            }
-            override fun onResults(results: Bundle?) {
-                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                mainHandler.post {
-                    isListening = false
-                    voiceRmsLevel = 0f
-                    if (spoken.isNotBlank()) {
-                        liveVoiceCaption = "\"$spoken\""
-                        pendingAutoListenAfterSpeech = latestScreenMode == LilyScreenMode.LIVE_VOICE && latestContinuousVoice
-                        LilyAiBoxEngine.sendUserMessage(context, quickActions, spoken)
-                    } else {
-                        liveVoiceCaption = "Chạm vòng tròn Lily để tiếp tục"
-                    }
-                }
-            }
-            override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (partial.isNotBlank()) {
-                    mainHandler.post { liveVoiceCaption = partial }
-                }
-            }
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        }
-        runCatching { sr.startListening(intent) }.onFailure {
-            isListening = false
-            voiceRmsLevel = 0f
-            Toast.makeText(context, "Không thể mở Micro lúc này", Toast.LENGTH_SHORT).show()
-        }
+    fun speakManual(text: String, msgId: String?) {
+        AlilyVoiceController.speakManual(
+            context = context,
+            rawText = text,
+            messageId = msgId,
+            speechRate = cfg.voiceSpeechRate
+        )
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            startVoiceListeningInternal()
+            AlilyVoiceController.startListening(context, quickActions)
         } else {
             Toast.makeText(context, "Cấp quyền Micro để gọi thoại trực tiếp cùng Lily AI", Toast.LENGTH_SHORT).show()
         }
@@ -265,95 +166,23 @@ fun LilyAiBoxScreen(
 
     fun toggleVoiceInput() {
         if (isListening) {
-            runCatching { speechRecognizer?.stopListening() }
-            isListening = false
-            voiceRmsLevel = 0f
+            AlilyVoiceController.stopListening()
+            return
+        }
+        if (isProcessingVoice || uiState.isThinking) {
             return
         }
         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (hasMic) {
-            startVoiceListeningInternal()
+            AlilyVoiceController.toggleListening(context, quickActions)
         } else {
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    DisposableEffect(context) {
-        var localTts: TextToSpeech? = null
-        localTts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val eng = localTts
-                if (eng != null) {
-                    val res = runCatching { eng.setLanguage(Locale("vi", "VN")) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        runCatching { eng.setLanguage(Locale.getDefault()) }
-                    }
-                    runCatching {
-                        eng.setSpeechRate(cfg.voiceSpeechRate.coerceIn(0.72f, 1.15f))
-                        eng.setPitch(1.02f)
-                        eng.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {
-                                mainHandler.post { isSpeaking = true }
-                            }
-                            override fun onDone(utteranceId: String?) {
-                                mainHandler.post {
-                                    isSpeaking = false
-                                    speakingMessageId = null
-                                    if (pendingAutoListenAfterSpeech && latestScreenMode == LilyScreenMode.LIVE_VOICE && latestContinuousVoice) {
-                                        pendingAutoListenAfterSpeech = false
-                                        mainHandler.postDelayed({
-                                            if (latestScreenMode == LilyScreenMode.LIVE_VOICE && !isListening && !isSpeaking) {
-                                                toggleVoiceInput()
-                                            }
-                                        }, 380L)
-                                    }
-                                }
-                            }
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(utteranceId: String?) {
-                                mainHandler.post {
-                                    isSpeaking = false
-                                    speakingMessageId = null
-                                    pendingAutoListenAfterSpeech = false
-                                }
-                            }
-                        })
-                    }
-                    mainHandler.post {
-                        ttsEngine = eng
-                        ttsReady = true
-                    }
-                }
-            }
-        }
-        onDispose {
-            runCatching {
-                localTts?.stop()
-                localTts?.shutdown()
-            }
-            runCatching { speechRecognizer?.destroy() }
-            ttsEngine = null
-            ttsReady = false
-            speechRecognizer = null
-            isSpeaking = false
-            isListening = false
-        }
-    }
-
-    // Tự đọc câu trả lời mới khi bật Tự đọc hoặc đang ở chế độ Lily Live
-    LaunchedEffect(uiState.lastReplyNonce, cfg.autoSpeakReplies, screenMode, ttsReady) {
-        if (uiState.lastReplyNonce > lastSpokenNonce) {
-            lastSpokenNonce = uiState.lastReplyNonce
-            val lastBot = uiState.messages.lastOrNull { !it.isUser }
-            if ((cfg.autoSpeakReplies || screenMode == LilyScreenMode.LIVE_VOICE) && ttsReady && uiState.latestAssistantSpeechText.isNotBlank()) {
-                speakText(uiState.latestAssistantSpeechText, lastBot?.id)
-            }
-        }
-    }
-
     val orbMood = when {
         isListening -> LilyOrbMood.LISTENING
-        uiState.isThinking -> LilyOrbMood.THINKING
+        isProcessingVoice || uiState.isThinking -> LilyOrbMood.THINKING
         isSpeaking -> LilyOrbMood.SPEAKING
         else -> LilyOrbMood.IDLE
     }
@@ -406,12 +235,12 @@ fun LilyAiBoxScreen(
                     if (screenMode != LilyScreenMode.CHAT) {
                         screenMode = LilyScreenMode.CHAT
                     } else {
-                        stopSpeaking()
+                        AlilyVoiceController.stopAll()
                         onClose()
                     }
                 },
                 onNewChat = {
-                    stopSpeaking()
+                    AlilyVoiceController.stopAll()
                     LilyAiBoxEngine.clearHistory(context)
                 },
                 onToggleLiveVoice = {
@@ -507,7 +336,7 @@ fun LilyAiBoxScreen(
                             },
                             onDeleteMemory = { LilyAiBoxEngine.deleteMemory(context, it) },
                             onClearHistory = {
-                                stopSpeaking()
+                                AlilyVoiceController.stopAll()
                                 LilyAiBoxEngine.clearHistory(context)
                                 Toast.makeText(context, "Đã bắt đầu cuộc trò chuyện mới", Toast.LENGTH_SHORT).show()
                                 screenMode = LilyScreenMode.CHAT
@@ -519,6 +348,7 @@ fun LilyAiBoxScreen(
                         val latestBotMsg = uiState.messages.lastOrNull { !it.isUser }
                         LilyLiveVoiceStage(
                             config = cfg,
+                            sessionState = voiceState.sessionState,
                             orbMood = orbMood,
                             rmsLevel = voiceRmsLevel,
                             isListening = isListening,
@@ -529,11 +359,7 @@ fun LilyAiBoxScreen(
                             onToggleMic = { toggleVoiceInput() },
                             onToggleSpeak = {
                                 if (isSpeaking) stopSpeaking()
-                                else if (latestBotMsg != null) speakText(latestBotMsg.text, latestBotMsg.id)
-                            },
-                            onToggleContinuous = {
-                                val next = !cfg.continuousVoiceMode
-                                LilyAiBoxEngine.updateConfig(context, cfg.copy(continuousVoiceMode = next))
+                                else if (latestBotMsg != null) speakManual(latestBotMsg.text, latestBotMsg.id)
                             },
                             onSelectPersona = { p ->
                                 LilyAiBoxEngine.updateConfig(context, cfg.copy(persona = p))
@@ -588,7 +414,7 @@ fun LilyAiBoxScreen(
                                             showRegenerate = isLastBot && !uiState.isThinking,
                                             onToggleSpeak = {
                                                 if (isThisSpeaking) stopSpeaking()
-                                                else speakText(msg.text, msg.id)
+                                                else speakManual(msg.text, msg.id)
                                             },
                                             onCopy = { copyToClipboard(msg.text) },
                                             onRegenerate = {
@@ -1478,6 +1304,7 @@ private fun LilyProComposerBar(
 @Composable
 private fun LilyLiveVoiceStage(
     config: LilyAiConfig,
+    sessionState: VoiceSessionState,
     orbMood: LilyOrbMood,
     rmsLevel: Float,
     isListening: Boolean,
@@ -1487,10 +1314,21 @@ private fun LilyLiveVoiceStage(
     isCompactCover: Boolean,
     onToggleMic: () -> Unit,
     onToggleSpeak: () -> Unit,
-    onToggleContinuous: () -> Unit,
     onSelectPersona: (LilyPersona) -> Unit,
     onSwitchToChat: () -> Unit
 ) {
+    val stateBadgeLabel = when (sessionState) {
+        VoiceSessionState.IDLE_WAITING -> "Đợi lệnh"
+        VoiceSessionState.LISTENING -> "Đang nghe"
+        VoiceSessionState.PROCESSING -> "Đang xử lý"
+        VoiceSessionState.SPEAKING -> "Đang đọc"
+    }
+    val stateBadgeColor = when (sessionState) {
+        VoiceSessionState.IDLE_WAITING -> Color(0xFF94A3B8)
+        VoiceSessionState.LISTENING -> Color(0xFFF43F5E)
+        VoiceSessionState.PROCESSING -> Color(0xFF38BDF8)
+        VoiceSessionState.SPEAKING -> Color(0xFF34D399)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1503,7 +1341,7 @@ private fun LilyLiveVoiceStage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Đỉnh: Huy hiệu LILY LIVE + Chế độ rảnh tay liên tục
+        // Đỉnh: Huy hiệu ALILY LIVE + Trạng thái máy trạng thái đơn lệ
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1522,7 +1360,7 @@ private fun LilyLiveVoiceStage(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (isListening) Color(0xFFF43F5E) else Color(0xFF34D399))
+                        .background(stateBadgeColor)
                 )
                 Text(
                     text = "LILY LIVE",
@@ -1536,28 +1374,23 @@ private fun LilyLiveVoiceStage(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (config.continuousVoiceMode) Color(0x380EA5E9) else Color(0x1EFFFFFF))
-                    .border(
-                        0.8.dp,
-                        if (config.continuousVoiceMode) Color(0xFF38BDF8) else Color(0x28FFFFFF),
-                        CircleShape
-                    )
-                    .clickable(onClick = onToggleContinuous)
+                    .background(Color(0x1EFFFFFF))
+                    .border(0.8.dp, stateBadgeColor.copy(alpha = 0.6f), CircleShape)
                     .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    Icons.Outlined.Refresh,
-                    contentDescription = null,
-                    tint = if (config.continuousVoiceMode) Color(0xFF7DD3FC) else Color(0xFF94A3B8),
-                    modifier = Modifier.size(12.dp)
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(stateBadgeColor)
                 )
                 Text(
-                    text = if (config.continuousVoiceMode) "Nghe liên tục: Bật" else "Nghe liên tục: Tắt",
+                    text = stateBadgeLabel,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (config.continuousVoiceMode) Color(0xFFE0F2FE) else Color(0xFF94A3B8)
+                    color = Color(0xFFE2E8F0)
                 )
             }
         }
@@ -1860,7 +1693,6 @@ private fun LilyProSettingsStudio(
     var nickname by remember(config) { mutableStateOf(config.userNickname) }
     var autoSpeak by remember(config) { mutableStateOf(config.autoSpeakReplies) }
     var voiceRate by remember(config) { mutableFloatStateOf(config.voiceSpeechRate) }
-    var continuousVoice by remember(config) { mutableStateOf(config.continuousVoiceMode) }
     var newMemoryText by remember { mutableStateOf("") }
 
     Column(
@@ -2162,24 +1994,11 @@ private fun LilyProSettingsStudio(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Tự đọc câu trả lời mới", fontSize = 11.5.sp, color = Color.White)
+                        Text("Tự đọc câu trả lời mới (1 lần duy nhất)", fontSize = 11.5.sp, color = Color.White, modifier = Modifier.weight(1f))
                         Switch(
                             checked = autoSpeak,
                             onCheckedChange = { autoSpeak = it },
                             colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF7C3AED))
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Tự nghe tiếp sau khi nói (Lily Live)", fontSize = 11.5.sp, color = Color.White, modifier = Modifier.weight(1f))
-                        Switch(
-                            checked = continuousVoice,
-                            onCheckedChange = { continuousVoice = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF06B6D4))
                         )
                     }
 
@@ -2338,7 +2157,7 @@ private fun LilyProSettingsStudio(
                                 userNickname = nickname.trim().ifBlank { "Bạn" },
                                 autoSpeakReplies = autoSpeak,
                                 voiceSpeechRate = voiceRate,
-                                continuousVoiceMode = continuousVoice
+                                continuousVoiceMode = false
                             )
                         )
                     }

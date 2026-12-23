@@ -34,6 +34,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class LilyPersona(
     val id: String,
@@ -219,6 +220,11 @@ object LilyAiBoxEngine {
     @Volatile
     private var initialized = false
 
+    private val isRequestInFlight = AtomicBoolean(false)
+
+    @Volatile
+    private var lastProcessedVoiceSessionId: String? = null
+
     fun init(context: Context) {
         if (initialized) return
         initialized = true
@@ -244,9 +250,10 @@ object LilyAiBoxEngine {
             geminiDeepThinking = prefs.getBoolean(KEY_DEEP_THINKING, false),
             autoSpeakReplies = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             voiceSpeechRate = prefs.getFloat(KEY_VOICE_RATE, 0.90f).coerceIn(0.72f, 1.15f),
-            continuousVoiceMode = prefs.getBoolean(KEY_CONTINUOUS_VOICE, false),
+            continuousVoiceMode = false,
             userNickname = prefs.getString(KEY_NICKNAME, "Bạn")?.ifBlank { "Bạn" } ?: "Bạn"
         )
+        AlilyVoiceController.updateSpeechRate(cfg.voiceSpeechRate)
         val loadedMsgs = loadMessagesFromJson(prefs.getString(KEY_MESSAGES, null))
         val loadedMems = loadMemoriesFromJson(prefs.getString(KEY_MEMORIES, null))
         _state.value = LilyAiUiState(
@@ -266,8 +273,10 @@ object LilyAiBoxEngine {
         }
         val clamped = next.copy(
             customModel = normalizedModel,
-            voiceSpeechRate = next.voiceSpeechRate.coerceIn(0.72f, 1.15f)
+            voiceSpeechRate = next.voiceSpeechRate.coerceIn(0.72f, 1.15f),
+            continuousVoiceMode = false
         )
+        AlilyVoiceController.updateSpeechRate(clamped.voiceSpeechRate)
         val ctx = context.applicationContext
         val encryptedOk = AlilySecureKeyVault.saveApiKeyEncrypted(ctx, clamped.apiKey.trim())
         AlilySecureKeyVault.saveCloudProjectId(ctx, clamped.cloudProjectId)
@@ -383,12 +392,31 @@ object LilyAiBoxEngine {
     fun sendUserMessage(
         context: Context,
         quickActions: QuickActionsController,
-        rawText: String
+        rawText: String,
+        fromVoice: Boolean = false,
+        voiceSessionId: String? = null
     ) {
         val text = rawText.trim()
-        if (text.isBlank()) return
+        if (text.isBlank()) {
+            if (fromVoice) AlilyVoiceController.onProcessingCompletedSilent()
+            return
+        }
+        // Chặn tuyệt đối gửi trùng cùng 1 phiên nghe hoặc gửi chồng chéo khi đang xử lý Gemini
+        if (voiceSessionId != null && voiceSessionId == lastProcessedVoiceSessionId) {
+            return
+        }
+        if (!isRequestInFlight.compareAndSet(false, true)) {
+            return
+        }
+        if (voiceSessionId != null) {
+            lastProcessedVoiceSessionId = voiceSessionId
+        }
+
         val ctx = context.applicationContext
         init(ctx)
+        if (!fromVoice) {
+            AlilyVoiceController.markProcessingFromText()
+        }
 
         val userMsg = LilyChatMessage(isUser = true, text = text)
         val updatedWithUser = (_state.value.messages + userMsg).takeLast(60)
@@ -407,7 +435,7 @@ object LilyAiBoxEngine {
                 // Tầng 1: Kiểm tra Kỹ năng cục bộ (Điều khiển điện thoại, ghi nhớ Memory, máy tính, giờ/pin, biển báo VN!)
                 val localSkill = runCatching { tryExecuteLocalSkill(ctx, quickActions, text) }.getOrNull()
                 if (localSkill != null) {
-                    appendAssistantReply(ctx, localSkill.first, localSkill.second)
+                    appendAssistantReply(ctx, localSkill.first, localSkill.second, forceSpeak = fromVoice)
                     replied = true
                     return@launch
                 }
@@ -426,7 +454,7 @@ object LilyAiBoxEngine {
                     }
                 }
 
-                appendAssistantReply(ctx, replyPair.first, replyPair.second)
+                appendAssistantReply(ctx, replyPair.first, replyPair.second, forceSpeak = fromVoice)
                 replied = true
             } catch (t: Throwable) {
                 val cfg = _state.value.config
@@ -435,10 +463,14 @@ object LilyAiBoxEngine {
                     GeminiRestClient.normalizeModelId(cfg.customModel.ifBlank { cfg.provider.defaultModel }),
                     GeminiRestClient.getSigningCertSha1Hex(ctx)
                 )
-                appendAssistantReply(ctx, "Alily gặp sự cố khi phản hồi:\n$errDetail", "Lỗi kết nối")
+                appendAssistantReply(ctx, "Alily gặp sự cố khi phản hồi:\n$errDetail", "Lỗi kết nối", forceSpeak = fromVoice)
                 replied = true
             } finally {
+                isRequestInFlight.set(false)
                 // Đảm bảo TUYỆT ĐỐI không bao giờ kẹt trạng thái loading (`isThinking = true`)!
+                if (!replied) {
+                    AlilyVoiceController.onProcessingCompletedSilent()
+                }
                 if (!replied || _state.value.isThinking) {
                     _state.update { it.copy(isThinking = false) }
                 }
@@ -446,23 +478,44 @@ object LilyAiBoxEngine {
         }
     }
 
-    private fun appendAssistantReply(ctx: Context, replyText: String, skillTag: String?) {
+    private fun appendAssistantReply(
+        ctx: Context,
+        replyText: String,
+        skillTag: String?,
+        forceSpeak: Boolean = false
+    ) {
         val botMsg = LilyChatMessage(
             isUser = false,
             text = replyText,
             skillTag = skillTag
         )
         val cleanSpeech = stripMarkdownForVoice(replyText)
+        var nextNonce = 0L
+        var cfgSnapshot = _state.value.config
         _state.update { cur ->
             val nextList = (cur.messages + botMsg).takeLast(60)
             saveMessages(ctx, nextList)
+            nextNonce = cur.lastReplyNonce + 1L
+            cfgSnapshot = cur.config
             cur.copy(
                 messages = nextList,
                 isThinking = false,
-                lastReplyNonce = cur.lastReplyNonce + 1L,
+                lastReplyNonce = nextNonce,
                 latestAssistantSpeechText = cleanSpeech,
                 statusLine = "${cur.config.persona.title} · Sẵn sàng"
             )
+        }
+        // Gọi TTS tập trung duy nhất từ AlilyVoiceController (KHÔNG gọi từ LaunchedEffect trong Compose!)
+        if ((forceSpeak || cfgSnapshot.autoSpeakReplies) && cleanSpeech.isNotBlank()) {
+            AlilyVoiceController.speakReplyOnce(
+                context = ctx,
+                replyNonce = nextNonce,
+                rawText = cleanSpeech,
+                messageId = botMsg.id,
+                speechRate = cfgSnapshot.voiceSpeechRate
+            )
+        } else {
+            AlilyVoiceController.onProcessingCompletedSilent()
         }
     }
 
