@@ -287,6 +287,30 @@ object DexFreeformWindowManager {
     }
 
     /**
+     * Hàm thuần Kotlin (test được trên JVM) tìm taskId của [packageName] đang nằm lạc ở màn khác [targetDisplayId]
+     * để cơ chế RECLAIM kiểu Open Android DeX kéo task sang màn rời DeX.
+     */
+    fun findStrayTaskIdOutsideDisplay(dump: String, packageName: String, targetDisplayId: Int): Int? {
+        var currentDisplay = -1
+        val dispRegex = Regex("""Display #(\d+)\b""")
+        val taskRegex = Regex("""Task\{[0-9a-fA-F]+\s+#(\d+)\s+type=standard\s+A=\d+:([^\s\}]+)""")
+        for (line in dump.lines()) {
+            val dm = dispRegex.find(line)
+            if (dm != null) {
+                currentDisplay = dm.groupValues[1].toIntOrNull() ?: -1
+                continue
+            }
+            if (currentDisplay >= 0 && currentDisplay != targetDisplayId && line.contains("Task{")) {
+                val tm = taskRegex.find(line) ?: continue
+                val tid = tm.groupValues[1].toIntOrNull() ?: continue
+                val pkg = tm.groupValues[2]
+                if (pkg == packageName) return tid
+            }
+        }
+        return null
+    }
+
+    /**
      * Di chuyển / đổi kích thước cửa sổ trực tiếp theo khung [targetBounds] (dùng khi kéo thanh tiêu đề
      * hoặc kéo viền kiểu Open Android DeX) và tự động lưu vào [DexWindowMemory].
      */

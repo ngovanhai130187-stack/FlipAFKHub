@@ -135,5 +135,9 @@ class OpenAndroidDexEngineTest {
         assertEquals(WindowBoundsPx(120, 40, 1120, 920), tasks[0].bounds)
         assertEquals(40, tasks[1].taskId)
         assertEquals("com.google.android.youtube", tasks[1].packageName)
+
+        // Cơ chế RECLAIM chuẩn Open Android DeX: phát hiện app nằm lạc ở Display #0 thay vì Display #2
+        assertEquals(10, DexFreeformWindowManager.findStrayTaskIdOutsideDisplay(sampleDump, "com.android.settings", targetDisplayId = 2))
+        assertEquals(null, DexFreeformWindowManager.findStrayTaskIdOutsideDisplay(sampleDump, "com.android.chrome", targetDisplayId = 2))
     }
 }

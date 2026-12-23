@@ -1,6 +1,7 @@
 package com.flipafk.hub.dex
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -159,6 +160,37 @@ class DexDesktopActivity : ComponentActivity() {
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || Settings.canDrawOverlays(this))
         ) {
             runCatching { CoverWorkspaceService.ensureDexOverlaysActive(this, dispId) }
+        }
+    }
+
+    override fun startActivity(intent: Intent, options: Bundle?) {
+        try {
+            super.startActivity(intent, options)
+        } catch (e: SecurityException) {
+            val refusedByDisplay = e.message?.contains("launchDisplayId", ignoreCase = true) == true
+            if (!refusedByDisplay) throw e
+            val dispId = safeDisplayId()
+            val pkg = intent.component?.packageName ?: intent.`package`
+            val cls = intent.component?.className
+            // Cơ chế Open Android DeX (LauncherActivity.java:1030):
+            // 1. Nếu có ADB -> đẩy qua uid 2000 & kéo task về màn rời.
+            if (!pkg.isNullOrBlank() && dispId != Display.DEFAULT_DISPLAY && com.flipafk.hub.data.WirelessAdbEngine.isConnected()) {
+                com.flipafk.hub.data.WirelessAdbEngine.launchAppOnExternalDisplayAsync(
+                    packageName = pkg,
+                    activityName = cls,
+                    displayId = dispId,
+                    freeform = CoverWorkspaceService.activeDexPlacement != DexWindowPlacement.FULLSCREEN
+                )
+                return
+            }
+            // 2. Bỏ `launchDisplayId` khỏi options khi gọi trực tiếp từ DexDesktopActivity trên màn rời!
+            val withoutDisplayOpts = CoverAppLauncher.buildDesktopOptions(
+                displayId = null,
+                bounds = null,
+                freeform = CoverWorkspaceService.activeDexPlacement != DexWindowPlacement.FULLSCREEN
+            ).toBundle()
+            runCatching { super.startActivity(intent, withoutDisplayOpts) }
+                .onFailure { throw e }
         }
     }
 

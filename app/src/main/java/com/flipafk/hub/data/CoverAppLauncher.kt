@@ -128,11 +128,29 @@ object CoverAppLauncher {
         return fallback
     }
 
-    private fun buildDisplayOptions(displayId: Int, bounds: Rect? = null): ActivityOptions {
+    /**
+     * Tạo ActivityOptions chuẩn Open Android DeX (`shapeForDesktop`):
+     * - Chỉ gắn `launchDisplayId` khi `displayId >= 0` (truyền `null` để làm bản `withoutLaunchDisplay` khi One UI chặn `Permission Denial: launchDisplayId`).
+     * - Gắn `setLaunchBounds(bounds)` và gọi `setLaunchWindowingMode(5)` (WINDOWING_MODE_FREEFORM) qua reflection an toàn.
+     */
+    fun buildDesktopOptions(
+        displayId: Int?,
+        bounds: Rect? = null,
+        freeform: Boolean = false
+    ): ActivityOptions {
         val opts = ActivityOptions.makeBasic()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            opts.launchDisplayId = displayId
+            if (displayId != null && displayId >= 0) {
+                opts.launchDisplayId = displayId
+            }
             if (bounds != null) opts.setLaunchBounds(bounds)
+        }
+        if (freeform) {
+            runCatching {
+                ActivityOptions::class.java
+                    .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                    .invoke(opts, 5)
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             runCatching {
@@ -143,6 +161,9 @@ object CoverAppLauncher {
         }
         return opts
     }
+
+    private fun buildDisplayOptions(displayId: Int, bounds: Rect? = null): ActivityOptions =
+        buildDesktopOptions(displayId = displayId, bounds = bounds, freeform = bounds != null)
 
     fun canStartActivityOnDisplay(context: Context, displayId: Int, intent: Intent): Boolean {
         if (displayId == Display.DEFAULT_DISPLAY) return true
@@ -395,11 +416,15 @@ object CoverAppLauncher {
             packageName = packageName,
             activityName = resolvedActivity
         )
-        val optsWithBounds = buildDisplayOptions(targetDisplayId, bounds).toBundle()
-        val optsPlain = buildDisplayOptions(targetDisplayId, null).toBundle()
+        val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !isSensitive
+        val optsWithBounds = buildDesktopOptions(targetDisplayId, bounds, freeform = useFreeform).toBundle()
+        val optsPlain = buildDesktopOptions(targetDisplayId, null, freeform = false).toBundle()
+        // Bản `withoutLaunchDisplay` chuẩn Open Android DeX (LauncherActivity.java:1105):
+        // bỏ `launchDisplayId` khi gọi từ DexDesktopActivity đang nằm sẵn trên màn rời -> vượt lỗi `Permission Denial: launchDisplayId` trên Z Flip 5!
+        val optsNoDisplayIdWithBounds = buildDesktopOptions(null, bounds, freeform = useFreeform).toBundle()
+        val optsNoDisplayIdPlain = buildDesktopOptions(null, null, freeform = false).toBundle()
 
         // 1. Ưu tiên cao nhất: Gọi startActivity() TRỰC TIẾP từ DexDesktopActivity (trên màn rời) hoặc Foreground Activity
-        //    Thử đủ 3 mức: có bounds -> không bounds -> cleanIntent bỏ MULTIPLE_TASK (tương thích One UI chưa bật Freeform)!
         if (launcherCtx is Activity) {
             if (runCatching { launcherCtx.startActivity(launchIntent, optsWithBounds); true }.getOrDefault(false)) {
                 return true
@@ -410,6 +435,21 @@ object CoverAppLauncher {
             if (runCatching { launcherCtx.startActivity(cleanIntent, optsPlain); true }.getOrDefault(false)) {
                 return true
             }
+            // Fallback Open Android DeX: khi One UI chặn launchDisplayId trên màn rời -> bỏ launchDisplayId khỏi options khi gọi từ DexDesktopActivity!
+            if (dexActivityOnTarget != null) {
+                if (runCatching { dexActivityOnTarget.startActivity(launchIntent, optsNoDisplayIdWithBounds); true }.getOrDefault(false)) {
+                    if (WirelessAdbEngine.isConnected()) {
+                        WirelessAdbEngine.reclaimTaskToDisplayAsync(packageName, targetDisplayId, bounds)
+                    }
+                    return true
+                }
+                if (runCatching { dexActivityOnTarget.startActivity(cleanIntent, optsNoDisplayIdPlain); true }.getOrDefault(false)) {
+                    if (WirelessAdbEngine.isConnected()) {
+                        WirelessAdbEngine.reclaimTaskToDisplayAsync(packageName, targetDisplayId, bounds)
+                    }
+                    return true
+                }
+            }
         }
 
         // 1.5 Dự phòng DisplayContext gắn trực tiếp vào targetDisp
@@ -419,6 +459,9 @@ object CoverAppLauncher {
                 return true
             }
             if (runCatching { dispCtx.startActivity(cleanIntent, optsPlain); true }.getOrDefault(false)) {
+                return true
+            }
+            if (runCatching { dispCtx.startActivity(cleanIntent, optsNoDisplayIdPlain); true }.getOrDefault(false)) {
                 return true
             }
         }

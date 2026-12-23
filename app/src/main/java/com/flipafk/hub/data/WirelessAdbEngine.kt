@@ -782,6 +782,7 @@ object WirelessAdbEngine {
         val desktopFlagsWereOn = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_DESKTOP_FLAGS, false)
         val f1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
+        execShellOk("settings put global hidden_api_policy 1")
         // V1.1.5 FIX: TUYỆT ĐỐI KHÔNG bật `force_desktop_mode 1` toàn cục (làm lỗi đóng/mở app & thanh tác vụ trên màn hình trong Z Flip 5!)
         // Chủ động đặt lại về 0 để giải cứu ngay các máy từng bị bật ở phiên bản cũ!
         execShellOk("settings put global force_desktop_mode 0")
@@ -1724,6 +1725,12 @@ object WirelessAdbEngine {
             )
         ) return true
 
+        // 6. CƠ CHẾ RECLAIM CHUẨN OPEN ANDROID DeX (WmDaemon.java:380):
+        // Nếu app singleTask / trampoline đã bị đẩy về Display #0 (điện thoại), kéo thẳng task sang màn hình rời DeX!
+        if (reclaimTaskToDisplaySync(packageName, displayId, boundsRect)) {
+            return true
+        }
+
         // Nếu app vừa bị hệ thống đẩy nhầm sang điện thoại (Display 0 hoặc Display 1) -> lập tức đưa Pixdesk Touchpad về lại ĐÚNG màn đang bật!
         // QUAN TRỌNG: Khi đang gập máy trên màn ngoài (#1), TUYỆT ĐỐI KHÔNG mở MainActivity trên Display #0 gây hỏi "Mở điện thoại để tiếp tục"!
         if (isPackageVisibleOnDisplay(packageName, 0) || isPackageVisibleOnDisplay(packageName, 1)) {
@@ -1737,6 +1744,52 @@ object WirelessAdbEngine {
             }
         }
         return false
+    }
+
+    /**
+     * Kéo task đang nằm lạc ở màn điện thoại (Display #0) sang màn hình rời DeX [targetDisplayId]
+     * (chuyển ngữ chuẩn từ `RECLAIM` trong `WmDaemon.java` của Open Android DeX).
+     */
+    fun reclaimTaskToDisplayAsync(
+        packageName: String,
+        targetDisplayId: Int,
+        boundsRect: android.graphics.Rect? = null
+    ) {
+        if (targetDisplayId == Display.DEFAULT_DISPLAY || packageName.isBlank()) return
+        ioScope.launch {
+            if (ensureConnectedFast()) {
+                reclaimTaskToDisplaySync(packageName, targetDisplayId, boundsRect)
+            }
+        }
+    }
+
+    fun reclaimTaskToDisplaySync(
+        packageName: String,
+        targetDisplayId: Int,
+        boundsRect: android.graphics.Rect? = null
+    ): Boolean {
+        if (!isConnected() || targetDisplayId == Display.DEFAULT_DISPLAY || packageName.isBlank()) return false
+        val deadline = System.currentTimeMillis() + 1_600L
+        var strayTaskId: Int? = null
+        while (strayTaskId == null && System.currentTimeMillis() < deadline) {
+            val dump = execShell("dumpsys activity containers") ?: break
+            strayTaskId = com.flipafk.hub.dex.DexFreeformWindowManager.findStrayTaskIdOutsideDisplay(
+                dump,
+                packageName,
+                targetDisplayId
+            )
+            if (strayTaskId == null) {
+                if (isPackageVisibleOnDisplay(packageName, targetDisplayId)) return true
+                try { Thread.sleep(150L) } catch (_: InterruptedException) {}
+            }
+        }
+        val tid = strayTaskId ?: return false
+        val moved = execShellOk("am display move-stack $tid $targetDisplayId") ||
+            execShellOk("cmd activity display move-stack $tid $targetDisplayId")
+        if (moved && boundsRect != null && !BankingAppCompat.isBankingOrSensitiveApp(packageName)) {
+            execShellOk("am task resize $tid ${boundsRect.left} ${boundsRect.top} ${boundsRect.right} ${boundsRect.bottom}")
+        }
+        return moved
     }
 
     /**
@@ -1818,6 +1871,7 @@ object WirelessAdbEngine {
 
     fun enableTrueDesktopFlagsNow(): Boolean {
         val ok1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
+        execShellOk("settings put global hidden_api_policy 1")
         execShellOk("settings put global force_desktop_mode 0")
         val ok2 = execShellOk("settings put global enable_freeform_support 1")
         val ok3 = execShellOk("settings put global force_resizable_activities 1")

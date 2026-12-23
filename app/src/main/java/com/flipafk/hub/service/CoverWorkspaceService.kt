@@ -538,10 +538,10 @@ class CoverWorkspaceService : Service() {
             return
         }
 
-        // Đảm bảo cờ Desktop cho màn rời (KHÔNG bật force_desktop_mode toàn cục gây lỗi màn trong!)
+        // Đảm bảo cờ Desktop + hidden_api_policy chuẩn Open Android DeX cho màn rời (KHÔNG bật force_desktop_mode toàn cục gây lỗi màn trong!)
         if (WirelessAdbEngine.isConnected()) {
             WirelessAdbEngine.execShellAsync(
-                "settings put global force_desktop_mode_on_external_displays 1; settings put global force_desktop_mode 0; settings put global enable_freeform_support 1; settings put global force_resizable_activities 1"
+                "settings put global hidden_api_policy 1; settings put global force_desktop_mode_on_external_displays 1; settings put global force_desktop_mode 0; settings put global enable_freeform_support 1; settings put global force_resizable_activities 1"
             )
         }
 
