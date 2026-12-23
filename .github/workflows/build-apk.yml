@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Unfold Inner Screen Lock & Cover App Closing" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Auto-DND & Unfolded Inner Screen Touch/Taskbar" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Unfold Inner Screen Lock & Cover App Closing" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Auto-DND & Unfolded Inner Screen Touch/Taskbar" \
               --notes-file release-notes.md \
               --latest
           fi

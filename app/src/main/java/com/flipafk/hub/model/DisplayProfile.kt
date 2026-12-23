@@ -113,40 +113,41 @@ data class DisplayProfile(
         fun isRealExternalDisplay(disp: Display, presentationIds: Set<Int>): Boolean {
             if (disp.displayId == Display.DEFAULT_DISPLAY) return false
             if (disp.state != Display.STATE_ON) return false
+            // Z Flip 5: Display #1 là màn hình ngoài Flex tích hợp -> TUYỆT ĐỐI không nhận nhầm làm màn rời DeX!
+            if (disp.displayId == 1) return false
             if (isBuiltInCoverDisplay(disp)) return false
             // TUYỆT ĐỐI KHÔNG nhận nhầm "Màn hình tích hợp" / "Built-in Screen" (màn trong/ngoài của Z Flip 5) làm màn hình rời DeX!
             if (isBuiltInPhoneDisplayName(disp.name)) return false
 
             val nameLower = disp.name.lowercase()
+            // Loại trừ các màn hình ảo nội bộ của Android/Samsung (ghi màn hình, chụp ảnh, lớp phủ hệ thống...)
+            val isSystemVirtualNoise = nameLower.contains("recorder") ||
+                nameLower.contains("screenshot") ||
+                nameLower.contains("smartcapture") ||
+                nameLower.contains("overlay") ||
+                nameLower.contains("scrcpy") ||
+                nameLower.contains("bixby") ||
+                nameLower.contains("accessibility")
+            if (isSystemVirtualNoise) return false
+
             val isPresentation = (disp.flags and Display.FLAG_PRESENTATION) != 0 || disp.displayId in presentationIds
             val looksExternalName = nameLower.contains("hdmi") ||
                 nameLower.contains("displayport") ||
                 nameLower.contains("external") ||
                 nameLower.contains("tv") ||
-                nameLower.contains("samsung") ||
-                nameLower.contains("lg") ||
-                nameLower.contains("sony") ||
                 nameLower.contains("bravia") ||
                 nameLower.contains("tcl") ||
                 nameLower.contains("hisense") ||
-                nameLower.contains("xiaomi") ||
                 nameLower.contains("dell") ||
                 nameLower.contains("monitor") ||
-                nameLower.contains("wifi") ||
                 nameLower.contains("wfd") ||
                 nameLower.contains("miracast") ||
-                nameLower.contains("smart") ||
-                nameLower.contains("cast") ||
-                nameLower.contains("wireless") ||
-                nameLower.contains("screen") ||
-                nameLower.contains("mirror") ||
-                nameLower.contains("virtual")
+                nameLower.contains("smart view") ||
+                nameLower.contains("smartview") ||
+                nameLower.contains("chromecast") ||
+                nameLower.contains("wireless display")
 
-            val dm = DisplayMetrics()
-            runCatching { disp.getRealMetrics(dm) }
-            val largeSecondaryDisplay = maxOf(dm.widthPixels, dm.heightPixels) >= 1000
-
-            return isPresentation || looksExternalName || largeSecondaryDisplay
+            return isPresentation || looksExternalName
         }
 
         @Suppress("DEPRECATION")

@@ -772,7 +772,9 @@ object WirelessAdbEngine {
         val desktopFlagsWereOn = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_DESKTOP_FLAGS, false)
         val f1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
-        val f1b = execShellOk("settings put global force_desktop_mode 1")
+        // V1.1.5 FIX: TUYỆT ĐỐI KHÔNG bật `force_desktop_mode 1` toàn cục (làm lỗi đóng/mở app & thanh tác vụ trên màn hình trong Z Flip 5!)
+        // Chủ động đặt lại về 0 để giải cứu ngay các máy từng bị bật ở phiên bản cũ!
+        execShellOk("settings put global force_desktop_mode 0")
         val f2 = execShellOk("settings put global enable_freeform_support 1")
         val f3 = execShellOk("settings put global force_resizable_activities 1")
         val f4 = execShellOk("settings put global enable_non_resizable_multi_window 1")
@@ -782,7 +784,7 @@ object WirelessAdbEngine {
         execShellOk("settings put system sub_display_continue_apps_on_cover 1")
         execShellOk("settings put secure sub_display_continue_apps_on_cover 1")
         execShellOk("settings put system continue_apps_on_cover_screen 1")
-        if (f1 || f1b || f2 || f3 || f4) {
+        if (f1 || f2 || f3 || f4) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_DESKTOP_FLAGS, true)
                 .apply()
@@ -1778,6 +1780,7 @@ object WirelessAdbEngine {
 
     fun enableTrueDesktopFlagsNow(): Boolean {
         val ok1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
+        execShellOk("settings put global force_desktop_mode 0")
         val ok2 = execShellOk("settings put global enable_freeform_support 1")
         val ok3 = execShellOk("settings put global force_resizable_activities 1")
         val ok4 = execShellOk("settings put global enable_non_resizable_multi_window 1")

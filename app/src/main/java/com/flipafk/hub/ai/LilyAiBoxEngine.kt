@@ -519,7 +519,7 @@ object LilyAiBoxEngine {
         if (q.contains("không làm phiền") || q.contains("khong lam phien") || q.contains("dnd")) {
             val wantOff = q.contains("tắt") || q.contains("hủy") || q.contains("off")
             val target = !wantOff
-            val ok = quickActions.setDndEnabled(target, promptPermissionIfNeeded = true)
+            val ok = quickActions.setDndEnabled(target, promptPermissionIfNeeded = true, userInitiated = true)
             return if (ok) {
                 (if (target) "Đã bật chế độ Không làm phiền để bạn tập trung!" else "Đã tắt chế độ Không làm phiền rồi nhé!") to "Điều khiển máy"
             } else {

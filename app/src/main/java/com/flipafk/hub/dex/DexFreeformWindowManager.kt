@@ -189,7 +189,6 @@ object DexFreeformWindowManager {
 
             when (workflowId) {
                 "work_mode" -> {
-                    quickActions.setDndEnabled(true)
                     val pm = context.packageManager
                     val leftPkg = listOf("com.android.chrome", "com.sec.android.app.sbrowser").firstOrNull {
                         runCatching { pm.getLaunchIntentForPackage(it) != null }.getOrDefault(false)
@@ -212,13 +211,12 @@ object DexFreeformWindowManager {
                             WirelessAdbEngine.execShellOk("am task resize $tid ${rightRect.left} ${rightRect.top} ${rightRect.right} ${rightRect.bottom}")
                         }
                     }
-                    postResult(onDone, true, "Đã mở Chế độ làm việc DeX: chia đôi 50/50 Trình duyệt + Ghi chú & bật Không làm phiền!")
+                    postResult(onDone, true, "Đã mở Chế độ làm việc DeX: chia đôi 50/50 Trình duyệt + Ghi chú!")
                 }
 
                 "cinema_mode" -> {
-                    quickActions.setDndEnabled(true)
                     WirelessAdbEngine.launchAppOnExternalDisplay("com.google.android.youtube", null, externalDisplayId, freeform = false)
-                    postResult(onDone, true, "Đã kích hoạt Chế độ Xem phim DeX (YouTube toàn màn hình + Không làm phiền)!")
+                    postResult(onDone, true, "Đã kích hoạt Chế độ Xem phim DeX (YouTube toàn màn hình)!")
                 }
 
                 else -> postResult(onDone, false, "Không nhận diện được kịch bản $workflowId.")

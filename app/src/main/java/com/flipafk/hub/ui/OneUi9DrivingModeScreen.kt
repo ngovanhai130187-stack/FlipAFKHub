@@ -666,33 +666,13 @@ fun OneUi9DrivingModeScreen(
     val textMain = if (isNight) Color(0xFFFFFFFF) else Color(0xFF0F172A)
     val textSub = if (isNight) Color(0xFF94A3B8) else Color(0xFF475569)
 
-    // Giữ màn hình luôn sáng & TỰ ĐỘNG BẬT KHÔNG LÀM PHIỀN (DND) chuẩn xác khi vào Chế độ Lái xe!
-    var dndAutoActivatedByDriving by remember { mutableStateOf(false) }
+    // Giữ màn hình luôn sáng khi ở Chế độ Lái xe — TUYỆT ĐỐI KHÔNG tự ý bật Không làm phiền (DND)!
+    // Người dùng chỉ bật/tắt Không làm phiền thủ công bằng nút DND trên thanh tiêu đề nếu muốn.
     DisposableEffect(context) {
         val activity = context.findHostActivity()
         runCatching { activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-        val wasDndOn = quickActions.isDndActive()
-        if (settings.drivingAutoDnd && !wasDndOn) {
-            val turnedOn = quickActions.setDndEnabled(true, promptPermissionIfNeeded = false)
-            if (turnedOn) {
-                dndAutoActivatedByDriving = true
-            }
-        }
         onDispose {
             runCatching { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-            if (dndAutoActivatedByDriving) {
-                quickActions.setDndEnabled(false, promptPermissionIfNeeded = false)
-                dndAutoActivatedByDriving = false
-            }
-        }
-    }
-
-    // Nếu người dùng vừa quay lại sau khi cấp quyền Không làm phiền -> tự động kích hoạt DND ngay tức thì!
-    LaunchedEffect(toggleState.hasDndPolicy, toggleState.wirelessAdbConnected, settings.drivingAutoDnd) {
-        if (settings.drivingAutoDnd && !quickActions.isDndActive() && quickActions.hasDndDirectControl()) {
-            if (quickActions.setDndEnabled(true, promptPermissionIfNeeded = false)) {
-                dndAutoActivatedByDriving = true
-            }
         }
     }
 
@@ -949,15 +929,14 @@ fun OneUi9DrivingModeScreen(
                                 )
                             }
                         }
-                        // Nút Không làm phiền (DND) — tự mở cấp quyền nếu máy chưa cấp quyền DND!
+                        // Nút Không làm phiền (DND) — CHỈ bật/tắt khi người dùng chủ động chạm!
                         Box(
                             modifier = Modifier
                                 .size(if (isCompactCover) 32.dp else 38.dp)
                                 .clip(CircleShape)
                                 .background(if (toggleState.dndEnabled) Color(0xFF8B5CF6) else cardElevated)
                                 .clickable {
-                                    val nowDnd = quickActions.toggleDnd()
-                                    if (!nowDnd) dndAutoActivatedByDriving = false
+                                    quickActions.toggleDnd()
                                     quickActions.refreshNowAsync()
                                 },
                             contentAlignment = Alignment.Center
@@ -973,8 +952,8 @@ fun OneUi9DrivingModeScreen(
                 }
             }
 
-            // 1.2. NHẮC 1 CHẠM CẤP QUYỀN TỰ BẬT KHÔNG LÀM PHIỀN KHI CHƯA CÓ QUYỀN DND (HIỆN GỌN, BẤM 1 LẦN LÀ TỰ BẬT VĨNH VIỄN!)
-            if (settings.drivingAutoDnd && !toggleState.dndEnabled && !toggleState.hasDndPolicy && !toggleState.wirelessAdbConnected) {
+            // (V1.1.5: Đã bỏ banner & cơ chế tự ý bật Không làm phiền khi mở Chế độ Lái xe!)
+            if (false && settings.drivingAutoDnd && !toggleState.dndEnabled && !toggleState.hasDndPolicy && !toggleState.wirelessAdbConnected) {
                 item {
                     Row(
                         modifier = Modifier

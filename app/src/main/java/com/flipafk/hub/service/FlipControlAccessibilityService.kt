@@ -225,6 +225,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                DeviceFoldStateMachine.evaluateNow("screen_wake_$action")
+                val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+                if (defDisp != null && defDisp.state == Display.STATE_ON &&
+                    DeviceFoldStateMachine.state.value.mode != DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK
+                ) {
+                    // Màn hình trong vừa sáng/mở khóa -> gỡ sạch 100% lớp phủ ngay tức thì!
+                    restoreInnerScreenImmediately()
+                    return
+                }
                 mainHandler.postDelayed({
                     handleCoverScreenWakeOrUnlock(fromUnlock = action == Intent.ACTION_USER_PRESENT)
                 }, 140L)
@@ -311,6 +320,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private fun restoreInnerScreenImmediately() {
         if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) return
         val action = Runnable {
+            mainHandler.removeCallbacks(debouncedOverlaySyncRunnable)
+            mainHandler.removeCallbacks(debouncedConfigSyncRunnable)
             mainHandler.removeCallbacks(pendingHideNavBarRunnable)
             mainHandler.removeCallbacks(volDownLongRunnable)
             mainHandler.removeCallbacks(volUpLongRunnable)
@@ -329,24 +340,28 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 cachedSettings = AppRepository.settingsFlow.value
             }
 
-            // 2. Gỡ sạch vùng kéo cạnh trên, bảng kéo xuống & ngăn kéo màn ngoài
+            // 2. Gỡ sạch ĐỒNG BỘ 100% vùng kéo cạnh trên, bảng kéo xuống & ngăn kéo màn ngoài
             OneUi9QuickPanelBus.collapseActiveCoverPanel()
-            topPullDownHost?.detach()
+            topPullDownHost?.detachNowSync()
             edgePillView?.let { v -> runCatching { edgePillWm?.removeViewImmediate(v) } }
             edgePillView = null
             edgePillWm = null
             _flexEdgePillActiveFlow.value = false
             hideCoverDrawerSync()
 
-            // 3. Nếu bàn phím nổi đang gắn trên màn ngoài hoặc con trỏ chuột dính trên Display #0 -> gỡ ngay!
-            if (floatingKeyboardView != null && floatingKeyboardDisplayId != Display.DEFAULT_DISPLAY) {
+            // 3. Gỡ sạch thanh điều hướng ảo, bàn phím phủ, con trỏ & taskbar nếu có trên màn trong (#0)
+            //    để màn hình trong + thanh tác vụ One UI hoạt động bình thường 100% khi mở gập!
+            if (virtualNavBarView != null) {
+                hideVirtualNavBarSync()
+            }
+            if (floatingKeyboardView != null) {
                 hideFloatingKeyboardSync()
             }
             if (isMouseOverlayVisible && cursorDisplayId == Display.DEFAULT_DISPLAY) {
                 hideMouseCursorSync()
             }
-            if (virtualNavBarView != null && virtualNavBarDisplayId != Display.DEFAULT_DISPLAY) {
-                hideVirtualNavBarSync()
+            if (dexTaskbarView != null && dexTaskbarDisplayId == Display.DEFAULT_DISPLAY) {
+                hideDexTaskbarSync()
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -954,14 +969,15 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
             val activeCover = findActiveCoverDisplay()
             val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            val innerDisplayAwake = defaultDisp != null && defaultDisp.state == Display.STATE_ON
             val foldMode = DeviceFoldStateMachine.state.value.mode
-            val isNowCoverAwakeFolded = foldMode != DeviceFoldMode.UNFOLDED_NORMAL &&
-                activeCover != null &&
-                (defaultDisp == null || defaultDisp.state != Display.STATE_ON)
+            val isNowCoverAwakeFolded = !innerDisplayAwake &&
+                foldMode != DeviceFoldMode.UNFOLDED_NORMAL &&
+                activeCover != null
             cachedFoldedCoverId = if (isNowCoverAwakeFolded) activeCover?.displayId else null
 
-            // ƯU TIÊN CAO NHẤT: Nếu máy đang MỞ GẬP BÌNH THƯỜNG (UNFOLDED_NORMAL) -> khôi phục 100% màn hình trong ngay lập tức!
-            if (foldMode == DeviceFoldMode.UNFOLDED_NORMAL) {
+            // ƯU TIÊN CAO NHẤT: Nếu màn hình trong đang mở sáng (mở gập) -> gỡ sạch 100% lớp phủ màn trong ngay lập tức!
+            if (innerDisplayAwake && foldMode != DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) {
                 restoreInnerScreenImmediately()
             }
 
@@ -982,13 +998,10 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 hideFlexEdgePillSync()
             }
 
-            // 1.5. Đồng bộ Thanh điều hướng ảo 0% chớp nháy:
-            // - Đổi cỡ TẠI CHỖ (updateViewLayout) không gỡ/tạo lại cửa sổ!
-            // - Chống nháy khi chuyển cảnh/gập mở máy bằng trễ ẩn 380ms (chỉ ẩn ngay khi người dùng chủ động tắt!)
+            // 1.5. Đồng bộ Thanh điều hướng ảo CHỈ cho màn hình ngoài Flex Window (TUYỆT ĐỐI không đè lên thanh tác vụ màn trong!):
             val navTargetDisplay: Display? = when {
                 !settings.pixdeskEnabled || !settings.virtualNavBarEnabled -> null
                 isNowCoverAwakeFolded -> activeCover
-                !settings.virtualNavBarCoverOnly && defaultDisp != null && defaultDisp.state == Display.STATE_ON -> defaultDisp
                 else -> null
             }
             if (navTargetDisplay != null) {
@@ -2024,7 +2037,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 return@post
             }
 
-            val targetCtx = createDisplayContext(targetDisplay)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) {
+                hideMouseCursorSync()
+                return@post
+            }
+            val dispCtx = createDisplayContext(targetDisplay)
+            val targetCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrNull() ?: return@post
+            } else dispCtx
             val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
             cursorX = cursorScreenW * 0.5f
@@ -2035,11 +2055,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 updateScale(scale)
                 setCursorPositionPx(cursorX, cursorY)
             }
-            // Lớp phủ toàn màn hình trong suốt không nhận chạm -> di chuyển con trỏ hoàn toàn bằng GPU Canvas, 0ms IPC!
+            // Lớp phủ toàn màn hình trong suốt không nhận chạm gắn CHẶT trên màn rời (0% rò sang Display #0!)
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -2203,6 +2223,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
     // =========================================================================
 
     private fun showFlexEdgePillSync(explicitCover: Display? = findActiveCoverDisplay()) {
+        // TUYỆT ĐỐI không gắn thanh kéo màn ngoài khi màn hình trong đang mở gập!
+        val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        if (defDisp != null && defDisp.state == Display.STATE_ON) {
+            hideFlexEdgePillSync()
+            return
+        }
         val targetCover = explicitCover ?: findActiveCoverDisplay() ?: return
         val host = topPullDownHost ?: return
         host.attach(targetCover)
@@ -2211,7 +2237,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun hideFlexEdgePillSync() {
-        topPullDownHost?.detach()
+        topPullDownHost?.detachNowSync()
         val v = edgePillView
         val wm = edgePillWm
         if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
@@ -2221,17 +2247,22 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Ngăn kéo App nổi chạy TRỰC TIẾP trên Flex Window (Display #1) bằng TYPE_ACCESSIBILITY_OVERLAY:
-     * Giúp người dùng gập Z Flip 5 vẫn mở nhanh toàn bộ App màn ngoài đã chọn chỉ với 1 chạm vào thanh mép trái!
+     * Ngăn kéo App nổi chạy TRỰC TIẾP trên Flex Window (Display #1):
+     * CHỈ mở khi đang gập máy, tuyệt đối không gắn lên màn hình trong!
      */
     private fun toggleFloatingCoverDrawer(coverDisp: Display?) {
         if (coverDrawerView != null) {
             hideCoverDrawerSync()
             return
         }
-        val activeCover = coverDisp ?: findActiveCoverDisplay()
-        val targetDisplayId = activeCover?.displayId ?: Display.DEFAULT_DISPLAY
-        val targetCtx = if (activeCover != null) createDisplayContext(activeCover) else this
+        val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        if (defDisp != null && defDisp.state == Display.STATE_ON) return
+        val activeCover = coverDisp ?: findActiveCoverDisplay() ?: return
+        val targetDisplayId = activeCover.displayId
+        val dispCtx = createDisplayContext(activeCover)
+        val targetCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Settings.canDrawOverlays(this)) {
+            runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrDefault(dispCtx)
+        } else dispCtx
         val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
         serviceScope.launch {
@@ -2466,10 +2497,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
             ).apply { setMargins(22, 22, 22, 34) }
         )
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return
+        val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        if (defDisp != null && defDisp.state == Display.STATE_ON) return
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         )
@@ -2555,7 +2590,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Suppress("DEPRECATION")
     private fun showVirtualNavBarSync(targetDisp: Display, taskScalePct: Int) {
         hideVirtualNavBarSync()
-        val targetCtx = if (targetDisp.displayId != Display.DEFAULT_DISPLAY) createDisplayContext(targetDisp) else this
+        // TUYỆT ĐỐI KHÔNG gắn thanh điều hướng ảo đè lên màn hình trong (Display #0)!
+        if (targetDisp.displayId == Display.DEFAULT_DISPLAY) return
+        val defDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        if (defDisp != null && defDisp.state == Display.STATE_ON) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return
+
+        val dispCtx = createDisplayContext(targetDisp)
+        val targetCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrNull() ?: return
+        } else dispCtx
         val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val density = targetCtx.resources.displayMetrics.density.coerceAtLeast(1f)
         val dm = DisplayMetrics().also { runCatching { targetDisp.getRealMetrics(it) } }
@@ -2585,11 +2629,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Trên Màn hình ngoài: neo siêu gọn ở góc trái dưới cạnh camera (KHÔNG đè lên khối vuông ứng dụng!)
+        // Trên Màn hình ngoài: neo siêu gọn ở góc trái dưới cạnh camera bằng TYPE_APPLICATION_OVERLAY gắn chặt Display #1!
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
@@ -2652,7 +2696,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         bar.addView(navPillBtn("▢") { performGlobalAction(GLOBAL_ACTION_RECENTS) })
         bar.addView(navPillBtn("⌨", 13f) { toggleFloatingKeyboardInternal(targetDisp.displayId) })
 
-        val added = runCatching {
+        runCatching {
             targetWm.addView(bar, params)
             virtualNavBarView = bar
             virtualNavBarWm = targetWm
@@ -2662,22 +2706,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
             virtualNavBarDisplayId = targetDisp.displayId
             virtualNavBarAppliedScale = taskScalePct
             _virtualNavBarActiveFlow.value = true
-            true
-        }.getOrDefault(false)
-
-        if (!added && targetWm !== defaultWindowManager) {
-            runCatching {
-                defaultWindowManager.addView(bar, params)
-                virtualNavBarView = bar
-                virtualNavBarWm = defaultWindowManager
-                virtualNavBarParams = params
-                virtualNavBarDensity = density
-                virtualNavBarDragHandle = dragHandle
-                virtualNavBarDisplayId = Display.DEFAULT_DISPLAY
-                virtualNavBarAppliedScale = taskScalePct
-                _virtualNavBarActiveFlow.value = true
-            }
         }
+        // TUYỆT ĐỐI KHÔNG fallback sang defaultWindowManager (Display #0) -> bảo vệ 100% cảm ứng & thanh tác vụ màn hình trong!
     }
 
     private fun updateVirtualNavBarScaleInPlace(taskScalePct: Int) {
@@ -2778,7 +2808,21 @@ class FlipControlAccessibilityService : AccessibilityService() {
     @Suppress("DEPRECATION")
     private fun showFloatingKeyboardSync(targetDisp: Display, heightPercent: Int) {
         hideFloatingKeyboardSync(resetComposing = false)
-        val targetCtx = if (targetDisp.displayId != Display.DEFAULT_DISPLAY) createDisplayContext(targetDisp) else this
+        val isSecondary = targetDisp.displayId != Display.DEFAULT_DISPLAY
+        if (isSecondary && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return
+        val targetCtx = if (isSecondary) {
+            val dispCtx = createDisplayContext(targetDisp)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrNull() ?: return
+            } else dispCtx
+        } else {
+            this
+        }
+        val kbWindowType = if (isSecondary) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        }
         val targetWm = targetCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val dm = DisplayMetrics()
         runCatching { targetDisp.getRealMetrics(dm) }
@@ -3023,7 +3067,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val params = WindowManager.LayoutParams(
             kbWidthPx,
             kbHeightPx,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            kbWindowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
@@ -3350,10 +3394,12 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
         }
 
+        // Gắn chặt Taskbar DeX lên màn hình rời bằng TYPE_APPLICATION_OVERLAY (không bao giờ rò sang Display #0!)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return
         val taskbar = DexSystemTaskbar(
             hostContext = this,
             display = extDisplay,
-            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             appRepository = appRepository,
             taskScalePercent = taskScalePct,
             actions = DexTaskbarActions(

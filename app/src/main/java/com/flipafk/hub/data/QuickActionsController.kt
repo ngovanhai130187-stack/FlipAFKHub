@@ -981,9 +981,17 @@ class QuickActionsController(private val context: Context) {
             FlipControlAccessibilityService.isEnabled
 
     /**
-     * Đặt chính xác trạng thái Không làm phiền (BẬT hoặc TẮT — không bị lỗi đảo ngược khi vào/thoát Chế độ Lái xe!).
+     * Đặt trạng thái Không làm phiền (DND) — CHỈ thực thi khi người dùng chủ động yêu cầu (`userInitiated = true`).
+     * TUYỆT ĐỐI KHÔNG tự ý bật Không làm phiền từ nền hoặc khi mở chế độ khác!
      */
-    fun setDndEnabled(enabled: Boolean, promptPermissionIfNeeded: Boolean = false): Boolean {
+    fun setDndEnabled(
+        enabled: Boolean,
+        promptPermissionIfNeeded: Boolean = false,
+        userInitiated: Boolean = false
+    ): Boolean {
+        if (enabled && !userInitiated) {
+            return false
+        }
         val hasPolicy = runCatching { notificationManager.isNotificationPolicyAccessGranted }.getOrDefault(false)
         if (hasPolicy) {
             val ok = runCatching {
@@ -1026,7 +1034,7 @@ class QuickActionsController(private val context: Context) {
         if (promptPermissionIfNeeded) {
             Toast.makeText(
                 appCtx,
-                "Cấp quyền 'Không làm phiền' cho Pixdesk để tự bật/tắt Không làm phiền!",
+                "Cấp quyền 'Không làm phiền' cho Pixdesk để bật/tắt Không làm phiền khi bạn chạm!",
                 Toast.LENGTH_LONG
             ).show()
             openDndPolicySettings()
@@ -1036,7 +1044,7 @@ class QuickActionsController(private val context: Context) {
 
     fun toggleDnd(onNeedPermission: () -> Unit = {}): Boolean {
         val next = !isDndActive()
-        val ok = setDndEnabled(next, promptPermissionIfNeeded = true)
+        val ok = setDndEnabled(next, promptPermissionIfNeeded = true, userInitiated = true)
         if (!ok) onNeedPermission()
         return if (ok) next else isDndActive()
     }

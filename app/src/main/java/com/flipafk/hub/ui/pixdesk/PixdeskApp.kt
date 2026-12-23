@@ -263,10 +263,11 @@ fun PixdeskApp(
     }
 
     // Quét app, kiểm tra tự động cập nhật & đọc trạng thái CHỈ KHI app đang hiển thị (repeatOnLifecycle STARTED -> cực mát máy!)
+    // V1.1.5: KHÔNG gọi setFlexEdgePillVisible(true) khi đang dùng màn hình trong (tránh gắn nhầm lớp phủ lên màn hình trong!)
     LaunchedEffect(lifecycleOwner) {
         allApps = appRepository.loadInstalledApps()
         launch { PixdeskAutoUpdater.checkForUpdates(force = false) }
-        if (settings.advancedCoverLauncher && FlipControlAccessibilityService.isEnabled) {
+        if (displayProfile.isCompactCover && settings.advancedCoverLauncher && FlipControlAccessibilityService.isEnabled) {
             FlipControlAccessibilityService.setFlexEdgePillVisible(true)
         }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -277,22 +278,12 @@ fun PixdeskApp(
         }
     }
 
-    // Khi thực sự cắm màn rời HDMI/USB-C hoặc TV Smart View -> chuyển nhanh điện thoại thành Remote & Bàn di chuột DeX
-    // (mọi ứng dụng hoạt động hoàn toàn trên giao diện Samsung DeX TV, điện thoại đóng vai trò điều khiển chuột/remote!).
-    // Khi rút cáp / ngắt TV -> tự động thoát bàn di chuột ngay lập tức (giống hệt S24 Ultra DeX!)
-    LaunchedEffect(isRealDexConnected, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
-        if (isRealDexConnected && (settings.turnOffPhoneScreenOnDex || settings.coverAsTouchpadOnDex)) {
-            if (!isMouseModeActive) {
-                mouseCountdownSeconds = 1
-                delay(1000L)
-                mouseCountdownSeconds = null
-                isMouseModeActive = true
-            }
-        } else {
-            mouseCountdownSeconds = null
-            if (!isRealDexConnected && isMouseModeActive) {
-                isMouseModeActive = false
-            }
+    // Khi rút cáp / ngắt TV -> lập tức thoát chế độ Bàn di chuột để màn hình trong hoạt động hoàn toàn bình thường!
+    // (V1.1.5: Không tự động phủ màn hình đen Touchpad lên màn hình trong khi người dùng chưa bấm nút xuất DeX / Chuột!)
+    LaunchedEffect(isRealDexConnected) {
+        mouseCountdownSeconds = null
+        if (!isRealDexConnected && isMouseModeActive) {
+            isMouseModeActive = false
         }
     }
 

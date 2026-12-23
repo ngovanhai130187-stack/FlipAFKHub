@@ -220,7 +220,8 @@ object DeviceFoldStateMachine {
         val prev = _state.value
         val modeChanged = prev.mode != nextMode
         val innerJustTurnedOn = !prev.innerDisplayOn && innerOn
-        val willRestoreInner = nextMode == DeviceFoldMode.UNFOLDED_NORMAL && (modeChanged || innerJustTurnedOn)
+        val willRestoreInner = nextMode != DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK &&
+            ((nextMode == DeviceFoldMode.UNFOLDED_NORMAL && (modeChanged || innerJustTurnedOn)) || innerJustTurnedOn)
         val nextSnap = FoldMachineSnapshot(
             mode = nextMode,
             innerDisplayOn = innerOn,

@@ -100,6 +100,18 @@ class AppRepository(private val context: Context) {
                 .putBoolean(KEY_V114_UNLOCK_INNER_MIGRATED, true)
                 .apply()
         }
+        // V1.1.5 safety migration: tắt mọi tự động bật Không làm phiền (DND), tắt khóa màn trong,
+        // và đảm bảo thanh điều hướng ảo không bao giờ đè lên màn hình trong khi mở gập!
+        if (!prefs.getBoolean(KEY_V115_SAFE_RESET_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_DRIVING_AUTO_DND, false)
+                .putBoolean(KEY_INNER_LOCK, false)
+                .putBoolean(KEY_DEAD_INNER_LOCK, false)
+                .putBoolean(KEY_VIRTUAL_NAV, false)
+                .putBoolean(KEY_VIRTUAL_NAV_COVER_ONLY, true)
+                .putBoolean(KEY_V115_SAFE_RESET_MIGRATED, true)
+                .apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -129,7 +141,7 @@ class AppRepository(private val context: Context) {
             advancedCoverLauncher = prefs.getBoolean(KEY_ADV_COVER, true),
             replaceSamsungCoverHome = prefs.getBoolean(KEY_REPLACE_HOME, true),
             virtualNavBarEnabled = prefs.getBoolean(KEY_VIRTUAL_NAV, false),
-            virtualNavBarCoverOnly = prefs.getBoolean(KEY_VIRTUAL_NAV_COVER_ONLY, false),
+            virtualNavBarCoverOnly = prefs.getBoolean(KEY_VIRTUAL_NAV_COVER_ONLY, true),
             doubleTapToSleepEnabled = prefs.getBoolean(KEY_DOUBLE_TAP_SLEEP, true),
             coverAutoRotateEnabled = prefs.getBoolean(KEY_COVER_AUTO_ROT, true),
             coverRotationDegrees = prefs.getInt(KEY_COVER_ROT_DEG, 0),
@@ -150,7 +162,7 @@ class AppRepository(private val context: Context) {
             drivingHomeAddress = prefs.getString(KEY_DRIVING_HOME, "") ?: "",
             drivingWorkAddress = prefs.getString(KEY_DRIVING_WORK, "") ?: "",
             drivingNightMode = prefs.getBoolean(KEY_DRIVING_NIGHT, true),
-            drivingAutoDnd = prefs.getBoolean(KEY_DRIVING_AUTO_DND, true),
+            drivingAutoDnd = prefs.getBoolean(KEY_DRIVING_AUTO_DND, false),
             drivingVoiceEnabled = prefs.getBoolean(KEY_DRIVING_VOICE, true),
             drivingVoiceRate = prefs.getFloat(KEY_DRIVING_VOICE_RATE, 0.85f).coerceIn(0.72f, 1.05f),
             drivingSpeedLimitKmh = prefs.getInt(KEY_DRIVING_SPEED_LIMIT, 60).coerceIn(30, 120),
@@ -637,6 +649,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_V111_LILY_MIGRATED = "pix_v111_lily_migrated"
         private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
         private const val KEY_V114_UNLOCK_INNER_MIGRATED = "pix_v114_unlock_inner_migrated"
+        private const val KEY_V115_SAFE_RESET_MIGRATED = "pix_v115_safe_reset_migrated"
         private const val KEY_DEX_AUTO_HIDE_TASKBAR = "pix_dex_auto_hide_taskbar"
         private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"
         private const val KEY_DEAD_INNER_LOCK = "pix_dead_inner_lock"

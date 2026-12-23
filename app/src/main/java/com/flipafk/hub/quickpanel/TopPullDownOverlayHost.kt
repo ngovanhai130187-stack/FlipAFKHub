@@ -10,10 +10,12 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.view.Display
@@ -72,6 +74,7 @@ class TopPullDownOverlayHost(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var attachedDisplayId: Int = Display.INVALID_DISPLAY
     private var coverWm: WindowManager? = null
+    private var activeOverlayWindowType: Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     private var triggerStripView: View? = null
     private var fallbackDotView: View? = null
     private var nativeSheetRoot: FrameLayout? = null
@@ -92,33 +95,71 @@ class TopPullDownOverlayHost(
         }
     }
 
+    /**
+     * Xác minh phần cứng trực tiếp qua DisplayManager:
+     * CHỈ trả về true khi màn hình trong (Display #0) đang TẮT và màn hình phụ đang BẬT.
+     * Tuyệt đối KHÔNG BAO GIỜ gắn bất kỳ lớp phủ nào khi màn hình trong đang mở gập!
+     */
+    private fun isStrictlyFoldedOnCover(coverDisplay: Display): Boolean {
+        if (coverDisplay.displayId == Display.DEFAULT_DISPLAY) return false
+        if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL) return false
+        val dm = runCatching { hostContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager }.getOrNull() ?: return false
+        val inner = dm.getDisplay(Display.DEFAULT_DISPLAY)
+        if (inner != null && inner.state == Display.STATE_ON) return false
+        val liveCover = dm.getDisplay(coverDisplay.displayId) ?: return false
+        return liveCover.state == Display.STATE_ON
+    }
+
+    /**
+     * Tạo Context + WindowType gắn CHẶT vào đúng Display #1 (Cover Display):
+     * - Trên Android 11–15, TUYỆT ĐỐI KHÔNG dùng TYPE_ACCESSIBILITY_OVERLAY qua createDisplayContext
+     *   vì WindowManagerService gắn token Trợ năng về Display #0 (gây khóa cảm ứng & đơ thanh tác vụ màn hình trong!).
+     * - Dùng createWindowContext(TYPE_APPLICATION_OVERLAY) gắn đúng Display #1 -> 0% khả năng rò rỉ sang màn hình trong!
+     */
+    private fun resolveStrictCoverOverlayContext(coverDisplay: Display): Pair<Context, Int>? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(hostContext)) {
+            return null
+        }
+        val dispCtx = hostContext.createDisplayContext(coverDisplay)
+        val winCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+            }.getOrNull() ?: return null
+        } else {
+            dispCtx
+        }
+        return winCtx to WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    }
+
     fun attach(coverDisplay: Display) {
         mainHandler.post {
-            // TUYỆT ĐỐI KHÔNG gắn lớp phủ kéo màn ngoài khi máy đang mở gập màn trong bình thường!
-            if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL) {
-                detach()
+            // TUYỆT ĐỐI KHÔNG gắn lớp phủ kéo màn ngoài khi máy đang mở gập màn hình trong!
+            if (!isStrictlyFoldedOnCover(coverDisplay)) {
+                detachNowSync()
                 return@post
             }
             QuickTileOrderStore.init(hostContext)
             val cfg = QuickTileOrderStore.config.value
             if (!cfg.pullEnabled) {
-                detach()
+                detachNowSync()
                 return@post
             }
             val sig = "${coverDisplay.displayId}:${coverDisplay.rotation}:${cfg.triggerHeightDp}:${cfg.triggerSpanMode.id}:${cfg.prioritizeAppPanel}:${cfg.showFallbackMiniDot}:${cfg.pullMode.id}"
             if (triggerStripView != null && attachedDisplayId == coverDisplay.displayId && sig == lastConfigSig) {
                 return@post
             }
-            detach()
+            detachNowSync()
+            val resolved = resolveStrictCoverOverlayContext(coverDisplay) ?: return@post
+            val (overlayCtx, winType) = resolved
+            val wm = overlayCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
             lastConfigSig = sig
             attachedDisplayId = coverDisplay.displayId
-
-            val dispCtx = hostContext.createDisplayContext(coverDisplay)
-            val wm = dispCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             coverWm = wm
+            activeOverlayWindowType = winType
 
-            val strip = buildTopTriggerView(dispCtx, coverDisplay)
-            val stripLp = computeSafeTopTriggerLp(dispCtx, wm, coverDisplay, cfg)
+            val strip = buildTopTriggerView(overlayCtx, coverDisplay)
+            val stripLp = computeSafeTopTriggerLp(overlayCtx, wm, coverDisplay, cfg, winType)
             runCatching {
                 wm.addView(strip, stripLp)
                 triggerStripView = strip
@@ -126,12 +167,12 @@ class TopPullDownOverlayHost(
             }
 
             if (cfg.showFallbackMiniDot) {
-                val dot = buildFallbackMiniDot(dispCtx, coverDisplay)
-                val density = dispCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+                val dot = buildFallbackMiniDot(overlayCtx, coverDisplay)
+                val density = overlayCtx.resources.displayMetrics.density.coerceAtLeast(1f)
                 val dotLp = WindowManager.LayoutParams(
                     (28 * density).toInt(),
                     (12 * density).toInt(),
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    winType,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
                 ).apply {
@@ -147,14 +188,19 @@ class TopPullDownOverlayHost(
     }
 
     fun collapseAll() {
-        mainHandler.post {
+        val runCollapse = Runnable {
             OneUi9QuickPanelBus.collapseActiveCoverPanel()
             dismissNativeSheetSync()
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) runCollapse.run()
+        else mainHandler.postAtFrontOfQueue(runCollapse)
     }
 
-    fun detach() {
-        mainHandler.post {
+    /** Gỡ sạch 100% lớp phủ ĐỒNG BỘ TỨC THÌ và hủy toàn bộ lệnh attach() đang xếp hàng! */
+    fun detachNowSync() {
+        mainHandler.removeCallbacksAndMessages(null)
+        val runDetach = Runnable {
+            OneUi9QuickPanelBus.collapseActiveCoverPanel()
             dismissNativeSheetSync()
             if (screenOffRegistered) {
                 runCatching { hostContext.unregisterReceiver(systemDismissReceiver) }
@@ -169,6 +215,12 @@ class TopPullDownOverlayHost(
             attachedDisplayId = Display.INVALID_DISPLAY
             lastConfigSig = ""
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) runDetach.run()
+        else mainHandler.postAtFrontOfQueue(runDetach)
+    }
+
+    fun detach() {
+        detachNowSync()
     }
 
     private fun isIncomingCallRinging(): Boolean {
@@ -181,7 +233,8 @@ class TopPullDownOverlayHost(
         dispCtx: Context,
         wm: WindowManager,
         coverDisp: Display,
-        cfg: QuickPanelUserConfig
+        cfg: QuickPanelUserConfig,
+        windowType: Int
     ): WindowManager.LayoutParams {
         val dm = DisplayMetrics()
         runCatching { coverDisp.getRealMetrics(dm) }
@@ -219,7 +272,7 @@ class TopPullDownOverlayHost(
         return WindowManager.LayoutParams(
             targetW,
             targetH,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -255,6 +308,10 @@ class TopPullDownOverlayHost(
         return View(dispCtx).apply {
             setBackgroundColor(Color.TRANSPARENT)
             setOnTouchListener { v, ev ->
+                if (!isStrictlyFoldedOnCover(coverDisp)) {
+                    detachNowSync()
+                    return@setOnTouchListener false
+                }
                 if (isIncomingCallRinging()) {
                     collapseAll()
                     return@setOnTouchListener false
@@ -382,6 +439,10 @@ class TopPullDownOverlayHost(
     ) {
         val wm = coverWm ?: return
         dismissNativeSheetSync()
+        if (!isStrictlyFoldedOnCover(coverDisp)) {
+            detachNowSync()
+            return
+        }
         if (isIncomingCallRinging()) return
 
         val cfg = QuickTileOrderStore.config.value
@@ -770,7 +831,7 @@ class TopPullDownOverlayHost(
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            activeOverlayWindowType,
             lpFlags,
             PixelFormat.TRANSLUCENT
         ).apply {

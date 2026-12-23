@@ -491,7 +491,12 @@ object CoverAppLauncher {
                     }
                 }
 
-                val bounds = if (isBankingApp || isOnCoverDisplay) null else computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
+                // Khi mở app trên màn hình trong (DEFAULT_DISPLAY) hoặc màn ngoài -> LUÔN mở toàn màn hình chuẩn Android (bounds = null)
+                val bounds = if (isBankingApp || isOnCoverDisplay || currentDisplayId == Display.DEFAULT_DISPLAY) {
+                    null
+                } else {
+                    computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
+                }
                 launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                 if (bounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val opts = ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }
@@ -514,7 +519,12 @@ object CoverAppLauncher {
                 return LaunchResult(true, true, currentDisplayId)
             }
 
-            val bounds = if (isBankingApp) null else computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
+            // Mở app trên màn hình trong (DEFAULT_DISPLAY): luôn mở bình thường toàn màn hình chuẩn Android (không setLaunchBounds!)
+            val bounds = if (isBankingApp || currentDisplayId == Display.DEFAULT_DISPLAY) {
+                null
+            } else {
+                computeDesktopPlacementBounds(dm.getDisplay(currentDisplayId), placement)
+            }
             launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             if (bounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val opts = ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }

@@ -72,6 +72,7 @@ import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
+import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
@@ -431,6 +432,11 @@ class MainActivity : ComponentActivity() {
         // Không gọi lại configureCoverWindowEdgeToEdge trên mỗi onResume -> loại bỏ hoàn toàn hiện tượng giật/chớp khung khi mở & thoát app!
         CoverAppLauncher.registerForegroundActivity(this)
         DeviceFoldStateMachine.evaluateNow("main_resume")
+        if (displayProfileState.value?.isCompactCover != true &&
+            DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL
+        ) {
+            DeviceFoldStateMachine.dispatchRestoreInnerImmediately("main_resume_unfolded")
+        }
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         PixdeskAutoUpdater.checkForUpdatesAsync(force = false)
         AccessibilityGuardManager.restoreIfSuspended(this)
@@ -491,6 +497,19 @@ class MainActivity : ComponentActivity() {
         } else {
             coverFallbackRotation.intValue = 0
             DeviceFoldStateMachine.evaluateNow("main_config_unfolded")
+            if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL) {
+                DeviceFoldStateMachine.dispatchRestoreInnerImmediately("main_config_unfolded")
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && displayProfileState.value?.isCompactCover != true) {
+            DeviceFoldStateMachine.evaluateNow("main_focus")
+            if (DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL) {
+                DeviceFoldStateMachine.dispatchRestoreInnerImmediately("main_focus_unfolded")
+            }
         }
     }
 
@@ -527,7 +546,9 @@ class MainActivity : ComponentActivity() {
                         controller.show(WindowInsets.Type.navigationBars())
                         controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
                         controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
                     }
                 }
             }
