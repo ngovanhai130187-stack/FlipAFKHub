@@ -325,7 +325,7 @@ object CoverTaskGuard {
             val piOk = runCatching {
                 val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-                val pi = PendingIntent.getActivity(context, 7701, intent, piFlags)
+                val pi = PendingIntent.getActivity(context, 7701, intent, piFlags, bundle)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     pi.send(context, 0, null, null, null, null, bundle)
                 } else {

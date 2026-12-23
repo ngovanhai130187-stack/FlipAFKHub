@@ -860,10 +860,10 @@ class TopPullDownOverlayHost(
                 appRepository.savePixdeskSettings(settings.copy(deadInnerScreenLockEnabled = false, innerTouchLocked = false))
                 FlipControlAccessibilityService.syncCoverConfig()
                 DeviceFoldStateMachine.dispatchRestoreInnerImmediately("pulldown_unlock")
-                Toast.makeText(appContext, "Đã mở khóa màn hình trong hoàn toàn!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(hostContext, "Đã mở khóa màn hình trong hoàn toàn!", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(
-                    appContext,
+                    hostContext,
                     "Để bật Khóa màn trong hỏng, hãy mở Tổng quan → Full Cover OS (xác nhận 2 bước).",
                     Toast.LENGTH_LONG
                 ).show()
