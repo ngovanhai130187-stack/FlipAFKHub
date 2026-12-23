@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
@@ -47,7 +48,7 @@ class DexWindowCaptionOverlay(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val ctx: Context = run {
-        val dispCtx = hostContext.createDisplayContext(display)
+        val dispCtx = runCatching { hostContext.createDisplayContext(display) }.getOrDefault(hostContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         ) {
@@ -56,8 +57,11 @@ class DexWindowCaptionOverlay(
             dispCtx
         }
     }
-    private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val density = ctx.resources.displayMetrics.density.coerceAtLeast(1f)
+    private val wm: WindowManager? = runCatching {
+        ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    }.getOrNull()
+    private val density = runCatching { ctx.resources.displayMetrics.density.coerceAtLeast(1f) }.getOrDefault(1f)
+    private val pollInFlight = AtomicBoolean(false)
 
     private var root: FrameLayout? = null
     private var rootLp: WindowManager.LayoutParams? = null
@@ -76,22 +80,27 @@ class DexWindowCaptionOverlay(
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (root == null) return
-            ioScope.launch {
-                val live = if (WirelessAdbEngine.isConnected()) {
-                    DexFreeformWindowManager.listTasksOnDisplaySync(display.displayId).firstOrNull()
-                } else null
-                topTask = live
-                val label = live?.let { resolveAppLabel(it.packageName) } ?: "Pixdesk DeX"
-                mainHandler.post {
-                    titleView?.text = label
+            if (!isCollapsed && WirelessAdbEngine.isConnected() && pollInFlight.compareAndSet(false, true)) {
+                ioScope.launch {
+                    try {
+                        val live = DexFreeformWindowManager.listTasksOnDisplaySync(display.displayId).firstOrNull()
+                        topTask = live
+                        val label = live?.let { resolveAppLabel(it.packageName) } ?: "Pixdesk DeX"
+                        mainHandler.post {
+                            titleView?.text = label
+                        }
+                    } finally {
+                        pollInFlight.set(false)
+                    }
                 }
             }
-            mainHandler.postDelayed(this, 1_800L)
+            mainHandler.postDelayed(this, 5_000L)
         }
     }
 
     fun show(): Boolean {
         if (root != null) return true
+        val windowMgr = wm ?: return false
 
         val container = FrameLayout(ctx)
 
@@ -200,7 +209,7 @@ class DexWindowCaptionOverlay(
         }
 
         val added = runCatching {
-            wm.addView(container, lp)
+            windowMgr.addView(container, lp)
             true
         }.getOrDefault(false)
         if (!added) return false
@@ -221,7 +230,7 @@ class DexWindowCaptionOverlay(
         collapsedHandle = null
         titleView = null
         if (view != null) {
-            runCatching { wm.removeViewImmediate(view) }
+            runCatching { wm?.removeViewImmediate(view) }
         }
     }
 
@@ -231,7 +240,7 @@ class DexWindowCaptionOverlay(
         collapsedHandle?.visibility = if (collapsed) View.VISIBLE else View.GONE
         val view = root ?: return
         val lp = rootLp ?: return
-        runCatching { wm.updateViewLayout(view, lp) }
+        runCatching { wm?.updateViewLayout(view, lp) }
     }
 
     private fun attachDragAndCollapseHandler(handleView: View) {

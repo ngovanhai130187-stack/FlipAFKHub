@@ -110,27 +110,17 @@ class CoverActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        applySmoothFadeTransition(open = true)
-        enableEdgeToEdge()
+        runCatching { applySmoothFadeTransition(open = true) }
+        runCatching { enableEdgeToEdge() }
         configureFullFrameSquareCoverWindow()
 
         appRepository = AppRepository(applicationContext)
         quickActions = QuickActionsController(applicationContext)
-        AccessibilityGuardManager.init(applicationContext)
-        SnapdragonThermalRamGovernor.start(applicationContext)
-        AppDisplayProfileStore.init(applicationContext)
-        QuickTileOrderStore.init(applicationContext)
-        DeviceFoldStateMachine.start(applicationContext)
-        DeviceFoldStateMachine.registerRestoreInnerCallback(unfoldRestoreCallback)
-        foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this)
-        DexPeripheralManager.start(applicationContext)
-        WirelessAdbEngine.init(applicationContext)
-        WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         // Khi bật màn hình ngoài -> luôn chuyển thẳng về giao diện mặc định (tab Ứng dụng) của Pixdesk!
         CoverSessionStore.selectTab(CoverTab.APPS)
         CoverSessionStore.markPixdeskCoverActive()
-        refreshProfile()
+        runCatching { displayProfileState.value = DisplayProfile.from(this, resources.configuration) }
 
         // CHỈ giữ Back ở Màn hình ngoài khi máy thực sự đang gập! Nếu đã mở màn trong -> thoát gọn để trả 100% quyền cho màn trong!
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -147,9 +137,25 @@ class CoverActivity : ComponentActivity() {
             }
         })
 
-        val initialSettings = appRepository.loadPixdeskSettings()
-        applyCoverOrientationPolicy(initialSettings.coverAutoRotateEnabled, initialSettings.coverRotationDegrees)
+        val initialSettings = runCatching { appRepository.loadPixdeskSettings() }.getOrDefault(com.flipafk.hub.model.PixdeskSettings())
         setupSensorRotationListener()
+
+        // Trì hoãn khởi tạo các manager nền sau khung hình đầu tiên để màn hình ngoài lên giao diện tức thì (chống màn đen!)
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            runCatching { AccessibilityGuardManager.init(applicationContext) }
+            runCatching { SnapdragonThermalRamGovernor.start(applicationContext) }
+            runCatching { AppDisplayProfileStore.init(applicationContext) }
+            runCatching { QuickTileOrderStore.init(applicationContext) }
+            runCatching { DeviceFoldStateMachine.start(applicationContext) }
+            runCatching { DeviceFoldStateMachine.registerRestoreInnerCallback(unfoldRestoreCallback) }
+            runCatching { foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this) }
+            runCatching { DexPeripheralManager.start(applicationContext) }
+            runCatching { WirelessAdbEngine.init(applicationContext) }
+            runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+            runCatching { refreshProfile(force = true) }
+            runCatching { applyCoverOrientationPolicy(initialSettings.coverAutoRotateEnabled, initialSettings.coverRotationDegrees) }
+        }
 
         setContent {
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
@@ -282,11 +288,11 @@ class CoverActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        displayManager.registerDisplayListener(displayListener, mainHandler)
-        WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
-        refreshProfile(force = true)
-        val latest = appRepository.loadPixdeskSettings()
-        applyCoverOrientationPolicy(latest.coverAutoRotateEnabled, latest.coverRotationDegrees)
+        runCatching { displayManager.registerDisplayListener(displayListener, mainHandler) }
+        runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+        runCatching { refreshProfile(force = true) }
+        val latest = runCatching { appRepository.loadPixdeskSettings() }.getOrDefault(com.flipafk.hub.model.PixdeskSettings())
+        runCatching { applyCoverOrientationPolicy(latest.coverAutoRotateEnabled, latest.coverRotationDegrees) }
         if (!coverServiceStartedOnce && latest.pixdeskEnabled) {
             coverServiceStartedOnce = true
             sendCoverServiceAction(CoverWorkspaceService.ACTION_START)

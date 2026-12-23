@@ -129,9 +129,8 @@ object WirelessAdbEngine {
         appContext = ctx
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val paired = prefs.getBoolean(KEY_PAIRED, false)
-        val localIp = detectLocalIpv4Address() ?: "127.0.0.1"
         val savedHost = prefs.getString(KEY_LAST_HOST, null)?.takeIf { it.isNotBlank() && !it.contains(':') }
-        val lastHost = savedHost ?: localIp
+        val lastHost = savedHost ?: "127.0.0.1"
         val lastPort = prefs.getInt(KEY_LAST_CONNECT_PORT, 0)
         val flagsOn = prefs.getBoolean(KEY_DESKTOP_FLAGS, false)
         val connectedNow = isConnected()
@@ -153,6 +152,17 @@ object WirelessAdbEngine {
             )
         }
         initialized = true
+        // Dò IPv4 nội bộ trên IO thread (tuyệt đối không chạy NetworkInterface.getNetworkInterfaces() trên Main Thread!)
+        if (savedHost == null) {
+            ioScope.launch {
+                val detected = detectLocalIpv4Address() ?: return@launch
+                _state.update { cur ->
+                    if (cur.discoveredHost.isBlank() || cur.discoveredHost == "127.0.0.1") {
+                        cur.copy(discoveredHost = detected)
+                    } else cur
+                }
+            }
+        }
     }
 
     private fun getOrCreateManager(context: Context): PixdeskAdbConnectionManager {

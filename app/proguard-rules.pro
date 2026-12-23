@@ -5,8 +5,11 @@
     @androidx.annotation.Keep *;
 }
 
-# Giữ nguyên các mô hình phản hồi JSON / Kotlin Coroutines / Metadata trong bản Release (chống crash R8)
+# Giữ nguyên các mô hình phản hồi JSON / Kotlin Coroutines / Metadata / Jetpack WindowManager trong bản Release (chống crash R8)
 -keepattributes Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, *Annotation*
+-keep class kotlin.Metadata { *; }
+-keep class androidx.window.** { *; }
+-dontwarn androidx.window.**
 -keep class org.json.** { *; }
 -keep class kotlinx.coroutines.** { *; }
 -dontwarn kotlinx.coroutines.**

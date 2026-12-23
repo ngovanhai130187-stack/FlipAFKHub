@@ -355,10 +355,14 @@ class BootCompletedCoverReceiver : BroadcastReceiver() {
         ) return
 
         val repo = AppRepository(context.applicationContext)
-        val settings = repo.loadPixdeskSettings()
+        val settings = runCatching { repo.loadPixdeskSettings() }.getOrNull() ?: return
         if (!settings.pixdeskEnabled || !settings.bootAutoStartCoverOs) return
 
-        val svcAction = if (settings.deadInnerScreenLockEnabled || settings.replaceSamsungCoverHome) {
+        // Khi vừa cập nhật APK (`MY_PACKAGE_REPLACED`), KHÔNG tự bật ForegroundService / CoverActivity từ nền
+        // để tránh ForegroundServiceStartNotAllowedException trên Android 14/15 (targetSdk 35) và không làm đen/trắng màn hình!
+        if (action == Intent.ACTION_MY_PACKAGE_REPLACED) return
+
+        val svcAction = if (settings.deadInnerScreenLockEnabled) {
             CoverWorkspaceService.ACTION_LAUNCH_COVER_ACTIVITY
         } else {
             CoverWorkspaceService.ACTION_START

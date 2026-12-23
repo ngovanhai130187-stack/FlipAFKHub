@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -33,6 +34,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import java.lang.ref.WeakReference
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
@@ -186,22 +188,36 @@ class CoverWorkspaceService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun startForegroundSafe(statusText: String) {
+        runCatching {
+            val notif = buildNotification(statusText)
+            val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notif, fgType)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         serviceInstanceRef = WeakReference(this)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         appRepository = AppRepository(applicationContext)
-        appRepository.loadPixdeskSettings()
+        runCatching { appRepository.loadPixdeskSettings() }
         quickActions = QuickActionsController(applicationContext)
-        AccessibilityGuardManager.init(applicationContext)
-        SnapdragonThermalRamGovernor.start(applicationContext)
-        DeviceFoldStateMachine.start(applicationContext)
-        DeviceFoldStateMachine.registerRestoreInnerCallback(serviceRestoreInnerCallback)
-        ExternalDisplayManager.start(applicationContext)
-        createChannel()
+        runCatching { AccessibilityGuardManager.init(applicationContext) }
+        runCatching { SnapdragonThermalRamGovernor.start(applicationContext) }
+        runCatching { DeviceFoldStateMachine.start(applicationContext) }
+        runCatching { DeviceFoldStateMachine.registerRestoreInnerCallback(serviceRestoreInnerCallback) }
+        runCatching { ExternalDisplayManager.start(applicationContext) }
+        runCatching { createChannel() }
         if (!listenerRegistered) {
-            displayManager.registerDisplayListener(displayListener, mainHandler)
-            listenerRegistered = true
+            runCatching {
+                displayManager.registerDisplayListener(displayListener, mainHandler)
+                listenerRegistered = true
+            }
         }
         if (!wakeReceiverRegistered) {
             val filter = IntentFilter().apply {
@@ -228,34 +244,35 @@ class CoverWorkspaceService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_LAUNCH_COVER_ACTIVITY -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Đang định tuyến Cover Workspace lên màn ngoài"))
-                routeToCoverDisplay(preferActivity = true)
+                startForegroundSafe("Đang định tuyến Cover Workspace lên màn ngoài")
+                runCatching { routeToCoverDisplay(preferActivity = true) }
             }
             ACTION_SHOW_PRESENTATION -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Đang hiển thị Cover Presentation màn ngoài"))
-                routeToCoverDisplay(preferActivity = false)
+                startForegroundSafe("Đang hiển thị Cover Presentation màn ngoài")
+                runCatching { routeToCoverDisplay(preferActivity = false) }
             }
             ACTION_SHOW_DEX_PRESENTATION -> {
                 dexSuppressedForDisplayId = null
-                startForeground(NOTIFICATION_ID, buildNotification("Pixdesk DeX đang chạy trên màn hình rời"))
-                showDexPresentationOnExternal()
+                startForegroundSafe("Pixdesk DeX đang chạy trên màn hình rời")
+                runCatching { showDexPresentationOnExternal() }
             }
             ACTION_ENSURE_DEX_OVERLAYS -> {
                 dexSuppressedForDisplayId = null
-                startForeground(NOTIFICATION_ID, buildNotification("Pixdesk DeX đang chạy trên màn hình rời"))
+                startForegroundSafe("Pixdesk DeX đang chạy trên màn hình rời")
                 val targetId = intent.getIntExtra(EXTRA_DEX_DISPLAY_ID, Display.INVALID_DISPLAY)
                 val ext = if (targetId != Display.INVALID_DISPLAY) displayManager.getDisplay(targetId) else findActiveExternalDexDisplay()
                 if (ext != null) {
-                    attachModularDexOverlaysOn(ext, launchBottomActivity = false)
+                    runCatching { attachModularDexOverlaysOn(ext, launchBottomActivity = false) }
                 }
             }
             ACTION_HIDE_DEX_PRESENTATION -> {
+                startForegroundSafe("Giữ ổn định màn ngoài Flex & DeX khi gập/mở")
                 dexSuppressedForDisplayId = attachedDexDisplayId ?: findActiveExternalDexDisplay()?.displayId
-                dismissDexPresentation()
+                runCatching { dismissDexPresentation() }
             }
             else -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Giữ ổn định màn ngoài Flex & DeX khi gập/mở"))
-                syncDisplaysOnChange(force = true)
+                startForegroundSafe("Giữ ổn định màn ngoài Flex & DeX khi gập/mở")
+                runCatching { syncDisplaysOnChange(force = true) }
             }
         }
         return START_STICKY
@@ -1024,13 +1041,15 @@ class CoverWorkspaceService : Service() {
             isSystemTaskbarActive = true
             // Hiển thị thêm Thanh tiêu đề cửa sổ nổi chuẩn Open Android DeX trên màn hình rời vật lý
             if (!isMirrorModeActive && barDisplay.displayId != Display.DEFAULT_DISPLAY) {
-                val caption = DexWindowCaptionOverlay(
-                    hostContext = this,
-                    display = barDisplay,
-                    windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                )
-                if (caption.show()) {
-                    windowCaptionOverlay = caption
+                runCatching {
+                    val caption = DexWindowCaptionOverlay(
+                        hostContext = this,
+                        display = barDisplay,
+                        windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    )
+                    if (caption.show()) {
+                        windowCaptionOverlay = caption
+                    }
                 }
             }
             raiseOverlayCursorToTopSync()

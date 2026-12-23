@@ -244,14 +244,10 @@ fun CoverWorkspaceScreen(
         }
     }
 
-    // Tự động biến màn ngoài điện thoại thành Remote & Bàn di chuột ngay khi xuất Samsung DeX lên TV/Màn rời!
-    LaunchedEffect(displayProfile.hasExternalDexDisplay, settings.turnOffPhoneScreenOnDex, settings.coverAsTouchpadOnDex) {
-        if (displayProfile.hasExternalDexDisplay && (settings.coverAsTouchpadOnDex || settings.turnOffPhoneScreenOnDex)) {
-            if (!isCoverDexTouchpadOpen) {
-                delay(900L)
-                isCoverDexTouchpadOpen = true
-            }
-        } else if (!displayProfile.hasExternalDexDisplay && isCoverDexTouchpadOpen) {
+    // Khi ngắt kết nối màn hình rời -> tự động đóng lớp Bàn di chuột đen để trả lại giao diện màn ngoài bình thường!
+    // (KHÔNG tự động phủ màn đen Touchpad khi người dùng chưa bấm nút xuất DeX / Chuột!)
+    LaunchedEffect(displayProfile.hasExternalDexDisplay) {
+        if (!displayProfile.hasExternalDexDisplay && isCoverDexTouchpadOpen) {
             isCoverDexTouchpadOpen = false
         }
     }

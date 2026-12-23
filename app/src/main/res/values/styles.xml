@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Nền tối Obsidian từ khung hình 0 -> loại bỏ hoàn toàn màn hình trắng chói khi khởi động hoặc chuyển cảnh -->
+    <style name="Theme.Pixdesk.Dark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/pixdesk_window_bg</item>
+        <item name="android:colorBackground">@color/pixdesk_window_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowShowWallpaper">false</item>
+    </style>
+
+    <style name="Theme.Pixdesk.Fullscreen" parent="Theme.Pixdesk.Dark">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

@@ -138,28 +138,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        runCatching { enableEdgeToEdge() }
 
         forceInnerUiState.value = intent?.getBooleanExtra(EXTRA_FORCE_INNER, false) == true
 
         appRepository = AppRepository(applicationContext)
-        val initSettings = appRepository.loadPixdeskSettings()
+        val initSettings = runCatching { appRepository.loadPixdeskSettings() }.getOrDefault(com.flipafk.hub.model.PixdeskSettings())
         quickActions = QuickActionsController(applicationContext)
-        AccessibilityGuardManager.init(applicationContext)
-        SnapdragonThermalRamGovernor.start(applicationContext)
-        AppDisplayProfileStore.init(applicationContext)
-        QuickTileOrderStore.init(applicationContext)
-        DeviceFoldStateMachine.start(applicationContext)
-        foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this)
-        DexPeripheralManager.start(applicationContext)
-        ExternalDisplayManager.start(applicationContext)
-        WirelessAdbEngine.init(applicationContext)
-        WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
-        refreshDisplayAndRouting(force = true)
-        configureCoverWindowEdgeToEdge(displayProfileState.value?.isCompactCover == true)
-        requestNotificationPermissionIfNeeded()
+        // Tính DisplayProfile ban đầu nhẹ tức thì để vẽ khung hình Compose đầu tiên 0ms (chống màn trắng/đen!)
+        val initialProfile = runCatching { DisplayProfile.from(this, resources.configuration) }.getOrNull()
+        if (initialProfile != null) {
+            displayProfileState.value = initialProfile
+        }
+        configureCoverWindowEdgeToEdge(initialProfile?.isCompactCover == true)
 
         coverAutoRotateOn = initSettings.coverAutoRotateEnabled
         coverManualRotDeg = if (initSettings.coverAutoRotateEnabled) 0 else ((initSettings.coverRotationDegrees % 360) + 360) % 360
@@ -185,7 +178,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        applyMainCoverOrientation(initSettings.coverAutoRotateEnabled, 0)
+
+        // Khởi tạo các dịch vụ/cảm biến/mạng sau khung hình đầu tiên với runCatching từng phần -> KHÔNG BAO GIỜ treo/văng trắng màn!
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            runCatching { AccessibilityGuardManager.init(applicationContext) }
+            runCatching { SnapdragonThermalRamGovernor.start(applicationContext) }
+            runCatching { AppDisplayProfileStore.init(applicationContext) }
+            runCatching { QuickTileOrderStore.init(applicationContext) }
+            runCatching { DeviceFoldStateMachine.start(applicationContext) }
+            runCatching { foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this) }
+            runCatching { DexPeripheralManager.start(applicationContext) }
+            runCatching { ExternalDisplayManager.start(applicationContext) }
+            runCatching { WirelessAdbEngine.init(applicationContext) }
+            runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+            runCatching { refreshDisplayAndRouting(force = true) }
+            runCatching { applyMainCoverOrientation(initSettings.coverAutoRotateEnabled, 0) }
+            runCatching { requestNotificationPermissionIfNeeded() }
+        }
 
         setContent {
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
@@ -433,31 +443,31 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Không gọi lại configureCoverWindowEdgeToEdge trên mỗi onResume -> loại bỏ hoàn toàn hiện tượng giật/chớp khung khi mở & thoát app!
         CoverAppLauncher.registerForegroundActivity(this)
-        DeviceFoldStateMachine.evaluateNow("main_resume")
+        runCatching { DeviceFoldStateMachine.evaluateNow("main_resume") }
         if (displayProfileState.value?.isCompactCover != true &&
             DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL
         ) {
-            DeviceFoldStateMachine.dispatchRestoreInnerImmediately("main_resume_unfolded")
+            runCatching { DeviceFoldStateMachine.dispatchRestoreInnerImmediately("main_resume_unfolded") }
         }
-        PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
-        PixdeskAutoUpdater.checkForUpdatesAsync(force = false)
-        AccessibilityGuardManager.restoreIfSuspended(this)
+        runCatching { PixdeskAutoUpdater.resumePendingInstallIfPermitted(this) }
+        runCatching { PixdeskAutoUpdater.checkForUpdatesAsync(force = false) }
+        runCatching { AccessibilityGuardManager.restoreIfSuspended(this) }
         if (!repairedCoverGeometryOnce) {
             val coverId = displayProfileState.value?.coverDisplayId
             if (coverId != null && coverId != Display.DEFAULT_DISPLAY) {
                 repairedCoverGeometryOnce = true
-                WirelessAdbEngine.resetCoverDisplayGeometrySafeAsync(coverId)
+                runCatching { WirelessAdbEngine.resetCoverDisplayGeometrySafeAsync(coverId) }
             }
         }
     }
 
     override fun onStart() {
         super.onStart()
-        displayManager.registerDisplayListener(displayListener, mainHandler)
-        WirelessAdbEngine.tryAutoReconnectAsync(applicationContext)
-        refreshDisplayAndRouting(force = true)
-        syncOrientationSensorState()
-        ensureCoverKeepAliveServiceIfEnabled()
+        runCatching { displayManager.registerDisplayListener(displayListener, mainHandler) }
+        runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+        runCatching { refreshDisplayAndRouting(force = true) }
+        runCatching { syncOrientationSensorState() }
+        runCatching { ensureCoverKeepAliveServiceIfEnabled() }
     }
 
     override fun onStop() {
@@ -523,6 +533,7 @@ class MainActivity : ComponentActivity() {
                 window.statusBarColor = android.graphics.Color.BLACK
                 window.navigationBarColor = android.graphics.Color.BLACK
             } else {
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.parseColor("#0A0C10")))
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }
@@ -565,7 +576,7 @@ class MainActivity : ComponentActivity() {
         if (!isCover) {
             coverFallbackRotation.intValue = 0
             val targetOrientation = if (autoSensor) {
-                ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             } else {
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }

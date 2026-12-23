@@ -96,8 +96,8 @@ class DexDesktopActivity : ComponentActivity() {
             return
         }
 
-        enableEdgeToEdge()
-        enterImmersiveDesktopMode()
+        runCatching { enableEdgeToEdge() }
+        runCatching { enterImmersiveDesktopMode() }
 
         setContent {
             val dispId = safeDisplayId()
@@ -151,9 +151,10 @@ class DexDesktopActivity : ComponentActivity() {
         activeDisplayId = dispId
         // Đảm bảo Taskbar nổi + PopupHost + Con trỏ luôn sẵn sàng trên màn hình rời khi quay về Desktop!
         if (dispId != Display.DEFAULT_DISPLAY &&
+            !CoverWorkspaceService.isSystemTaskbarActive &&
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || Settings.canDrawOverlays(this))
         ) {
-            CoverWorkspaceService.ensureDexOverlaysActive(this, dispId)
+            runCatching { CoverWorkspaceService.ensureDexOverlaysActive(this, dispId) }
         }
     }
 
