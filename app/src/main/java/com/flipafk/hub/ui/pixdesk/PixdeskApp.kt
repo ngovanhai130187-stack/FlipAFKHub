@@ -183,8 +183,13 @@ fun PixdeskApp(
     val appsByPackage = remember(allApps) { allApps.associateBy { it.packageName } }
     val pinnedApps = remember(allApps) { allApps.filter { it.isPinned } }
 
-    // Khi DeX đang hoạt động, giữ nguyên màn hình điện thoại ở chế độ Bàn di chuột Samsung DeX S24 Ultra
-    // (không tự động thoát bàn di chuột khi mở app trên màn hình rời / TV).
+    // Trên HDMI / USB-C độc lập: mirrorLaunchNonce không tăng -> điện thoại luôn giữ Bàn di chuột Samsung DeX S24 Ultra.
+    // Trên Smart View TV phản chiếu (Display #15/#71): khi ứng dụng bắt đầu chiếu lên TV -> ẩn ngay lớp đen Bàn di chuột để TV hiển thị ứng dụng tức thì!
+    LaunchedEffect(coverSharedState.mirrorLaunchNonce) {
+        if (coverSharedState.mirrorLaunchNonce > 0L && isMouseModeActive) {
+            isMouseModeActive = false
+        }
+    }
 
     fun updateSettings(next: PixdeskSettings) {
         val rotChanged = next.coverAutoRotateEnabled != settings.coverAutoRotateEnabled ||
@@ -312,18 +317,25 @@ fun PixdeskApp(
                         placement = placement,
                         activityName = item.activityName
                     ) { res ->
-                        if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
-                            CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
-                            CoverSessionStore.recordSession(WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX"))
-                            isMouseModeActive = true
+                        if (res.launched && res.landedOnTargetDisplay) {
+                            CoverSessionStore.recordSession(
+                                WindowSessionCard(
+                                    item.packageName,
+                                    item.label,
+                                    if (res.mirroredOnExternal) "Đang chạy trên TV DeX" else "Độc lập trên DeX"
+                                )
+                            )
+                            if (res.mirroredOnExternal) {
+                                CoverSessionStore.notifyMirroredAppLaunched()
+                                CoverWorkspaceService.notifyDexAppLaunchedById(extId, true)
+                                isMouseModeActive = false
+                            } else {
+                                CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
+                                isMouseModeActive = true
+                            }
                         } else {
-                            // Đưa lên giao diện Samsung DeX TV + mở cửa sổ PC tích hợp trên TV, giữ điện thoại làm Remote/Chuột!
                             onLaunchDexDesktop(extId)
                             isMouseModeActive = true
-                            scope.launch {
-                                delay(350L)
-                                CoverWorkspaceService.activeDexPresentation?.launchAppFromRemote(item)
-                            }
                         }
                     }
                 }

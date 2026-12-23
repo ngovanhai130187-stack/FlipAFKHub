@@ -955,7 +955,13 @@ class CoverWorkspaceService : Service() {
         // Đánh dấu thanh tác vụ do dịch vụ quản lý TRƯỚC khi ẩn Desktop để Trợ năng không vẽ trùng thanh thứ 2
         isSystemTaskbarActive = Settings.canDrawOverlays(this)
         dismissDexPresentation()
+        hideDexPopupHostSync()
         hideOverlayReturnBarSync()
+        if (pendingTaskbarMirrored && ext != null && overlayCursorDisplayId == ext.displayId) {
+            // RẤT QUAN TRỌNG cho Smart View TV (Display #15 / #71):
+            // Phải dọn sạch lớp con trỏ trên Display phụ để Smart View tự chuyển sang chiếu trực tiếp ứng dụng lên TV thay vì màn hình đen!
+            hideOverlayMouseCursorSync()
+        }
         if (ext == null || !Settings.canDrawOverlays(this)) {
             isSystemTaskbarActive = false
             return@Runnable
@@ -1085,18 +1091,27 @@ class CoverWorkspaceService : Service() {
             placement = placement,
             activityName = app.activityName
         ) { res ->
-            if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
+            if (res.launched && res.landedOnTargetDisplay) {
                 CoverSessionStore.recordSession(
-                    WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX")
+                    WindowSessionCard(
+                        app.packageName,
+                        app.label,
+                        if (res.mirroredOnExternal) "Đang chạy trên TV DeX" else "Độc lập trên DeX"
+                    )
                 )
-                if (dexModularDisplayId != extDisplayId) {
+                if (res.mirroredOnExternal) {
+                    CoverSessionStore.notifyMirroredAppLaunched()
                     val disp = displayManager.getDisplay(extDisplayId)
-                    if (disp != null) hideDexForLaunchedApp(disp, false)
+                    if (disp != null) hideDexForLaunchedApp(disp, mirroredOnDefault = true)
+                } else {
+                    if (dexModularDisplayId != extDisplayId) {
+                        val disp = displayManager.getDisplay(extDisplayId)
+                        if (disp != null) hideDexForLaunchedApp(disp, mirroredOnDefault = false)
+                    }
+                    systemTaskbar?.refresh()
+                    raiseOverlayCursorToTopSync()
                 }
-                systemTaskbar?.refresh()
-                raiseOverlayCursorToTopSync()
             } else {
-                // TUYỆT ĐỐI KHÔNG mở ngược lên màn hình điện thoại! Mở ngay Cửa sổ Samsung DeX độc lập trên màn rời!
                 mainHandler.post {
                     val disp = displayManager.getDisplay(extDisplayId)
                     if (disp != null) {

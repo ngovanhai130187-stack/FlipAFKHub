@@ -3389,19 +3389,45 @@ private class DexDesktopSurface(
             placement = currentPlacement,
             activityName = app.activityName
         ) { res ->
-            if (res.launched && res.landedOnTargetDisplay && !res.mirroredOnExternal) {
+            if (res.launched && res.landedOnTargetDisplay) {
                 mainHandler.post {
                     runningApps.removeAll { it.packageName == app.packageName }
                     runningApps.add(0, app)
                     renderTaskbarApps(pickTaskbarPinnedApps())
-                    // App đã XÁC MINH chạy ĐỘC LẬP 100% trên màn hình rời DeX -> ẩn Desktop ngay 0ms, giữ thanh Taskbar DeX trên TV & Remote trên điện thoại!
+                    if (res.mirroredOnExternal) {
+                        CoverSessionStore.notifyMirroredAppLaunched()
+                    }
+                    // Ẩn lớp phủ Desktop 0ms để ứng dụng hiển thị mượt ngay trên TV/Màn rời, giữ thanh Taskbar S24 Ultra DeX luôn nổi!
                     onAppLaunchedHide()
-                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = false)
+                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = res.mirroredOnExternal)
                 }
             } else {
-                // TUYỆT ĐỐI KHÔNG tự ý mở ngược lên màn hình điện thoại! Mở ngay Cửa sổ Ứng dụng PC trực tiếp trên giao diện Samsung DeX TV!
+                // Dự phòng cuối: thử mở trực tiếp để KHÔNG BAO GIỜ chặn ứng dụng!
                 mainHandler.post {
-                    openDexPcWindowForApp(app, res.message)
+                    val webUrl = resolveWebAppUrlForPackage(app)
+                    if (webUrl != null) {
+                        openWebUrlInDexWindow(webUrl, "${app.label} · Samsung DeX", app)
+                    } else {
+                        val activePhoneDisplayId = CoverAppLauncher.resolveActivePhoneDisplayId(hostContext)
+                        val direct = CoverAppLauncher.launchAppDetailed(
+                            context = hostContext,
+                            packageName = app.packageName,
+                            targetDisplayId = activePhoneDisplayId,
+                            placement = DexWindowPlacement.FULLSCREEN,
+                            activityName = app.activityName,
+                            allowFallbackToPhone = true
+                        )
+                        if (direct.launched) {
+                            runningApps.removeAll { it.packageName == app.packageName }
+                            runningApps.add(0, app)
+                            renderTaskbarApps(pickTaskbarPinnedApps())
+                            CoverSessionStore.notifyMirroredAppLaunched()
+                            onAppLaunchedHide()
+                            CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = true)
+                        } else {
+                            Toast.makeText(hostContext, "Không thể mở ${app.label}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             }
         }

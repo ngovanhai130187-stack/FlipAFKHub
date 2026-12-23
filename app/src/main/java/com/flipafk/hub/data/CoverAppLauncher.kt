@@ -304,39 +304,74 @@ object CoverAppLauncher {
         )
 
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
-            fun handleStrictExternalNative() {
-                // TUYỆT ĐỐI KHÔNG MỞ ỨNG DỤNG TRÊN MÀN HÌNH ĐIỆN THOẠI (#0) KHI ĐANG CHẠY SAMSUNG DeX!
-                // Chỉ mở ứng dụng gốc khi chắc chắn màn rời chấp nhận (canStartActivityOnDisplay == true hoặc có DexDesktopActivity trên màn rời).
+            fun launchGuaranteedOnTvMirror() {
+                val activePhoneDisplayId = resolveActivePhoneDisplayId(context)
+                fun localBulletproof() {
+                    val fallbackCtx = resolveLaunchContext(context)
+                    val fallbackIntent = resolveLaunchIntent(fallbackCtx, packageName, resolvedActivity)?.apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                    }
+                    val ok = fallbackIntent != null &&
+                        tryStartLocallyBulletproof(fallbackCtx, packageName, resolvedActivity, fallbackIntent)
+                    onResult(
+                        LaunchResult(
+                            launched = ok,
+                            landedOnTargetDisplay = ok,
+                            effectiveDisplayId = activePhoneDisplayId,
+                            message = if (ok) null else "Không thể khởi chạy ứng dụng $packageName lúc này.",
+                            mirroredOnExternal = ok
+                        )
+                    )
+                }
+
+                if (WirelessAdbEngine.isConnected()) {
+                    val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
+                    WirelessAdbEngine.launchAppForSmartViewMirrorAsync(
+                        packageName = packageName,
+                        activityName = resolvedActivity,
+                        freeform = useFreeform,
+                        targetPhoneDisplayId = activePhoneDisplayId
+                    ) { mirrorAdbOk ->
+                        if (mirrorAdbOk) {
+                            onResult(
+                                LaunchResult(
+                                    launched = true,
+                                    landedOnTargetDisplay = true,
+                                    effectiveDisplayId = activePhoneDisplayId,
+                                    message = null,
+                                    mirroredOnExternal = true
+                                )
+                            )
+                        } else {
+                            localBulletproof()
+                        }
+                    }
+                } else {
+                    localBulletproof()
+                }
+            }
+
+            fun handleExternalThenGuaranteedRun() {
+                // Thử mở độc lập trực tiếp trên màn rời (HDMI / USB-C / Secondary Home) trước
                 val nativeOk = tryStartStrictlyOnExternalDisplay(
                     context = context,
                     packageName = packageName,
                     resolvedActivity = resolvedActivity,
                     targetDisp = extDisp,
                     placement = placement,
-                    requireDisplayAllowed = true
+                    requireDisplayAllowed = isMirrorDisplay
                 )
                 if (nativeOk) {
                     onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                     return
                 }
-                // Không rơi về màn hình điện thoại! Trả về kết quả để màn hình DeX tự mở Cửa sổ PC DeX độc lập trên TV/Màn rời,
-                // giữ nguyên điện thoại làm Bàn di chuột Samsung DeX S24 Ultra.
-                onResult(
-                    LaunchResult(
-                        launched = false,
-                        landedOnTargetDisplay = false,
-                        effectiveDisplayId = externalDisplayId,
-                        message = if (isMirrorDisplay) {
-                            "TV phản chiếu Smart View chặn chạy app Android gốc trực tiếp — đang mở trong cửa sổ Samsung DeX trên TV."
-                        } else {
-                            "Màn rời #$externalDisplayId đang cần Gỡ lỗi Wi-Fi để mở app gốc độc lập — đang mở trong cửa sổ Samsung DeX trên màn rời."
-                        },
-                        mirroredOnExternal = false
-                    )
-                )
+                // Nếu màn rời Smart View (VD: Display #15) hoặc firmware Z Flip 5 từ chối chạy Activity độc lập trên display phụ:
+                // TUYỆT ĐỐI KHÔNG CHẶN ỨNG DỤNG! Lập tức khởi chạy trực tiếp sang chế độ chiếu TV kèm thanh Taskbar S24 Ultra
+                // để 100% ứng dụng & game (Block Blast!, Zalo, YouTube...) đều chạy được ngay!
+                launchGuaranteedOnTvMirror()
             }
 
-            // Tầng 1: Nếu Wireless ADB đang kết nối HOẶC đã ghép nối sẵn -> tự nối lại nhanh trong background và mở app độc lập trên display rời!
+            // Tầng 1: Nếu Wireless ADB đang kết nối HOẶC đã ghép nối sẵn -> thử mở độc lập trên display rời trước!
             if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 WirelessAdbEngine.launchAppOnExternalDisplayAsync(
@@ -344,19 +379,20 @@ object CoverAppLauncher {
                     activityName = resolvedActivity,
                     displayId = externalDisplayId,
                     freeform = useFreeform,
-                    boundsRect = targetBounds
+                    boundsRect = targetBounds,
+                    isMirrorDisplay = isMirrorDisplay
                 ) { adbOk ->
                     if (adbOk) {
                         onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                     } else {
-                        handleStrictExternalNative()
+                        handleExternalThenGuaranteedRun()
                     }
                 }
                 return@prepareForSensitiveAppLaunch
             }
 
-            // Tầng 2: Native Multi-Display nghiêm ngặt CHỈ trên màn hình rời (không bao giờ tràn về điện thoại!)
-            handleStrictExternalNative()
+            // Tầng 2: Native Multi-Display -> Dự phòng bảo đảm 100% app chạy được không bao giờ bị chặn!
+            handleExternalThenGuaranteedRun()
         }
     }
 

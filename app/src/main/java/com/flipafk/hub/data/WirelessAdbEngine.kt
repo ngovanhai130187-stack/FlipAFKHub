@@ -1601,11 +1601,12 @@ object WirelessAdbEngine {
         displayId: Int,
         freeform: Boolean = false,
         boundsRect: android.graphics.Rect? = null,
+        isMirrorDisplay: Boolean = false,
         onResult: (Boolean) -> Unit = {}
     ) {
         ioScope.launch {
             val ok = if (ensureConnectedFast()) {
-                launchAppOnExternalDisplay(packageName, activityName, displayId, freeform, boundsRect)
+                launchAppOnExternalDisplay(packageName, activityName, displayId, freeform, boundsRect, isMirrorDisplay)
             } else {
                 false
             }
@@ -1618,7 +1619,8 @@ object WirelessAdbEngine {
         activityName: String?,
         displayId: Int,
         freeform: Boolean = false,
-        boundsRect: android.graphics.Rect? = null
+        boundsRect: android.graphics.Rect? = null,
+        isMirrorDisplay: Boolean = false
     ): Boolean {
         if (!isConnected()) return false
         val resolvedComponent = if (!activityName.isNullOrBlank()) {
@@ -1681,7 +1683,20 @@ object WirelessAdbEngine {
             return cleanOk
         }
 
-        // 1. Ưu tiên mở cửa sổ nổi Freeform trên màn rời DeX nếu người dùng bật
+        // Với màn phản chiếu Smart View TV (Display #15 / #71): chỉ thử nhanh 1 nhịp mở trực tiếp lên Display rời + 1 nhịp reclaim
+        // (không kéo ngược MainActivity đè lên app để fallback phản chiếu TV chạy ngay lập tức 100% mọi game/app!).
+        if (isMirrorDisplay) {
+            if (tryStartAndVerify(
+                    "am start -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+                )
+            ) return true
+            if (reclaimTaskToDisplaySync(packageName, displayId, boundsRect)) {
+                return true
+            }
+            return false
+        }
+
+        // 1. Ưu tiên mở cửa sổ nổi Freeform trên màn rời DeX (HDMI / USB-C) nếu người dùng bật
         if (freeform && !isSensitive) {
             if (tryStartAndVerify(
                     "am start -W --user 0 --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
