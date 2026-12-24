@@ -1,7 +1,10 @@
 package com.flipafk.hub.fold
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -81,6 +84,17 @@ object DeviceFoldStateMachine {
     @Volatile private var latestHingeAngle: Float? = null
     @Volatile private var latestFoldingFeature: String = "UNKNOWN"
     @Volatile private var manualInnerBrokenConfirmed: Boolean = false
+    @Volatile private var hingeSensorRegistered: Boolean = false
+    private var screenReceiverRegistered: Boolean = false
+
+    private val screenPowerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> onScreenPowerChanged(isScreenOn = false)
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> onScreenPowerChanged(isScreenOn = true)
+            }
+        }
+    }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = evaluateNow("display_added_$displayId")
@@ -118,17 +132,55 @@ object DeviceFoldStateMachine {
         sensorManager = runCatching { ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager }.getOrNull()
 
         runCatching { displayManager?.registerDisplayListener(displayListener, mainHandler) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val hingeSensor = runCatching { sensorManager?.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) }.getOrNull()
-            if (hingeSensor != null) {
-                runCatching {
-                    sensorManager?.registerListener(hingeListener, hingeSensor, SensorManager.SENSOR_DELAY_NORMAL)
+        registerHingeSensorIfNeeded()
+        if (!screenReceiverRegistered) {
+            val f = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ctx.registerReceiver(screenPowerReceiver, f, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    ctx.registerReceiver(screenPowerReceiver, f)
                 }
+                screenReceiverRegistered = true
             }
         }
         // Đồng bộ trạng thái manual lock ban đầu từ cài đặt (đã được đảm bảo mặc định false)
         manualInnerBrokenConfirmed = AppRepository.settingsFlow.value.deadInnerScreenLockEnabled
         evaluateNow("init")
+    }
+
+    private fun registerHingeSensorIfNeeded() {
+        if (hingeSensorRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val sm = sensorManager ?: return
+        val hingeSensor = runCatching { sm.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) }.getOrNull() ?: return
+        val ok = runCatching {
+            // Batching 500ms FIFO phần cứng -> không đánh thức CPU liên tục (chống nóng máy!)
+            sm.registerListener(hingeListener, hingeSensor, SensorManager.SENSOR_DELAY_NORMAL, 500_000)
+        }.getOrDefault(false)
+        if (ok) hingeSensorRegistered = true
+    }
+
+    private fun unregisterHingeSensorIfNeeded() {
+        if (!hingeSensorRegistered) return
+        runCatching { sensorManager?.unregisterListener(hingeListener) }
+        hingeSensorRegistered = false
+    }
+
+    /** Tạm ngắt cảm biến bản lề khi màn hình tắt (0% tiêu hao pin/nhiệt nền) và bật lại khi mở màn hình. */
+    fun onScreenPowerChanged(isScreenOn: Boolean) {
+        if (isScreenOn) {
+            registerHingeSensorIfNeeded()
+            evaluateNow("screen_on")
+        } else {
+            val hasExt = _state.value.externalDexDisplayId != null
+            if (!hasExt) {
+                unregisterHingeSensorIfNeeded()
+            }
+        }
     }
 
     /** Theo dõi Jetpack WindowManager FoldingFeature (FLAT / HALF_OPENED) gắn với Activity đang mở */

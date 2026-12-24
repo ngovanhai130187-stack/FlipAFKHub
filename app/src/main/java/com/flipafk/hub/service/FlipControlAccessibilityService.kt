@@ -2107,17 +2107,21 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun moveCursorByInternal(dx: Float, dy: Float): Pair<Float, Float> {
-        cursorX = (cursorX + dx).coerceIn(0f, (cursorScreenW - 4).toFloat())
-        cursorY = (cursorY + dy).coerceIn(0f, (cursorScreenH - 4).toFloat())
+        val maxX = (cursorScreenW - 1).coerceAtLeast(1).toFloat()
+        val maxY = (cursorScreenH - 1).coerceAtLeast(1).toFloat()
+        cursorX = (cursorX + dx).coerceIn(0f, maxX)
+        cursorY = (cursorY + dy).coerceIn(0f, maxY)
         scheduleCursorVsyncUpdate()
-        return (cursorX / cursorScreenW.coerceAtLeast(1)) to (cursorY / cursorScreenH.coerceAtLeast(1))
+        return (cursorX / maxX) to (cursorY / maxY)
     }
 
     private fun setCursorNormalizedInternal(xNorm: Float, yNorm: Float): Pair<Float, Float> {
         val nx = xNorm.coerceIn(0f, 1f)
         val ny = yNorm.coerceIn(0f, 1f)
-        cursorX = (nx * (cursorScreenW - 4).coerceAtLeast(1)).coerceIn(0f, (cursorScreenW - 4).toFloat())
-        cursorY = (ny * (cursorScreenH - 4).coerceAtLeast(1)).coerceIn(0f, (cursorScreenH - 4).toFloat())
+        val maxX = (cursorScreenW - 1).coerceAtLeast(1).toFloat()
+        val maxY = (cursorScreenH - 1).coerceAtLeast(1).toFloat()
+        cursorX = (nx * maxX).coerceIn(0f, maxX)
+        cursorY = (ny * maxY).coerceIn(0f, maxY)
         scheduleCursorVsyncUpdate()
         return nx to ny
     }

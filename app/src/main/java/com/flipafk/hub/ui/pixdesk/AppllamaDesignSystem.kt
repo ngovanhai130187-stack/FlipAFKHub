@@ -394,16 +394,8 @@ fun AppllamaMobileTopBar(
     onOpenCoverWorkspace: () -> Unit = {},
     onDoubleTapAvatar: () -> Unit
 ) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                nowMillis = System.currentTimeMillis()
-                delay(30_000L)
-            }
-        }
-    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val nowMillis = rememberSystemMinuteClockMillis(context)
     val timeStr = remember(nowMillis) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis))
     }

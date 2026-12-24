@@ -3394,40 +3394,21 @@ private class DexDesktopSurface(
                     runningApps.removeAll { it.packageName == app.packageName }
                     runningApps.add(0, app)
                     renderTaskbarApps(pickTaskbarPinnedApps())
-                    if (res.mirroredOnExternal) {
-                        CoverSessionStore.notifyMirroredAppLaunched()
-                    }
-                    // Ẩn lớp phủ Desktop 0ms để ứng dụng hiển thị mượt ngay trên TV/Màn rời, giữ thanh Taskbar S24 Ultra DeX luôn nổi!
                     onAppLaunchedHide()
-                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = res.mirroredOnExternal)
+                    CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = false)
                 }
             } else {
-                // Dự phòng cuối: thử mở trực tiếp để KHÔNG BAO GIỜ chặn ứng dụng!
+                // CHẾ ĐỘ DeX ĐỘC LẬP TUYỆT ĐỐI V1.2.1: TUYỆT ĐỐI KHÔNG phản chiếu hay mở ngược về màn hình điện thoại!
+                // Ứng dụng bị chặn trên màn rời sẽ tự động được ẩn khỏi danh sách DeX.
+                DexAppCompatibilityFilter.recordBlockedOnDisplay(hostContext, externalDisplay.displayId, app.packageName)
                 mainHandler.post {
-                    val webUrl = resolveWebAppUrlForPackage(app)
-                    if (webUrl != null) {
-                        openWebUrlInDexWindow(webUrl, "${app.label} · Samsung DeX", app)
-                    } else {
-                        val activePhoneDisplayId = CoverAppLauncher.resolveActivePhoneDisplayId(hostContext)
-                        val direct = CoverAppLauncher.launchAppDetailed(
-                            context = hostContext,
-                            packageName = app.packageName,
-                            targetDisplayId = activePhoneDisplayId,
-                            placement = DexWindowPlacement.FULLSCREEN,
-                            activityName = app.activityName,
-                            allowFallbackToPhone = true
-                        )
-                        if (direct.launched) {
-                            runningApps.removeAll { it.packageName == app.packageName }
-                            runningApps.add(0, app)
-                            renderTaskbarApps(pickTaskbarPinnedApps())
-                            CoverSessionStore.notifyMirroredAppLaunched()
-                            onAppLaunchedHide()
-                            CoverWorkspaceService.notifyDexAppLaunched(externalDisplay, mirroredOnDefault = true)
-                        } else {
-                            Toast.makeText(hostContext, "Không thể mở ${app.label}", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    allApps = allApps.filterNot { it.packageName == app.packageName }
+                    renderTaskbarApps(pickTaskbarPinnedApps())
+                    Toast.makeText(
+                        hostContext,
+                        res.message ?: "Đã ẩn ${app.label} (bị hạn chế chạy độc lập trên màn rời).",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         }

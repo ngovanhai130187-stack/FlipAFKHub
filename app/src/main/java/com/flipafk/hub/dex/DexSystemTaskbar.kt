@@ -1,6 +1,9 @@
 package com.flipafk.hub.dex
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -99,6 +102,16 @@ class DexSystemTaskbar(
 
     private var allApps: List<AppItem> = emptyList()
     private var lastAppsSignature = ""
+    private var timeReceiverRegistered = false
+    @Volatile private var isPausedForScreenOff = false
+
+    private val timeTickReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!isPausedForScreenOff && root != null) {
+                refresh()
+            }
+        }
+    }
 
     val heightPx: Int get() = sdp(64)
     val rootView: View? get() = root
@@ -115,10 +128,21 @@ class DexSystemTaskbar(
 
     private val refreshRunnable = object : Runnable {
         override fun run() {
+            if (isPausedForScreenOff || root == null) return
             SnapdragonThermalRamGovernor.refreshNow()
             refresh()
-            val pollMs = SnapdragonThermalRamGovernor.state.value.tier.statusPollMs
+            val pollMs = SnapdragonThermalRamGovernor.state.value.tier.statusPollMs.coerceAtLeast(60_000L)
             mainHandler.postDelayed(this, pollMs)
+        }
+    }
+
+    fun setScreenPaused(paused: Boolean) {
+        isPausedForScreenOff = paused
+        mainHandler.removeCallbacks(refreshRunnable)
+        if (!paused && root != null) {
+            refresh()
+            val pollMs = SnapdragonThermalRamGovernor.state.value.tier.statusPollMs.coerceAtLeast(60_000L)
+            mainHandler.postDelayed(refreshRunnable, pollMs)
         }
     }
 
@@ -362,12 +386,32 @@ class DexSystemTaskbar(
         if (!added) return false
         root = container
         rootLayoutParams = lp
+        if (!timeReceiverRegistered) {
+            val f = IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_TIME_CHANGED)
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ctx.registerReceiver(timeTickReceiver, f, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    ctx.registerReceiver(timeTickReceiver, f)
+                }
+                timeReceiverRegistered = true
+            }
+        }
         refresh()
         scheduleAutoHideIfEnabled()
         mainHandler.removeCallbacks(refreshRunnable)
-        mainHandler.postDelayed(refreshRunnable, thermal.tier.statusPollMs)
+        mainHandler.postDelayed(refreshRunnable, thermal.tier.statusPollMs.coerceAtLeast(60_000L))
         scope.launch {
-            allApps = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
+            val raw = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
+            allApps = DexAppCompatibilityFilter.filterAppsForExternalDex(
+                context = ctx,
+                apps = raw,
+                externalDisplayId = display.displayId,
+                hiddenPackages = AppRepository.settingsFlow.value.hiddenPackages
+            )
             renderApps(force = true)
         }
         return true
@@ -376,6 +420,10 @@ class DexSystemTaskbar(
     fun dismiss() {
         mainHandler.removeCallbacks(refreshRunnable)
         mainHandler.removeCallbacks(autoHideCollapseRunnable)
+        if (timeReceiverRegistered) {
+            runCatching { ctx.unregisterReceiver(timeTickReceiver) }
+            timeReceiverRegistered = false
+        }
         scope.cancel()
         val v = root ?: return
         root = null
@@ -452,13 +500,20 @@ class DexSystemTaskbar(
 
     private fun renderApps(force: Boolean) {
         if (root == null || allApps.isEmpty()) return
-        val byPkg = allApps.associateBy { it.packageName }
+        val blocked = DexAppCompatibilityFilter.getBlockedPackagesForDisplay(ctx, display.displayId)
+        val hidden = AppRepository.settingsFlow.value.hiddenPackages
+        val eligibleApps = allApps.filter {
+            it.packageName !in blocked &&
+                it.packageName !in hidden &&
+                !DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage(it.packageName)
+        }
+        val byPkg = eligibleApps.associateBy { it.packageName }
         val running = CoverSessionStore.state.value.sessions
             .map { it.packageName }
-            .filter { it != ctx.packageName }
+            .filter { it != ctx.packageName && it !in blocked }
             .mapNotNull { byPkg[it] }
             .take(if (compact) 2 else 6)
-        val pinned = allApps.filter { it.isPinned }.ifEmpty { defaultPinned(byPkg) }
+        val pinned = eligibleApps.filter { it.isPinned }.ifEmpty { defaultPinned(byPkg) }
             .filterNot { p -> running.any { it.packageName == p.packageName } }
             .take(if (compact) 3 else 7)
         val signature = pinned.joinToString(",") { it.packageName } + "|" + running.joinToString(",") { it.packageName }

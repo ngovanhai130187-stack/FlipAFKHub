@@ -16,9 +16,10 @@ enum class ThermalPerfTier(
     val reducedEffects: Boolean,
     val maxFreeformHint: Int
 ) {
-    NORMAL("Mượt tối đa", 42, 15_000L, false, 5),
-    BALANCED("Cân bằng nhiệt", 18, 24_000L, true, 3),
-    COOL_GUARD("Bảo vệ nhiệt SD 8 Gen 2", 0, 35_000L, true, 2)
+    // Tối ưu nhiệt SD 8 Gen 2 (V1.2.1): dùng kính mờ vector nhẹ thay vì hardware cross-window blur liên tục -> giảm mạnh nhiệt GPU & pin!
+    NORMAL("Mát & Mượt", 0, 60_000L, false, 5),
+    BALANCED("Cân bằng nhiệt", 0, 90_000L, true, 3),
+    COOL_GUARD("Bảo vệ nhiệt SD 8 Gen 2", 0, 120_000L, true, 2)
 }
 
 data class ThermalRamSnapshot(

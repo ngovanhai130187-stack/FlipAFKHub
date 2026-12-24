@@ -2,6 +2,7 @@ package com.flipafk.hub.dex
 
 import com.flipafk.hub.data.DexWindowPlacement
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -89,5 +90,37 @@ class ExternalDisplayManagerTest {
         val (maxX, maxY) = ExternalDisplayManager.mapNormalizedToDisplayPx(1f, 1f, 1080, 1920)
         assertEquals(1079f, maxX, 0.01f)
         assertEquals(1919f, maxY, 0.01f)
+    }
+
+    @Test
+    fun dexAppCompatibilityFilter_excludesPhoneOnlyAndBlockedApps() {
+        assertTrue(DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage("com.flipafk.hub"))
+        assertTrue(DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage("com.samsung.android.goodlock"))
+        assertTrue(DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage("com.samsung.android.multistar"))
+        assertTrue(DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage("com.sec.android.app.launcher"))
+        assertTrue(DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage("com.samsung.android.app.aodservice"))
+
+        assertFalse(DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage("com.android.chrome"))
+        assertFalse(DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage("com.google.android.youtube"))
+        assertFalse(DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage("com.zing.zalo"))
+
+        val input = listOf(
+            "com.flipafk.hub",
+            "com.samsung.android.goodlock",
+            "com.android.chrome",
+            "com.google.android.youtube",
+            "com.zing.zalo",
+            "com.blocked.oem.app",
+            "com.user.hidden.app"
+        )
+        val filtered = DexAppCompatibilityFilter.filterCompatiblePackagesPure(
+            packages = input,
+            hiddenPackages = setOf("com.user.hidden.app"),
+            runtimeBlockedPackages = setOf("com.blocked.oem.app")
+        )
+        assertEquals(
+            listOf("com.android.chrome", "com.google.android.youtube", "com.zing.zalo"),
+            filtered
+        )
     }
 }

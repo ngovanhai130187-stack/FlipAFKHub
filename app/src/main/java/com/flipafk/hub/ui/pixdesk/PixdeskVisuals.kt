@@ -1,6 +1,11 @@
 package com.flipafk.hub.ui.pixdesk
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -156,16 +161,8 @@ fun PixdeskTopBar(
     val textMain = PixdeskColors.primaryText(isDark)
     val textSub = PixdeskColors.secondaryText(isDark)
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                nowMillis = System.currentTimeMillis()
-                delay(30_000L)
-            }
-        }
-    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val nowMillis = rememberSystemMinuteClockMillis(context)
 
     val timeStr = remember(nowMillis) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis))
@@ -410,4 +407,36 @@ private fun formatVietnameseShortDate(millis: Long): String {
         else -> ""
     }
     return "$dow, ${cal.get(Calendar.DAY_OF_MONTH)} Th${cal.get(Calendar.MONTH) + 1}"
+}
+
+/**
+ * Đồng hồ theo sự kiện hệ thống `Intent.ACTION_TIME_TICK` (0 vòng lặp while(true) -> tiết kiệm pin & không sinh nhiệt!).
+ */
+@Composable
+fun rememberSystemMinuteClockMillis(context: Context): Long {
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    DisposableEffect(context) {
+        nowMillis = System.currentTimeMillis()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                nowMillis = System.currentTimeMillis()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
+        }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+    return nowMillis
 }

@@ -326,8 +326,8 @@ fun PixdeskFullControlScreen(
                     onClick = { onUpdateSettings(settings.copy(autoStartDesktopOnPlug = !settings.autoStartDesktopOnPlug)) }
                 )
                 CircleShortcutItem(
-                    icon = Icons.Outlined.Mouse,
-                    label = "Bàn di chuột",
+                    icon = Icons.Outlined.SettingsRemote,
+                    label = "Điều khiển\nDeX",
                     active = settings.coverAsTouchpadOnDex,
                     btnBg = btnBg,
                     textMain = textMain,
@@ -684,7 +684,7 @@ fun PixdeskFullControlScreen(
                     icon = Icons.Outlined.PhonelinkOff,
                     iconBg = accentBlue,
                     title = "Tắt màn điện thoại khi dùng desktop",
-                    subtitle = "Chỉ áp dụng khi cắm màn rời DeX: sau 5 giây tự chuyển sang Bàn di chuột đen",
+                    subtitle = "Chỉ áp dụng khi cắm màn rời DeX: sau 5 giây tự chuyển sang Chế độ Điều khiển nền đen",
                     checked = settings.turnOffPhoneScreenOnDex,
                     textMain = textMain,
                     textSub = textSub,
@@ -692,10 +692,10 @@ fun PixdeskFullControlScreen(
                 )
                 SettingsDivider(isDark)
                 SettingsSwitchItem(
-                    icon = Icons.Outlined.Mouse,
+                    icon = Icons.Outlined.SettingsRemote,
                     iconBg = accentBlue,
-                    title = "Màn ngoài làm bàn di chuột",
-                    subtitle = "1 ngón di/chạm/kéo · 2 ngón cuộn dọc/ngang & chạm bấm phải · 3 ngón chạm bấm giữa, vuốt xuống Desktop, lên Gần đây, trái/phải đổi cửa sổ",
+                    title = "Màn ngoài làm Bộ điều khiển DeX",
+                    subtitle = "Toàn màn hình không giới hạn phạm vi · Tự động ẩn con trỏ chuột ngoài trên điện thoại và đưa 100% lên DeX",
                     checked = settings.coverAsTouchpadOnDex,
                     textMain = textMain,
                     textSub = accentBlue,

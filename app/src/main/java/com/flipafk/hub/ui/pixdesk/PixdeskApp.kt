@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Mouse
+import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -183,13 +183,7 @@ fun PixdeskApp(
     val appsByPackage = remember(allApps) { allApps.associateBy { it.packageName } }
     val pinnedApps = remember(allApps) { allApps.filter { it.isPinned } }
 
-    // Trên HDMI / USB-C độc lập: mirrorLaunchNonce không tăng -> điện thoại luôn giữ Bàn di chuột Samsung DeX S24 Ultra.
-    // Trên Smart View TV phản chiếu (Display #15/#71): khi ứng dụng bắt đầu chiếu lên TV -> ẩn ngay lớp đen Bàn di chuột để TV hiển thị ứng dụng tức thì!
-    LaunchedEffect(coverSharedState.mirrorLaunchNonce) {
-        if (coverSharedState.mirrorLaunchNonce > 0L && isMouseModeActive) {
-            isMouseModeActive = false
-        }
-    }
+    // V1.2.1: DeX chạy độc lập 100% — điện thoại LUÔN giữ Chế độ Điều khiển DeX, không chuyển ngược về chế độ phản chiếu!
 
     fun updateSettings(next: PixdeskSettings) {
         val rotChanged = next.coverAutoRotateEnabled != settings.coverAutoRotateEnabled ||
@@ -262,18 +256,18 @@ fun PixdeskApp(
         refreshTogglesAsync()
     }
 
-    // Quét app, kiểm tra tự động cập nhật & đọc trạng thái CHỈ KHI app đang hiển thị (repeatOnLifecycle STARTED -> cực mát máy!)
-    // V1.1.5: KHÔNG gọi setFlexEdgePillVisible(true) khi đang dùng màn hình trong (tránh gắn nhầm lớp phủ lên màn hình trong!)
+    // Quét app & đọc trạng thái CHỈ KHI giao diện thực sự đang hiển thị (RESUMED) -> giảm mạnh hoạt động nền & nhiệt độ!
     LaunchedEffect(lifecycleOwner) {
         allApps = appRepository.loadInstalledApps()
         launch { PixdeskAutoUpdater.checkForUpdates(force = false) }
         if (displayProfile.isCompactCover && settings.advancedCoverLauncher && FlipControlAccessibilityService.isEnabled) {
             FlipControlAccessibilityService.setFlexEdgePillVisible(true)
         }
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            quickActions.readStateAsync()
             while (true) {
+                delay(120_000L)
                 quickActions.readStateAsync()
-                delay(30_000L)
             }
         }
     }
@@ -304,7 +298,7 @@ fun PixdeskApp(
             }
 
             if (targetingExternalDex && extId != null) {
-                // Bắt buộc mở ứng dụng trên giao diện Samsung DeX TV và chuyển điện thoại thành Remote/Bàn di chuột!
+                // V1.2.1: Bắt buộc mở ứng dụng 100% độc lập trên Samsung DeX và giữ điện thoại ở Chế độ Điều khiển DeX!
                 val activeHost = CoverWorkspaceService.activeDexPresentation
                 if (activeHost != null && activeHost.isHostShowing) {
                     activeHost.launchAppFromRemote(item)
@@ -319,23 +313,16 @@ fun PixdeskApp(
                     ) { res ->
                         if (res.launched && res.landedOnTargetDisplay) {
                             CoverSessionStore.recordSession(
-                                WindowSessionCard(
-                                    item.packageName,
-                                    item.label,
-                                    if (res.mirroredOnExternal) "Đang chạy trên TV DeX" else "Độc lập trên DeX"
-                                )
+                                WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX")
                             )
-                            if (res.mirroredOnExternal) {
-                                CoverSessionStore.notifyMirroredAppLaunched()
-                                CoverWorkspaceService.notifyDexAppLaunchedById(extId, true)
-                                isMouseModeActive = false
-                            } else {
-                                CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
-                                isMouseModeActive = true
-                            }
-                        } else {
-                            onLaunchDexDesktop(extId)
+                            CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
                             isMouseModeActive = true
+                        } else {
+                            Toast.makeText(
+                                context,
+                                res.message ?: "Đã ẩn ${item.label} (bị hạn chế chạy độc lập trên màn hình rời).",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
                 }
@@ -1263,8 +1250,8 @@ private fun PixdeskFloatingDock(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                Icons.Outlined.Mouse,
-                "Chuột Bay DeX",
+                Icons.Outlined.SettingsRemote,
+                "Điều khiển DeX",
                 tint = if (useAppllama) palette.accentInk else Color(0xFF111827),
                 modifier = Modifier.size((18f * scale).dp)
             )

@@ -155,13 +155,24 @@ fun DexDesktopScreen(
         if (externalRefreshTick > 0) appRepository.loadPixdeskSettings()
     }
 
-    LaunchedEffect(lifecycleOwner) {
-        allApps = appRepository.loadInstalledApps()
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    val compatRev by DexAppCompatibilityFilter.revisionFlow.collectAsState()
+    LaunchedEffect(lifecycleOwner, targetDisplayId, compatRev) {
+        val raw = appRepository.loadInstalledApps()
+        allApps = if (targetDisplayId != android.view.Display.DEFAULT_DISPLAY) {
+            DexAppCompatibilityFilter.filterAppsForExternalDex(
+                context = context,
+                apps = raw,
+                externalDisplayId = targetDisplayId,
+                hiddenPackages = settings.hiddenPackages
+            )
+        } else raw
+        quickActions.readStateAsync()
+        nowMillis = System.currentTimeMillis()
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                quickActions.readStateAsync()
+                delay(60_000L)
                 nowMillis = System.currentTimeMillis()
-                delay(15_000L)
+                quickActions.readStateAsync()
             }
         }
     }
@@ -218,7 +229,7 @@ fun DexDesktopScreen(
             targetDisplayId = targetDisplayId,
             placement = placement,
             activityName = app.activityName,
-            allowFallbackToPhone = true
+            allowFallbackToPhone = targetDisplayId == android.view.Display.DEFAULT_DISPLAY
         )
         if (res.launched) {
             runningApps = (listOf(app) + runningApps.filterNot { it.packageName == app.packageName }).take(8)

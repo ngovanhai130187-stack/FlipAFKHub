@@ -1,7 +1,9 @@
 package com.flipafk.hub.dex
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -54,7 +56,6 @@ import com.flipafk.hub.model.WindowSessionCard
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -250,15 +251,23 @@ private fun DexSecondaryHomeBackdrop(
 ) {
     val settings by AppRepository.settingsFlow.collectAsState()
     val extSnap by ExternalDisplayManager.state.collectAsState()
+    val compatRev by DexAppCompatibilityFilter.revisionFlow.collectAsState()
     val desktopCtx = androidx.compose.ui.platform.LocalContext.current
     var shortcutApps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var activePlacement by remember { mutableStateOf(CoverWorkspaceService.activeDexPlacement) }
     var rememberedCount by remember(refreshTick) { mutableIntStateOf(DexWindowMemory.rememberedCount(desktopCtx)) }
 
-    LaunchedEffect(appRepository, refreshTick) {
+    // CHỈ hiển thị các ứng dụng chạy 100% độc lập trên màn hình rời DeX (tự lọc & bỏ các app bị hạn chế!)
+    LaunchedEffect(appRepository, refreshTick, compatRev, targetDisplayId, settings.hiddenPackages) {
         val loaded = withContext(Dispatchers.IO) {
-            runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
+            val raw = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
+            DexAppCompatibilityFilter.filterAppsForExternalDex(
+                context = desktopCtx,
+                apps = raw,
+                externalDisplayId = targetDisplayId,
+                hiddenPackages = settings.hiddenPackages
+            )
         }
         val pinned = loaded.filter { it.isPinned }
         val defaults = listOf(
@@ -269,10 +278,28 @@ private fun DexSecondaryHomeBackdrop(
         shortcutApps = (pinned + defaults + loaded).distinctBy { it.packageName }.take(15)
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(15_000L)
+    // Đồng hồ cập nhật theo sự kiện hệ thống ACTION_TIME_TICK (0 vòng lặp while(true) -> mát máy tuyệt đối!)
+    DisposableEffect(desktopCtx) {
+        nowMs = System.currentTimeMillis()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                nowMs = System.currentTimeMillis()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                desktopCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                desktopCtx.registerReceiver(receiver, filter)
+            }
+        }
+        onDispose {
+            runCatching { desktopCtx.unregisterReceiver(receiver) }
         }
     }
 

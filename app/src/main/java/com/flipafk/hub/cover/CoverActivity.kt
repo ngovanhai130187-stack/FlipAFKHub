@@ -15,6 +15,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.OrientationEventListener
+import android.view.PointerIcon
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -72,6 +73,9 @@ class CoverActivity : ComponentActivity() {
     private var coverServiceStartedOnce = false
     private var dexPresentation: DexPcPresentation? = null
     private var launchedDexDisplayId: Int? = null
+    private var lastExternalMouseX: Float = Float.NaN
+    private var lastExternalMouseY: Float = Float.NaN
+    private var externalMousePrimaryDown: Boolean = false
     private var foldingFeatureJob: kotlinx.coroutines.Job? = null
     private val unfoldRestoreCallback: () -> Unit = {
         val prof = displayProfileState.value
@@ -335,37 +339,122 @@ class CoverActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        val activeDex = dexPresentation ?: CoverWorkspaceService.activeDexPresentation
-        if (activeDex != null && activeDex.isHostShowing &&
-            (ev.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
-        ) {
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_HOVER_MOVE -> {
-                    val w = window.decorView.width
-                    val h = window.decorView.height
-                    if (w > 0 && h > 0) {
-                        val nx = (ev.x / w.toFloat()).coerceIn(0f, 1f)
-                        val ny = (ev.y / h.toFloat()).coerceIn(0f, 1f)
-                        FlipControlAccessibilityService.setSystemCursorNormalized(nx, ny)
-                        activeDex.updateCursorPosition(nx, ny)
-                    }
-                }
-                MotionEvent.ACTION_SCROLL -> {
-                    val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                    val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
-                    if (vs != 0f || hs != 0f) {
-                        activeDex.dispatchScroll(hs * 130f, vs * 150f)
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_BUTTON_PRESS -> {
-                    if ((ev.actionButton and MotionEvent.BUTTON_SECONDARY) != 0) {
-                        activeDex.dispatchRightClickContextMenu()
-                        return true
-                    }
-                }
+    private fun syncCoverMouseCursorSuppression() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val hideCursor = displayProfileState.value?.hasExternalDexDisplay == true || DexPeripheralManager.state.value.hasMouse
+        runCatching {
+            window?.decorView?.pointerIcon = PointerIcon.getSystemIcon(
+                this,
+                if (hideCursor) PointerIcon.TYPE_NULL else PointerIcon.TYPE_ARROW
+            )
+        }
+    }
+
+    private fun isExternalMouseEvent(ev: MotionEvent): Boolean {
+        return (ev.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE ||
+            (ev.source and InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE
+    }
+
+    private fun routeExternalMouseEventToDex(ev: MotionEvent): Boolean {
+        val extId = displayProfileState.value?.externalDisplayId ?: return false
+        if (extId == Display.DEFAULT_DISPLAY) return false
+        syncCoverMouseCursorSuppression()
+
+        val activeDex = CoverWorkspaceService.activeDexPresentation ?: dexPresentation
+        if (activeDex == null) {
+            CoverWorkspaceService.ensureDexOverlaysActive(this, extId)
+        }
+        val ptrScale = AppRepository.settingsFlow.value.pointerSize.scale
+        if (!CoverWorkspaceService.isOverlayCursorActive) {
+            CoverWorkspaceService.setOverlayMouseVisible(true, ptrScale, extId)
+        }
+
+        val sensitivity = AppRepository.settingsFlow.value.touchSensitivity.coerceIn(0.6f, 3.0f)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER -> {
+                lastExternalMouseX = ev.x
+                lastExternalMouseY = ev.y
+                return true
             }
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                lastExternalMouseX = Float.NaN
+                lastExternalMouseY = Float.NaN
+                return true
+            }
+            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
+                val dx = if (!lastExternalMouseX.isNaN()) (ev.x - lastExternalMouseX) * sensitivity * 1.45f else 0f
+                val dy = if (!lastExternalMouseY.isNaN()) (ev.y - lastExternalMouseY) * sensitivity * 1.45f else 0f
+                lastExternalMouseX = ev.x
+                lastExternalMouseY = ev.y
+                if (dx != 0f || dy != 0f) {
+                    val norm = CoverWorkspaceService.moveOverlayCursorBy(dx, dy)
+                        ?: FlipControlAccessibilityService.moveSystemCursorBy(dx, dy)
+                    if (norm != null) activeDex?.updateCursorPosition(norm.first, norm.second)
+                }
+                return true
+            }
+            MotionEvent.ACTION_SCROLL -> {
+                val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                if (vs != 0f || hs != 0f) {
+                    val handled = activeDex?.dispatchScroll(hs * 130f, vs * 150f) == true
+                    if (!handled) FlipControlAccessibilityService.scrollAtSystemCursor(hs * 130f, vs * 150f)
+                }
+                return true
+            }
+            MotionEvent.ACTION_BUTTON_PRESS -> {
+                when (ev.actionButton) {
+                    MotionEvent.BUTTON_PRIMARY -> {
+                        externalMousePrimaryDown = true
+                        if (activeDex?.dispatchLeftClick() != true) FlipControlAccessibilityService.clickAtSystemCursor()
+                    }
+                    MotionEvent.BUTTON_SECONDARY -> {
+                        if (activeDex?.dispatchRightClickContextMenu() != true) FlipControlAccessibilityService.longPressAtSystemCursor()
+                    }
+                    MotionEvent.BUTTON_TERTIARY, MotionEvent.BUTTON_BACK -> {
+                        if (activeDex?.handleBackFromRemote() != true) FlipControlAccessibilityService.performBack(extId)
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (ev.actionButton == MotionEvent.BUTTON_PRIMARY) externalMousePrimaryDown = false
+                return true
+            }
+            MotionEvent.ACTION_DOWN -> {
+                lastExternalMouseX = ev.x
+                lastExternalMouseY = ev.y
+                if ((ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0) {
+                    if (activeDex?.dispatchRightClickContextMenu() != true) FlipControlAccessibilityService.longPressAtSystemCursor()
+                } else if (!externalMousePrimaryDown) {
+                    externalMousePrimaryDown = true
+                    if (activeDex?.dispatchLeftClick() != true) FlipControlAccessibilityService.clickAtSystemCursor()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                externalMousePrimaryDown = false
+                return true
+            }
+        }
+        return true
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        syncCoverMouseCursorSuppression()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (displayProfileState.value?.hasExternalDexDisplay == true && isExternalMouseEvent(ev)) {
+            return routeExternalMouseEventToDex(ev)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (displayProfileState.value?.hasExternalDexDisplay == true && isExternalMouseEvent(ev)) {
+            return routeExternalMouseEventToDex(ev)
         }
         return super.dispatchGenericMotionEvent(ev)
     }
@@ -440,6 +529,7 @@ class CoverActivity : ComponentActivity() {
             launchedDexDisplayId = null
             dismissExternalPresentation()
         }
+        syncCoverMouseCursorSuppression()
     }
 
     /**
@@ -472,13 +562,14 @@ class CoverActivity : ComponentActivity() {
             return
         }
 
-        if (showDexPcPresentationLocal(extDisplay)) {
+        if (CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)) {
             launchedDexDisplayId = extId
+            syncCoverMouseCursorSuppression()
             Toast.makeText(this, "Đã xuất Samsung DeX lên ${profile.externalDisplayName ?: "TV"}!", Toast.LENGTH_SHORT).show()
             return
         }
 
-        CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)
+        Toast.makeText(this, "Hãy cấp quyền Overlay để xuất Samsung DeX độc lập.", Toast.LENGTH_LONG).show()
     }
 
     private fun showDexPcPresentationLocal(extDisplay: Display): Boolean {

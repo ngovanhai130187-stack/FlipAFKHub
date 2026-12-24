@@ -304,75 +304,42 @@ object CoverAppLauncher {
         )
 
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
-            fun launchGuaranteedOnTvMirror() {
-                val activePhoneDisplayId = resolveActivePhoneDisplayId(context)
-                fun localBulletproof() {
-                    val fallbackCtx = resolveLaunchContext(context)
-                    val fallbackIntent = resolveLaunchIntent(fallbackCtx, packageName, resolvedActivity)?.apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                    }
-                    val ok = fallbackIntent != null &&
-                        tryStartLocallyBulletproof(fallbackCtx, packageName, resolvedActivity, fallbackIntent)
-                    onResult(
-                        LaunchResult(
-                            launched = ok,
-                            landedOnTargetDisplay = ok,
-                            effectiveDisplayId = activePhoneDisplayId,
-                            message = if (ok) null else "Không thể khởi chạy ứng dụng $packageName lúc này.",
-                            mirroredOnExternal = ok
-                        )
-                    )
-                }
-
-                if (WirelessAdbEngine.isConnected()) {
-                    val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
-                    WirelessAdbEngine.launchAppForSmartViewMirrorAsync(
-                        packageName = packageName,
-                        activityName = resolvedActivity,
-                        freeform = useFreeform,
-                        targetPhoneDisplayId = activePhoneDisplayId
-                    ) { mirrorAdbOk ->
-                        if (mirrorAdbOk) {
-                            onResult(
-                                LaunchResult(
-                                    launched = true,
-                                    landedOnTargetDisplay = true,
-                                    effectiveDisplayId = activePhoneDisplayId,
-                                    message = null,
-                                    mirroredOnExternal = true
-                                )
-                            )
-                        } else {
-                            localBulletproof()
-                        }
-                    }
-                } else {
-                    localBulletproof()
-                }
-            }
-
-            fun handleExternalThenGuaranteedRun() {
-                // Thử mở độc lập trực tiếp trên màn rời (HDMI / USB-C / Secondary Home) trước
+            fun handleStrictExternalOnlyRun() {
+                // CHẾ ĐỘ DeX ĐỘC LẬP TUYỆT ĐỐI V1.2.1:
+                // - 100% khởi chạy trực tiếp trên màn hình rời `externalDisplayId`.
+                // - TUYỆT ĐỐI KHÔNG phản chiếu hay đẩy ngược ứng dụng về màn hình điện thoại (Display #0 / #1)!
+                // - Nếu firmware One UI chặn ứng dụng này chạy độc lập trên màn rời -> tự ghi nhận ẩn khỏi danh sách DeX
+                //   để 100% ứng dụng xuất hiện trên DeX đều hoạt động độc lập hoàn toàn!
                 val nativeOk = tryStartStrictlyOnExternalDisplay(
                     context = context,
                     packageName = packageName,
                     resolvedActivity = resolvedActivity,
                     targetDisp = extDisp,
                     placement = placement,
-                    requireDisplayAllowed = isMirrorDisplay
+                    requireDisplayAllowed = true
                 )
                 if (nativeOk) {
                     onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                     return
                 }
-                // Nếu màn rời Smart View (VD: Display #15) hoặc firmware Z Flip 5 từ chối chạy Activity độc lập trên display phụ:
-                // TUYỆT ĐỐI KHÔNG CHẶN ỨNG DỤNG! Lập tức khởi chạy trực tiếp sang chế độ chiếu TV kèm thanh Taskbar S24 Ultra
-                // để 100% ứng dụng & game (Block Blast!, Zalo, YouTube...) đều chạy được ngay!
-                launchGuaranteedOnTvMirror()
+                com.flipafk.hub.dex.DexAppCompatibilityFilter.recordBlockedOnDisplay(
+                    context,
+                    externalDisplayId,
+                    packageName
+                )
+                onResult(
+                    LaunchResult(
+                        launched = false,
+                        landedOnTargetDisplay = false,
+                        effectiveDisplayId = externalDisplayId,
+                        message = "Đã ẩn ứng dụng bị One UI hạn chế trên màn rời DeX (không phản chiếu về điện thoại).",
+                        mirroredOnExternal = false
+                    )
+                )
             }
 
-            // Tầng 1: Nếu Wireless ADB đang kết nối HOẶC đã ghép nối sẵn -> thử mở độc lập trên display rời trước!
-            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
+            // Tầng 1: Nếu Wireless ADB đang kết nối -> đẩy thẳng & xác minh hiển thị trên đúng Display #$externalDisplayId!
+            if (WirelessAdbEngine.isConnected()) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 WirelessAdbEngine.launchAppOnExternalDisplayAsync(
                     packageName = packageName,
@@ -385,14 +352,14 @@ object CoverAppLauncher {
                     if (adbOk) {
                         onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                     } else {
-                        handleExternalThenGuaranteedRun()
+                        handleStrictExternalOnlyRun()
                     }
                 }
                 return@prepareForSensitiveAppLaunch
             }
 
-            // Tầng 2: Native Multi-Display -> Dự phòng bảo đảm 100% app chạy được không bao giờ bị chặn!
-            handleExternalThenGuaranteedRun()
+            // Tầng 2: Native Multi-Display nghiêm ngặt — KHÔNG BAO GIỜ mở ngược về điện thoại!
+            handleStrictExternalOnlyRun()
         }
     }
 
@@ -431,7 +398,7 @@ object CoverAppLauncher {
                 Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
 
-        if (requireDisplayAllowed && dexActivityOnTarget == null && !canStartActivityOnDisplay(launcherCtx, targetDisplayId, cleanIntent)) {
+        if (requireDisplayAllowed && !canStartActivityOnDisplay(launcherCtx, targetDisplayId, cleanIntent)) {
             return false
         }
 
@@ -748,20 +715,36 @@ object CoverAppLauncher {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val targetDisp = dm.getDisplay(targetDisplayId)
         val targetIsCoverDisplay = targetDisp != null && com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(targetDisp)
+        val effectiveAllowFallback = allowFallbackToPhone && (targetDisplayId == Display.DEFAULT_DISPLAY || targetIsCoverDisplay)
         if (targetDisp != null && targetDisp.state != Display.STATE_OFF) {
             val effectivePlacement = if (targetIsCoverDisplay) DexWindowPlacement.FULLSCREEN else placement
-            if (tryStartStrictlyOnExternalDisplay(context, packageName, resolvedActivity, targetDisp, effectivePlacement)) {
+            if (tryStartStrictlyOnExternalDisplay(
+                    context = context,
+                    packageName = packageName,
+                    resolvedActivity = resolvedActivity,
+                    targetDisp = targetDisp,
+                    placement = effectivePlacement,
+                    requireDisplayAllowed = !targetIsCoverDisplay
+                )
+            ) {
                 return LaunchResult(true, true, targetDisplayId)
             }
         }
 
-        // Nếu đang mở trên màn rời DeX mà allowFallbackToPhone == false -> TUYỆT ĐỐI KHÔNG ném app về màn điện thoại!
-        if (!allowFallbackToPhone) {
+        // Nếu đang mở trên màn rời DeX -> TUYỆT ĐỐI KHÔNG ném app về màn điện thoại!
+        if (!effectiveAllowFallback) {
+            if (!targetIsCoverDisplay && targetDisplayId != Display.DEFAULT_DISPLAY) {
+                com.flipafk.hub.dex.DexAppCompatibilityFilter.recordBlockedOnDisplay(
+                    context,
+                    targetDisplayId,
+                    packageName
+                )
+            }
             return LaunchResult(
                 launched = false,
                 landedOnTargetDisplay = false,
                 effectiveDisplayId = targetDisplayId,
-                message = "One UI chặn mở app độc lập trên màn rời #$targetDisplayId. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để mở 100% ứng dụng độc lập trên DeX!"
+                message = "Ứng dụng bị hạn chế trên màn rời #$targetDisplayId nên đã được ẩn khỏi danh sách DeX."
             )
         }
 

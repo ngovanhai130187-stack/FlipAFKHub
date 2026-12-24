@@ -321,11 +321,13 @@ fun CoverWorkspaceScreen(
         onCoverRotationChanged(settings.coverAutoRotateEnabled, settings.coverRotationDegrees)
         allApps = appRepository.loadInstalledApps()
         launch { PixdeskAutoUpdater.checkForUpdates(force = false) }
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            quickActions.readStateAsync()
+            nowMillis = System.currentTimeMillis()
             while (true) {
-                quickActions.readStateAsync()
+                delay(60_000L)
                 nowMillis = System.currentTimeMillis()
-                delay(30_000L)
+                quickActions.readStateAsync()
             }
         }
     }
@@ -1127,7 +1129,7 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Full Cover OS · V1.2.0",
+                                                text = "Full Cover OS · V1.2.1",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = textMain
@@ -1605,7 +1607,7 @@ fun CoverWorkspaceScreen(
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             CoverPillBtn("Mở màn trong", true, btnBg, textMain, Modifier.weight(1f)) { onExpandToInnerScreen() }
                                             if (displayProfile.hasExternalDexDisplay) {
-                                                CoverPillBtn("Chuột DeX", true, btnBg, textMain, Modifier.weight(1f)) {
+                                                CoverPillBtn("Điều khiển", true, btnBg, textMain, Modifier.weight(1f)) {
                                                     isCoverDexTouchpadOpen = true
                                                 }
                                             }

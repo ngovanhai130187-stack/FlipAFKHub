@@ -28,7 +28,7 @@ data class ExternalPeripheralsState(
         if (btMouseNames.isNotEmpty()) parts.add("Chuột BT")
         if (usbKeyboardNames.isNotEmpty()) parts.add("Phím USB")
         if (btKeyboardNames.isNotEmpty()) parts.add("Phím BT")
-        return if (parts.isEmpty()) "Bàn di chuột điện thoại" else parts.joinToString(" + ")
+        return if (parts.isEmpty()) "Điều khiển DeX trên điện thoại" else parts.joinToString(" + ")
     }
 }
 

@@ -505,7 +505,13 @@ class DexOverlayPopupHost(
         }
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
+                val raw = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
+                DexAppCompatibilityFilter.filterAppsForExternalDex(
+                    context = hostContext,
+                    apps = raw,
+                    externalDisplayId = display.displayId,
+                    hiddenPackages = AppRepository.settingsFlow.value.hiddenPackages
+                )
             }
             cachedApps = loaded
             if (isShowing && (currentKind == DexPopupKind.APPS_DRAWER || currentKind == DexPopupKind.SEARCH)) {
@@ -531,9 +537,12 @@ class DexOverlayPopupHost(
         val container = appsGridContainer ?: return
         container.removeAllViews()
         val settings = AppRepository.settingsFlow.value
+        val blocked = DexAppCompatibilityFilter.getBlockedPackagesForDisplay(hostContext, display.displayId)
         val q = currentQuery.trim().lowercase()
         val filtered = cachedApps.filter { app ->
             app.packageName !in settings.hiddenPackages &&
+                app.packageName !in blocked &&
+                !DexAppCompatibilityFilter.isIntrinsicPhoneOnlyPackage(app.packageName) &&
                 (q.isBlank() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q))
         }
         if (filtered.isEmpty()) {
@@ -1378,9 +1387,9 @@ class DexOverlayPopupHost(
         val adbStatus = if (WirelessAdbEngine.isConnected()) "Đã kết nối" else "Chưa ghép nối"
         card.addView(TextView(ctx).apply {
             text = buildString {
-                append("Pixdesk đã giữ '${app.label}' KHÔNG mở trên màn hình điện thoại để điện thoại luôn là Bàn di chuột Samsung DeX.\n\n")
+                append("Pixdesk đã giữ '${app.label}' KHÔNG phản chiếu hay mở trên màn hình điện thoại.\n\n")
                 append("• Trạng thái Gỡ lỗi Wi-Fi (ADB): $adbStatus · Màn rời #${display.displayId}\n")
-                append("• Ghép nối Gỡ lỗi Wi-Fi 1 lần để mở 100% ứng dụng Android gốc dạng cửa sổ tự do trên màn rời.")
+                append("• Ứng dụng này đã được tự động ẩn khỏi danh sách DeX cho tới khi kết nối Gỡ lỗi Wi-Fi.")
                 if (!blockReason.isNullOrBlank()) append("\n$blockReason")
             }
             textSize = 12.5f

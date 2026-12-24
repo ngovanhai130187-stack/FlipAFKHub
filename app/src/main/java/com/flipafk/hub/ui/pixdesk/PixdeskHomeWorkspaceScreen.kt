@@ -136,7 +136,7 @@ fun PixdeskHomeWorkspaceScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Đã kết nối $connectedTargetName • Chuột DeX sau ${mouseCountdownSeconds}s",
+                        text = "Đã kết nối $connectedTargetName • Điều khiển DeX sau ${mouseCountdownSeconds}s",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF111827),
@@ -350,9 +350,9 @@ fun PixdeskHomeWorkspaceScreen(
                     onClick = onLaunchDexDesktop
                 )
                 HomeCircleButton(
-                    icon = Icons.Outlined.Mouse,
-                    label = "Chuột DeX",
-                    active = false,
+                    icon = Icons.Outlined.SettingsRemote,
+                    label = "Điều khiển",
+                    active = displayProfile.hasExternalDexDisplay,
                     btnBg = btnBg,
                     textMain = textMain,
                     onClick = onOpenAirMouse
@@ -394,7 +394,7 @@ fun PixdeskHomeWorkspaceScreen(
                         }
                         Column {
                             Text("Lái xe Pro · Google Maps 3D & 46 Biển VN", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                            Text("Xe chân thực · Cảnh báo 30m biển cấm & đèn đỏ · Tự bật DND", fontSize = 10.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
+                            Text("Xe chân thực · Cảnh báo 30m biển cấm & đèn đỏ · Bản đồ 3D", fontSize = 10.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
                         }
                     }
                     Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Color.White)
@@ -692,7 +692,7 @@ private fun AppllamaHomeWorkspaceContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Đã cắm $connectedTargetName · Bàn di chuột sau ${mouseCountdownSeconds}s",
+                        text = "Đã cắm $connectedTargetName · Điều khiển DeX sau ${mouseCountdownSeconds}s",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.brandInk,
@@ -819,11 +819,11 @@ private fun AppllamaHomeWorkspaceContent(
 
                 Text(
                     text = if (displayProfile.hasExternalDexDisplay) {
-                        "Đang liên kết ${displayProfile.externalDisplayName} · Xuất PC DeX & app chạy độc lập."
+                        "Đang liên kết ${displayProfile.externalDisplayName} · DeX độc lập & Chế độ Điều khiển."
                     } else if (isCoverServiceActive) {
-                        "Màn ngoài thay thế hoàn toàn · $coverAppCount app sẵn sàng · Tự bảo vệ Trợ năng."
+                        "Màn ngoài ổn định · $coverAppCount app sẵn sàng · Chạy mát, hạn chế tiến trình nền."
                     } else {
-                        "Flex Window không giật · Lái xe bản đồ & giọng nói · Samsung DeX độc lập."
+                        "Flex Window mượt mát · DeX độc lập · Chế độ Điều khiển toàn màn hình."
                     },
                     fontSize = 11.5.sp,
                     color = palette.labelSecondary,
@@ -865,8 +865,8 @@ private fun AppllamaHomeWorkspaceContent(
                         onClick = onOpenWallpaper
                     )
                     AppllamaMiniActionChip(
-                        icon = Icons.Outlined.Mouse,
-                        label = "Chuột DeX",
+                        icon = Icons.Outlined.SettingsRemote,
+                        label = "Điều khiển",
                         active = displayProfile.hasExternalDexDisplay,
                         palette = palette,
                         modifier = Modifier.weight(1f),
@@ -910,7 +910,7 @@ private fun AppllamaHomeWorkspaceContent(
                         Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(19.dp), tint = Color.White)
                         Column {
                             Text("Lái xe Pro · Google Maps 3D & 46 Biển VN", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                            Text("Xe chân thực · Cảnh báo 30m biển cấm & đèn đỏ · Tự bật DND", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
+                            Text("Xe chân thực · Cảnh báo 30m biển cấm & đèn đỏ · Bản đồ 3D", fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.9f), maxLines = 1)
                         }
                     }
                     Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Color.White)
@@ -1040,7 +1040,7 @@ private fun AppllamaHomeWorkspaceContent(
                 ) {
                     AppllamaMetricTile(
                         value = "${toggleState.batteryPercent}%",
-                        caption = "Pin · ${toggleState.batteryTempC.toInt()}°C",
+                        caption = "Pin · ${toggleState.batteryTempC.toInt()}°C · Mát máy",
                         highlight = true,
                         palette = palette,
                         modifier = Modifier.weight(1f)

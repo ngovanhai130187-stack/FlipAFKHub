@@ -69,6 +69,7 @@ class DexWindowCaptionOverlay(
     private var collapsedHandle: View? = null
     private var titleView: TextView? = null
     private var isCollapsed = false
+    @Volatile private var isPausedForScreenOff = false
 
     @Volatile
     private var topTask: DexTaskRecord? = null
@@ -77,9 +78,25 @@ class DexWindowCaptionOverlay(
 
     private fun dp(v: Int): Int = (v * density).toInt().coerceAtLeast(1)
 
+    fun notifyAppLaunched(appLabel: String) {
+        mainHandler.post {
+            if (appLabel.isNotBlank()) {
+                titleView?.text = appLabel
+            }
+        }
+    }
+
+    fun setScreenPaused(paused: Boolean) {
+        isPausedForScreenOff = paused
+        mainHandler.removeCallbacks(pollRunnable)
+        if (!paused && root != null) {
+            mainHandler.postDelayed(pollRunnable, 20_000L)
+        }
+    }
+
     private val pollRunnable = object : Runnable {
         override fun run() {
-            if (root == null) return
+            if (root == null || isPausedForScreenOff) return
             if (!isCollapsed && WirelessAdbEngine.isConnected() && pollInFlight.compareAndSet(false, true)) {
                 ioScope.launch {
                     try {
@@ -94,7 +111,8 @@ class DexWindowCaptionOverlay(
                     }
                 }
             }
-            mainHandler.postDelayed(this, 5_000L)
+            // Giảm tần suất dumpsys ADB từ 5s -> 20s để giảm mạnh CPU & nhiệt độ SD 8 Gen 2!
+            mainHandler.postDelayed(this, 20_000L)
         }
     }
 

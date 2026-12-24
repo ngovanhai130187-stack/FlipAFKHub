@@ -1028,9 +1028,9 @@ fun PixdeskQuickSettingsScreen(
                     onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
                 )
 
-                // 5. Thanh kéo Tăng/Giảm Độ nhạy chạm & Bàn di chuột (0.6x - 3.0x)
+                // 5. Thanh kéo Tăng/Giảm Độ nhạy Chế độ Điều khiển DeX (0.6x - 3.0x)
                 SliderStepperBlock(
-                    title = "Độ nhạy chạm / Bàn di chuột",
+                    title = "Độ nhạy Điều khiển DeX",
                     valueText = "${"%.2f".format(settings.touchSensitivity)}x",
                     value = settings.touchSensitivity,
                     valueRange = 0.6f..3.0f,

@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Multi-Display DeX Secondary Home, Auto-DPI/Overscan & Touchpad 1:1" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — DeX Độc Lập 100%, Chế Độ Điều Khiển Toàn Diện & Tối Ưu Nhiệt" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Multi-Display DeX Secondary Home, Auto-DPI/Overscan & Touchpad 1:1" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — DeX Độc Lập 100%, Chế Độ Điều Khiển Toàn Diện & Tối Ưu Nhiệt" \
               --notes-file release-notes.md \
               --latest
           fi

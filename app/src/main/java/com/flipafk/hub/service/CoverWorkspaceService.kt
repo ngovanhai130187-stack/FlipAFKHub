@@ -108,11 +108,10 @@ class CoverWorkspaceService : Service() {
     private val debouncedDisplaySyncRunnable = Runnable { syncDisplaysOnChange(force = false) }
     private val a11yGuardRestoreMonitorRunnable = object : Runnable {
         override fun run() {
+            // Tối ưu nhiệt V1.2.1: CHỈ chạy theo dõi khi thực sự đang tạm ẩn Trợ năng -> 0 đánh thức CPU khi nhàn rỗi!
             if (AccessibilityGuardManager.state.value.isTemporarilySuspended) {
                 AccessibilityGuardManager.checkAndAutoRestoreWhenAppLeftAsync(this@CoverWorkspaceService)
-                mainHandler.postDelayed(this, 3_000L)
-            } else {
-                mainHandler.postDelayed(this, 10_000L)
+                mainHandler.postDelayed(this, 6_000L)
             }
         }
     }
@@ -121,10 +120,23 @@ class CoverWorkspaceService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == Intent.ACTION_SCREEN_OFF) {
-                // Khi tắt màn hình rời khỏi app ngân hàng -> kiểm tra khôi phục Trợ năng tự động
-                AccessibilityGuardManager.checkAndAutoRestoreWhenAppLeftAsync(this@CoverWorkspaceService)
+                // Tối ưu nhiệt & pin V1.2.1: Tạm dừng toàn bộ bộ đếm & cảm biến bản lề khi màn hình tắt!
+                mainHandler.removeCallbacks(a11yGuardRestoreMonitorRunnable)
+                DeviceFoldStateMachine.onScreenPowerChanged(isScreenOn = false)
+                systemTaskbar?.setScreenPaused(true)
+                windowCaptionOverlay?.setScreenPaused(true)
+                if (AccessibilityGuardManager.state.value.isTemporarilySuspended) {
+                    AccessibilityGuardManager.checkAndAutoRestoreWhenAppLeftAsync(this@CoverWorkspaceService)
+                }
             } else if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
-                AccessibilityGuardManager.checkAndAutoRestoreWhenAppLeftAsync(this@CoverWorkspaceService)
+                DeviceFoldStateMachine.onScreenPowerChanged(isScreenOn = true)
+                systemTaskbar?.setScreenPaused(false)
+                windowCaptionOverlay?.setScreenPaused(false)
+                if (AccessibilityGuardManager.state.value.isTemporarilySuspended) {
+                    AccessibilityGuardManager.checkAndAutoRestoreWhenAppLeftAsync(this@CoverWorkspaceService)
+                    mainHandler.removeCallbacks(a11yGuardRestoreMonitorRunnable)
+                    mainHandler.postDelayed(a11yGuardRestoreMonitorRunnable, 4_000L)
+                }
                 mainHandler.postDelayed({ launchCoverDefaultOnWakeIfNeeded() }, 150L)
             }
         }
@@ -234,7 +246,9 @@ class CoverWorkspaceService : Service() {
                 wakeReceiverRegistered = true
             }
         }
-        mainHandler.postDelayed(a11yGuardRestoreMonitorRunnable, 4_000L)
+        if (AccessibilityGuardManager.state.value.isTemporarilySuspended) {
+            mainHandler.postDelayed(a11yGuardRestoreMonitorRunnable, 4_000L)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -545,91 +559,13 @@ class CoverWorkspaceService : Service() {
             )
         }
 
-        val isWirelessMirror = CoverAppLauncher.isWirelessOrMirrorDisplay(ext)
-        if (!isWirelessMirror) {
-            // =========================================================================
-            // KIẾN TRÚC V1.2.0 CHUẨN MULTI-DISPLAY CHO MÀN HÌNH RỜI HDMI/USB-C (DELL E2314H):
-            // 1. KHÔNG dùng Presentation / Overlay toàn màn hình che khuất Activity app bên thứ 3!
-            // 2. Chạy DexDesktopActivity (CATEGORY_SECONDARY_HOME) làm lớp đáy trên externalDisplayId.
-            // 3. Gắn 3 lớp nổi gọn nhẹ (`FLAG_NOT_FOCUSABLE`): DexSystemTaskbar (48dp đáy) +
-            //    DexOverlayPopupHost (App Drawer 4 chế độ + Tìm kiếm + Quick Panel) + Con trỏ chuột 120Hz!
-            // =========================================================================
-            attachModularDexOverlaysOn(ext, launchBottomActivity = true)
-            return
-        }
-
-        // Dự phòng cho màn hình chiếu không dây Smart View Mirror (khi TV chặn chạy Activity độc lập trên display phụ)
-        if (attachedDexDisplayId == ext.displayId && dexPresentation?.isHostShowing == true) return
-        dismissDexPresentation()
-        hideDexPopupHostSync()
-
-        var tier1Error: Throwable? = null
-        val tier1Overlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                val overlayHost = DexWindowOverlayHost(
-                    hostContext = this,
-                    externalDisplay = ext,
-                    appRepository = appRepository,
-                    quickActions = quickActions,
-                    onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext, mirroredOnDefault = false) },
-                    onExitDesktop = {
-                        dexSuppressedForDisplayId = ext.displayId
-                        dismissDexPresentation()
-                        hideOverlayReturnBarSync()
-                    }
-                )
-                overlayHost.show()
-                overlayHost
-            }.onFailure { tier1Error = it }.getOrNull()
-        } else {
-            null
-        }
-
-        if (tier1Overlay != null) {
-            attachDexHost(tier1Overlay, ext.displayId)
-            return
-        }
-
-        var tier2Error: Throwable? = null
-        val tier2Host = runCatching {
-            val presContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching {
-                    createDisplayContext(ext).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
-                }.getOrDefault(this)
-            } else {
-                this
-            }
-            val pres = DexPcPresentation(
-                hostContext = presContext,
-                externalDisplay = ext,
-                appRepository = appRepository,
-                quickActions = quickActions,
-                useOverlayWindowType = true,
-                onAppLaunchedHidePresentation = { hideDexForLaunchedApp(ext, mirroredOnDefault = false) },
-                onExitDesktop = {
-                    dexSuppressedForDisplayId = ext.displayId
-                    dismissDexPresentation()
-                    hideOverlayReturnBarSync()
-                }
-            )
-            pres.show()
-            pres
-        }.onFailure { tier2Error = it }.getOrNull()
-
-        if (tier2Host != null) {
-            attachDexHost(tier2Host, ext.displayId)
-            return
-        }
-
-        val launchedActivity = CoverAppLauncher.launchDexDesktopOnDisplay(this, ext.displayId, allowFallbackToCurrent = false)
-        if (!launchedActivity) {
-            val detail = (tier2Error ?: tier1Error)?.let {
-                "${it.javaClass.simpleName}: ${it.message?.take(60).orEmpty()}"
-            } ?: "Không rõ"
-            mainHandler.post {
-                Toast.makeText(this, "Lỗi xuất DeX lên màn #${ext.displayId} ($detail)", Toast.LENGTH_LONG).show()
-            }
-        }
+        // =========================================================================
+        // KIẾN TRÚC V1.2.1 ĐỘC LẬP 100% TRÊN MỌI MÀN HÌNH RỜI (HDMI / USB-C / KHÔNG DÂY):
+        // - KHÔNG dùng Presentation toàn màn hình che khuất app bên thứ 3 và TUYỆT ĐỐI KHÔNG phản chiếu về điện thoại!
+        // - Chạy DexDesktopActivity (CATEGORY_SECONDARY_HOME) làm lớp đáy trên externalDisplayId.
+        // - Gắn 3 lớp nổi gọn nhẹ (`FLAG_NOT_FOCUSABLE`): DexSystemTaskbar + DexOverlayPopupHost + Con trỏ DeX 120Hz!
+        // =========================================================================
+        attachModularDexOverlaysOn(ext, launchBottomActivity = true)
     }
 
     /**
@@ -935,12 +871,12 @@ class CoverWorkspaceService : Service() {
     }
 
     private fun hideDexForLaunchedApp(extDisplay: Display, mirroredOnDefault: Boolean = false) {
-        // CHỐNG LỖI ĐÈ LẠI DeX: Đánh dấu màn hình đang chạy app & ẩn ngay lớp Desktop 0ms để ứng dụng nhận tiêu điểm tức thì!
+        // V1.2.1: DeX chạy độc lập tuyệt đối 100% — KHÔNG BAO GIỜ chuyển về chế độ phản chiếu lên điện thoại!
         dexSuppressedForDisplayId = extDisplay.displayId
-        isMirrorModeActive = mirroredOnDefault
+        isMirrorModeActive = false
         mainHandler.removeCallbacks(pendingTaskbarRunnable)
         pendingTaskbarExtId = extDisplay.displayId
-        pendingTaskbarMirrored = mirroredOnDefault
+        pendingTaskbarMirrored = false
         if (Looper.myLooper() == Looper.getMainLooper()) {
             pendingTaskbarRunnable.run()
         } else {
@@ -1093,36 +1029,25 @@ class CoverWorkspaceService : Service() {
         ) { res ->
             if (res.launched && res.landedOnTargetDisplay) {
                 CoverSessionStore.recordSession(
-                    WindowSessionCard(
-                        app.packageName,
-                        app.label,
-                        if (res.mirroredOnExternal) "Đang chạy trên TV DeX" else "Độc lập trên DeX"
-                    )
+                    WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX")
                 )
-                if (res.mirroredOnExternal) {
-                    CoverSessionStore.notifyMirroredAppLaunched()
+                if (dexModularDisplayId != extDisplayId) {
                     val disp = displayManager.getDisplay(extDisplayId)
-                    if (disp != null) hideDexForLaunchedApp(disp, mirroredOnDefault = true)
-                } else {
-                    if (dexModularDisplayId != extDisplayId) {
-                        val disp = displayManager.getDisplay(extDisplayId)
-                        if (disp != null) hideDexForLaunchedApp(disp, mirroredOnDefault = false)
-                    }
-                    systemTaskbar?.refresh()
-                    raiseOverlayCursorToTopSync()
+                    if (disp != null) hideDexForLaunchedApp(disp, mirroredOnDefault = false)
                 }
+                systemTaskbar?.refresh()
+                windowCaptionOverlay?.notifyAppLaunched(app.label)
+                raiseOverlayCursorToTopSync()
             } else {
+                // V1.2.1: Ứng dụng bị chặn trên màn rời -> tự ẩn khỏi danh sách DeX, TUYỆT ĐỐI KHÔNG phản chiếu hay mở ngược lên điện thoại!
+                com.flipafk.hub.dex.DexAppCompatibilityFilter.recordBlockedOnDisplay(this, extDisplayId, app.packageName)
                 mainHandler.post {
-                    val disp = displayManager.getDisplay(extDisplayId)
-                    if (disp != null) {
-                        ensureDexPopupHostSync(disp)
-                        dexPopupHost?.openInDexAppWindow(app, res.message)
-                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Cửa sổ DeX"))
-                        systemTaskbar?.refresh()
-                        raiseOverlayCursorToTopSync()
-                    } else if (!res.message.isNullOrBlank()) {
-                        Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
-                    }
+                    systemTaskbar?.refresh()
+                    Toast.makeText(
+                        this,
+                        res.message ?: "Đã ẩn ${app.label} (bị hạn chế trên màn hình rời DeX).",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         }
@@ -1132,7 +1057,19 @@ class CoverWorkspaceService : Service() {
     private fun showOverlayMouseCursorInternal(scale: Float, targetDisplayId: Int) {
         mainHandler.post {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !Settings.canDrawOverlays(this)) return@post
-            val disp = displayManager.getDisplay(targetDisplayId) ?: return@post
+            // V1.2.1: TUYỆT ĐỐI KHÔNG vẽ con trỏ lên màn hình điện thoại (Display #0) hay màn ngoài Flex!
+            if (targetDisplayId == Display.DEFAULT_DISPLAY || targetDisplayId == Display.INVALID_DISPLAY) {
+                hideOverlayMouseCursorSync()
+                return@post
+            }
+            val disp = displayManager.getDisplay(targetDisplayId)
+            val presIds = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+                .map { it.displayId }
+                .toSet()
+            if (disp == null || !DisplayProfile.isRealExternalDisplay(disp, presIds)) {
+                hideOverlayMouseCursorSync()
+                return@post
+            }
             val dm = DisplayMetrics()
             runCatching { disp.getRealMetrics(dm) }
             if (dm.widthPixels > 0 && dm.heightPixels > 0) {
