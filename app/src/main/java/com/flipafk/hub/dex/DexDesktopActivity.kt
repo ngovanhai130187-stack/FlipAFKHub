@@ -543,6 +543,7 @@ private fun DexSecondaryHomeBackdrop(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         "⊞ Ứng dụng" to { CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad() },
+                        "🛍 Kho CH Play" to { CoverWorkspaceService.activeDexPresentation?.openPlayStoreFromRemote() },
                         "🔍 Tìm" to { CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() },
                         "✦ Alily AI" to { CoverWorkspaceService.activeDexPresentation?.openAlilyAiFromRemote() },
                         "⚙ Nhanh" to { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() }

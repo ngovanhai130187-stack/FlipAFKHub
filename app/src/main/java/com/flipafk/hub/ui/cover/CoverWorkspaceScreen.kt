@@ -178,6 +178,7 @@ fun CoverWorkspaceScreen(
         CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
     },
     onAppLaunched: () -> Unit = {},
+    onShutdownPixdeskCompletely: (() -> Unit)? = null,
     onCloseCoverMode: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1294,7 +1295,7 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Full Cover OS · V1.3.1",
+                                                text = "Full Cover OS · V1.3.2",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = textMain
@@ -1316,6 +1317,38 @@ fun CoverWorkspaceScreen(
                                                 },
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        // Nút Tắt hẳn Pixdesk 1 chạm ngay từ Màn hình ngoài (0 chạy ngầm · 0 xung đột!)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color(0xFFDC2626))
+                                                .clickable {
+                                                    if (onShutdownPixdeskCompletely != null) {
+                                                        onShutdownPixdeskCompletely()
+                                                    } else {
+                                                        com.flipafk.hub.data.PixdeskPowerController.powerOffCompletely(
+                                                            context = context,
+                                                            activityToClose = context as? android.app.Activity,
+                                                            disableAccessibility = true
+                                                        )
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(Icons.Outlined.PowerSettingsNew, null, Modifier.size(14.dp), tint = Color.White)
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = "Tắt hẳn Pixdesk (0 chạy ngầm · 0 xung đột)",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                maxLines = 1
                                             )
                                         }
 

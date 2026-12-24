@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Bật/Tắt Ẩn Ứng Dụng Toàn Diện (Màn Trong, Màn Ngoài & Tìm Kiếm) + DeX S24 Ultra" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Tắt/Mở Hoàn Toàn App (0 Chạy Ngầm, 0 Xung Đột) & DeX Chạy 100% App Gốc CH Play + Tự Tải Cài" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Bật/Tắt Ẩn Ứng Dụng Toàn Diện (Màn Trong, Màn Ngoài & Tìm Kiếm) + DeX S24 Ultra" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Tắt/Mở Hoàn Toàn App (0 Chạy Ngầm, 0 Xung Đột) & DeX Chạy 100% App Gốc CH Play + Tự Tải Cài" \
               --notes-file release-notes.md \
               --latest
           fi

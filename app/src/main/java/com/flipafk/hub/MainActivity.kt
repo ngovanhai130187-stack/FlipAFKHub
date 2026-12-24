@@ -69,6 +69,7 @@ import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.PixdeskAutoUpdater
+import com.flipafk.hub.data.PixdeskPowerController
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
@@ -183,19 +184,21 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Khởi tạo các dịch vụ/cảm biến/mạng sau khung hình đầu tiên với runCatching từng phần -> KHÔNG BAO GIỜ treo/văng trắng màn!
+        // Khởi tạo các dịch vụ/cảm biến/mạng sau khung hình đầu tiên CHỈ KHI Pixdesk đang BẬT -> khi người dùng tắt app sẽ 0% chạy ngầm!
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
             runCatching { AccessibilityGuardManager.init(applicationContext) }
-            runCatching { SnapdragonThermalRamGovernor.start(applicationContext) }
             runCatching { AppDisplayProfileStore.init(applicationContext) }
             runCatching { QuickTileOrderStore.init(applicationContext) }
-            runCatching { DeviceFoldStateMachine.start(applicationContext) }
-            runCatching { foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this) }
-            runCatching { DexPeripheralManager.start(applicationContext) }
-            runCatching { ExternalDisplayManager.start(applicationContext) }
             runCatching { WirelessAdbEngine.init(applicationContext) }
-            runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+            if (initSettings.pixdeskEnabled) {
+                runCatching { SnapdragonThermalRamGovernor.start(applicationContext) }
+                runCatching { DeviceFoldStateMachine.start(applicationContext) }
+                runCatching { foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this) }
+                runCatching { DexPeripheralManager.start(applicationContext) }
+                runCatching { ExternalDisplayManager.start(applicationContext) }
+                runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+            }
             runCatching { refreshDisplayAndRouting(force = true) }
             runCatching { applyMainCoverOrientation(initSettings.coverAutoRotateEnabled, 0) }
             runCatching { requestNotificationPermissionIfNeeded() }
@@ -256,6 +259,13 @@ class MainActivity : ComponentActivity() {
                         onShowDexDesktopClean = {
                             dexPresentation?.showDesktopFromTouchpad()
                             CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
+                        },
+                        onShutdownPixdeskCompletely = {
+                            PixdeskPowerController.powerOffCompletely(
+                                context = this,
+                                activityToClose = this,
+                                disableAccessibility = true
+                            )
                         },
                         onCloseCoverMode = { forceInnerUiState.value = true }
                     )
@@ -369,8 +379,21 @@ class MainActivity : ComponentActivity() {
                                 CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
                             },
                             onToggleCoverService = { enable ->
-                                sendCoverServiceAction(
-                                    if (enable) CoverWorkspaceService.ACTION_START else CoverWorkspaceService.ACTION_STOP
+                                if (enable) {
+                                    PixdeskPowerController.powerOn(this)
+                                } else {
+                                    PixdeskPowerController.powerOffCompletely(
+                                        context = this,
+                                        activityToClose = null,
+                                        disableAccessibility = true
+                                    )
+                                }
+                            },
+                            onShutdownPixdeskCompletely = {
+                                PixdeskPowerController.powerOffCompletely(
+                                    context = this,
+                                    activityToClose = this,
+                                    disableAccessibility = true
                                 )
                             },
                             onRefreshDisplayProfile = {
@@ -570,10 +593,15 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         runCatching { displayManager.registerDisplayListener(displayListener, mainHandler) }
-        runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+        val isEnabled = AppRepository.settingsFlow.value.pixdeskEnabled
+        if (isEnabled) {
+            runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+        }
         runCatching { refreshDisplayAndRouting(force = true) }
         runCatching { syncOrientationSensorState() }
-        runCatching { ensureCoverKeepAliveServiceIfEnabled() }
+        if (isEnabled) {
+            runCatching { ensureCoverKeepAliveServiceIfEnabled() }
+        }
     }
 
     override fun onStop() {

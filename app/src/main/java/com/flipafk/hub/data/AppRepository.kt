@@ -43,6 +43,10 @@ class AppRepository(private val context: Context) {
     @Volatile
     private var cachedApps: List<AppItem>? = null
 
+    fun invalidateAppCache() {
+        cachedApps = null
+    }
+
     fun getPinnedPackages(): Set<String> =
         prefs.getStringSet(KEY_PINNED, emptySet())?.toSet() ?: emptySet()
 

@@ -384,6 +384,47 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun tryAutoClickPlayStoreInstallButton() {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
+        val targetNode = findPlayStoreInstallNode(root) ?: return
+        val clicked = runCatching {
+            var cur: AccessibilityNodeInfo? = targetNode
+            var ok = false
+            var depth = 0
+            while (cur != null && depth < 5) {
+                if (cur.isClickable && cur.isEnabled) {
+                    ok = cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    if (ok) break
+                }
+                cur = cur.parent
+                depth++
+            }
+            ok
+        }.getOrDefault(false)
+        if (clicked) {
+            com.flipafk.hub.dex.DexPlayStoreManager.markAutoClickFired()
+        }
+    }
+
+    private fun findPlayStoreInstallNode(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
+        if (node == null || depth > 14) return null
+        val txt = node.text?.toString()
+        val desc = node.contentDescription?.toString()
+        if (node.isEnabled && (
+                com.flipafk.hub.dex.DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel(txt) ||
+                    com.flipafk.hub.dex.DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel(desc)
+                )
+        ) {
+            return node
+        }
+        val count = node.childCount
+        for (i in 0 until count) {
+            val hit = findPlayStoreInstallNode(node.getChild(i), depth + 1)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         defaultWindowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -439,6 +480,14 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        val pkgEarly = event.packageName?.toString().orEmpty()
+        // Trợ lý tự động bấm "Cài đặt" trên CH Play (CHỈ chạy trong 60s khi người dùng vừa chọn tải app từ Kho CH Play DeX -> 0% tốn tài nguyên lúc bình thường!)
+        if (pkgEarly == com.flipafk.hub.dex.DexPlayStoreManager.PLAY_STORE_PACKAGE &&
+            com.flipafk.hub.dex.DexPlayStoreManager.hasActiveAutoClickWindow()
+        ) {
+            tryAutoClickPlayStoreInstallButton()
+            return
+        }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
         // Siêu nhẹ 0.001ms: nếu máy đang MỞ GẬP BÌNH THƯỜNG (UNFOLDED_NORMAL) -> TUYỆT ĐỐI không can thiệp màn hình trong!
@@ -3533,6 +3582,44 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 svc.disableSelf()
                 true
             }.getOrDefault(false)
+        }
+
+        /**
+         * Tắt hoàn toàn Pixdesk (V1.3.2): gỡ sạch 100% lớp phủ (Pull-Down, Edge Pill, Thanh điều hướng,
+         * Bàn phím ảo, Khóa màn trong, Con trỏ chuột, Taskbar) rồi tự tắt dịch vụ Trợ năng bằng `disableSelf()`
+         * -> KHÔNG chạy ngầm & KHÔNG xung đột với bất kỳ ứng dụng nào trên điện thoại!
+         */
+        fun shutdownAndDisableSelf(): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            com.flipafk.hub.dex.DexPlayStoreManager.clearPendingAutoInstall()
+            val cleanAndDisable = Runnable {
+                runCatching {
+                    svc.mainHandler.removeCallbacksAndMessages(null)
+                    svc.cachedFoldedCoverId = null
+                    svc.wasCoverAwakeFolded = false
+                    svc.innerLockOwnedByDeadMode = false
+                    svc.innerLockView?.let { runCatching { svc.defaultWindowManager.removeViewImmediate(it) } }
+                    svc.innerLockView = null
+                    OneUi9QuickPanelBus.collapseActiveCoverPanel()
+                    svc.topPullDownHost?.detachNowSync()
+                    svc.edgePillView?.let { v -> runCatching { svc.edgePillWm?.removeViewImmediate(v) } }
+                    svc.edgePillView = null
+                    svc.edgePillWm = null
+                    _flexEdgePillActiveFlow.value = false
+                    svc.hideCoverDrawerSync()
+                    if (svc.virtualNavBarView != null) svc.hideVirtualNavBarSync()
+                    if (svc.floatingKeyboardView != null) svc.hideFloatingKeyboardSync()
+                    if (svc.isMouseOverlayVisible) svc.hideMouseCursorSync()
+                    if (svc.dexTaskbarView != null) svc.hideDexTaskbarSync()
+                }
+                runCatching { svc.disableSelf() }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                cleanAndDisable.run()
+            } else {
+                svc.mainHandler.postAtFrontOfQueue(cleanAndDisable)
+            }
+            return true
         }
 
         val isEnabled: Boolean get() = instanceRef?.get() != null

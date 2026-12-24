@@ -212,6 +212,13 @@ class CoverActivity : ComponentActivity() {
                         dexPresentation?.showDesktopFromTouchpad()
                         CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
                     },
+                    onShutdownPixdeskCompletely = {
+                        com.flipafk.hub.data.PixdeskPowerController.powerOffCompletely(
+                            context = this,
+                            activityToClose = this,
+                            disableAccessibility = true
+                        )
+                    },
                     onCloseCoverMode = { finish() }
                 )
             }

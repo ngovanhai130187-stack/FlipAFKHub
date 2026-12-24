@@ -52,6 +52,7 @@ import com.flipafk.hub.dex.DexDesktopBackdropOverlay
 import com.flipafk.hub.dex.DexDesktopHost
 import com.flipafk.hub.dex.DexOverlayPopupHost
 import com.flipafk.hub.dex.DexPcPresentation
+import com.flipafk.hub.dex.DexPlayStoreManager
 import com.flipafk.hub.dex.ExternalDisplayManager
 import com.flipafk.hub.dex.DexSystemTaskbar
 import com.flipafk.hub.dex.DexTaskbarActions
@@ -105,7 +106,40 @@ class CoverWorkspaceService : Service() {
     private var coverSquareGuardRotation: Int = -1
     private var listenerRegistered = false
     private var wakeReceiverRegistered = false
+    private var packageInstallReceiverRegistered = false
     private var wasCoverAwakeInService = false
+
+    private val packageInstallReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action != Intent.ACTION_PACKAGE_ADDED && action != Intent.ACTION_PACKAGE_REPLACED) return
+            val pkg = intent.data?.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: return
+            appRepository.invalidateAppCache()
+            val (shouldAutoLaunch, pendingLabel, targetDispId) = DexPlayStoreManager.onPackageInstalled(pkg)
+            mainHandler.post {
+                dexBackdropOverlay?.refreshThemeAndApps()
+                systemTaskbar?.refresh()
+                if (shouldAutoLaunch) {
+                    val resolvedLabel = pendingLabel ?: runCatching {
+                        val ai = packageManager.getApplicationInfo(pkg, 0)
+                        packageManager.getApplicationLabel(ai).toString()
+                    }.getOrDefault(pkg.substringAfterLast('.'))
+                    Toast.makeText(
+                        this@CoverWorkspaceService,
+                        "Đã cài xong '$resolvedLabel' từ CH Play — đang mở ứng dụng gốc trên Samsung DeX!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    val extId = targetDispId.takeIf { it != Display.DEFAULT_DISPLAY }
+                        ?: findActiveExternalDexDisplay()?.displayId
+                        ?: Display.DEFAULT_DISPLAY
+                    val installedItem = AppItem(packageName = pkg, label = resolvedLabel, isPinned = false)
+                    if (extId != Display.DEFAULT_DISPLAY) {
+                        launchAppFromSystemTaskbar(installedItem, extId, activeDexPlacement)
+                    }
+                }
+            }
+        }
+    }
     private var lastDisplayTopologySig: String = ""
     private val debouncedDisplaySyncRunnable = Runnable { syncDisplaysOnChange(force = false) }
     private val a11yGuardRestoreMonitorRunnable = object : Runnable {
@@ -248,17 +282,38 @@ class CoverWorkspaceService : Service() {
                 wakeReceiverRegistered = true
             }
         }
+        if (!packageInstallReceiverRegistered) {
+            val pkgFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(packageInstallReceiver, pkgFilter, Context.RECEIVER_EXPORTED)
+                } else {
+                    registerReceiver(packageInstallReceiver, pkgFilter)
+                }
+                packageInstallReceiverRegistered = true
+            }
+        }
         if (AccessibilityGuardManager.state.value.isTemporarilySuspended) {
             mainHandler.postDelayed(a11yGuardRestoreMonitorRunnable, 4_000L)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopCoverWorkspace()
-                return START_NOT_STICKY
-            }
+        val action = intent?.action
+        if (action == ACTION_STOP) {
+            stopCoverWorkspace()
+            return START_NOT_STICKY
+        }
+        // V1.3.2: Nếu người dùng đã TẮT Pixdesk -> tuyệt đối không giữ dịch vụ chạy ngầm!
+        if (!AppRepository.settingsFlow.value.pixdeskEnabled) {
+            stopCoverWorkspace()
+            return START_NOT_STICKY
+        }
+        when (action) {
             ACTION_LAUNCH_COVER_ACTIVITY -> {
                 startForegroundSafe("Đang định tuyến Cover Workspace lên màn ngoài")
                 runCatching { routeToCoverDisplay(preferActivity = true) }
@@ -306,6 +361,10 @@ class CoverWorkspaceService : Service() {
             runCatching { unregisterReceiver(screenWakeReceiver) }
             wakeReceiverRegistered = false
         }
+        if (packageInstallReceiverRegistered) {
+            runCatching { unregisterReceiver(packageInstallReceiver) }
+            packageInstallReceiverRegistered = false
+        }
         dismissCoverPresentation()
         dismissDexPresentation()
         ExternalDisplayManager.revertGeometryImmediately("service_stop")
@@ -326,6 +385,14 @@ class CoverWorkspaceService : Service() {
         if (listenerRegistered) {
             runCatching { displayManager.unregisterDisplayListener(displayListener) }
             listenerRegistered = false
+        }
+        if (wakeReceiverRegistered) {
+            runCatching { unregisterReceiver(screenWakeReceiver) }
+            wakeReceiverRegistered = false
+        }
+        if (packageInstallReceiverRegistered) {
+            runCatching { unregisterReceiver(packageInstallReceiver) }
+            packageInstallReceiverRegistered = false
         }
         dismissCoverPresentation()
         dismissDexPresentation()
@@ -662,6 +729,10 @@ class CoverWorkspaceService : Service() {
             onOpenAlilyAi = {
                 ensureDexPopupHostSync(ext)
                 dexPopupHost?.openWebUrlInDexWindow("https://gemini.google.com", "Alily AI · Samsung DeX", null)
+            },
+            onOpenPlayStore = {
+                ensureDexPopupHostSync(ext)
+                dexPopupHost?.togglePlayStore()
             }
         )
         if (bg.show()) {
@@ -711,22 +782,63 @@ class CoverWorkspaceService : Service() {
             },
             onOverscanChanged = { pct -> systemTaskbar?.applyOverscanMargin(pct) },
             onEnsureCursorOnTop = { raiseOverlayCursorToTopSync() },
-            onRequestProjectNativeApp = { app -> projectNativeAppOnSmartViewTv(app, ext) }
+            onRequestProjectNativeApp = { app -> projectNativeAppOnSmartViewTv(app, ext) },
+            onOpenPlayStoreIntent = { playIntent, label -> launchPlayStoreIntentOnDex(playIntent, ext.displayId, label) }
         )
     }
 
     /**
-     * Chỉ chạy khi người dùng CHỦ ĐỘNG bấm nút "▶ Chiếu App lên TV" trên thẻ cửa sổ DeX cho game/APK gốc
-     * trên TV Smart View không hỗ trợ TaskDisplayArea: tạm thu lớp phủ TV để app/game gốc hiện 16:9 lên TV,
-     * đồng thời giữ thanh nhỏ quay về Desktop DeX!
+     * Khởi chạy trực tiếp ứng dụng Google Play Store (CH Play gốc) lên Samsung DeX / Smart View TV
+     * để người dùng tải & cài đặt tự động ứng dụng gốc (KHÔNG mở qua trình duyệt web!).
+     */
+    private fun launchPlayStoreIntentOnDex(playIntent: Intent, extDisplayId: Int, labelForToast: String?) {
+        val extDisp = displayManager.getDisplay(extDisplayId)
+        val isWirelessTv = extDisp != null && CoverAppLauncher.isWirelessOrMirrorDisplay(extDisp)
+        if (isWirelessTv) {
+            // TV Smart View Presentation-only -> gỡ lớp phủ Presentation để Smart View chiếu trực tiếp CH Play gốc sắc nét lên TV + giữ Taskbar quay về DeX!
+            hideDexPopupHostSync()
+            hideDexBackdropOverlaySync()
+            hideOverlayMouseCursorSync()
+            isMirrorModeActive = true
+            val barDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.takeIf { it.state == Display.STATE_ON }
+                ?: findActiveCoverDisplay()
+                ?: extDisp
+            if (barDisplay != null && Settings.canDrawOverlays(this)) {
+                showSystemTaskbarSync(barDisplay, extDisplayId)
+            }
+            runCatching { startActivity(playIntent) }
+            CoverSessionStore.recordSession(WindowSessionCard(DexPlayStoreManager.PLAY_STORE_PACKAGE, labelForToast ?: "CH Play", "CH Play trên DeX"))
+            CoverSessionStore.notifyMirroredAppLaunched()
+            return
+        }
+        // Màn hình cáp HDMI / DisplayPort -> mở thẳng CH Play gốc trên externalDisplayId!
+        val launchedOnExt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && extDisplayId != Display.DEFAULT_DISPLAY) {
+            runCatching {
+                val opts = ActivityOptions.makeBasic().apply { launchDisplayId = extDisplayId }
+                startActivity(playIntent, opts.toBundle())
+                true
+            }.getOrDefault(false)
+        } else false
+        if (!launchedOnExt) {
+            runCatching { startActivity(playIntent) }
+        }
+        CoverSessionStore.recordSession(WindowSessionCard(DexPlayStoreManager.PLAY_STORE_PACKAGE, labelForToast ?: "CH Play", "CH Play trên DeX"))
+        systemTaskbar?.refresh()
+        raiseOverlayCursorToTopSync()
+    }
+
+    /**
+     * Chạy trực tiếp 100% ỨNG DỤNG ANDROID GỐC CÀI TỪ CH PLAY lên Smart View TV (KHÔNG dùng WebView giả!):
+     * - Gỡ lớp phủ Presentation đang chặn kênh phản chiếu trên Smart View để TV lập tức hiển thị ứng dụng Android gốc full-screen.
+     * - Giữ Thanh tác vụ DeX nổi (`showSystemTaskbarSync`) để người dùng chuyển nhanh giữa các ứng dụng gốc CH Play, mở Kho CH Play hoặc quay về Desktop S24 Ultra!
      */
     private fun projectNativeAppOnSmartViewTv(app: AppItem, ext: Display) {
         hideDexPopupHostSync()
         hideDexBackdropOverlaySync()
         hideOverlayMouseCursorSync()
-        hideSystemTaskbarSync()
+        isMirrorModeActive = true
         val phoneDispId = CoverAppLauncher.resolveActivePhoneDisplayId(this)
-        CoverAppLauncher.launchAppDetailed(
+        val launched = CoverAppLauncher.launchAppDetailed(
             context = this,
             packageName = app.packageName,
             targetDisplayId = phoneDispId,
@@ -734,7 +846,23 @@ class CoverWorkspaceService : Service() {
             activityName = app.activityName,
             allowFallbackToPhone = true
         )
-        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Chiếu trên TV DeX"))
+        if (!launched.launched) {
+            // App chưa được cài trên máy -> mở thẳng CH Play để tải & tự động cài đặt!
+            DexPlayStoreManager.beginPendingAutoInstall(app.packageName, app.label, ext.displayId)
+            launchPlayStoreIntentOnDex(
+                DexPlayStoreManager.buildPlayStoreDetailsIntent(this, app.packageName),
+                ext.displayId,
+                app.label
+            )
+            return
+        }
+        val barDisplay = displayManager.getDisplay(phoneDispId)?.takeIf { it.state == Display.STATE_ON }
+            ?: findActiveCoverDisplay()
+            ?: ext
+        if (Settings.canDrawOverlays(this)) {
+            showSystemTaskbarSync(barDisplay, ext.displayId)
+        }
+        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "App gốc CH Play · TV DeX"))
         CoverSessionStore.notifyMirroredAppLaunched()
     }
 
@@ -961,6 +1089,13 @@ class CoverWorkspaceService : Service() {
             }
         }
 
+        override fun openPlayStoreFromRemote() {
+            mainHandler.post {
+                ensureDexPopupHostSync(extDisplay)
+                dexPopupHost?.togglePlayStore()
+            }
+        }
+
         override fun dismiss() {
             dexModularDisplayId = null
             hideDexPopupHostSync()
@@ -1130,31 +1265,25 @@ class CoverWorkspaceService : Service() {
     ) {
         dexPopupHost?.hide()
         val extDisp = displayManager.getDisplay(extDisplayId)
-        // NHẬN DIỆN THỰC TẾ MÀN HÌNH RỜI V1.3.0:
-        // - Nếu là TV Smart View / Miracast Presentation-only (như [TV] Samsung 7 Series) HOẶC DexDesktopActivity chưa
-        //   có TaskDisplayArea trên màn rời này -> Android sẽ âm thầm nuốt lệnh startActivity nếu không có ADB!
-        // - Giải pháp chuẩn Galaxy S24 Ultra:
-        //   + Nếu ADB đang kết nối -> thử mở APK gốc lên màn rời & xác minh thực tế; nếu TV vẫn là Presentation-only ->
-        //     lập tức mở ngay trong Cửa sổ S24 Ultra DeX (Web PC / Bộ sưu tập / Tệp / Tin nhắn / Máy tính / Ghi chú / Cài đặt)
-        //     NGAY TRÊN TIVI -> 100% cú bấm mở chạy tức thì, KHÔNG BAO GIỜ màn hình đen hay bấm không lên!
+
+        // V1.3.2 — BẮT BUỘC CHẠY 100% TRÊN NỀN APP ANDROID GỐC ĐƯỢC CÀI TỪ CH PLAY (KHÔNG CHẠY WEB GIẢ!):
+        // 1. Nếu ứng dụng CHƯA cài trên máy -> lập tức mở CH Play & tự động bấm Cài đặt!
+        if (!DexPlayStoreManager.isAppInstalled(this, app.packageName)) {
+            DexPlayStoreManager.beginPendingAutoInstall(app.packageName, app.label, extDisplayId)
+            launchPlayStoreIntentOnDex(
+                DexPlayStoreManager.buildPlayStoreDetailsIntent(this, app.packageName),
+                extDisplayId,
+                app.label
+            )
+            return
+        }
+
+        // 2. Xác định màn hình rời là Smart View không dây (Presentation-only) hay màn hình cáp HDMI có TaskDisplayArea
         val isPresentationOnlyDisplay = extDisp != null &&
             (CoverAppLauncher.isWirelessOrMirrorDisplay(extDisp) ||
                 (dexBackdropOverlay?.isShowing == true && DexDesktopActivity.activeDisplayId != extDisplayId))
 
-        fun openInBuiltInS24DexWindow() {
-            val disp = extDisp ?: return
-            mainHandler.post {
-                ensureDexBackdropOverlaySync(disp)
-                ensureDexPopupHostSync(disp)
-                dexPopupHost?.openInDexAppWindow(app, null)
-                CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Cửa sổ S24 Ultra DeX"))
-                systemTaskbar?.refresh()
-                windowCaptionOverlay?.notifyAppLaunched(app.label)
-                raiseOverlayCursorToTopSync()
-            }
-        }
-
-        if (isPresentationOnlyDisplay) {
+        if (isPresentationOnlyDisplay && extDisp != null) {
             if (WirelessAdbEngine.isConnected()) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN &&
                     !com.flipafk.hub.data.BankingAppCompat.isBankingOrSensitiveApp(app.packageName)
@@ -1166,7 +1295,7 @@ class CoverWorkspaceService : Service() {
                     isMirrorDisplay = true
                 ) { adbVerifiedOnTv ->
                     if (adbVerifiedOnTv) {
-                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
+                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "App gốc CH Play · DeX"))
                         mainHandler.post {
                             hideDexBackdropOverlaySync()
                             systemTaskbar?.refresh()
@@ -1174,16 +1303,18 @@ class CoverWorkspaceService : Service() {
                             raiseOverlayCursorToTopSync()
                         }
                     } else {
-                        openInBuiltInS24DexWindow()
+                        // TV Smart View không hỗ trợ TaskDisplayArea riêng -> mở thẳng ứng dụng Android GỐC CH Play lên TV (TUYỆT ĐỐI KHÔNG mở WebView!)
+                        mainHandler.post { projectNativeAppOnSmartViewTv(app, extDisp) }
                     }
                 }
                 return
             }
-            openInBuiltInS24DexWindow()
+            // Không có ADB trên TV Smart View -> mở ngay ứng dụng Android GỐC CH Play trực tiếp lên TV kèm thanh Taskbar DeX nổi!
+            projectNativeAppOnSmartViewTv(app, extDisp)
             return
         }
 
-        // Màn hình rời có dây (HDMI / USB-C DP) có TaskDisplayArea thật -> mở ứng dụng Android gốc độc lập 100%!
+        // 3. Màn hình rời có dây (HDMI / USB-C DP) có TaskDisplayArea thật -> mở ứng dụng Android GỐC CH Play độc lập 100%!
         CoverAppLauncher.launchAppOnExternalDisplay(
             context = this,
             packageName = app.packageName,
@@ -1193,7 +1324,7 @@ class CoverWorkspaceService : Service() {
         ) { res ->
             if (res.launched && res.landedOnTargetDisplay) {
                 CoverSessionStore.recordSession(
-                    WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX")
+                    WindowSessionCard(app.packageName, app.label, "App gốc CH Play · DeX")
                 )
                 if (dexModularDisplayId != extDisplayId) {
                     if (extDisp != null) hideDexForLaunchedApp(extDisp, mirroredOnDefault = false)
@@ -1201,9 +1332,9 @@ class CoverWorkspaceService : Service() {
                 systemTaskbar?.refresh()
                 windowCaptionOverlay?.notifyAppLaunched(app.label)
                 raiseOverlayCursorToTopSync()
-            } else {
-                // Dự phòng an toàn tuyệt đối: vẫn mở ngay trong cửa sổ S24 Ultra DeX trên màn rời thay vì im lặng!
-                openInBuiltInS24DexWindow()
+            } else if (extDisp != null) {
+                // Dự phòng an toàn: vẫn chạy 100% ứng dụng gốc CH Play (KHÔNG chuyển sang bản Web giả!)
+                mainHandler.post { projectNativeAppOnSmartViewTv(app, extDisp) }
             }
         }
     }

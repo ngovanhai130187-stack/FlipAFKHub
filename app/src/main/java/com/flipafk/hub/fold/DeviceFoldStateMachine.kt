@@ -170,6 +170,27 @@ object DeviceFoldStateMachine {
         hingeSensorRegistered = false
     }
 
+    /** Dừng hoàn toàn mọi listener màn hình, cảm biến bản lề & receiver khi người dùng tắt Pixdesk. */
+    fun stop() {
+        if (!started) return
+        started = false
+        manualInnerBrokenConfirmed = false
+        unregisterHingeSensorIfNeeded()
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        if (screenReceiverRegistered) {
+            runCatching { appCtx?.unregisterReceiver(screenPowerReceiver) }
+            screenReceiverRegistered = false
+        }
+        _state.value = FoldMachineSnapshot(
+            mode = DeviceFoldMode.UNFOLDED_NORMAL,
+            innerScreenOn = true,
+            coverScreenOn = false,
+            externalDisplayId = null,
+            manualInnerBrokenLock = false,
+            lastReason = "power_off"
+        )
+    }
+
     /** Tạm ngắt cảm biến bản lề khi màn hình tắt (0% tiêu hao pin/nhiệt nền) và bật lại khi mở màn hình. */
     fun onScreenPowerChanged(isScreenOn: Boolean) {
         if (isScreenOn) {

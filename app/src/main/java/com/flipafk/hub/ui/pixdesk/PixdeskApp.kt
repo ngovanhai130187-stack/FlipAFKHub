@@ -94,6 +94,7 @@ fun PixdeskApp(
     onToggleDexStartMenu: () -> Unit = {},
     onShowDexDesktopClean: () -> Unit = {},
     onToggleCoverService: (Boolean) -> Unit = {},
+    onShutdownPixdeskCompletely: () -> Unit = {},
     onRefreshDisplayProfile: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -799,9 +800,10 @@ fun PixdeskApp(
                                             connectedTargetName = connectedTargetName,
                                             isCoverServiceActive = coverSharedState.isCoverServiceActive,
                                             onToggleMasterEnabled = { enabled ->
-                                                updateSettings(settings.copy(pixdeskEnabled = enabled))
                                                 onToggleCoverService(enabled)
+                                                refreshTogglesAsync()
                                             },
+                                            onShutdownPixdeskCompletely = onShutdownPixdeskCompletely,
                                             onUpdateSettings = ::updateSettings,
                                             onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
                                             onOpenCoverWorkspace = {

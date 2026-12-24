@@ -56,6 +56,7 @@ fun PixdeskHomeWorkspaceScreen(
     connectedTargetName: String,
     isCoverServiceActive: Boolean,
     onToggleMasterEnabled: (Boolean) -> Unit,
+    onShutdownPixdeskCompletely: () -> Unit = {},
     onUpdateSettings: (PixdeskSettings) -> Unit,
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
@@ -95,6 +96,7 @@ fun PixdeskHomeWorkspaceScreen(
             connectedTargetName = connectedTargetName,
             isCoverServiceActive = isCoverServiceActive,
             onToggleMasterEnabled = onToggleMasterEnabled,
+            onShutdownPixdeskCompletely = onShutdownPixdeskCompletely,
             onUpdateSettings = onUpdateSettings,
             onToggleAdvancedCoverBar = onToggleAdvancedCoverBar,
             onOpenCoverWorkspace = onOpenCoverWorkspace,
@@ -209,44 +211,88 @@ fun PixdeskHomeWorkspaceScreen(
             }
         }
 
-        // 1. Thanh công tắc tổng màu Vàng Amber — mở app là kích hoạt ngay Màn ngoài & DeX!
+        // 1. Thanh công tắc tổng Bật / Tắt hoàn toàn Pixdesk (0 chạy ngầm, 0 xung đột app khác!)
         item(key = "home_master_toggle") {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(26.dp))
                     .background(if (settings.pixdeskEnabled) PixdeskColors.ToggleOnAmber else cardBg)
-                    .clickable { onToggleMasterEnabled(!settings.pixdeskEnabled) }
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (settings.pixdeskEnabled) "Đang bật · Màn ngoài & DeX" else "Đang tắt Pixdesk",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (settings.pixdeskEnabled) Color(0xFF111827) else textMain
-                    )
-                    Text(
-                        text = if (settings.pixdeskEnabled) {
-                            if (isCoverServiceActive) "Đã kích hoạt chạy nền khi gập máy & cắm màn rời"
-                            else "Sẵn sàng chạy trên Flex Window & màn hình rời"
-                        } else {
-                            "Gạt bật để kích hoạt toàn bộ tính năng màn ngoài & DeX"
-                        },
-                        fontSize = 11.sp,
-                        color = if (settings.pixdeskEnabled) Color(0xFF334155) else textSub
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleMasterEnabled(!settings.pixdeskEnabled) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (settings.pixdeskEnabled) "Pixdesk đang BẬT · Màn ngoài & DeX" else "Pixdesk đang TẮT hoàn toàn",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (settings.pixdeskEnabled) Color(0xFF0F172A) else textMain
+                        )
+                        Text(
+                            text = if (settings.pixdeskEnabled) {
+                                if (isCoverServiceActive) "Đang sẵn sàng cho Flex Window & Samsung DeX"
+                                else "Gạt tắt hoặc bấm 'Tắt hẳn' để dừng chạy ngầm & tránh xung đột"
+                            } else {
+                                "0 tiến trình chạy ngầm · Đã tắt Trợ năng · Không xung đột Ngân hàng/Game"
+                            },
+                            fontSize = 11.sp,
+                            color = if (settings.pixdeskEnabled) Color(0xFF1E293B) else textSub
+                        )
+                    }
+                    Switch(
+                        checked = settings.pixdeskEnabled,
+                        onCheckedChange = onToggleMasterEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF0F172A),
+                            checkedTrackColor = Color(0x440F172A)
+                        )
                     )
                 }
-                Switch(
-                    checked = settings.pixdeskEnabled,
-                    onCheckedChange = onToggleMasterEnabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF0F172A),
-                        checkedTrackColor = Color(0x440F172A)
-                    )
-                )
+                if (settings.pixdeskEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFFDC2626))
+                            .clickable(onClick = onShutdownPixdeskCompletely)
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Outlined.PowerSettingsNew, null, Modifier.size(16.dp), tint = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Tắt hẳn Pixdesk & Thoát (0 chạy ngầm · 0 xung đột)",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF2563EB))
+                            .clickable { onToggleMasterEnabled(true) }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Outlined.PowerSettingsNew, null, Modifier.size(16.dp), tint = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bật lại Pixdesk ngay", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
             }
         }
 
@@ -659,6 +705,7 @@ private fun AppllamaHomeWorkspaceContent(
     connectedTargetName: String,
     isCoverServiceActive: Boolean,
     onToggleMasterEnabled: (Boolean) -> Unit,
+    onShutdownPixdeskCompletely: () -> Unit = {},
     onUpdateSettings: (PixdeskSettings) -> Unit,
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
@@ -801,14 +848,59 @@ private fun AppllamaHomeWorkspaceContent(
                         )
                     }
 
-                    Switch(
-                        checked = settings.pixdeskEnabled,
-                        onCheckedChange = onToggleMasterEnabled,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = palette.accentInk,
-                            checkedTrackColor = palette.accent
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (settings.pixdeskEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDC2626))
+                                    .clickable(onClick = onShutdownPixdeskCompletely)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Outlined.PowerSettingsNew, "Tắt hẳn Pixdesk", Modifier.size(13.dp), tint = Color.White)
+                                Text("Tắt hẳn", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                            }
+                        }
+                        Switch(
+                            checked = settings.pixdeskEnabled,
+                            onCheckedChange = onToggleMasterEnabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = palette.accentInk,
+                                checkedTrackColor = palette.accent
+                            )
                         )
-                    )
+                    }
+                }
+
+                if (!settings.pixdeskEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF1D4ED8))
+                            .clickable { onToggleMasterEnabled(true) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pixdesk đang TẮT hoàn toàn", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("0 chạy ngầm · Đã dừng Trợ năng · Không xung đột app khác", fontSize = 10.sp, color = Color(0xFFDBEAFE))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                        ) {
+                            Text("Bật lại", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
+                        }
+                    }
                 }
 
                 Text(

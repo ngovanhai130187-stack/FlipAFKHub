@@ -58,7 +58,8 @@ enum class DexPopupKind {
     SEARCH,
     QUICK_PANEL,
     NOTIFICATIONS,
-    APP_WINDOW
+    APP_WINDOW,
+    PLAY_STORE
 }
 
 /**
@@ -80,7 +81,8 @@ class DexOverlayPopupHost(
     private val onExitDesktop: () -> Unit,
     private val onOverscanChanged: (Int) -> Unit = {},
     private val onEnsureCursorOnTop: () -> Unit = {},
-    private val onRequestProjectNativeApp: (AppItem) -> Unit = {}
+    private val onRequestProjectNativeApp: (AppItem) -> Unit = {},
+    private val onOpenPlayStoreIntent: (android.content.Intent, String?) -> Unit = { _, _ -> }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -161,6 +163,16 @@ class DexOverlayPopupHost(
                 hide()
             } else {
                 showNotifications()
+            }
+        }
+    }
+
+    fun togglePlayStore() {
+        mainHandler.post {
+            if (currentKind == DexPopupKind.PLAY_STORE && isShowing) {
+                hide()
+            } else {
+                showPlayStoreWindow()
             }
         }
     }
@@ -420,6 +432,22 @@ class DexOverlayPopupHost(
             header.addView(btn)
         }
         refreshModeButtons()
+
+        header.addView(TextView(ctx).apply {
+            text = "🛍 Tải App CH Play"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = pillBg("#16A34A", 14)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            isClickable = true
+            setOnClickListener { showPlayStoreWindow() }
+        })
 
         header.addView(TextView(ctx).apply {
             text = "✕"
@@ -692,6 +720,22 @@ class DexOverlayPopupHost(
             ellipsize = TextUtils.TruncateAt.END
         })
         header.addView(hdrText)
+        header.addView(TextView(ctx).apply {
+            text = "🛍 Tải App CH Play"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = pillBg("#16A34A", 14)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            isClickable = true
+            setOnClickListener { showPlayStoreWindow() }
+        })
+
         header.addView(TextView(ctx).apply {
             text = "✕"
             textSize = 13f
@@ -1133,6 +1177,22 @@ class DexOverlayPopupHost(
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
+        header.addView(TextView(ctx).apply {
+            text = "🛍 Tải App CH Play"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = pillBg("#16A34A", 14)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+            isClickable = true
+            setOnClickListener { showPlayStoreWindow() }
+        })
+
         header.addView(TextView(ctx).apply {
             text = "✕"
             textSize = 13f
@@ -2054,6 +2114,306 @@ class DexOverlayPopupHost(
             p.contains("baomoi") -> "https://baomoi.com"
             else -> null
         }
+    }
+
+    /**
+     * Kho Ứng Dụng CH Play chuẩn Samsung DeX (V1.3.2):
+     * - Cho phép tìm kiếm, tự động mở CH Play & tự bấm Cài đặt bất kỳ ứng dụng/game Android gốc nào từ Google Play Store.
+     * - Mọi ứng dụng đã cài sẽ khởi chạy bằng 100% NỀN APP GỐC CH PLAY (không dùng bản web giả).
+     */
+    private fun showPlayStoreWindow(initialCategory: String = "Tất cả") {
+        hide()
+        currentKind = DexPopupKind.PLAY_STORE
+        val (winW, winH, xPos, yPos) = computeNativeWindowGeometry()
+        var selectedCat = initialCategory
+
+        val frame = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = buildGlassPanelBg()
+        }
+
+        // Header xanh CH Play / S24 Ultra
+        val titleBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(14), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FF0F766E"), Color.parseColor("#FF1D4ED8"))
+            ).apply {
+                cornerRadii = floatArrayOf(dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), 0f, 0f, 0f, 0f)
+            }
+        }
+        val titleCol = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(ctx).apply {
+            text = "🛍 Kho Ứng Dụng CH Play · Cài & Chạy App Gốc DeX"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        val statusTv = TextView(ctx).apply {
+            val st = DexPlayStoreManager.state.value
+            text = st.statusMessage ?: "Mọi ứng dụng chạy 100% app gốc cài từ CH Play (không dùng web giả)"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CCFBF1"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        titleCol.addView(statusTv)
+        titleBar.addView(titleCol)
+
+        val autoClickBtn = TextView(ctx).apply {
+            fun refreshAutoLabel() {
+                val on = DexPlayStoreManager.state.value.autoClickInstallEnabled
+                text = if (on) "⚡ Tự bấm Cài: BẬT" else "⚡ Tự bấm Cài: TẮT"
+                background = pillBg(if (on) "#16A34A" else "#38FFFFFF", 14)
+            }
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(6)
+            }
+            refreshAutoLabel()
+            isClickable = true
+            setOnClickListener {
+                DexPlayStoreManager.setAutoClickInstallEnabled(!DexPlayStoreManager.state.value.autoClickInstallEnabled)
+                refreshAutoLabel()
+            }
+        }
+        titleBar.addView(autoClickBtn)
+
+        titleBar.addView(TextView(ctx).apply {
+            text = "▶ Mở CH Play"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            background = pillBg("#2563EB", 14)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(6)
+            }
+            isClickable = true
+            setOnClickListener {
+                hide()
+                onOpenPlayStoreIntent(DexPlayStoreManager.buildPlayStoreHomeIntent(hostContext), "CH Play")
+            }
+        })
+
+        titleBar.addView(TextView(ctx).apply {
+            text = "✕"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = pillBg("#CCDC2626", 14)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            isClickable = true
+            setOnClickListener { hide() }
+        })
+        frame.addView(titleBar)
+
+        val body = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+
+        // Ô tìm bất kỳ ứng dụng / game nào trên CH Play
+        val searchRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val queryEdit = EditText(ctx).apply {
+            hint = "Nhập tên bất kỳ ứng dụng hoặc game để tìm & tải trên CH Play..."
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            isSingleLine = true
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = pillBg("#24FFFFFF", 16)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener { setTempFocusable(true); requestFocus() }
+        }
+        searchInput = queryEdit
+        searchRow.addView(queryEdit)
+        searchRow.addView(TextView(ctx).apply {
+            text = "🔍 Tìm trên CH Play"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = pillBg("#2563EB", 16)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
+            isClickable = true
+            setOnClickListener {
+                val q = queryEdit.text?.toString()?.trim().orEmpty()
+                if (q.isNotBlank()) {
+                    hide()
+                    onOpenPlayStoreIntent(DexPlayStoreManager.buildPlayStoreSearchIntent(hostContext, q), "Tìm '$q' trên CH Play")
+                } else {
+                    hide()
+                    onOpenPlayStoreIntent(DexPlayStoreManager.buildPlayStoreHomeIntent(hostContext), "CH Play")
+                }
+            }
+        })
+        body.addView(searchRow)
+
+        // Hàng danh mục lọc nhanh
+        val catsRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val listContainer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        fun renderCatalog() {
+            listContainer.removeAllViews()
+            val items = DexPlayStoreManager.catalog.filter {
+                selectedCat == "Tất cả" || it.category == selectedCat
+            }
+            val cols = if (winW >= dp(680)) 2 else 1
+            items.chunked(cols).forEach { rowItems ->
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                }
+                rowItems.forEach { entry ->
+                    val installed = DexPlayStoreManager.isAppInstalled(hostContext, entry.packageName)
+                    val cardItem = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor(if (installed) "#2B10B981" else "#24FFFFFF"))
+                            cornerRadius = dp(16).toFloat()
+                            setStroke(dp(1), Color.parseColor(if (installed) "#6634D399" else "#4093C5FD"))
+                        }
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            marginEnd = dp(8)
+                        }
+                    }
+                    cardItem.addView(TextView(ctx).apply {
+                        text = entry.badge
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        gravity = Gravity.CENTER
+                        background = pillBg(if (installed) "#059669" else "#2563EB", 12)
+                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+                    })
+                    val infoCol = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                    }
+                    infoCol.addView(TextView(ctx).apply {
+                        text = entry.name
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    infoCol.addView(TextView(ctx).apply {
+                        text = entry.description
+                        textSize = 10.5f
+                        setTextColor(Color.parseColor("#CBD5E1"))
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    cardItem.addView(infoCol)
+                    cardItem.addView(TextView(ctx).apply {
+                        text = if (installed) "▶ Mở App" else "⬇ Cài CH Play"
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        gravity = Gravity.CENTER
+                        setPadding(dp(10), dp(7), dp(10), dp(7))
+                        background = pillBg(if (installed) "#059669" else "#2563EB", 12)
+                        isClickable = true
+                        setOnClickListener {
+                            if (installed) {
+                                val realApp = AppItem(
+                                    packageName = entry.packageName,
+                                    label = entry.name,
+                                    isPinned = false
+                                )
+                                hide()
+                                onLaunchApp(realApp, getPlacement())
+                            } else {
+                                DexPlayStoreManager.beginPendingAutoInstall(
+                                    packageName = entry.packageName,
+                                    appLabel = entry.name,
+                                    targetDisplayId = display.displayId
+                                )
+                                hide()
+                                onOpenPlayStoreIntent(
+                                    DexPlayStoreManager.buildPlayStoreDetailsIntent(hostContext, entry.packageName),
+                                    entry.name
+                                )
+                            }
+                        }
+                    })
+                    row.addView(cardItem)
+                }
+                repeat(cols - rowItems.size) {
+                    row.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                }
+                listContainer.addView(row)
+            }
+        }
+
+        val catButtons = mutableMapOf<String, TextView>()
+        listOf("Tất cả", "Giải trí", "Công việc", "Mạng XH", "Bản đồ & AI").forEach { cat ->
+            val btn = TextView(ctx).apply {
+                text = cat
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6)
+                }
+                isClickable = true
+                setOnClickListener {
+                    selectedCat = cat
+                    catButtons.forEach { (k, tv) ->
+                        tv.background = pillBg(if (k == selectedCat) "#2563EB" else "#2AFFFFFF", 14)
+                    }
+                    renderCatalog()
+                }
+            }
+            btn.background = pillBg(if (cat == selectedCat) "#2563EB" else "#2AFFFFFF", 14)
+            catButtons[cat] = btn
+            catsRow.addView(btn)
+        }
+        body.addView(catsRow)
+
+        renderCatalog()
+        val scroll = ScrollView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(listContainer)
+        }
+        activeScrollView = scroll
+        body.addView(scroll)
+        frame.addView(body)
+
+        attachPopupWindow(frame, winW, winH, xPos, yPos, initialFocusable = false)
     }
 
     private data class Quad(val a: Int, val b: Int, val c: Int, val d: Int)

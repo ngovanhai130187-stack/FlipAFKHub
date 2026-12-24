@@ -61,6 +61,13 @@ object DexPeripheralManager {
         refreshDevices()
     }
 
+    fun stop() {
+        if (started.compareAndSet(true, false)) {
+            runCatching { inputManager?.unregisterInputDeviceListener(deviceListener) }
+        }
+        inputManager = null
+    }
+
     fun refreshDevices() {
         val im = inputManager ?: return
         val usbMice = mutableListOf<String>()

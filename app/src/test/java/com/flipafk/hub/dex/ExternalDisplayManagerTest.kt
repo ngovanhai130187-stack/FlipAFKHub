@@ -180,4 +180,31 @@ class ExternalDisplayManagerTest {
         )
         assertEquals(allPkgs, visibleAll)
     }
+
+    @Test
+    fun v132_dexPlayStoreAutoInstallFlowAndOfficialButtonLabels() {
+        assertTrue(DexPlayStoreManager.catalog.size >= 20)
+        assertTrue(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Cài đặt"))
+        assertTrue(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Install"))
+        assertTrue(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Cập nhật"))
+        assertTrue(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Update"))
+        assertFalse(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Gỡ cài đặt"))
+        assertFalse(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Uninstall"))
+
+        DexPlayStoreManager.clearPendingAutoInstall()
+        DexPlayStoreManager.setAutoClickInstallEnabled(true)
+        assertFalse(DexPlayStoreManager.hasActiveAutoClickWindow())
+
+        DexPlayStoreManager.beginPendingAutoInstall("com.google.android.youtube", "YouTube", 2)
+        assertTrue(DexPlayStoreManager.hasActiveAutoClickWindow())
+
+        DexPlayStoreManager.markAutoClickFired()
+        assertFalse(DexPlayStoreManager.hasActiveAutoClickWindow())
+
+        val (shouldAutoLaunch, label, dispId) = DexPlayStoreManager.onPackageInstalled("com.google.android.youtube")
+        assertTrue(shouldAutoLaunch)
+        assertEquals("YouTube", label)
+        assertEquals(2, dispId)
+        assertEquals(null, DexPlayStoreManager.state.value.pendingPackageName)
+    }
 }

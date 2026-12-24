@@ -65,6 +65,10 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
         super.onListenerConnected()
         instanceRef = WeakReference(this)
         _isConnected.value = true
+        if (!com.flipafk.hub.data.AppRepository.settingsFlow.value.pixdeskEnabled) {
+            unregisterMediaSessionObserver()
+            return
+        }
         registerMediaSessionObserver()
         scheduleRefresh(force = true)
     }
@@ -84,10 +88,12 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (!com.flipafk.hub.data.AppRepository.settingsFlow.value.pixdeskEnabled) return
         scheduleRefresh(force = false)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (!com.flipafk.hub.data.AppRepository.settingsFlow.value.pixdeskEnabled) return
         scheduleRefresh(force = false)
     }
 
@@ -335,7 +341,25 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
         val mediaSnapshot: StateFlow<MediaPlaybackSnapshot> = _mediaSnapshot.asStateFlow()
 
         fun refreshNow() {
+            if (!com.flipafk.hub.data.AppRepository.settingsFlow.value.pixdeskEnabled) return
             instanceRef?.get()?.scheduleRefresh(force = true)
+        }
+
+        /** Tạm dừng hoàn toàn theo dõi thông báo & MediaSession khi người dùng tắt Pixdesk (0 chạy ngầm). */
+        fun pauseForPowerOff() {
+            val svc = instanceRef?.get() ?: return
+            svc.mainHandler.post {
+                svc.unregisterMediaSessionObserver()
+                _notifications.value = emptyList()
+            }
+        }
+
+        fun resumeFromPowerOn() {
+            val svc = instanceRef?.get() ?: return
+            svc.mainHandler.post {
+                svc.registerMediaSessionObserver()
+                svc.scheduleRefresh(force = true)
+            }
         }
 
         fun dismissNotification(key: String) {

@@ -76,6 +76,18 @@ object SnapdragonThermalRamGovernor {
         }
     }
 
+    fun stop() {
+        if (!started) return
+        started = false
+        val ctx = appCtx
+        val listener = thermalListenerRef
+        thermalListenerRef = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && ctx != null && listener is PowerManager.OnThermalStatusChangedListener) {
+            val pm = runCatching { ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager }.getOrNull()
+            runCatching { pm?.removeThermalStatusListener(listener) }
+        }
+    }
+
     fun refreshNow() {
         val ctx = appCtx ?: return
         val pm = runCatching { ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager }.getOrNull()

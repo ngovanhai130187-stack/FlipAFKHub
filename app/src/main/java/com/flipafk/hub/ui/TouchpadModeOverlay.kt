@@ -968,8 +968,8 @@ fun TouchpadModeOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xF00B101B))
-                        .border(1.dp, Color(0xFF1F2A3E), RoundedCornerShape(22.dp))
+                        .background(Color(0xF0142D57))
+                        .border(1.dp, Color(0x6693C5FD), RoundedCornerShape(22.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1077,7 +1077,12 @@ fun TouchpadModeOverlay(
                             showQuickDockSheet = false
                             onToggleDexStartMenu()
                         }
-                        SamsungDockMiniBtn(Icons.Outlined.Tune, "Bảng nhanh", Modifier.weight(1f)) {
+                        SamsungDockMiniBtn(Icons.Outlined.ShoppingBag, "CH Play", Modifier.weight(1f)) {
+                            showQuickDockSheet = false
+                            CoverWorkspaceService.activeDexPresentation?.openPlayStoreFromRemote()
+                            subtleStatusText = "Đang mở Kho CH Play trên DeX"
+                        }
+                        SamsungDockMiniBtn(Icons.Outlined.Tune, "Nhanh", Modifier.weight(1f)) {
                             showQuickDockSheet = false
                             onToggleDexQuickPanel()
                         }

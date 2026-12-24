@@ -54,7 +54,8 @@ class DexDesktopBackdropOverlay(
     private val onOpenAppsDrawer: () -> Unit,
     private val onOpenSearch: () -> Unit,
     private val onOpenQuickPanel: () -> Unit,
-    private val onOpenAlilyAi: () -> Unit
+    private val onOpenAlilyAi: () -> Unit,
+    private val onOpenPlayStore: () -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -235,6 +236,7 @@ class DexDesktopBackdropOverlay(
             }
             listOf(
                 "⊞ Ứng dụng" to onOpenAppsDrawer,
+                "🛍 Kho CH Play" to onOpenPlayStore,
                 "🔍 Tìm" to onOpenSearch,
                 "✦ Alily AI" to onOpenAlilyAi,
                 "🎨 Đổi nền" to { cycleWallpaperTheme() },

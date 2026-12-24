@@ -94,6 +94,7 @@ interface DexDesktopHost {
     fun handleBackFromRemote(): Boolean
     fun launchAppFromRemote(app: AppItem)
     fun openAlilyAiFromRemote()
+    fun openPlayStoreFromRemote() {}
     fun dismiss()
 }
 
