@@ -151,4 +151,33 @@ class ExternalDisplayManagerTest {
             assertTrue("Preset ${preset.id} must not be pure black", preset.bottomRightHex != 0xFF000000L)
         }
     }
+
+    @Test
+    fun v131_toggleHiddenAppsRemovesAndRestoresAcrossPhoneCoverAndDex() {
+        val allPkgs = listOf("com.android.chrome", "com.zing.zalo", "com.game.clutter", "com.app.unused")
+        val afterHide = setOf("com.game.clutter", "com.app.unused")
+        val visibleAfterHide = DexAppCompatibilityFilter.filterCompatiblePackagesPure(
+            packages = allPkgs,
+            hiddenPackages = afterHide,
+            runtimeBlockedPackages = emptySet()
+        )
+        assertEquals(listOf("com.android.chrome", "com.zing.zalo"), visibleAfterHide)
+
+        // Bật hiện lại 1 app
+        val afterUnhideOne = afterHide - "com.game.clutter"
+        val visibleAfterUnhideOne = DexAppCompatibilityFilter.filterCompatiblePackagesPure(
+            packages = allPkgs,
+            hiddenPackages = afterUnhideOne,
+            runtimeBlockedPackages = emptySet()
+        )
+        assertEquals(listOf("com.android.chrome", "com.zing.zalo", "com.game.clutter"), visibleAfterUnhideOne)
+
+        // Hiện lại tất cả
+        val visibleAll = DexAppCompatibilityFilter.filterCompatiblePackagesPure(
+            packages = allPkgs,
+            hiddenPackages = emptySet(),
+            runtimeBlockedPackages = emptySet()
+        )
+        assertEquals(allPkgs, visibleAll)
+    }
 }

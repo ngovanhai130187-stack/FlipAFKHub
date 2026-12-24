@@ -20,6 +20,9 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -814,38 +817,153 @@ fun PixdeskHiddenAppsDialog(
     allApps: List<AppItem>,
     hiddenPackages: Set<String>,
     onToggleHidden: (String) -> Unit,
+    onUnhideAll: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("ALL") }
+    val hiddenCount = remember(allApps, hiddenPackages) { allApps.count { it.packageName in hiddenPackages } }
+    val visibleCount = allApps.size - hiddenCount
+    val filteredApps = remember(allApps, hiddenPackages, query, filter) {
+        val q = query.trim().lowercase()
+        allApps.filter { app ->
+            val matchFilter = when (filter) {
+                "VISIBLE" -> app.packageName !in hiddenPackages
+                "HIDDEN" -> app.packageName in hiddenPackages
+                else -> true
+            }
+            val matchQuery = q.isEmpty() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q)
+            matchFilter && matchQuery
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.fillMaxSize(0.92f),
             shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface
+            color = Color(0xFFF6FAFF),
+            contentColor = Color(0xFF0F172A)
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Ứng dụng đã ẩn (${hiddenPackages.size})", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Đóng") }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tắt / Mở ẩn ứng dụng", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                        Text("Đang hiện $visibleCount · Đã ẩn $hiddenCount ứng dụng", fontSize = 11.sp, color = Color(0xFF475569))
+                    }
+                    if (hiddenCount > 0) {
+                        TextButton(onClick = onUnhideAll, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text("Hiện tất cả", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2563EB))
+                        }
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, "Đóng", tint = Color(0xFF0F172A)) }
                 }
+
                 Spacer(Modifier.height(6.dp))
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Tìm tên ứng dụng...", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Outlined.Close, "Xoá", Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        Triple("ALL", "Tất cả", allApps.size),
+                        Triple("VISIBLE", "Đang hiện", visibleCount),
+                        Triple("HIDDEN", "Đã ẩn", hiddenCount)
+                    ).forEach { (id, title, cnt) ->
+                        val sel = filter == id
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (sel) Color(0xFF2563EB) else Color(0xFFE2EEFF))
+                                .clickable { filter = id }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "$title ($cnt)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sel) Color.White else Color(0xFF1E3A5F)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Gạt TẮT để ẩn bớt ứng dụng khỏi giao diện app · Gạt BẬT để hiện lại ngay",
+                    fontSize = 10.5.sp,
+                    color = Color(0xFF64748B)
+                )
+                Spacer(Modifier.height(8.dp))
+
                 LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(allApps, key = { "hid_${it.packageName}" }) { app ->
-                        val isHidden = app.packageName in hiddenPackages
+                    items(filteredApps, key = { "hid_${it.packageName}" }) { app ->
+                        val isVisible = app.packageName !in hiddenPackages
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isVisible) Color.White else Color(0xFFEFF4FB))
+                                .border(1.dp, Color(0x221D4ED8), RoundedCornerShape(16.dp))
                                 .clickable { onToggleHidden(app.packageName) }
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
                             cachedImg?.let {
-                                Image(bitmap = it, contentDescription = null, modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
+                                Image(
+                                    bitmap = it,
+                                    contentDescription = null,
+                                    alpha = if (isVisible) 1f else 0.45f,
+                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
+                                )
                             }
                             Spacer(Modifier.width(10.dp))
-                            Text(app.label, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                            Switch(checked = isHidden, onCheckedChange = { onToggleHidden(app.packageName) })
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = app.label,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isVisible) Color(0xFF0F172A) else Color(0xFF64748B),
+                                    maxLines = 1
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(
+                                        imageVector = if (isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = if (isVisible) Color(0xFF2563EB) else Color(0xFF94A3B8)
+                                    )
+                                    Text(
+                                        text = if (isVisible) "Đang hiện" else "Đã ẩn",
+                                        fontSize = 10.5.sp,
+                                        color = if (isVisible) Color(0xFF2563EB) else Color(0xFF94A3B8)
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = isVisible,
+                                onCheckedChange = { onToggleHidden(app.packageName) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF2563EB)
+                                )
+                            )
                         }
                     }
                 }

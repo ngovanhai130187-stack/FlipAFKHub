@@ -60,6 +60,7 @@ fun PixdeskHomeWorkspaceScreen(
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
+    onOpenHiddenApps: () -> Unit = {},
     onOpenWallpaper: () -> Unit = {},
     onOpenPermissionWizard: () -> Unit,
     onCycleUiStyle: () -> Unit = {},
@@ -98,6 +99,7 @@ fun PixdeskHomeWorkspaceScreen(
             onToggleAdvancedCoverBar = onToggleAdvancedCoverBar,
             onOpenCoverWorkspace = onOpenCoverWorkspace,
             onOpenCoverAppsPicker = onOpenCoverAppsPicker,
+            onOpenHiddenApps = onOpenHiddenApps,
             onOpenWallpaper = onOpenWallpaper,
             onOpenPermissionWizard = onOpenPermissionWizard,
             onCycleUiStyle = onCycleUiStyle,
@@ -508,11 +510,17 @@ fun PixdeskHomeWorkspaceScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
                             .background(btnBg)
-                            .clickable(onClick = onOpenCoverAppsPicker)
+                            .clickable(onClick = onOpenHiddenApps)
                             .padding(vertical = 8.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("App ($coverAppCount)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 1)
+                        Text(
+                            text = if (settings.hiddenPackages.isNotEmpty()) "Ẩn app (${settings.hiddenPackages.size})" else "Ẩn app",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textMain,
+                            maxLines = 1
+                        )
                     }
                     Box(
                         modifier = Modifier
@@ -655,6 +663,7 @@ private fun AppllamaHomeWorkspaceContent(
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
+    onOpenHiddenApps: () -> Unit = {},
     onOpenWallpaper: () -> Unit = {},
     onOpenPermissionWizard: () -> Unit,
     onCycleUiStyle: () -> Unit,
@@ -881,12 +890,12 @@ private fun AppllamaHomeWorkspaceContent(
                         onClick = { onToggleInnerLock(!settings.innerTouchLocked) }
                     )
                     AppllamaMiniActionChip(
-                        icon = Icons.Outlined.Apps,
-                        label = "App ($coverAppCount)",
-                        active = false,
+                        icon = Icons.Outlined.VisibilityOff,
+                        label = if (settings.hiddenPackages.isNotEmpty()) "Ẩn (${settings.hiddenPackages.size})" else "Ẩn app",
+                        active = settings.hiddenPackages.isNotEmpty(),
                         palette = palette,
                         modifier = Modifier.weight(1f),
-                        onClick = onOpenCoverAppsPicker
+                        onClick = onOpenHiddenApps
                     )
                 }
 

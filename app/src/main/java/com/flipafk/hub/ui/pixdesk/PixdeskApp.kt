@@ -809,6 +809,7 @@ fun PixdeskApp(
                                                 onOpenCoverWorkspace()
                                             },
                                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },
+                                            onOpenHiddenApps = { showHiddenAppsDialog = true },
                                             onOpenWallpaper = { showWallpaperDialog = true },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
                                             onCycleUiStyle = ::cycleUiStyleQuick,
@@ -1005,6 +1006,9 @@ fun PixdeskApp(
                             val next = settings.hiddenPackages.toMutableSet()
                             if (!next.add(pkg)) next.remove(pkg)
                             updateSettings(settings.copy(hiddenPackages = next))
+                        },
+                        onUnhideAll = {
+                            updateSettings(settings.copy(hiddenPackages = emptySet()))
                         },
                         onDismiss = { showHiddenAppsDialog = false }
                     )

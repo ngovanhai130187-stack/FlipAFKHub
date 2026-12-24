@@ -202,6 +202,8 @@ fun CoverWorkspaceScreen(
     var showCoverWirelessAdbDialog by remember { mutableStateOf(false) }
     var showCoverPermissionWizard by remember { mutableStateOf(false) }
     var editingCoverTools by remember { mutableStateOf(false) }
+    var isCoverManageHiddenMode by remember { mutableStateOf(false) }
+    var coverHiddenFilter by remember { mutableStateOf("ALL") }
 
     val sharedState by CoverSessionStore.state.collectAsState()
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
@@ -753,7 +755,7 @@ fun CoverWorkspaceScreen(
                             )
                         }
 
-                        // Nút kéo xuống One UI 9 Quick Panel (1 chạm) + 3 tab gọn (ĐÃ BỎ VUỐT NGANG ĐIỀU KHIỂN!)
+                        // Nút kéo xuống One UI 9 Quick Panel + nút Bật/Tắt ẩn app + 3 tab gọn
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(18.dp))
@@ -764,9 +766,28 @@ fun CoverWorkspaceScreen(
                             CoverNavBtn(Icons.Outlined.KeyboardArrowDown, false, isDark) {
                                 topPullController.openQuick(PullChannel.QUICK_PANEL, expanded = true)
                             }
-                            CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0, isDark) { smoothGoToCoverPage(0) }
-                            CoverNavBtn(Icons.Outlined.ViewCarousel, pagerState.targetPage == 1, isDark) { smoothGoToCoverPage(1) }
-                            CoverNavBtn(Icons.Outlined.Home, pagerState.targetPage == 2, isDark) { smoothGoToCoverPage(2) }
+                            CoverNavBtn(
+                                icon = if (isCoverManageHiddenMode) Icons.Outlined.Check else Icons.Outlined.VisibilityOff,
+                                selected = isCoverManageHiddenMode,
+                                isDark = isDark
+                            ) {
+                                isCoverManageHiddenMode = !isCoverManageHiddenMode
+                                if (isCoverManageHiddenMode && pagerState.targetPage != 0) {
+                                    smoothGoToCoverPage(0)
+                                }
+                            }
+                            CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0 && !isCoverManageHiddenMode, isDark) {
+                                isCoverManageHiddenMode = false
+                                smoothGoToCoverPage(0)
+                            }
+                            CoverNavBtn(Icons.Outlined.ViewCarousel, pagerState.targetPage == 1, isDark) {
+                                isCoverManageHiddenMode = false
+                                smoothGoToCoverPage(1)
+                            }
+                            CoverNavBtn(Icons.Outlined.Home, pagerState.targetPage == 2, isDark) {
+                                isCoverManageHiddenMode = false
+                                smoothGoToCoverPage(2)
+                            }
                         }
                     }
 
@@ -920,6 +941,140 @@ fun CoverWorkspaceScreen(
                                         }
                                     }
 
+                                    if (isCoverManageHiddenMode) {
+                                        val coverHiddenCount = allApps.count { it.packageName in settings.hiddenPackages }
+                                        val coverVisibleCount = allApps.size - coverHiddenCount
+                                        val filteredCoverManage = remember(allApps, settings.hiddenPackages, coverHiddenFilter) {
+                                            when (coverHiddenFilter) {
+                                                "VISIBLE" -> allApps.filter { it.packageName !in settings.hiddenPackages }
+                                                "HIDDEN" -> allApps.filter { it.packageName in settings.hiddenPackages }
+                                                else -> allApps
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Tắt/Mở ẩn app · Đã ẩn $coverHiddenCount",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = textMain,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    if (coverHiddenCount > 0) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(btnBg)
+                                                                .clickable { updateSettings(settings.copy(hiddenPackages = emptySet())) }
+                                                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                        ) {
+                                                            Text("Hiện hết", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2563EB))
+                                                        }
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(Color(0xFF2563EB))
+                                                            .clickable { isCoverManageHiddenMode = false }
+                                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    ) {
+                                                        Text("Xong", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                    }
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                listOf(
+                                                    Triple("ALL", "Tất cả", allApps.size),
+                                                    Triple("VISIBLE", "Hiện", coverVisibleCount),
+                                                    Triple("HIDDEN", "Đã ẩn", coverHiddenCount)
+                                                ).forEach { (id, lbl, cnt) ->
+                                                    val sel = coverHiddenFilter == id
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(if (sel) Color(0xFF2563EB) else cardBg)
+                                                            .clickable { coverHiddenFilter = id }
+                                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "$lbl ($cnt)",
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (sel) Color.White else textMain
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            LazyColumn(
+                                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                contentPadding = PaddingValues(bottom = 16.dp)
+                                            ) {
+                                                items(filteredCoverManage, key = { "cov_hid_${it.packageName}" }) { app ->
+                                                    val isVisible = app.packageName !in settings.hiddenPackages
+                                                    val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(if (isVisible) cardBg else cardBg.copy(alpha = 0.55f))
+                                                            .clickable {
+                                                                val next = settings.hiddenPackages.toMutableSet()
+                                                                if (!next.add(app.packageName)) next.remove(app.packageName)
+                                                                updateSettings(settings.copy(hiddenPackages = next))
+                                                            }
+                                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        cachedImg?.let {
+                                                            Image(
+                                                                bitmap = it,
+                                                                contentDescription = app.label,
+                                                                contentScale = ContentScale.Fit,
+                                                                alpha = if (isVisible) 1f else 0.45f,
+                                                                modifier = Modifier.size(28.dp)
+                                                            )
+                                                        }
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = app.label,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (isVisible) textMain else textSub,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = if (isVisible) "Đang hiện" else "Đã ẩn",
+                                                                fontSize = 9.sp,
+                                                                color = if (isVisible) Color(0xFF2563EB) else textSub
+                                                            )
+                                                        }
+                                                        Switch(
+                                                            checked = isVisible,
+                                                            onCheckedChange = {
+                                                                val next = settings.hiddenPackages.toMutableSet()
+                                                                if (!next.add(app.packageName)) next.remove(app.packageName)
+                                                                updateSettings(settings.copy(hiddenPackages = next))
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
                                     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                         val maxColsByWidth = ((maxWidth.value - 2f) / (iconSize.value + 10f)).toInt().coerceIn(3, 5)
                                         val effectiveCols = minOf(coverCols, maxColsByWidth)
@@ -942,7 +1097,17 @@ fun CoverWorkspaceScreen(
                                                                 .weight(1f)
                                                                 .clip(RoundedCornerShape(14.dp))
                                                                 .background(Color.Transparent)
-                                                                .clickable { launchOnFlex(app) }
+                                                                .combinedClickable(
+                                                                    onClick = { launchOnFlex(app) },
+                                                                    onLongClick = {
+                                                                        updateSettings(settings.copy(hiddenPackages = settings.hiddenPackages + app.packageName))
+                                                                        Toast.makeText(
+                                                                            context,
+                                                                            "Đã ẩn '${app.label}' · Bấm biểu tượng con mắt ở trên để hiện lại",
+                                                                            Toast.LENGTH_SHORT
+                                                                        ).show()
+                                                                    }
+                                                                )
                                                                 .padding(vertical = 3.dp, horizontal = 2.dp),
                                                             horizontalAlignment = Alignment.CenterHorizontally
                                                         ) {
@@ -978,6 +1143,7 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -1128,7 +1294,7 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Full Cover OS · V1.3.0",
+                                                text = "Full Cover OS · V1.3.1",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = textMain
