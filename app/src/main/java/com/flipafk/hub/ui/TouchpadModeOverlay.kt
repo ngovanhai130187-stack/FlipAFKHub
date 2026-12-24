@@ -821,7 +821,7 @@ fun TouchpadModeOverlay(
             )
 
             // Hướng dẫn chìm tối giản (tự mờ đi ngay khi chạm vào bề mặt điều khiển!)
-            AnimatedVisibility(visible = !hasTouchedOnce, enter = fadeIn(), exit = fadeOut()) {
+            androidx.compose.animation.AnimatedVisibility(visible = !hasTouchedOnce, enter = fadeIn(), exit = fadeOut()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -859,7 +859,7 @@ fun TouchpadModeOverlay(
             }
 
             // Viên thuốc trạng thái phản hồi tinh tế (tự ẩn sau 1.5s)
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = subtleStatusText.isNotEmpty(),
                 enter = fadeIn(),
                 exit = fadeOut(),
