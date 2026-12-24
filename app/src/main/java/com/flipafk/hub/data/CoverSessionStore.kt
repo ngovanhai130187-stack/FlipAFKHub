@@ -89,8 +89,15 @@ object CoverSessionStore {
     }
 
     fun markPixdeskCoverActive() {
-        _state.update {
-            it.copy(
+        val now = System.currentTimeMillis()
+        _state.update { current ->
+            // CHỐNG LẮC LƯ / CHUYỂN CẢNH KÉP V1.2.2:
+            // Nếu người dùng VỪA bấm mở một ứng dụng trên màn ngoài trong vòng 5.5 giây gần đây,
+            // TUYỆT ĐỐI KHÔNG xoá `lastCoverUserAppLaunchMs` khi nhận sự kiện đuôi từ Pixdesk (làm Accessibility nhảy ngược về giao diện ngoài)!
+            if (current.lastCoverUserAppLaunchMs > 0L && (now - current.lastCoverUserAppLaunchMs) < 5_500L) {
+                return@update current
+            }
+            current.copy(
                 lastCoverUserAppPkg = null,
                 lastCoverUserAppLaunchMs = 0L,
                 lastCoverUserAppSeenMs = 0L,

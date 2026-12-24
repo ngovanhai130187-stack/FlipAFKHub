@@ -420,6 +420,9 @@ class CoverWorkspaceService : Service() {
         val now = System.currentTimeMillis()
         if (now - coverState.lastCoverUserAppLaunchMs < 20_000L) return
         if (!coverState.lastCoverUserAppPkg.isNullOrBlank() && (now - coverState.lastCoverUserAppSeenMs) < 180_000L) return
+        // Nếu Pixdesk (MainActivity hoặc CoverActivity) đang hiển thị sẵn ở tiền cảnh -> không mở chồng CoverActivity gây lắc cảnh!
+        val fgAct = CoverAppLauncher.getForegroundActivity()
+        if (fgAct != null && !fgAct.isFinishing && !fgAct.isDestroyed) return
 
         val cover = findActiveCoverDisplay() ?: return
         val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
@@ -1039,14 +1042,12 @@ class CoverWorkspaceService : Service() {
                 windowCaptionOverlay?.notifyAppLaunched(app.label)
                 raiseOverlayCursorToTopSync()
             } else {
-                // V1.2.1: Ứng dụng bị chặn trên màn rời -> tự ẩn khỏi danh sách DeX, TUYỆT ĐỐI KHÔNG phản chiếu hay mở ngược lên điện thoại!
-                com.flipafk.hub.dex.DexAppCompatibilityFilter.recordBlockedOnDisplay(this, extDisplayId, app.packageName)
+                // V1.2.2: KHÔNG ẩn nhầm ứng dụng người dùng & KHÔNG phản chiếu ngược về điện thoại!
                 mainHandler.post {
-                    systemTaskbar?.refresh()
                     Toast.makeText(
                         this,
-                        res.message ?: "Đã ẩn ${app.label} (bị hạn chế trên màn hình rời DeX).",
-                        Toast.LENGTH_SHORT
+                        res.message ?: "Chưa mở được ${app.label} trên màn rời — hãy kết nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk.",
+                        Toast.LENGTH_LONG
                     ).show()
                 }
             }

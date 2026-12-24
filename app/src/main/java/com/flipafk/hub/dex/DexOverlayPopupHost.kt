@@ -845,8 +845,11 @@ class DexOverlayPopupHost(
                 hide()
                 mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 160L)
             },
-            S24CircleToggle("✦", "Alily AI", false) {
-                openWebUrlInDexWindow("https://gemini.google.com", "Alily AI · Samsung DeX", null)
+            S24CircleToggle("DeX+", "DeX Gốc", WirelessAdbEngine.isConnected()) {
+                hide()
+                WirelessAdbEngine.launchNativeSamsungDexLauncherAsync(display.displayId) { _, msg ->
+                    android.widget.Toast.makeText(hostContext, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
             },
             S24CircleToggle("ADB", if (WirelessAdbEngine.isConnected()) "ADB ✓" else "Gỡ lỗi Wi-Fi", WirelessAdbEngine.isConnected()) {
                 hide()

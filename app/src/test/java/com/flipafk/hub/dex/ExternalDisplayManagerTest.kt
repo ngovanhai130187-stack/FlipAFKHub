@@ -1,5 +1,6 @@
 package com.flipafk.hub.dex
 
+import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.DexWindowPlacement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,5 +123,19 @@ class ExternalDisplayManagerTest {
             listOf("com.android.chrome", "com.google.android.youtube", "com.zing.zalo"),
             filtered
         )
+    }
+
+    @Test
+    fun coverSessionStore_preservesLaunchGraceWindowAgainstTrailingWindowEvent() {
+        CoverSessionStore.clearCoverUserAppLaunch()
+        CoverSessionStore.recordCoverUserAppLaunch("com.zing.zalo")
+        val launchMs = CoverSessionStore.state.value.lastCoverUserAppLaunchMs
+        assertTrue(launchMs > 0L)
+
+        // Trailing TYPE_WINDOW_STATE_CHANGED từ com.flipafk.hub ngay sau khi bấm mở app
+        // TUYỆT ĐỐI không được xóa cửa sổ chống nhảy cảnh về Cover Home!
+        CoverSessionStore.markPixdeskCoverActive()
+        assertEquals("com.zing.zalo", CoverSessionStore.state.value.lastCoverUserAppPkg)
+        assertEquals(launchMs, CoverSessionStore.state.value.lastCoverUserAppLaunchMs)
     }
 }

@@ -150,7 +150,10 @@ class CoverComposePresentation(
                                 quickActions.openTvMirrorOrSmartView(preferredDisplayId = coverDisplay.displayId)
                             }
                         },
-                        onAppLaunched = { onClosePresentation() },
+                        onAppLaunched = {
+                            // Giữ Presentation thêm 260ms để ứng dụng vừa mở vẽ xong khung hình đầu tiên -> 0 chớp/lắc về màn mặc định!
+                            mainHandler.postDelayed({ onClosePresentation() }, 260L)
+                        },
                         onCloseCoverMode = onClosePresentation
                     )
                 }

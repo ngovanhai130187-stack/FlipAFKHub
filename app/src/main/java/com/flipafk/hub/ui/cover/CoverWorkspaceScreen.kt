@@ -318,7 +318,6 @@ fun CoverWorkspaceScreen(
     }
 
     LaunchedEffect(lifecycleOwner) {
-        onCoverRotationChanged(settings.coverAutoRotateEnabled, settings.coverRotationDegrees)
         allApps = appRepository.loadInstalledApps()
         launch { PixdeskAutoUpdater.checkForUpdates(force = false) }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -1129,7 +1128,7 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Full Cover OS · V1.2.1",
+                                                text = "Full Cover OS · V1.2.2",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = textMain

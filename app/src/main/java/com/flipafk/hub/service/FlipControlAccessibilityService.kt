@@ -530,7 +530,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         if (pkg == packageName) {
-            CoverSessionStore.markPixdeskCoverActive()
+            // CHỐNG CHUYỂN CẢNH LẮC LƯ V1.2.2: chỉ đánh dấu Pixdesk đang ở tiền cảnh nếu không đang trong cửa sổ mở app!
+            val msSinceJustLaunched = now - CoverSessionStore.state.value.lastCoverUserAppLaunchMs
+            if (msSinceJustLaunched > 5_500L) {
+                CoverSessionStore.markPixdeskCoverActive()
+            }
             return
         }
 
@@ -542,30 +546,31 @@ class FlipControlAccessibilityService : AccessibilityService() {
             CoverSessionStore.markCoverUserAppActive(pkg)
         }
 
-        // 1. THAY THẾ HOÀN TOÀN MÀN HÌNH MẶC ĐỊNH GOOD LOCK / SAMSUNG COVER HOME (KHÔNG NHẢY QUA NHẢY LẠI!):
+        // 1. THAY THẾ HOÀN TOÀN MÀN HÌNH MẶC ĐỊNH GOOD LOCK / SAMSUNG COVER HOME (KHÔNG NHẢY QUA NHẢY LẠI / KHÔNG LẮC LƯ!):
         // - Bỏ qua sự kiện đến từ màn trong (Display 0)
-        // - Bỏ qua trong 3.5 giây ngay sau khi người dùng vừa bấm mở một ứng dụng trên màn ngoài
-        // - Bỏ qua màn hình Đa nhiệm (Recents/Overview) để không cắt ngang khi đổi app
+        // - Bỏ qua trong 6.5 giây ngay sau khi người dùng vừa bấm mở một ứng dụng trên màn ngoài
+        // - Chờ 280ms xác minh lại topPackage trên màn ngoài để KHÔNG BAO GIỜ chặn khung hình chuyển cảnh khi đang mở app!
         val eventIsFromInnerDisplay = eventDisplayId == Display.DEFAULT_DISPLAY
         val activeCoverPkg = if (pkg.isNotBlank() && !eventIsFromInnerDisplay) pkg else detectTopPackageOnDisplay(coverId)
         if (activeCoverPkg == packageName) return
         val msSinceAppLaunch = now - CoverSessionStore.state.value.lastCoverUserAppLaunchMs
         if (!eventIsFromInnerDisplay &&
-            msSinceAppLaunch > 6_000L &&
+            msSinceAppLaunch > 6_500L &&
             settings.replaceSamsungCoverHome &&
             isSamsungOrGoodLockCoverHome(activeCoverPkg, clsName)
         ) {
-            if (now - lastHomeReplaceMs > 900L) {
+            if (now - lastHomeReplaceMs > 1_100L) {
                 lastHomeReplaceMs = now
-                mainHandler.post {
+                mainHandler.postDelayed({
                     val stillMsSinceLaunch = System.currentTimeMillis() - CoverSessionStore.state.value.lastCoverUserAppLaunchMs
-                    if (!isRunningQuickTile && !keyguardManager.isKeyguardLocked && stillMsSinceLaunch > 6_000L) {
+                    if (!isRunningQuickTile && !keyguardManager.isKeyguardLocked && stillMsSinceLaunch > 6_500L) {
                         val topNow = detectTopPackageOnDisplay(coverId)
-                        if (topNow.isBlank() || topNow == activeCoverPkg || isSamsungOrGoodLockCoverHome(topNow, clsName)) {
+                        // CHỈ thay thế nếu topNow thực sự là màn hình chủ Samsung / Good Lock (không phải app người dùng đang mở!)
+                        if (topNow.isNotBlank() && topNow != packageName && isSamsungOrGoodLockCoverHome(topNow, clsName)) {
                             launchCoverWorkspaceOnDisplay(coverId, resetToDefault = false)
                         }
                     }
-                }
+                }, 280L)
             }
             return
         }

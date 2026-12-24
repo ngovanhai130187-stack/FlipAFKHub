@@ -101,6 +101,7 @@ class DexDesktopActivity : ComponentActivity() {
 
         runCatching { enableEdgeToEdge() }
         runCatching { enterImmersiveDesktopMode() }
+        handleTrampolineLaunchIntentIfPresent(intent, currentDisplayId)
 
         setContent {
             val dispId = safeDisplayId()
@@ -144,6 +145,64 @@ class DexDesktopActivity : ComponentActivity() {
                         onExitDesktop = { finish() }
                     )
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val dispId = safeDisplayId()
+        if (dispId != Display.DEFAULT_DISPLAY) {
+            handleTrampolineLaunchIntentIfPresent(intent, dispId)
+        }
+    }
+
+    /**
+     * Trampoline chuẩn Open Android DeX: khi người dùng mở ứng dụng từ điện thoại hoặc Taskbar mà firmware chặn
+     * cross-display `launchDisplayId`, `DexDesktopActivity` (đang sống ngay trên màn rời!) sẽ tự khởi chạy ứng dụng con
+     * trực tiếp trên chính màn hình rời mà KHÔNG cần ADB và KHÔNG phản chiếu về điện thoại!
+     */
+    private fun handleTrampolineLaunchIntentIfPresent(incoming: Intent?, externalDisplayId: Int) {
+        val pkg = incoming?.getStringExtra(EXTRA_TRAMPOLINE_PKG)?.takeIf { it.isNotBlank() } ?: return
+        val actName = incoming.getStringExtra(EXTRA_TRAMPOLINE_ACTIVITY)
+        val placementName = incoming.getStringExtra(EXTRA_TRAMPOLINE_PLACEMENT)
+        incoming.removeExtra(EXTRA_TRAMPOLINE_PKG)
+        incoming.removeExtra(EXTRA_TRAMPOLINE_ACTIVITY)
+        incoming.removeExtra(EXTRA_TRAMPOLINE_PLACEMENT)
+
+        val placement = runCatching {
+            if (!placementName.isNullOrBlank()) DexWindowPlacement.valueOf(placementName)
+            else CoverWorkspaceService.activeDexPlacement
+        }.getOrDefault(CoverWorkspaceService.activeDexPlacement)
+
+        window.decorView.post {
+            val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                flags = if (placement == DexWindowPlacement.FULLSCREEN) {
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                } else {
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                }
+            } ?: return@post
+            val freeform = placement != DexWindowPlacement.FULLSCREEN
+            val optsWithDisp = CoverAppLauncher.buildDesktopOptions(externalDisplayId, null, freeform).toBundle()
+            val optsNoDisp = CoverAppLauncher.buildDesktopOptions(null, null, freeform).toBundle()
+            val launched = runCatching { super.startActivity(launchIntent, optsWithDisp); true }.getOrDefault(false) ||
+                runCatching { super.startActivity(launchIntent, optsNoDisp); true }.getOrDefault(false)
+            if (launched) {
+                val label = runCatching {
+                    val ai = packageManager.getApplicationInfo(pkg, 0)
+                    packageManager.getApplicationLabel(ai).toString()
+                }.getOrDefault(pkg.substringAfterLast('.'))
+                CoverSessionStore.recordSession(WindowSessionCard(pkg, label, "Độc lập trên DeX"))
+                CoverWorkspaceService.refreshDexTaskbar()
+            } else if (!actName.isNullOrBlank() && com.flipafk.hub.data.WirelessAdbEngine.isConnected()) {
+                com.flipafk.hub.data.WirelessAdbEngine.launchAppOnExternalDisplayAsync(
+                    packageName = pkg,
+                    activityName = actName,
+                    displayId = externalDisplayId,
+                    freeform = freeform
+                )
             }
         }
     }
@@ -237,6 +296,10 @@ class DexDesktopActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_TRAMPOLINE_PKG = "extra_trampoline_pkg"
+        const val EXTRA_TRAMPOLINE_ACTIVITY = "extra_trampoline_activity"
+        const val EXTRA_TRAMPOLINE_PLACEMENT = "extra_trampoline_placement"
+
         @Volatile
         var activeDisplayId: Int? = null
     }

@@ -1663,31 +1663,28 @@ object WirelessAdbEngine {
             if (!isAmStartSuccessful(out)) return false
             val notStarted = out?.contains("Warning: Activity not started", ignoreCase = true) == true
             if (notStarted && !isPackageVisibleOnDisplay(packageName, displayId)) return false
-            // Chờ nhịp 1 (240ms) rồi xác minh; nếu app nặng (Chrome/YouTube/Game) đang khởi tạo lạnh thì kiểm tra thêm nhịp 2 (380ms)!
-            try { Thread.sleep(240L) } catch (_: InterruptedException) {}
+            // Không dùng cờ `-W` chặn luồng cho app có splash screen -> kiểm tra nhanh & ổn định (chuẩn FlipEx / SmartDock)
+            try { Thread.sleep(220L) } catch (_: InterruptedException) {}
             if (isPackageVisibleOnDisplay(packageName, displayId)) {
                 applyBoundsIfNeeded()
                 return true
             }
-            try { Thread.sleep(380L) } catch (_: InterruptedException) {}
+            try { Thread.sleep(360L) } catch (_: InterruptedException) {}
             if (isPackageVisibleOnDisplay(packageName, displayId)) {
                 applyBoundsIfNeeded()
                 return true
             }
-            val cleanOk = out?.contains("Status: ok", ignoreCase = true) == true &&
-                out.contains("Complete", ignoreCase = true) &&
-                !notStarted &&
+            val cleanOk = !notStarted &&
                 !isPackageVisibleOnDisplay(packageName, 0) &&
                 !isPackageVisibleOnDisplay(packageName, 1)
             if (cleanOk) applyBoundsIfNeeded()
             return cleanOk
         }
 
-        // Với màn phản chiếu Smart View TV (Display #15 / #71): chỉ thử nhanh 1 nhịp mở trực tiếp lên Display rời + 1 nhịp reclaim
-        // (không kéo ngược MainActivity đè lên app để fallback phản chiếu TV chạy ngay lập tức 100% mọi game/app!).
+        // Với màn chiếu không dây: thử nhanh 1 nhịp mở trực tiếp lên Display rời + 1 nhịp reclaim
         if (isMirrorDisplay) {
             if (tryStartAndVerify(
-                    "am start -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+                    "am start --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
                 )
             ) return true
             if (reclaimTaskToDisplaySync(packageName, displayId, boundsRect)) {
@@ -1696,42 +1693,41 @@ object WirelessAdbEngine {
             return false
         }
 
-        // 1. Ưu tiên mở cửa sổ nổi Freeform trên màn rời DeX (HDMI / USB-C) nếu người dùng bật
+        // 1. Ưu tiên mở cửa sổ nổi Freeform trên màn rời DeX (HDMI / USB-C) nếu người dùng chọn
         if (freeform && !isSensitive) {
             if (tryStartAndVerify(
-                    "am start -W --user 0 --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
+                    "am start --user 0 --display $displayId --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $multiFlags -n \"$resolvedComponent\""
                 )
             ) return true
         }
 
         // 2. Mở trực tiếp trên màn rời DeX (fullscreen trên displayId) với cờ chuẩn đơn nhiệm (tương thích 100% app Samsung/Google/Game!)
         if (tryStartAndVerify(
-                "am start -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+                "am start --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
             )
         ) return true
 
         // 3. Mở bằng cờ không ép windowingMode (nhiều màn rời One UI tự cấp cửa sổ DeX theo mặc định)
         if (tryStartAndVerify(
-                "am start -W --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+                "am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
             )
         ) return true
 
         // 4. Dự phòng mở theo gói (khi Activity alias chuyển hướng splash screen)
         if (tryStartAndVerify(
-                "am start -W --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -p \"$packageName\""
+                "am start --user 0 --display $displayId -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -p \"$packageName\""
             )
         ) return true
 
         // 5. KHẮC PHỤC TRIỆT ĐỂ LỖI singleTask BỊ KẸT Ở MÀN ĐIỆN THOẠI (Display 0 / 1):
-        // Chỉ dùng `-S` khi các bước sạch phía trên chưa đưa được app lên Display #$displayId!
         val desiredWinMode = if (freeform && !isSensitive) 5 else 1
         if (tryStartAndVerify(
-                "am start -S -W --user 0 --display $displayId --windowingMode $desiredWinMode -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+                "am start -S --user 0 --display $displayId --windowingMode $desiredWinMode -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
             )
         ) return true
 
         if (desiredWinMode == 5 && tryStartAndVerify(
-                "am start -S -W --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
+                "am start -S --user 0 --display $displayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $singleTaskFlags -n \"$resolvedComponent\""
             )
         ) return true
 
@@ -1882,6 +1878,53 @@ object WirelessAdbEngine {
         return output.contains("Starting:", ignoreCase = true) ||
             output.contains("Status: ok", ignoreCase = true) ||
             output.contains("Warning: Activity not started", ignoreCase = true)
+    }
+
+    /**
+     * Kỹ thuật kích hoạt Native Samsung DeX `SecondaryLauncher` tiềm ẩn trong firmware One UI Z Flip 5
+     * (tham khảo FlipEx / LibreDeX trên GitHub):
+     * - Mở khoá các cờ desktop cho màn hình rời (KHÔNG bật `force_desktop_mode` toàn cục tránh lỗi màn trong!).
+     * - Thử khởi chạy `com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher` hoặc
+     *   `com.sec.android.app.desktoplauncher` lên đúng `--display $externalDisplayId`.
+     * - Trả `true` nếu firmware cho phép chạy Samsung DeX gốc; trả `false` để tự động dùng Pixdesk One UI 9 DeX.
+     */
+    fun launchNativeSamsungDexLauncherAsync(
+        externalDisplayId: Int,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        if (externalDisplayId == Display.DEFAULT_DISPLAY) {
+            mainHandler.post { onResult(false, "Chưa phát hiện màn hình rời để kích hoạt Samsung DeX gốc.") }
+            return
+        }
+        ioScope.launch {
+            if (!ensureConnectedFast()) {
+                mainHandler.post { onResult(false, "Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần để kích hoạt Samsung DeX gốc (kiểu FlipEx).") }
+                return@launch
+            }
+            enableTrueDesktopFlagsNow()
+            val candidates = listOf(
+                "com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher",
+                "com.sec.android.app.desktoplauncher/.Launcher",
+                "com.sec.android.app.desktoplauncher/com.android.launcher3.Launcher"
+            )
+            var launched = false
+            for (comp in candidates) {
+                val out = execShellWithFastRetry(
+                    "am start --user 0 --display $externalDisplayId -f 0x10200000 -n \"$comp\""
+                )
+                if (isAmStartSuccessful(out) && out?.contains("Must be root", ignoreCase = true) != true) {
+                    launched = true
+                    break
+                }
+            }
+            mainHandler.post {
+                if (launched) {
+                    onResult(true, "Đã kích hoạt Native Samsung DeX (SecondaryLauncher) trên màn hình rời #$externalDisplayId!")
+                } else {
+                    onResult(false, "Firmware One UI hiện tại khoá SecondaryLauncher — đang dùng Pixdesk One UI 9 DeX độc lập.")
+                }
+            }
+        }
     }
 
     fun enableTrueDesktopFlagsNow(): Boolean {

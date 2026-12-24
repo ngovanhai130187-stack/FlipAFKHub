@@ -3,16 +3,16 @@ package com.flipafk.hub.ui
 import android.content.Context
 import android.os.Build
 import android.view.InputDevice
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.View
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.animation.AnimatedVisibility
+import android.widget.Toast
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,8 +33,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -49,7 +53,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.DexWindowPlacement
-import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexAppCompatibilityFilter
 import com.flipafk.hub.dex.DexPeripheralManager
@@ -63,10 +66,10 @@ import kotlin.math.hypot
 import kotlin.math.pow
 
 /**
- * View bắt sự kiện chuột ngoài (USB / Bluetooth) & khóa 100% con trỏ trên màn hình điện thoại:
- * - `onResolvePointerIcon` luôn trả `PointerIcon.TYPE_NULL` -> KHÔNG BAO GIỜ hiện con trỏ chuột trên điện thoại!
- * - Tự động gọi `requestPointerCapture()` ngay khi có chuột ngoài hoặc cửa sổ lấy tiêu điểm -> chuyển toàn bộ
- *   chuyển động, click trái/phải, kéo thả, cuộn bánh xe trực tiếp lên toàn khung màn hình Samsung DeX!
+ * View bắt chuột ngoài (USB-C Hub / Bluetooth) & triệt tiêu 100% con trỏ trên màn hình điện thoại:
+ * - `onResolvePointerIcon` luôn trả `PointerIcon.TYPE_NULL` -> KHÔNG BAO GIỜ hiện mũi tên chuột trên điện thoại!
+ * - Tự động khóa `requestPointerCapture()` ngay khi cửa sổ nhận tiêu điểm hoặc chuột ngoài di chuyển ->
+ *   chuyển toàn bộ chuyển động, click trái/phải, kéo thả, cuộn bánh xe sang toàn màn hình Samsung DeX!
  */
 private class DexHardwareMouseCaptureView(
     context: Context,
@@ -111,12 +114,14 @@ private class DexHardwareMouseCaptureView(
 }
 
 /**
- * CHẾ ĐỘ ĐIỀU KHIỂN SAMSUNG DeX TOÀN DIỆN (V1.2.1 — thay thế hoàn toàn chế độ chuột cũ):
- * - Bề mặt điều khiển tràn viền 100% trên màn hình điện thoại, KHÔNG giới hạn phạm vi di chuyển.
- * - Gia tốc trượt biên thông minh giúp 1 nét vuốt chạm trọn 4 góc & thanh tác vụ trên màn hình DeX (FHD / 2K / 4K).
- * - Khi cắm chuột ngoài (USB-C Hub / Bluetooth): TỰ ĐỘNG ẩn tuyệt đối con trỏ trên điện thoại (`TYPE_NULL` + `PointerCapture`)
- *   và điều phối toàn diện 100% lên màn hình DeX (không bị kẹt hay cắt biên).
- * - Tích hợp bảng điều khiển từ xa trực tiếp: D-Pad 5 hướng · Âm lượng & Media · Mở ứng dụng độc lập · 4 chế độ cửa sổ · Bàn phím DeX.
+ * GIAO DIỆN ĐIỀU KHIỂN / BÀN DI CHUỘT CHUẨN SAMSUNG DeX CHÍNH HÃNG (Galaxy S24 Ultra / S25 Ultra / Z Fold — One UI 7/8/9):
+ * - Thiết kế tối giản tuyệt đối giống hệt tính năng "Sử dụng điện thoại làm bàn di chuột" của các dòng Samsung được hỗ trợ DeX:
+ *   + Nền AMOLED đen thuần (#000000) chống lưu ảnh & cực mát máy trên Snapdragon 8 Gen 2.
+ *   + Bề mặt điều khiển tràn gần trọn 100% màn hình, bo viền mảnh chuẩn One UI, KHÔNG giới hạn phạm vi di chuyển.
+ *   + Thanh công cụ nổi siêu tối giản ở cạnh trên (hoặc cạnh trái khi xoay 90°): Xoay hướng · Hướng dẫn cử chỉ (?) · Bàn phím · Thanh nhanh · Thoát.
+ *   + Hỗ trợ ĐỦ 100% cử chỉ chuẩn Samsung DeX: 1 ngón chọn/di/kéo thả · 2 ngón chuột phải/cuộn/phóng to-thu nhỏ · 3 ngón Quay lại/Đa nhiệm/Desktop · 4 ngón Ứng dụng.
+ *   + Thanh ứng dụng & điều hướng thu gọn mặc định thành gạch kéo mỏng ở đáy (chỉ bung ra khi bấm) để giữ đúng giao diện tinh khiết của Samsung DeX!
+ *   + Khi kết nối chuột ngoài USB/Bluetooth: ẩn 100% con trỏ trên điện thoại và điều khiển toàn diện trên màn hình DeX!
  */
 @Composable
 fun TouchpadModeOverlay(
@@ -160,10 +165,8 @@ fun TouchpadModeOverlay(
     val appSettings by AppRepository.settingsFlow.collectAsState()
     val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
     val appRepo = remember(context) { AppRepository(context.applicationContext) }
-    val quickActions = remember(context) { QuickActionsController(context.applicationContext) }
     var selectedPlacement by remember { mutableStateOf(CoverWorkspaceService.activeDexPlacement) }
 
-    // Lọc 100% danh sách ứng dụng hiển thị trong khay Điều khiển DeX — chỉ giữ app chạy độc lập trên DeX!
     val compatibleQuickApps = remember(pinnedApps, targetMouseDisplayId, compatRev, appSettings.hiddenPackages) {
         DexAppCompatibilityFilter.filterAppsForExternalDex(
             context = context,
@@ -176,10 +179,11 @@ fun TouchpadModeOverlay(
     var sensitivity by remember(initialSensitivity) { mutableFloatStateOf(initialSensitivity.coerceIn(0.6f, 3.0f)) }
     var naturalScrolling by remember { mutableStateOf(true) }
     var rotatePad90 by remember { mutableStateOf(false) }
-    var showGuideAndSettings by remember { mutableStateOf(false) }
-    var showRemotePanel by remember { mutableStateOf(false) }
+    var showGestureGuideDialog by remember { mutableStateOf(false) }
+    var showQuickDockSheet by remember { mutableStateOf(false) }
     var hasTouchedOnce by remember { mutableStateOf(false) }
     var isHoldingDrag by remember { mutableStateOf(false) }
+    var activeTouchPoint by remember { mutableStateOf<Offset?>(null) }
     var pointerCaptureActive by remember { mutableStateOf(false) }
     var captureHostView by remember { mutableStateOf<DexHardwareMouseCaptureView?>(null) }
 
@@ -189,7 +193,7 @@ fun TouchpadModeOverlay(
     var lastSingleTapTimeMs by remember { mutableLongStateOf(0L) }
     val latestHasMouse by rememberUpdatedState(peripherals.hasMouse)
 
-    // Ẩn con trỏ chuột hệ thống trên TOÀN BỘ cửa sổ điện thoại trong suốt phiên Điều khiển DeX!
+    // Ẩn tuyệt đối con trỏ chuột hệ thống trên màn hình điện thoại trong suốt phiên Samsung DeX!
     DisposableEffect(hostView) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             runCatching {
@@ -207,7 +211,7 @@ fun TouchpadModeOverlay(
         }
     }
 
-    // Tự động khóa chuột ngoài (USB / Bluetooth) sang màn hình DeX ngay khi phát hiện (0 cần bấm thủ công!)
+    // Tự động khóa chuột ngoài USB / Bluetooth sang 100% màn hình Samsung DeX ngay khi phát hiện!
     LaunchedEffect(peripherals.hasMouse, captureHostView) {
         if (peripherals.hasMouse) {
             captureHostView?.ensurePointerCaptured()
@@ -216,7 +220,7 @@ fun TouchpadModeOverlay(
 
     LaunchedEffect(subtleStatusText, isHoldingDrag) {
         if (subtleStatusText.isNotEmpty() && !isHoldingDrag) {
-            delay(1_500L)
+            delay(1_450L)
             subtleStatusText = ""
         }
     }
@@ -323,24 +327,6 @@ fun TouchpadModeOverlay(
         }
     }
 
-    val sendRemoteKeyToDex: (Int, String) -> Unit = remember(targetMouseDisplayId) {
-        { keyCode, label ->
-            if (WirelessAdbEngine.isConnected() && targetMouseDisplayId != android.view.Display.DEFAULT_DISPLAY) {
-                WirelessAdbEngine.sendKeyEventOnDisplayAsync(targetMouseDisplayId, keyCode)
-            } else {
-                when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> performScroll(0f, 180f)
-                    KeyEvent.KEYCODE_DPAD_DOWN -> performScroll(0f, -180f)
-                    KeyEvent.KEYCODE_DPAD_LEFT -> performScroll(180f, 0f)
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> performScroll(-180f, 0f)
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> performSelectAction()
-                    KeyEvent.KEYCODE_BACK -> onSendBackDex()
-                }
-            }
-            subtleStatusText = label
-        }
-    }
-
     val recenterControlFocus: () -> Unit = remember {
         {
             val norm = CoverWorkspaceService.recenterOverlayCursor()
@@ -348,7 +334,21 @@ fun TouchpadModeOverlay(
             cursorXNorm = norm?.first ?: 0.5f
             cursorYNorm = norm?.second ?: 0.5f
             onCursorMove(cursorXNorm, cursorYNorm)
-            subtleStatusText = "Đã đưa tiêu điểm về giữa màn DeX"
+            subtleStatusText = "Đã đưa con trỏ về giữa màn hình DeX"
+        }
+    }
+
+    val toggleDexKeyboard: () -> Unit = remember(targetMouseDisplayId, floatingKbActive, appSettings.keyboardVietnameseTelex) {
+        {
+            val toggled = FlipControlAccessibilityService.toggleFloatingKeyboard(targetMouseDisplayId)
+            if (toggled) {
+                subtleStatusText = if (!floatingKbActive) "Bàn phím DeX (${if (appSettings.keyboardVietnameseTelex) "VI" else "EN"})" else "Đã ẩn bàn phím DeX"
+            } else {
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                @Suppress("DEPRECATION")
+                imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+                hostView.requestFocus()
+            }
         }
     }
 
@@ -369,182 +369,55 @@ fun TouchpadModeOverlay(
         }
     }
 
-    // Giao diện nền AMOLED thuần (#000000) siêu tiết kiệm pin & không sinh nhiệt GPU
-    Column(
+    // Nền đen AMOLED thuần 100% chuẩn Samsung DeX Touchpad chính hãng (S24 Ultra / S25 Ultra / Z Fold)
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
         // =========================================================================
-        // 1. THANH TRẠNG THÁI CHẾ ĐỘ ĐIỀU KHIỂN DeX (SIÊU GỌN, TỐI ƯU DIỆN TÍCH)
-        // =========================================================================
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (extDisplaySnap.activeDisplay.isConnected) Color(0xFF38BDF8) else Color(0xFF22C55E))
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = "Điều khiển DeX",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF8FAFC),
-                        maxLines = 1
-                    )
-                    Text(
-                        text = when {
-                            peripherals.hasMouse && pointerCaptureActive -> "Chuột ngoài → 100% DeX (đã ẩn trên ĐT)"
-                            peripherals.hasMouse -> "${peripherals.shortSummaryVi()} → Toàn màn DeX"
-                            extDisplaySnap.activeDisplay.isConnected -> extDisplaySnap.activeDisplay.statusBadgeText()
-                            else -> connectedTargetName
-                        },
-                        fontSize = 10.5.sp,
-                        color = Color(0xFF7DD3FC),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                CtrlTopIconButton(
-                    icon = Icons.Outlined.ScreenRotation,
-                    contentDescription = "Xoay vùng điều khiển",
-                    active = rotatePad90
-                ) {
-                    rotatePad90 = !rotatePad90
-                    subtleStatusText = if (rotatePad90) "Điều khiển ngang (90°)" else "Điều khiển dọc chuẩn"
-                }
-
-                CtrlTopIconButton(
-                    icon = Icons.Outlined.Keyboard,
-                    contentDescription = "Bàn phím DeX",
-                    active = floatingKbActive
-                ) {
-                    val toggled = FlipControlAccessibilityService.toggleFloatingKeyboard(targetMouseDisplayId)
-                    if (toggled) {
-                        subtleStatusText = if (!floatingKbActive) "Đã bật bàn phím DeX (${if (appSettings.keyboardVietnameseTelex) "VI" else "EN"})" else "Đã tắt bàn phím DeX"
-                    } else {
-                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                        @Suppress("DEPRECATION")
-                        imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
-                        hostView.requestFocus()
-                    }
-                }
-
-                CtrlTopIconButton(
-                    icon = Icons.Outlined.Tune,
-                    contentDescription = "Tùy chỉnh điều khiển DeX",
-                    active = showGuideAndSettings
-                ) {
-                    showGuideAndSettings = true
-                }
-
-                CtrlTopIconButton(
-                    icon = Icons.Outlined.Close,
-                    contentDescription = "Thoát chế độ điều khiển DeX",
-                    active = false
-                ) {
-                    onExitMouseMode()
-                }
-            }
-        }
-
-        // Banner Watchdog 15s (chỉ hiện khi đang đổi độ phân giải/DPI)
-        if (extDisplaySnap.watchdog.active) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF172554))
-                    .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "${extDisplaySnap.watchdog.summaryText} · Hoàn tác ${extDisplaySnap.watchdog.secondsRemaining}s",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFE0F2FE),
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF16A34A))
-                        .clickable { ExternalDisplayManager.confirmKeepGeometry() }
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                ) {
-                    Text("✓ Giữ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFDC2626))
-                        .clickable { ExternalDisplayManager.revertGeometryImmediately("controller_revert") }
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                ) {
-                    Text("↺ Hủy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            }
-        }
-
-        // =========================================================================
-        // 2. BỀ MẶT ĐIỀU KHIỂN TRÀN VIỀN 100% — KHÔNG GIỚI HẠN PHẠM VI TRÊN ĐIỆN THOẠI!
+        // 1. BỀ MẶT ĐIỀU KHIỂN SAMSUNG DeX FULL-SCREEN (KHÔNG GIỚI HẠN PHẠM VI!)
         // =========================================================================
         Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(if (isHoldingDrag) Color(0xFF0A1426) else Color(0xFF06090F))
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color(0xFF04060A))
+                .border(
+                    width = if (isHoldingDrag) 1.5.dp else 1.dp,
+                    color = if (isHoldingDrag) Color(0xFF38BDF8) else Color(0xFF191F2C),
+                    shape = RoundedCornerShape(28.dp)
+                )
                 .pointerInput(sensitivity, naturalScrolling, rotatePad90) {
                     awaitEachGesture {
                         val firstDown = awaitFirstDown(requireUnconsumed = false)
                         hasTouchedOnce = true
+                        activeTouchPoint = firstDown.position
                         val downTime = System.currentTimeMillis()
                         val quickTapDragCandidate = (downTime - lastSingleTapTimeMs) in 35L..260L
                         var maxPointers = 1
                         var totalTravel = 0f
                         var scrollAccumY = 0f
                         var scrollAccumX = 0f
+                        var prevPinchSpan = 0f
                         var dragEngaged = false
                         var lastPositions = mutableMapOf(firstDown.id to firstDown.position)
 
                         val liveDisp = ExternalDisplayManager.state.value.activeDisplay
                         val extW = liveDisp.widthPx.takeIf { it > 0 }?.toFloat() ?: 1920f
                         val extH = liveDisp.heightPx.takeIf { it > 0 }?.toFloat() ?: 1080f
-                        // Hệ số tỉ lệ tự thích ứng theo độ phân giải thực của màn hình DeX (FHD/2K/4K) ->
-                        // 1 nét vuốt tự nhiên phủ trọn 100% chiều rộng & chiều cao màn hình DeX, KHÔNG giới hạn phạm vi!
                         val scaleX = (extW / size.width.coerceAtLeast(1).toFloat()).coerceIn(1.15f, 3.6f)
                         val scaleY = (extH / size.height.coerceAtLeast(1).toFloat()).coerceIn(1.15f, 3.6f)
-                        val edgeZonePx = 42f
+                        val edgeZonePx = 44f
 
                         while (true) {
                             val event = awaitPointerEvent()
                             val activeChanges = event.changes.filter { it.pressed }
                             if (activeChanges.size > maxPointers) maxPointers = activeChanges.size
                             if (activeChanges.isEmpty()) break
+
+                            activeTouchPoint = activeChanges.first().position
 
                             if (activeChanges.size == 1 && maxPointers == 1) {
                                 val c = activeChanges.first()
@@ -561,12 +434,11 @@ fun TouchpadModeOverlay(
                                     dragEngaged = true
                                     isHoldingDrag = true
                                     performDragHold(true)
-                                    subtleStatusText = "Đang kéo thả cửa sổ DeX"
+                                    subtleStatusText = "Đang kéo thả"
                                 }
 
                                 if (dist > 0.12f) {
                                     val accel = (1.0f + (dist / 16f).pow(1.15f)).coerceAtMost(3.4f)
-                                    // Tăng lực trượt biên khi ngón tay sát mép điện thoại -> luôn chạm tới 4 góc DeX không bị vướng mép!
                                     val nearEdge = c.position.x < edgeZonePx ||
                                         c.position.x > (size.width - edgeZonePx) ||
                                         c.position.y < edgeZonePx ||
@@ -579,6 +451,9 @@ fun TouchpadModeOverlay(
                                 }
                                 c.consume()
                             } else if (activeChanges.size == 2) {
+                                val p0 = activeChanges[0]
+                                val p1 = activeChanges[1]
+                                val curSpan = hypot(p0.position.x - p1.position.x, p0.position.y - p1.position.y)
                                 var avgDx = 0f
                                 var avgDy = 0f
                                 activeChanges.forEach { c ->
@@ -590,15 +465,22 @@ fun TouchpadModeOverlay(
                                 avgDx /= 2f
                                 avgDy /= 2f
                                 totalTravel += hypot(avgDx, avgDy)
-                                scrollAccumX += avgDx
-                                scrollAccumY += avgDy
 
-                                if (abs(scrollAccumY) > 15f) {
-                                    performScroll(0f, scrollAccumY * 3.2f)
-                                    scrollAccumY = 0f
-                                } else if (abs(scrollAccumX) > 20f) {
-                                    performScroll(scrollAccumX * 3.2f, 0f)
-                                    scrollAccumX = 0f
+                                if (prevPinchSpan > 0f && abs(curSpan - prevPinchSpan) > 28f && hypot(avgDx, avgDy) < 12f) {
+                                    val zoomDelta = (curSpan - prevPinchSpan) * 2.4f
+                                    performScroll(0f, zoomDelta)
+                                    prevPinchSpan = curSpan
+                                } else {
+                                    if (prevPinchSpan == 0f) prevPinchSpan = curSpan
+                                    scrollAccumX += avgDx
+                                    scrollAccumY += avgDy
+                                    if (abs(scrollAccumY) > 15f) {
+                                        performScroll(0f, scrollAccumY * 3.2f)
+                                        scrollAccumY = 0f
+                                    } else if (abs(scrollAccumX) > 20f) {
+                                        performScroll(scrollAccumX * 3.2f, 0f)
+                                        scrollAccumX = 0f
+                                    }
                                 }
                             } else if (activeChanges.size >= 3) {
                                 var avgDx = 0f
@@ -617,6 +499,7 @@ fun TouchpadModeOverlay(
                             lastPositions = activeChanges.associate { it.id to it.position }.toMutableMap()
                         }
 
+                        activeTouchPoint = null
                         if (dragEngaged) {
                             isHoldingDrag = false
                             performDragHold(false)
@@ -628,24 +511,24 @@ fun TouchpadModeOverlay(
                                     1 -> performSelectAction()
                                     2 -> {
                                         performContextAction()
-                                        subtleStatusText = "Menu ngữ cảnh DeX"
+                                        subtleStatusText = "Chuột phải"
                                     }
                                     3 -> {
                                         onSendBackDex()
-                                        subtleStatusText = "Quay lại (DeX)"
+                                        subtleStatusText = "Quay lại"
                                     }
                                     else -> {
                                         onToggleDexStartMenu()
-                                        subtleStatusText = "Ngăn kéo ứng dụng DeX"
+                                        subtleStatusText = "Tất cả ứng dụng"
                                     }
                                 }
                             } else if (maxPointers >= 3) {
                                 if (abs(scrollAccumX) > abs(scrollAccumY) && abs(scrollAccumX) > 65f) {
                                     onSendRecentsDex()
-                                    subtleStatusText = "Chuyển cửa sổ DeX"
+                                    subtleStatusText = "Chuyển cửa sổ"
                                 } else if (scrollAccumY < -65f) {
                                     onSendRecentsDex()
-                                    subtleStatusText = "Đa nhiệm DeX"
+                                    subtleStatusText = "Đa nhiệm"
                                 } else if (scrollAccumY > 65f) {
                                     onShowDesktopDex()
                                     subtleStatusText = "Màn hình chính DeX"
@@ -656,9 +539,7 @@ fun TouchpadModeOverlay(
                 },
             contentAlignment = Alignment.Center
         ) {
-            // View bắt chuột ngoài USB / Bluetooth:
-            // - Ẩn tuyệt đối con trỏ trên điện thoại (`TYPE_NULL`).
-            // - Tự động kích hoạt `requestPointerCapture()` -> toàn bộ chuột ngoài chạy 100% trên màn hình DeX!
+            // Lớp bắt chuột ngoài (USB-C / Bluetooth): ẩn 100% con trỏ điện thoại & chuyển toàn diện sang DeX!
             AndroidView(
                 factory = { ctx ->
                     var hoverPrevX = Float.NaN
@@ -668,9 +549,7 @@ fun TouchpadModeOverlay(
                         shouldCaptureExternalMouse = { latestHasMouse },
                         onCaptureStateChanged = { captured ->
                             pointerCaptureActive = captured
-                            if (captured) {
-                                subtleStatusText = "Chuột ngoài → 100% màn DeX"
-                            }
+                            if (captured) subtleStatusText = "Chuột ngoài → 100% màn hình DeX"
                         }
                     ).apply {
                         setOnHoverListener { v, ev ->
@@ -692,9 +571,7 @@ fun TouchpadModeOverlay(
                                         if (!hoverPrevX.isNaN() && !hoverPrevY.isNaN()) {
                                             val dx = (ev.x - hoverPrevX) * sensitivity * 1.65f
                                             val dy = (ev.y - hoverPrevY) * sensitivity * 1.65f
-                                            if (dx != 0f || dy != 0f) {
-                                                applyUnrestrictedDelta(dx, dy)
-                                            }
+                                            if (dx != 0f || dy != 0f) applyUnrestrictedDelta(dx, dy)
                                         }
                                         hoverPrevX = ev.x
                                         hoverPrevY = ev.y
@@ -712,18 +589,13 @@ fun TouchpadModeOverlay(
                                 if (ev.actionMasked == MotionEvent.ACTION_SCROLL) {
                                     val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
                                     val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
-                                    if (vs != 0f || hs != 0f) {
-                                        performScroll(hs * 135f, vs * 155f)
-                                    }
-                                    return@setOnGenericMotionListener true
-                                }
-                                if (ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
+                                    if (vs != 0f || hs != 0f) performScroll(hs * 135f, vs * 155f)
+                                } else if (ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
                                     when (ev.actionButton) {
                                         MotionEvent.BUTTON_PRIMARY -> performSelectAction()
                                         MotionEvent.BUTTON_SECONDARY -> performContextAction()
                                         MotionEvent.BUTTON_TERTIARY, MotionEvent.BUTTON_BACK -> onSendBackDex()
                                     }
-                                    return@setOnGenericMotionListener true
                                 }
                                 return@setOnGenericMotionListener true
                             }
@@ -820,59 +692,227 @@ fun TouchpadModeOverlay(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Hướng dẫn chìm tối giản (tự mờ đi ngay khi chạm vào bề mặt điều khiển!)
-            androidx.compose.animation.AnimatedVisibility(visible = !hasTouchedOnce, enter = fadeIn(), exit = fadeOut()) {
+            // Vòng sáng phản hồi chạm siêu nhẹ chuẩn One UI Touchpad (chỉ vẽ đúng lúc ngón tay đang chạm!)
+            activeTouchPoint?.let { pt ->
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = if (isHoldingDrag) Color(0x3838BDF8) else Color(0x22FFFFFF),
+                        radius = if (isHoldingDrag) 38.dp.toPx() else 28.dp.toPx(),
+                        center = pt
+                    )
+                    drawCircle(
+                        color = if (isHoldingDrag) Color(0x9938BDF8) else Color(0x44FFFFFF),
+                        radius = if (isHoldingDrag) 38.dp.toPx() else 28.dp.toPx(),
+                        center = pt,
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                }
+            }
+
+            // Biểu tượng chìm chuẩn Samsung DeX Touchpad chính hãng (tự ẩn hoàn toàn ngay khi bắt đầu chạm!)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !hasTouchedOnce,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 24.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.SettingsRemote,
-                        contentDescription = null,
-                        tint = if (peripherals.hasAnyExternalInput) Color(0xFF38BDF8) else Color(0xFF475569),
-                        modifier = Modifier.size(44.dp)
-                    )
+                    Canvas(modifier = Modifier.size(68.dp)) {
+                        val strokeCol = if (peripherals.hasMouse) Color(0xFF38BDF8) else Color(0xFF2D3648)
+                        drawRoundRect(
+                            color = strokeCol,
+                            topLeft = Offset(size.width * 0.10f, size.height * 0.16f),
+                            size = Size(size.width * 0.80f, size.height * 0.68f),
+                            cornerRadius = CornerRadius(16.dp.toPx(), 16.dp.toPx()),
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                        drawCircle(
+                            color = Color(0xFF38BDF8).copy(alpha = 0.8f),
+                            radius = 5.5.dp.toPx(),
+                            center = Offset(size.width * 0.50f, size.height * 0.44f)
+                        )
+                        drawLine(
+                            color = strokeCol.copy(alpha = 0.55f),
+                            start = Offset(size.width * 0.34f, size.height * 0.68f),
+                            end = Offset(size.width * 0.66f, size.height * 0.68f),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                    }
                     Text(
                         text = if (peripherals.hasMouse) {
-                            "Chuột ngoài đang điều khiển toàn màn DeX"
+                            "Chuột ngoài đang điều khiển Samsung DeX"
                         } else {
-                            "Chế độ Điều khiển DeX Toàn màn hình"
+                            "Sử dụng điện thoại làm bàn điều khiển"
                         },
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = if (peripherals.hasMouse) Color(0xFF93C5FD) else Color(0xFF94A3B8),
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = if (peripherals.hasMouse) {
-                            "Con trỏ đã bị ẩn hoàn toàn trên điện thoại và hiển thị toàn diện trên DeX."
+                            "Con trỏ trên điện thoại đã được ẩn hoàn toàn · Di chuyển toàn diện trên màn hình DeX"
                         } else {
-                            "Vuốt tự do khắp màn hình không giới hạn phạm vi\n1 ngón: Điều khiển / Chọn · 2 ngón: Cuộn / Menu · 3 ngón: Quay lại / Desktop"
+                            "1 ngón: Chọn / Kéo thả · 2 ngón: Chuột phải / Cuộn / Phóng to\n3 ngón: Quay lại / Đa nhiệm / Desktop · 4 ngón: Tất cả ứng dụng"
                         },
                         fontSize = 11.5.sp,
-                        color = Color(0xFF64748B),
+                        color = Color(0xFF4F5D75),
                         textAlign = TextAlign.Center,
                         lineHeight = 17.sp
                     )
                 }
             }
 
-            // Viên thuốc trạng thái phản hồi tinh tế (tự ẩn sau 1.5s)
+            // =========================================================================
+            // 2. THANH CÔNG CỤ NỔI TỐI GIẢN CHUẨN ONE UI SAMSUNG DeX TOUCHPAD
+            //    (Nằm gọn cạnh trên khi dọc, hoặc cạnh trái khi xoay ngang 90°!)
+            // =========================================================================
+            if (!rotatePad90) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (extDisplaySnap.activeDisplay.isConnected) Color(0xFF38BDF8) else Color(0xFF22C55E))
+                        )
+                        Text(
+                            text = when {
+                                peripherals.hasMouse && pointerCaptureActive -> "Chuột ngoài · DeX"
+                                extDisplaySnap.activeDisplay.isConnected -> extDisplaySnap.activeDisplay.statusBadgeText()
+                                else -> "Samsung DeX · $connectedTargetName"
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF94A3B8),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SamsungTouchpadIconBtn(Icons.Outlined.ScreenRotation, "Xoay ngang", false) {
+                            rotatePad90 = true
+                            subtleStatusText = "Đã xoay ngang (90°)"
+                        }
+                        SamsungTouchpadIconBtn(Icons.Outlined.HelpOutline, "Hướng dẫn cử chỉ & Cài đặt", showGestureGuideDialog) {
+                            showGestureGuideDialog = true
+                        }
+                        SamsungTouchpadIconBtn(Icons.Outlined.Keyboard, "Bàn phím DeX", floatingKbActive) {
+                            toggleDexKeyboard()
+                        }
+                        SamsungTouchpadIconBtn(Icons.Outlined.Apps, "Thanh điều hướng & Ứng dụng", showQuickDockSheet) {
+                            showQuickDockSheet = !showQuickDockSheet
+                        }
+                        SamsungTouchpadIconBtn(Icons.Outlined.Close, "Đóng bàn điều khiển", false) {
+                            onExitMouseMode()
+                        }
+                    }
+                }
+            } else {
+                // Bố cục dọc bên cạnh trái giống hệt Samsung DeX Touchpad khi xoay ngang!
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    SamsungTouchpadIconBtn(Icons.Outlined.ScreenRotation, "Xoay dọc lại", true) {
+                        rotatePad90 = false
+                        subtleStatusText = "Đã xoay dọc chuẩn"
+                    }
+                    SamsungTouchpadIconBtn(Icons.Outlined.HelpOutline, "Hướng dẫn cử chỉ & Cài đặt", showGestureGuideDialog) {
+                        showGestureGuideDialog = true
+                    }
+                    SamsungTouchpadIconBtn(Icons.Outlined.Keyboard, "Bàn phím DeX", floatingKbActive) {
+                        toggleDexKeyboard()
+                    }
+                    SamsungTouchpadIconBtn(Icons.Outlined.Apps, "Thanh điều hướng & Ứng dụng", showQuickDockSheet) {
+                        showQuickDockSheet = !showQuickDockSheet
+                    }
+                    SamsungTouchpadIconBtn(Icons.Outlined.Close, "Đóng bàn điều khiển", false) {
+                        onExitMouseMode()
+                    }
+                }
+            }
+
+            // Banner Watchdog 15s (chỉ xuất hiện khi đang xác nhận độ phân giải/DPI)
+            if (extDisplaySnap.watchdog.active) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 56.dp, start = 14.dp, end = 14.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xE6172554))
+                        .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${extDisplaySnap.watchdog.summaryText} (${extDisplaySnap.watchdog.secondsRemaining}s)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFE0F2FE),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "✓ Giữ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF4ADE80),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { ExternalDisplayManager.confirmKeepGeometry() }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = "↺ Hủy",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFF87171),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { ExternalDisplayManager.revertGeometryImmediately("touchpad_revert") }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            // Viên thuốc phản hồi tinh tế (tự mờ sau 1.45s)
             androidx.compose.animation.AnimatedVisibility(
                 visible = subtleStatusText.isNotEmpty(),
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 10.dp)
+                    .padding(top = if (rotatePad90) 14.dp else 56.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xCC111827))
-                        .border(0.8.dp, Color(0x4D38BDF8), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xCC0F172A))
+                        .border(0.8.dp, Color(0x4438BDF8), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = subtleStatusText,
@@ -882,217 +922,182 @@ fun TouchpadModeOverlay(
                     )
                 }
             }
-        }
 
-        // =========================================================================
-        // 3. KHAY ĐIỀU KHIỂN NÂNG CAO (CHỌN BỐ CỤC CỬA SỔ · D-PAD · ÂM LƯỢNG · APP ĐỘC LẬP)
-        // =========================================================================
-        AnimatedVisibility(
-            visible = showRemotePanel,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF0A0F1A))
-                    .border(0.8.dp, Color(0xFF1E293B))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Hàng 1: 4 chế độ cửa sổ DeX
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            // Tay cầm tối giản ở cạnh đáy để mở nhanh Thanh điều hướng & Ứng dụng DeX khi cần (giữ bề mặt sạch bóng chuẩn Samsung DeX!)
+            if (!showQuickDockSheet) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { showQuickDockSheet = true }
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    val isPort = extDisplaySnap.activeDisplay.isPortrait
-                    listOf(
-                        DexWindowPlacement.FLOATING to "Cửa sổ",
-                        DexWindowPlacement.LEFT_HALF to if (isPort) "Trên" else "Trái 50%",
-                        DexWindowPlacement.RIGHT_HALF to if (isPort) "Dưới" else "Phải 50%",
-                        DexWindowPlacement.FULLSCREEN to "Toàn màn"
-                    ).forEach { (mode, lbl) ->
-                        val sel = selectedPlacement == mode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (sel) Color(0xFF2563EB) else Color(0xFF161E2E))
-                                .clickable {
-                                    selectedPlacement = mode
-                                    CoverWorkspaceService.activeDexPlacement = mode
-                                    subtleStatusText = "Cửa sổ DeX: $lbl"
-                                }
-                                .padding(vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(lbl, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF283246))
+                    )
+                }
+            }
+
+            // =========================================================================
+            // 3. NGĂN ĐIỀU HƯỚNG & ỨNG DỤNG NHANH (THU GỌN MẶC ĐỊNH — TRƯỢT LÊN KHI CHẠM)
+            // =========================================================================
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showQuickDockSheet,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xF00B101B))
+                        .border(1.dp, Color(0xFF1F2A3E), RoundedCornerShape(22.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // 4 chế độ cửa sổ trên màn hình rời
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val isPort = extDisplaySnap.activeDisplay.isPortrait
+                        listOf(
+                            DexWindowPlacement.FLOATING to "Cửa sổ",
+                            DexWindowPlacement.LEFT_HALF to if (isPort) "Trên" else "Trái 50%",
+                            DexWindowPlacement.RIGHT_HALF to if (isPort) "Dưới" else "Phải 50%",
+                            DexWindowPlacement.FULLSCREEN to "Toàn màn"
+                        ).forEach { (mode, lbl) ->
+                            val sel = selectedPlacement == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (sel) Color(0xFF2563EB) else Color(0xFF151E2E))
+                                    .clickable {
+                                        selectedPlacement = mode
+                                        CoverWorkspaceService.activeDexPlacement = mode
+                                        subtleStatusText = "Cửa sổ DeX: $lbl"
+                                    }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(lbl, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                            }
                         }
                     }
-                }
 
-                // Hàng 2: Điều khiển D-Pad + Âm lượng DeX nhanh
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RemoteMiniKey("◀", Modifier.weight(1f)) { sendRemoteKeyToDex(KeyEvent.KEYCODE_DPAD_LEFT, "Trái") }
-                    RemoteMiniKey("▲", Modifier.weight(1f)) { sendRemoteKeyToDex(KeyEvent.KEYCODE_DPAD_UP, "Lên") }
-                    RemoteMiniKey("OK", Modifier.weight(1.1f), highlight = true) { performSelectAction() }
-                    RemoteMiniKey("▼", Modifier.weight(1f)) { sendRemoteKeyToDex(KeyEvent.KEYCODE_DPAD_DOWN, "Xuống") }
-                    RemoteMiniKey("▶", Modifier.weight(1f)) { sendRemoteKeyToDex(KeyEvent.KEYCODE_DPAD_RIGHT, "Phải") }
-                    RemoteMiniKey("Vol−", Modifier.weight(1f)) {
-                        quickActions.stepMediaVolume(-1)
-                        subtleStatusText = "Giảm âm lượng"
+                    // Ứng dụng mở trực tiếp lên Samsung DeX
+                    if (compatibleQuickApps.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            compatibleQuickApps.forEach { app ->
+                                val bmp = remember(app.packageName, app.iconImageBitmap, app.iconBitmap) {
+                                    app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onLaunchAppExternal(app)
+                                            subtleStatusText = "Đang mở ${app.label} trên DeX"
+                                            showQuickDockSheet = false
+                                        }
+                                        .padding(vertical = 3.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = app.label,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E293B)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Outlined.Apps, null, Modifier.size(18.dp), tint = Color.White)
+                                        }
+                                    }
+                                    Text(
+                                        text = app.label,
+                                        fontSize = 9.5.sp,
+                                        color = Color(0xFFE2E8F0),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
-                    RemoteMiniKey("Vol+", Modifier.weight(1f)) {
-                        quickActions.stepMediaVolume(1)
-                        subtleStatusText = "Tăng âm lượng"
-                    }
-                }
 
-                // Hàng 3: Ứng dụng mở độc lập trên màn hình rời DeX (đã lọc 100% app tương thích!)
-                if (compatibleQuickApps.isNotEmpty()) {
+                    // Hàng điều hướng DeX (Quay lại · Desktop · Đa nhiệm · Ứng dụng · Bảng nhanh · Thu gọn)
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        compatibleQuickApps.forEach { app ->
-                            val bmp = remember(app.packageName, app.iconImageBitmap, app.iconBitmap) {
-                                app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        onLaunchAppExternal(app)
-                                        subtleStatusText = "Mở ${app.label} độc lập trên DeX"
-                                        showRemotePanel = false
-                                    }
-                                    .padding(vertical = 3.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp,
-                                        contentDescription = app.label,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E293B)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Outlined.Apps, null, Modifier.size(18.dp), tint = Color.White)
-                                    }
-                                }
-                                Text(
-                                    text = app.label,
-                                    fontSize = 9.5.sp,
-                                    color = Color(0xFFE2E8F0),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        SamsungDockMiniBtn(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Quay lại", Modifier.weight(1f)) {
+                            onSendBackDex()
+                        }
+                        SamsungDockMiniBtn(Icons.Outlined.RadioButtonUnchecked, "Desktop", Modifier.weight(1f)) {
+                            showQuickDockSheet = false
+                            onShowDesktopDex()
+                        }
+                        SamsungDockMiniBtn(Icons.Outlined.ViewWeek, "Đa nhiệm", Modifier.weight(1f)) {
+                            onSendRecentsDex()
+                        }
+                        SamsungDockMiniBtn(Icons.Outlined.Apps, "Ứng dụng", Modifier.weight(1f)) {
+                            showQuickDockSheet = false
+                            onToggleDexStartMenu()
+                        }
+                        SamsungDockMiniBtn(Icons.Outlined.Tune, "Bảng nhanh", Modifier.weight(1f)) {
+                            showQuickDockSheet = false
+                            onToggleDexQuickPanel()
+                        }
+                        SamsungDockMiniBtn(Icons.Outlined.KeyboardArrowDown, "Ẩn", Modifier.weight(0.8f)) {
+                            showQuickDockSheet = false
                         }
                     }
                 }
-            }
-        }
-
-        // =========================================================================
-        // 4. THANH ĐIỀU KHIỂN ĐÁY GỌN SẠCH (ĐỒNG BỘ 100% MÀN HÌNH DeX)
-        // =========================================================================
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF0A0E17))
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CtrlDockButton(
-                icon = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                label = "Quay lại",
-                active = false,
-                modifier = Modifier.weight(1f)
-            ) {
-                onSendBackDex()
-                subtleStatusText = "Quay lại (DeX)"
-            }
-            CtrlDockButton(
-                icon = Icons.Outlined.RadioButtonUnchecked,
-                label = "Desktop",
-                active = false,
-                modifier = Modifier.weight(1f)
-            ) {
-                showRemotePanel = false
-                onShowDesktopDex()
-                subtleStatusText = "Màn hình chính DeX"
-            }
-            CtrlDockButton(
-                icon = Icons.Outlined.ViewWeek,
-                label = "Đa nhiệm",
-                active = false,
-                modifier = Modifier.weight(1f)
-            ) {
-                onSendRecentsDex()
-                subtleStatusText = "Đa nhiệm DeX"
-            }
-            CtrlDockButton(
-                icon = Icons.Outlined.Apps,
-                label = "Ứng dụng",
-                active = false,
-                modifier = Modifier.weight(1f)
-            ) {
-                onToggleDexStartMenu()
-                subtleStatusText = "Ngăn kéo ứng dụng DeX"
-            }
-            CtrlDockButton(
-                icon = Icons.Outlined.SettingsRemote,
-                label = "Điều khiển",
-                active = showRemotePanel,
-                modifier = Modifier.weight(1f)
-            ) {
-                showRemotePanel = !showRemotePanel
-            }
-            CtrlDockButton(
-                icon = Icons.Outlined.Tune,
-                label = "Bảng nhanh",
-                active = false,
-                modifier = Modifier.weight(1f)
-            ) {
-                showRemotePanel = false
-                onToggleDexQuickPanel()
-                subtleStatusText = "Bảng điều khiển nhanh DeX"
             }
         }
     }
 
     // =========================================================================
-    // 5. HỘP THOẠI TÙY CHỈNH CHẾ ĐỘ ĐIỀU KHIỂN DeX
+    // 4. HỘP THOẠI HƯỚNG DẪN CỬ CHỈ & CÀI ĐẶT CHUẨN SAMSUNG DeX ONE UI
     // =========================================================================
-    if (showGuideAndSettings) {
-        Dialog(onDismissRequest = { showGuideAndSettings = false }) {
+    if (showGestureGuideDialog) {
+        Dialog(onDismissRequest = { showGestureGuideDialog = false }) {
             Surface(
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(28.dp),
                 color = Color(0xFF0E1420),
                 contentColor = Color.White,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, Color(0xFF24314A), RoundedCornerShape(26.dp))
+                    .border(1.dp, Color(0xFF233049), RoundedCornerShape(28.dp))
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(18.dp)
+                        .padding(20.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1102,29 +1107,45 @@ fun TouchpadModeOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("Chế độ Điều khiển DeX", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            Text("Toàn diện · Không giới hạn phạm vi · Mát máy", fontSize = 11.sp, color = Color(0xFF7DD3FC))
+                            Text("Cử chỉ bàn điều khiển Samsung DeX", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Chuẩn One UI (Galaxy S24 / S25 Ultra · Z Fold)", fontSize = 11.sp, color = Color(0xFF7DD3FC))
                         }
-                        IconButton(onClick = { showGuideAndSettings = false }, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = { showGestureGuideDialog = false }, modifier = Modifier.size(30.dp)) {
                             Icon(Icons.Outlined.Close, "Đóng", tint = Color(0xFF94A3B8))
                         }
                     }
 
-                    // Tốc độ điều khiển
+                    // Bảng cử chỉ chuẩn Samsung DeX (1 / 2 / 3 / 4 ngón)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF151E2E))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF141C2C))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        SamsungGestureRow("1 ngón", "Chạm để chọn · Chạm đúp & giữ để kéo thả cửa sổ")
+                        SamsungGestureRow("2 ngón", "Chạm để chuột phải · Vuốt để cuộn · Chụm/mở để phóng to")
+                        SamsungGestureRow("3 ngón", "Chạm để Quay lại · Vuốt lên Đa nhiệm · Vuốt xuống Desktop")
+                        SamsungGestureRow("4 ngón", "Chạm để mở Ngăn kéo Ứng dụng Samsung DeX")
+                        SamsungGestureRow("Chuột ngoài", "Tự động ẩn con trỏ trên ĐT · Chạy 100% trên màn hình DeX")
+                    }
+
+                    // Thanh trượt tốc độ con trỏ
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF141C2C))
                             .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Độ nhạy điều khiển", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text("Tốc độ con trỏ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                             Text("${"%.2f".format(sensitivity)}x", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60A5FA))
                         }
                         Slider(
@@ -1137,17 +1158,30 @@ fun TouchpadModeOverlay(
                             colors = SliderDefaults.colors(
                                 thumbColor = Color(0xFF38BDF8),
                                 activeTrackColor = Color(0xFF2563EB),
-                                inactiveTrackColor = Color(0xFF27344B)
+                                inactiveTrackColor = Color(0xFF26334A)
                             )
                         )
                     }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF141C2C))
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Cuộn tự nhiên (2 ngón)", fontSize = 13.sp, color = Color.White)
+                        Switch(checked = naturalScrolling, onCheckedChange = { naturalScrolling = it })
+                    }
+
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CtrlSheetActionPill("Căn giữa", Icons.Outlined.MyLocation, false, Modifier.weight(1f)) {
+                        SamsungGuideActionPill("Căn giữa", Icons.Outlined.MyLocation, false, Modifier.weight(1f)) {
                             recenterControlFocus()
-                            showGuideAndSettings = false
+                            showGestureGuideDialog = false
                         }
-                        CtrlSheetActionPill(
+                        SamsungGuideActionPill(
                             if (appSettings.keyboardVietnameseTelex) "Gõ: VI Telex" else "Type: EN",
                             Icons.Outlined.Translate,
                             appSettings.keyboardVietnameseTelex,
@@ -1160,59 +1194,46 @@ fun TouchpadModeOverlay(
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CtrlSheetActionPill("Bluetooth", Icons.Outlined.Bluetooth, peripherals.hasAnyExternalInput, Modifier.weight(1f)) {
-                            showGuideAndSettings = false
-                            onOpenBluetoothSettings()
-                        }
-                        CtrlSheetActionPill(
-                            if (isWirelessAdbConnected) "ADB ✓" else "Gỡ lỗi Wi-Fi",
+                        SamsungGuideActionPill(
+                            if (isWirelessAdbConnected) "Gỡ lỗi Wi-Fi ✓" else "Kết nối ADB",
                             Icons.Outlined.WifiLock,
                             isWirelessAdbConnected,
                             Modifier.weight(1f)
                         ) {
-                            showGuideAndSettings = false
+                            showGestureGuideDialog = false
                             onOpenWirelessAdb()
+                        }
+                        SamsungGuideActionPill(
+                            "DeX Gốc (FlipEx)",
+                            Icons.Outlined.DesktopWindows,
+                            false,
+                            Modifier.weight(1f)
+                        ) {
+                            showGestureGuideDialog = false
+                            WirelessAdbEngine.launchNativeSamsungDexLauncherAsync(targetMouseDisplayId) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF151E2E))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Cuộn trang tự nhiên (2 ngón)", fontSize = 13.sp, color = Color.White)
-                        Switch(checked = naturalScrolling, onCheckedChange = { naturalScrolling = it })
-                    }
-
-                    Text(
-                        text = "• Toàn màn hình điện thoại là bề mặt điều khiển DeX không giới hạn biên.\n• Khi kết nối chuột ngoài (USB / Bluetooth), con trỏ tự động ẩn trên điện thoại và chạy toàn diện trên DeX.\n• 1 ngón: Điều khiển / Chọn / Kéo thả · 2 ngón: Cuộn / Menu · 3 ngón: Quay lại / Desktop / Đa nhiệm.",
-                        fontSize = 11.sp,
-                        color = Color(0xFF94A3B8),
-                        lineHeight = 16.sp
-                    )
-
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = { showGuideAndSettings = false; onOpenDexSettings() },
+                            onClick = { showGestureGuideDialog = false; onOpenBluetoothSettings() },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(14.dp)
-                        ) { Text("Hình nền DeX", fontSize = 12.sp) }
+                        ) { Text("Bluetooth", fontSize = 12.sp) }
                         if (!FlipControlAccessibilityService.isEnabled) {
                             Button(
-                                onClick = { showGuideAndSettings = false; onOpenPermissionWizard() },
+                                onClick = { showGestureGuideDialog = false; onOpenPermissionWizard() },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(14.dp)
                             ) { Text("Bật Trợ năng", fontSize = 12.sp) }
                         } else {
                             Button(
-                                onClick = { showGuideAndSettings = false; onToggleDexNotifications() },
+                                onClick = { showGestureGuideDialog = false; onOpenDexSettings() },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(14.dp)
-                            ) { Text("Thông báo DeX", fontSize = 12.sp) }
+                            ) { Text("Hình nền DeX", fontSize = 12.sp) }
                         }
                     }
                 }
@@ -1222,33 +1243,7 @@ fun TouchpadModeOverlay(
 }
 
 @Composable
-private fun RemoteMiniKey(
-    label: String,
-    modifier: Modifier = Modifier,
-    highlight: Boolean = false,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .background(if (highlight) Color(0xFF2563EB) else Color(0xFF162033))
-            .border(0.8.dp, if (highlight) Color(0xFF60A5FA) else Color(0xFF26334D), RoundedCornerShape(11.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun CtrlTopIconButton(
+private fun SamsungTouchpadIconBtn(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean,
@@ -1258,8 +1253,8 @@ private fun CtrlTopIconButton(
         modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(if (active) Color(0xFF1D4ED8) else Color(0xFF111622))
-            .border(0.8.dp, if (active) Color(0xFF60A5FA) else Color(0xFF222B3E), CircleShape)
+            .background(if (active) Color(0xFF2563EB) else Color(0xB3141923))
+            .border(0.8.dp, if (active) Color(0xFF60A5FA) else Color(0xFF232C3F), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -1273,33 +1268,25 @@ private fun CtrlTopIconButton(
 }
 
 @Composable
-private fun CtrlDockButton(
+private fun SamsungDockMiniBtn(
     icon: ImageVector,
     label: String,
-    active: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (active) Color(0x332563EB) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(vertical = 5.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (active) Color(0xFF60A5FA) else Color(0xFFE2E8F0),
-            modifier = Modifier.size(18.dp)
-        )
+        Icon(icon, label, Modifier.size(18.dp), tint = Color(0xFFE2E8F0))
         Text(
             text = label,
             fontSize = 9.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (active) Color(0xFF93C5FD) else Color(0xFF94A3B8),
+            color = Color(0xFF94A3B8),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1307,7 +1294,34 @@ private fun CtrlDockButton(
 }
 
 @Composable
-private fun CtrlSheetActionPill(
+private fun SamsungGestureRow(tag: String, desc: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(74.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF1E293B))
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(tag, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7DD3FC), maxLines = 1)
+        }
+        Text(
+            text = desc,
+            fontSize = 11.sp,
+            color = Color(0xFFCBD5E1),
+            lineHeight = 15.sp,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun SamsungGuideActionPill(
     label: String,
     icon: ImageVector,
     active: Boolean,

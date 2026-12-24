@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — DeX Độc Lập 100%, Chế Độ Điều Khiển Toàn Diện & Tối Ưu Nhiệt" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Mở App DeX Độc Lập (FlipEx/OpenDeX), Hết Lắc Cảnh & Touchpad Chuẩn Samsung DeX" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — DeX Độc Lập 100%, Chế Độ Điều Khiển Toàn Diện & Tối Ưu Nhiệt" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Mở App DeX Độc Lập (FlipEx/OpenDeX), Hết Lắc Cảnh & Touchpad Chuẩn Samsung DeX" \
               --notes-file release-notes.md \
               --latest
           fi

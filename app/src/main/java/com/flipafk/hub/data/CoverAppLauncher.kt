@@ -121,11 +121,29 @@ object CoverAppLauncher {
         return Display.DEFAULT_DISPLAY
     }
 
-    private fun resolveLaunchContext(fallback: Context): Context {
-        if (fallback is Activity && !fallback.isFinishing && !fallback.isDestroyed) return fallback
+    private fun resolveLaunchContext(fallback: Context, preferredDisplayId: Int? = null): Context {
+        if (preferredDisplayId != null && preferredDisplayId != Display.DEFAULT_DISPLAY) {
+            val dexAct = getExternalDesktopActivity(preferredDisplayId)
+            if (dexAct != null) return dexAct
+        }
+        if (fallback is Activity && !fallback.isFinishing && !fallback.isDestroyed) {
+            val fbDispId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { fallback.display?.displayId }.getOrNull()
+            } else null
+            if (preferredDisplayId == null || fbDispId == null || fbDispId == preferredDisplayId) {
+                return fallback
+            }
+        }
         val live = foregroundActivityRef?.get()
-        if (live != null && !live.isFinishing && !live.isDestroyed) return live
-        return fallback
+        if (live != null && !live.isFinishing && !live.isDestroyed) {
+            val liveDispId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { live.display?.displayId }.getOrNull()
+            } else null
+            if (preferredDisplayId == null || liveDispId == null || liveDispId == preferredDisplayId) {
+                return live
+            }
+        }
+        return if (fallback is Activity && !fallback.isFinishing && !fallback.isDestroyed) fallback else live ?: fallback
     }
 
     /**
@@ -305,41 +323,42 @@ object CoverAppLauncher {
 
         AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName) {
             fun handleStrictExternalOnlyRun() {
-                // CHẾ ĐỘ DeX ĐỘC LẬP TUYỆT ĐỐI V1.2.1:
-                // - 100% khởi chạy trực tiếp trên màn hình rời `externalDisplayId`.
-                // - TUYỆT ĐỐI KHÔNG phản chiếu hay đẩy ngược ứng dụng về màn hình điện thoại (Display #0 / #1)!
-                // - Nếu firmware One UI chặn ứng dụng này chạy độc lập trên màn rời -> tự ghi nhận ẩn khỏi danh sách DeX
-                //   để 100% ứng dụng xuất hiện trên DeX đều hoạt động độc lập hoàn toàn!
+                // KIẾN TRÚC DeX ĐỘC LẬP V1.2.2 (Tham khảo FlipEx + Open Android DeX + SmartDock):
+                // 1. TUYỆT ĐỐI KHÔNG chặn trước bằng `isActivityStartAllowedOnDisplay()` (One UI Z Flip 5 trả false sai!).
+                // 2. Thử mở trực tiếp từ `DexDesktopActivity` (nằm sẵn trên màn rời -> dùng `withoutLaunchDisplay` vượt Permission Denial!),
+                //    sau đó `startActivity(launchDisplayId)` / `PendingIntent` / `LauncherApps`.
+                // 3. Nếu `DexDesktopActivity` chưa nằm trên màn rời -> đẩy thẳng Intent trampoline sang `DexDesktopActivity`
+                //    trên `externalDisplayId` để mở ứng dụng từ BÊN TRONG màn rời — KHÔNG phản chiếu về điện thoại!
                 val nativeOk = tryStartStrictlyOnExternalDisplay(
                     context = context,
                     packageName = packageName,
                     resolvedActivity = resolvedActivity,
                     targetDisp = extDisp,
                     placement = placement,
-                    requireDisplayAllowed = true
+                    requireDisplayAllowed = false
                 )
                 if (nativeOk) {
                     onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
                     return
                 }
-                com.flipafk.hub.dex.DexAppCompatibilityFilter.recordBlockedOnDisplay(
-                    context,
-                    externalDisplayId,
-                    packageName
-                )
+                // Tầng 2.5 (Trampoline qua DexDesktopActivity trên chính externalDisplayId):
+                if (launchViaExternalDesktopTrampoline(context, externalDisplayId, packageName, resolvedActivity, placement)) {
+                    onResult(LaunchResult(true, true, externalDisplayId, mirroredOnExternal = false))
+                    return
+                }
                 onResult(
                     LaunchResult(
                         launched = false,
                         landedOnTargetDisplay = false,
                         effectiveDisplayId = externalDisplayId,
-                        message = "Đã ẩn ứng dụng bị One UI hạn chế trên màn rời DeX (không phản chiếu về điện thoại).",
+                        message = "One UI yêu cầu ghép nối Gỡ lỗi Wi-Fi 1 lần (trong Pixdesk) để mở độc lập '$packageName' trên màn hình rời.",
                         mirroredOnExternal = false
                     )
                 )
             }
 
-            // Tầng 1: Nếu Wireless ADB đang kết nối -> đẩy thẳng & xác minh hiển thị trên đúng Display #$externalDisplayId!
-            if (WirelessAdbEngine.isConnected()) {
+            // Tầng 1 (Chuẩn FlipEx / SmartDock): Nếu Wireless ADB đang kết nối HOẶC đã ghép nối sẵn -> tự nối nhanh & mở bằng UID 2000!
+            if (WirelessAdbEngine.isConnected() || WirelessAdbEngine.isPaired(context)) {
                 val useFreeform = placement != DexWindowPlacement.FULLSCREEN && !BankingAppCompat.isBankingOrSensitiveApp(packageName)
                 WirelessAdbEngine.launchAppOnExternalDisplayAsync(
                     packageName = packageName,
@@ -358,9 +377,50 @@ object CoverAppLauncher {
                 return@prepareForSensitiveAppLaunch
             }
 
-            // Tầng 2: Native Multi-Display nghiêm ngặt — KHÔNG BAO GIỜ mở ngược về điện thoại!
+            // Tầng 2: Native Multi-Display chuẩn Open Android DeX (0 chặn giả, 0 phản chiếu về điện thoại!)
             handleStrictExternalOnlyRun()
         }
+    }
+
+    /**
+     * Trampoline chuẩn Open Android DeX: đẩy yêu cầu mở app sang `DexDesktopActivity` đang/sẽ chạy trên chính `externalDisplayId`,
+     * để Activity trên màn rời tự mở ứng dụng con trực tiếp trên màn rời (không bị One UI chặn cross-display)!
+     */
+    private fun launchViaExternalDesktopTrampoline(
+        context: Context,
+        externalDisplayId: Int,
+        packageName: String,
+        activityName: String?,
+        placement: DexWindowPlacement
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || externalDisplayId == Display.DEFAULT_DISPLAY) return false
+        val launcherCtx = resolveLaunchContext(context)
+        val intent = Intent(launcherCtx, DexDesktopActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION
+            putExtra(DexDesktopActivity.EXTRA_TRAMPOLINE_PKG, packageName)
+            if (!activityName.isNullOrBlank()) {
+                putExtra(DexDesktopActivity.EXTRA_TRAMPOLINE_ACTIVITY, activityName)
+            }
+            putExtra(DexDesktopActivity.EXTRA_TRAMPOLINE_PLACEMENT, placement.name)
+        }
+        val opts = buildDisplayOptions(externalDisplayId, null).toBundle()
+        if (launcherCtx is Activity && runCatching { launcherCtx.startActivity(intent, opts); true }.getOrDefault(false)) {
+            return true
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        return runCatching {
+            val pi = PendingIntent.getActivity(launcherCtx, 8899, intent, piFlags, opts)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                pi.send(launcherCtx, 0, null, null, null, null, opts)
+            } else {
+                pi.send()
+            }
+            true
+        }.getOrDefault(false)
     }
 
     private fun prepareBankingSafeModeIfNeeded(packageName: String) {
@@ -419,8 +479,31 @@ object CoverAppLauncher {
         val optsNoDisplayIdWithBounds = buildDesktopOptions(null, bounds, freeform = useFreeform).toBundle()
         val optsNoDisplayIdPlain = buildDesktopOptions(null, null, freeform = false).toBundle()
 
-        // 1. Ưu tiên cao nhất: Gọi startActivity() TRỰC TIẾP từ DexDesktopActivity (trên màn rời) hoặc Foreground Activity
-        if (launcherCtx is Activity) {
+        // 1. Ưu tiên cao nhất (chuẩn Open Android DeX): Gọi trực tiếp từ DexDesktopActivity ĐANG NẰM TRÊN màn rời!
+        // Khi gọi từ Activity đang chạy sẵn trên `targetDisplayId`, cả `withDisplayId` lẫn `withoutLaunchDisplay` đều mở lên ĐÚNG màn rời!
+        if (dexActivityOnTarget != null) {
+            if (runCatching { dexActivityOnTarget.startActivity(launchIntent, optsWithBounds); true }.getOrDefault(false)) {
+                return true
+            }
+            if (bounds != null && runCatching { dexActivityOnTarget.startActivity(launchIntent, optsPlain); true }.getOrDefault(false)) {
+                return true
+            }
+            if (runCatching { dexActivityOnTarget.startActivity(launchIntent, optsNoDisplayIdWithBounds); true }.getOrDefault(false)) {
+                if (WirelessAdbEngine.isConnected()) {
+                    WirelessAdbEngine.reclaimTaskToDisplayAsync(packageName, targetDisplayId, bounds)
+                }
+                return true
+            }
+            if (runCatching { dexActivityOnTarget.startActivity(cleanIntent, optsNoDisplayIdPlain); true }.getOrDefault(false)) {
+                if (WirelessAdbEngine.isConnected()) {
+                    WirelessAdbEngine.reclaimTaskToDisplayAsync(packageName, targetDisplayId, bounds)
+                }
+                return true
+            }
+        }
+
+        // 1.2 Gọi startActivity() từ Foreground Activity trên điện thoại với explicit launchDisplayId
+        if (launcherCtx is Activity && launcherCtx !== dexActivityOnTarget) {
             if (runCatching { launcherCtx.startActivity(launchIntent, optsWithBounds); true }.getOrDefault(false)) {
                 return true
             }
@@ -430,26 +513,11 @@ object CoverAppLauncher {
             if (runCatching { launcherCtx.startActivity(cleanIntent, optsPlain); true }.getOrDefault(false)) {
                 return true
             }
-            // Fallback Open Android DeX: khi One UI chặn launchDisplayId trên màn rời -> bỏ launchDisplayId khỏi options khi gọi từ DexDesktopActivity!
-            if (dexActivityOnTarget != null) {
-                if (runCatching { dexActivityOnTarget.startActivity(launchIntent, optsNoDisplayIdWithBounds); true }.getOrDefault(false)) {
-                    if (WirelessAdbEngine.isConnected()) {
-                        WirelessAdbEngine.reclaimTaskToDisplayAsync(packageName, targetDisplayId, bounds)
-                    }
-                    return true
-                }
-                if (runCatching { dexActivityOnTarget.startActivity(cleanIntent, optsNoDisplayIdPlain); true }.getOrDefault(false)) {
-                    if (WirelessAdbEngine.isConnected()) {
-                        WirelessAdbEngine.reclaimTaskToDisplayAsync(packageName, targetDisplayId, bounds)
-                    }
-                    return true
-                }
-            }
         }
 
-        // 1.5 Dự phòng DisplayContext gắn trực tiếp vào targetDisp (luôn kèm launchDisplayId để không bao giờ tràn về màn hình điện thoại!)
+        // 1.5 Dự phòng DisplayContext gắn trực tiếp vào targetDisp (luôn kèm launchDisplayId!)
         val dispCtx = runCatching { context.createDisplayContext(targetDisp) }.getOrNull()
-        if (dispCtx != null && canStartActivityOnDisplay(dispCtx, targetDisplayId, cleanIntent)) {
+        if (dispCtx != null) {
             if (runCatching { dispCtx.startActivity(cleanIntent, optsWithBounds); true }.getOrDefault(false)) {
                 return true
             }
@@ -560,35 +628,13 @@ object CoverAppLauncher {
             fun performCoverOrLocalStart() {
                 if (isOnCoverDisplay) {
                     CoverSessionStore.recordCoverUserAppLaunch(packageName)
-                    // CHỈ dùng Wireless ADB khi THỰC SỰ đang kết nối (isConnected), luôn dùng WINDOWING_MODE_FULLSCREEN (1),
-                    // TUYỆT ĐỐI không gán launchBounds hay Freeform trên màn hình ngoài!
-                    if (WirelessAdbEngine.isConnected()) {
-                        WirelessAdbEngine.launchAppOnCoverDisplayAsync(
-                            packageName = packageName,
-                            activityName = resolvedActivity,
-                            coverDisplayId = currentDisplayId
-                        ) { adbOk ->
-                            if (!adbOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                val launcherCtx = resolveLaunchContext(context)
-                                launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
-                                    Intent.FLAG_ACTIVITY_NO_ANIMATION
-                                val coverOpts = ActivityOptions.makeCustomAnimation(launcherCtx, 0, 0).apply {
-                                    launchDisplayId = currentDisplayId
-                                    setLaunchBounds(null)
-                                }
-                                runCatching { launcherCtx.startActivity(launchIntent, coverOpts.toBundle()) }
-                            }
-                        }
-                        return
-                    }
+                    // V1.2.2 CHỐNG LẮC LƯ / CHUYỂN CẢNH KÉP TRÊN MÀN HÌNH NGOÀI:
+                    // Mở TRỰC TIẾP 0ms từ chính Activity đang chạy trên màn hình ngoài (KHÔNG dùng `am start -S` async gây giựt 2 nhịp!),
+                    // KHÔNG tắt animation hệ thống bất thường trừ khi cần thiết, và chỉ dự phòng ADB nếu startActivity native thất bại!
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val launcherCtx = resolveLaunchContext(context)
-                        // Mở app Fullscreen 100% vừa khít khung Màn hình ngoài Flex Window (KHÔNG launchBounds / KHÔNG Freeform!)
-                        launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
-                            Intent.FLAG_ACTIVITY_NO_ANIMATION
-                        val coverOpts = ActivityOptions.makeCustomAnimation(launcherCtx, 0, 0).apply {
+                        val launcherCtx = resolveLaunchContext(context, preferredDisplayId = currentDisplayId)
+                        launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                        val coverOpts = ActivityOptions.makeBasic().apply {
                             launchDisplayId = currentDisplayId
                             setLaunchBounds(null)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -626,6 +672,14 @@ object CoverAppLauncher {
                             true
                         }.getOrDefault(false)
                         if (piOk) return
+                    }
+                    if (WirelessAdbEngine.isConnected()) {
+                        WirelessAdbEngine.launchAppOnCoverDisplayAsync(
+                            packageName = packageName,
+                            activityName = resolvedActivity,
+                            coverDisplayId = currentDisplayId
+                        )
+                        return
                     }
                 }
 
@@ -724,7 +778,7 @@ object CoverAppLauncher {
                     resolvedActivity = resolvedActivity,
                     targetDisp = targetDisp,
                     placement = effectivePlacement,
-                    requireDisplayAllowed = !targetIsCoverDisplay
+                    requireDisplayAllowed = false
                 )
             ) {
                 return LaunchResult(true, true, targetDisplayId)
@@ -733,18 +787,16 @@ object CoverAppLauncher {
 
         // Nếu đang mở trên màn rời DeX -> TUYỆT ĐỐI KHÔNG ném app về màn điện thoại!
         if (!effectiveAllowFallback) {
-            if (!targetIsCoverDisplay && targetDisplayId != Display.DEFAULT_DISPLAY) {
-                com.flipafk.hub.dex.DexAppCompatibilityFilter.recordBlockedOnDisplay(
-                    context,
-                    targetDisplayId,
-                    packageName
-                )
+            if (!targetIsCoverDisplay && targetDisplayId != Display.DEFAULT_DISPLAY &&
+                launchViaExternalDesktopTrampoline(context, targetDisplayId, packageName, resolvedActivity, placement)
+            ) {
+                return LaunchResult(true, true, targetDisplayId)
             }
             return LaunchResult(
                 launched = false,
                 landedOnTargetDisplay = false,
                 effectiveDisplayId = targetDisplayId,
-                message = "Ứng dụng bị hạn chế trên màn rời #$targetDisplayId nên đã được ẩn khỏi danh sách DeX."
+                message = "Hãy kết nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để mở độc lập mọi ứng dụng trên màn rời #$targetDisplayId."
             )
         }
 
