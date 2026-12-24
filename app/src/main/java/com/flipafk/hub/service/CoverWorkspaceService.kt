@@ -132,7 +132,12 @@ class CoverWorkspaceService : Service() {
                     val extId = targetDispId.takeIf { it != Display.DEFAULT_DISPLAY }
                         ?: findActiveExternalDexDisplay()?.displayId
                         ?: Display.DEFAULT_DISPLAY
-                    val installedItem = AppItem(packageName = pkg, label = resolvedLabel, isPinned = false)
+                    val installedItem = AppItem(
+                        packageName = pkg,
+                        label = resolvedLabel,
+                        iconBitmap = null,
+                        isPinned = false
+                    )
                     if (extId != Display.DEFAULT_DISPLAY) {
                         launchAppFromSystemTaskbar(installedItem, extId, activeDexPlacement)
                     }

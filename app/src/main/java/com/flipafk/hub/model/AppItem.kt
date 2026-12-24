@@ -9,7 +9,7 @@ data class AppItem(
     val packageName: String,
     val activityName: String? = null,
     val label: String,
-    val iconBitmap: Bitmap?,
+    val iconBitmap: Bitmap? = null,
     val iconImageBitmap: ImageBitmap? = null,
     val isPinned: Boolean = false
 )

@@ -183,11 +183,11 @@ object DeviceFoldStateMachine {
         }
         _state.value = FoldMachineSnapshot(
             mode = DeviceFoldMode.UNFOLDED_NORMAL,
-            innerScreenOn = true,
-            coverScreenOn = false,
-            externalDisplayId = null,
-            manualInnerBrokenLock = false,
-            lastReason = "power_off"
+            innerDisplayOn = true,
+            coverDisplayId = null,
+            coverDisplayOn = false,
+            externalDexDisplayId = null,
+            updatedAtMs = System.currentTimeMillis()
         )
     }
 

@@ -2351,6 +2351,7 @@ class DexOverlayPopupHost(
                                 val realApp = AppItem(
                                     packageName = entry.packageName,
                                     label = entry.name,
+                                    iconBitmap = null,
                                     isPinned = false
                                 )
                                 hide()
