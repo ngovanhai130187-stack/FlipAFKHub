@@ -272,6 +272,13 @@ fun PixdeskApp(
         }
     }
 
+    // V1.3.0: Chỉ đóng bảng Điều khiển khi người dùng CHỦ ĐỘNG bấm nút "▶ Chiếu App lên TV" trên thẻ cửa sổ game/APK gốc!
+    LaunchedEffect(coverSharedState.mirrorLaunchNonce) {
+        if (coverSharedState.mirrorLaunchNonce > 0L && isMouseModeActive) {
+            isMouseModeActive = false
+        }
+    }
+
     // Khi rút cáp / ngắt TV -> lập tức thoát chế độ Bàn di chuột để màn hình trong hoạt động hoàn toàn bình thường!
     // (V1.1.5: Không tự động phủ màn hình đen Touchpad lên màn hình trong khi người dùng chưa bấm nút xuất DeX / Chuột!)
     LaunchedEffect(isRealDexConnected) {
@@ -298,31 +305,36 @@ fun PixdeskApp(
             }
 
             if (targetingExternalDex && extId != null) {
-                // V1.2.1: Bắt buộc mở ứng dụng 100% độc lập trên Samsung DeX và giữ điện thoại ở Chế độ Điều khiển DeX!
+                // V1.3.0: Luôn định tuyến qua DeX Engine (mở APK độc lập trên HDMI hoặc Cửa sổ S24 Ultra ngay trên Smart View TV!)
                 val activeHost = CoverWorkspaceService.activeDexPresentation
                 if (activeHost != null && activeHost.isHostShowing) {
                     activeHost.launchAppFromRemote(item)
                     isMouseModeActive = true
                 } else {
-                    CoverAppLauncher.launchAppIndependentOnDex(
-                        context = context,
-                        packageName = item.packageName,
-                        externalDisplayId = extId,
-                        placement = placement,
-                        activityName = item.activityName
-                    ) { res ->
-                        if (res.launched && res.landedOnTargetDisplay) {
-                            CoverSessionStore.recordSession(
-                                WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX")
-                            )
-                            CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
-                            isMouseModeActive = true
+                    CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
+                    isMouseModeActive = true
+                    scope.launch {
+                        delay(260L)
+                        val readyHost = CoverWorkspaceService.activeDexPresentation
+                        if (readyHost != null) {
+                            readyHost.launchAppFromRemote(item)
                         } else {
-                            Toast.makeText(
-                                context,
-                                res.message ?: "Đã ẩn ${item.label} (bị hạn chế chạy độc lập trên màn hình rời).",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            CoverAppLauncher.launchAppIndependentOnDex(
+                                context = context,
+                                packageName = item.packageName,
+                                externalDisplayId = extId,
+                                placement = placement,
+                                activityName = item.activityName
+                            ) { res ->
+                                if (res.launched && res.landedOnTargetDisplay) {
+                                    CoverSessionStore.recordSession(
+                                        WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX")
+                                    )
+                                    CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
+                                } else if (!res.message.isNullOrBlank()) {
+                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         }
                     }
                 }
@@ -364,8 +376,8 @@ fun PixdeskApp(
     fun cycleUiStyleQuick() {
         val nextStyle = settings.uiStyle.next()
         val nextWp = when (nextStyle) {
-            PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN
-            PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.APPLLAMA_LIGHT
+            PixdeskUiStyle.APPLLAMA_LIGHT -> PixdeskWallpaperPreset.S24_AURORA_SKY
+            PixdeskUiStyle.APPLLAMA_DARK -> PixdeskWallpaperPreset.S24_OCEAN_GLASS
             PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskWallpaperPreset.PASTEL_SKY_CREAM
         }
         updateSettings(settings.copy(uiStyle = nextStyle, wallpaperPreset = nextWp, customWallpaperUri = null))
@@ -866,6 +878,14 @@ fun PixdeskApp(
                                         },
                                         onHideApp = { pkg ->
                                             updateSettings(settings.copy(hiddenPackages = settings.hiddenPackages + pkg))
+                                        },
+                                        onToggleHiddenApp = { pkg ->
+                                            val next = settings.hiddenPackages.toMutableSet()
+                                            if (!next.add(pkg)) next.remove(pkg)
+                                            updateSettings(settings.copy(hiddenPackages = next))
+                                        },
+                                        onUnhideAllApps = {
+                                            updateSettings(settings.copy(hiddenPackages = emptySet()))
                                         },
                                         onChangeIconScale = { nextScale ->
                                             updateSettings(settings.copy(iconScalePercent = nextScale.coerceIn(50, 160)))

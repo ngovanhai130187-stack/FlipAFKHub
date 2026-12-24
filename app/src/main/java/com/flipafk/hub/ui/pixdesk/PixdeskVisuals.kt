@@ -72,16 +72,16 @@ object PixdeskColors {
     val BadgeRed = Color(0xFFFF453A)
 
     fun cardSurface(isDark: Boolean): Color =
-        if (isDark) Color(0xED151821) else Color(0xFAFFFFFF)
+        if (isDark) Color(0xE8163059) else Color(0xF5FFFFFF)
 
     fun softButtonSurface(isDark: Boolean): Color =
-        if (isDark) Color(0xFF252B3A) else Color(0xFFE5E5EA)
+        if (isDark) Color(0xFF24457A) else Color(0xFFE6EFFC)
 
     fun primaryText(isDark: Boolean): Color =
-        if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
+        if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
 
     fun secondaryText(isDark: Boolean): Color =
-        if (isDark) Color(0xFFD1D5DB) else Color(0xFF3A3A3C)
+        if (isDark) Color(0xFFCBD5E1) else Color(0xFF334155)
 }
 
 /**

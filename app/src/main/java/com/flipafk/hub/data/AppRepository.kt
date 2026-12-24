@@ -112,6 +112,19 @@ class AppRepository(private val context: Context) {
                 .putBoolean(KEY_V115_SAFE_RESET_MIGRATED, true)
                 .apply()
         }
+        // V1.3.0 theme upgrade: chuyển tự động 1 lần từ nền đen cũ sang bộ theme S24 Ultra Bình Minh sáng trong hiện đại
+        // (chỉ áp dụng nếu người dùng chưa tự chọn ảnh nền thư viện riêng!).
+        if (!prefs.getBoolean(KEY_V130_FRESH_THEME_MIGRATED, false)) {
+            val curCustom = prefs.getString(KEY_PIXDESK_CUSTOM_WP, null)
+            val curWp = prefs.getString(KEY_PIXDESK_WP, null)
+            val isLegacyBlack = curWp == null || curWp == "appllama_obsidian" || curWp == "amoled_black"
+            val ed = prefs.edit().putBoolean(KEY_V130_FRESH_THEME_MIGRATED, true)
+            if (curCustom.isNullOrBlank() && isLegacyBlack) {
+                ed.putString(KEY_UI_STYLE, PixdeskUiStyle.APPLLAMA_LIGHT.id)
+                    .putString(KEY_PIXDESK_WP, PixdeskWallpaperPreset.S24_AURORA_SKY.id)
+            }
+            ed.apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -650,6 +663,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
         private const val KEY_V114_UNLOCK_INNER_MIGRATED = "pix_v114_unlock_inner_migrated"
         private const val KEY_V115_SAFE_RESET_MIGRATED = "pix_v115_safe_reset_migrated"
+        private const val KEY_V130_FRESH_THEME_MIGRATED = "pix_v130_fresh_theme_migrated"
         private const val KEY_DEX_AUTO_HIDE_TASKBAR = "pix_dex_auto_hide_taskbar"
         private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"
         private const val KEY_DEAD_INNER_LOCK = "pix_dead_inner_lock"

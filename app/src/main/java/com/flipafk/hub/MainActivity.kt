@@ -640,7 +640,7 @@ class MainActivity : ComponentActivity() {
                 window.statusBarColor = android.graphics.Color.BLACK
                 window.navigationBarColor = android.graphics.Color.BLACK
             } else {
-                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.parseColor("#0A0C10")))
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.parseColor("#E8F2FF")))
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }

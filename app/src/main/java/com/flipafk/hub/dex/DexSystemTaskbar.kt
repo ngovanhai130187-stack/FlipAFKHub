@@ -166,14 +166,15 @@ class DexSystemTaskbar(
     }
 
     private fun buildGlassBackground(blurActive: Boolean): GradientDrawable {
-        val topHex = if (blurActive) "#D20E172B" else "#EE0E1628"
-        val botHex = if (blurActive) "#E6070C18" else "#F5070B16"
+        // V1.3.0: Thanh Taskbar Kính Lỏng S24 Ultra Xanh Sapphire sang trọng (không nền đen thui!)
+        val topHex = if (blurActive) "#D81D427A" else "#EB1B3D70"
+        val botHex = if (blurActive) "#E8132D58" else "#F2132B52"
         return GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.parseColor(topHex), Color.parseColor(botHex))
         ).apply {
             cornerRadius = sdp(24).toFloat()
-            setStroke(dp(1), Color.parseColor("#58FFFFFF"))
+            setStroke(dp(1), Color.parseColor("#7893C5FD"))
         }
     }
 

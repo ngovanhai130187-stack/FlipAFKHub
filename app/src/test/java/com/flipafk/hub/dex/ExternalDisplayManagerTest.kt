@@ -138,4 +138,17 @@ class ExternalDisplayManagerTest {
         assertEquals("com.zing.zalo", CoverSessionStore.state.value.lastCoverUserAppPkg)
         assertEquals(launchMs, CoverSessionStore.state.value.lastCoverUserAppLaunchMs)
     }
+
+    @Test
+    fun v130_defaultThemeIsBrightS24UltraNotBlack() {
+        val defaults = com.flipafk.hub.model.PixdeskSettings()
+        assertEquals(com.flipafk.hub.model.PixdeskUiStyle.APPLLAMA_LIGHT, defaults.uiStyle)
+        assertEquals(com.flipafk.hub.model.PixdeskWallpaperPreset.S24_AURORA_SKY, defaults.wallpaperPreset)
+        assertFalse(defaults.wallpaperPreset.isDark)
+        // Bảo đảm không có preset hình nền nào dùng nền đen tuyền #000000
+        com.flipafk.hub.model.PixdeskWallpaperPreset.entries.forEach { preset ->
+            assertTrue("Preset ${preset.id} must not be pure black", preset.topLeftHex != 0xFF000000L)
+            assertTrue("Preset ${preset.id} must not be pure black", preset.bottomRightHex != 0xFF000000L)
+        }
+    }
 }

@@ -152,12 +152,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Mở App DeX Độc Lập (FlipEx/OpenDeX), Hết Lắc Cảnh & Touchpad Chuẩn Samsung DeX" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — DeX Chuẩn Galaxy S24 Ultra (Hết Đen TV & Mở App Tức Thì), Giao Diện Sáng Không Nền Đen & Bật/Tắt Ẩn Ứng Dụng" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Fix Mở App DeX Độc Lập (FlipEx/OpenDeX), Hết Lắc Cảnh & Touchpad Chuẩn Samsung DeX" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — DeX Chuẩn Galaxy S24 Ultra (Hết Đen TV & Mở App Tức Thì), Giao Diện Sáng Không Nền Đen & Bật/Tắt Ẩn Ứng Dụng" \
               --notes-file release-notes.md \
               --latest
           fi

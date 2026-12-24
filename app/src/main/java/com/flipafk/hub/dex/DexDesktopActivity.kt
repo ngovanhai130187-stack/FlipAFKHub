@@ -213,6 +213,7 @@ class DexDesktopActivity : ComponentActivity() {
         activeDisplayId = dispId
         if (dispId != Display.DEFAULT_DISPLAY) {
             CoverAppLauncher.registerExternalDesktopActivity(this, dispId)
+            CoverWorkspaceService.notifyDesktopActivityResumed(dispId)
         }
         // Đảm bảo Taskbar nổi + PopupHost + Con trỏ luôn sẵn sàng trên màn hình rời khi quay về Desktop!
         if (dispId != Display.DEFAULT_DISPLAY &&
@@ -369,8 +370,16 @@ private fun DexSecondaryHomeBackdrop(
     val timeStr = remember(nowMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
     val dateStr = remember(nowMs) { SimpleDateFormat("EEEE, dd/MM/yyyy", Locale("vi", "VN")).format(Date(nowMs)) }
 
+    val effectiveDexPreset = remember(settings.wallpaperPreset) {
+        when (settings.wallpaperPreset) {
+            com.flipafk.hub.model.PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN,
+            com.flipafk.hub.model.PixdeskWallpaperPreset.AMOLED_PURE -> com.flipafk.hub.model.PixdeskWallpaperPreset.S24_OCEAN_GLASS
+            else -> settings.wallpaperPreset
+        }
+    }
+
     PixdeskBackdrop(
-        preset = settings.wallpaperPreset,
+        preset = effectiveDexPreset,
         customWallpaperUri = settings.customWallpaperUri,
         appRepository = appRepository,
         uiStyle = settings.uiStyle
@@ -382,7 +391,7 @@ private fun DexSecondaryHomeBackdrop(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0x28040814), Color(0x18040814), Color(0x44040814))
+                        listOf(Color(0x141E40AF), Color(0x0A2563EB), Color(0x28172554))
                     )
                 )
                 .padding(
@@ -409,8 +418,8 @@ private fun DexSecondaryHomeBackdrop(
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(22.dp))
-                            .background(Color(0x2810182B))
-                            .border(0.8.dp, Color(0x2EFFFFFF), RoundedCornerShape(22.dp))
+                            .background(Color(0x38153363))
+                            .border(0.9.dp, Color(0x4D93C5FD), RoundedCornerShape(22.dp))
                             .clickable { onLaunchApp(app) }
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -457,12 +466,12 @@ private fun DexSecondaryHomeBackdrop(
                     .clip(RoundedCornerShape(28.dp))
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xA6131C31), Color(0xBA0A1020))
+                            listOf(Color(0xCC183A6E), Color(0xDE10284F))
                         )
                     )
                     .border(
                         1.2.dp,
-                        Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x1EFFFFFF))),
+                        Brush.verticalGradient(listOf(Color(0x88BAE6FD), Color(0x33FFFFFF))),
                         RoundedCornerShape(28.dp)
                     )
                     .padding(horizontal = 26.dp, vertical = 18.dp),

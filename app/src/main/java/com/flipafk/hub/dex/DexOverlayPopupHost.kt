@@ -1,6 +1,7 @@
 package com.flipafk.hub.dex
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -8,8 +9,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -33,6 +36,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import java.io.File
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.QuickActionsController
@@ -75,7 +79,8 @@ class DexOverlayPopupHost(
     private val onLaunchApp: (AppItem, DexWindowPlacement) -> Unit,
     private val onExitDesktop: () -> Unit,
     private val onOverscanChanged: (Int) -> Unit = {},
-    private val onEnsureCursorOnTop: () -> Unit = {}
+    private val onEnsureCursorOnTop: () -> Unit = {},
+    private val onRequestProjectNativeApp: (AppItem) -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -163,15 +168,27 @@ class DexOverlayPopupHost(
     fun openInDexAppWindow(app: AppItem, blockReason: String?) {
         mainHandler.post {
             val p = app.packageName.lowercase()
-            if (p == "com.android.settings" || p.contains("settings")) {
-                showQuickPanel()
-                return@post
-            }
-            val webUrl = resolveWebAppUrlForPackage(app)
-            if (webUrl != null) {
-                showWebWindow(webUrl, "${app.label} · Samsung DeX", app)
-            } else {
-                showBlockedAppCardWindow(app, blockReason)
+            val l = app.label.lowercase()
+            when {
+                p == "com.android.settings" || p.contains("settings") -> showQuickPanel()
+                p.contains("gallery") || p.contains("photos") || l.contains("bộ sưu tập") || l.contains("ảnh") ->
+                    showNativeGalleryWindow(app)
+                p.contains("myfiles") || p.contains("documentsui") || l.contains("tệp") || l.contains("file") ->
+                    showNativeFilesWindow(app)
+                p.contains("messaging") || p.contains("mms") || l.contains("tin nhắn") ->
+                    showNativeMessagesWindow(app)
+                p.contains("calculator") || l.contains("máy tính") ->
+                    showNativeCalculatorWindow(app)
+                p.contains("notes") || p.contains("keep") || l.contains("ghi chú") ->
+                    showNativeNotesWindow(app)
+                else -> {
+                    val webUrl = resolveWebAppUrlForPackage(app)
+                    if (webUrl != null) {
+                        showWebWindow(webUrl, "${app.label} · Samsung DeX", app)
+                    } else {
+                        showBlockedAppCardWindow(app, blockReason)
+                    }
+                }
             }
         }
     }
@@ -1218,9 +1235,9 @@ class DexOverlayPopupHost(
         val frame = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FA0D1322"))
+                setColor(Color.parseColor("#FA152C52"))
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#667DD3FC"))
+                setStroke(dp(1), Color.parseColor("#7893C5FD"))
             }
         }
 
@@ -1229,8 +1246,8 @@ class DexOverlayPopupHost(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(6), dp(10), dp(6))
             background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#FF162036"), Color.parseColor("#FF0F172A"))
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FF1D4ED8"), Color.parseColor("#FF0284C7"))
             ).apply {
                 cornerRadii = floatArrayOf(dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), 0f, 0f, 0f, 0f)
             }
@@ -1296,6 +1313,19 @@ class DexOverlayPopupHost(
             setOnClickListener { wv?.loadUrl("https://www.google.com/?hl=vi") }
         }
         titleBar.addView(urlBarView)
+        titleBar.addView(barBtn("◧") {
+            onPlacementChanged(DexWindowPlacement.LEFT_HALF)
+            showWebWindow(urlBarView.text?.toString().orEmpty().ifBlank { url }, title, app)
+        })
+        titleBar.addView(barBtn("◨") {
+            onPlacementChanged(DexWindowPlacement.RIGHT_HALF)
+            showWebWindow(urlBarView.text?.toString().orEmpty().ifBlank { url }, title, app)
+        })
+        titleBar.addView(barBtn("□") {
+            val next = if (getPlacement() == DexWindowPlacement.FULLSCREEN) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
+            onPlacementChanged(next)
+            showWebWindow(urlBarView.text?.toString().orEmpty().ifBlank { url }, title, app)
+        })
         titleBar.addView(barBtn("✕", "#CCDC2626") { hide() })
         frame.addView(titleBar)
 
@@ -1390,13 +1420,13 @@ class DexOverlayPopupHost(
         val adbStatus = if (WirelessAdbEngine.isConnected()) "Đã kết nối" else "Chưa ghép nối"
         card.addView(TextView(ctx).apply {
             text = buildString {
-                append("Pixdesk đã giữ '${app.label}' KHÔNG phản chiếu hay mở trên màn hình điện thoại.\n\n")
-                append("• Trạng thái Gỡ lỗi Wi-Fi (ADB): $adbStatus · Màn rời #${display.displayId}\n")
-                append("• Ứng dụng này đã được tự động ẩn khỏi danh sách DeX cho tới khi kết nối Gỡ lỗi Wi-Fi.")
+                append("TV thông minh kết nối không dây (Smart View) chỉ cấp lớp cửa sổ Presentation cho màn hình rời, nên Android không tạo TaskDisplayArea riêng cho file APK ngoài.\n\n")
+                append("• Chọn 'Chiếu App lên TV (16:9)' để chơi game / mở ngay '${app.label}' lên TV kèm nút quay về DeX.\n")
+                append("• Hoặc mở nhanh bản Web ngay trong cửa sổ DeX (Gỡ lỗi Wi-Fi: $adbStatus).")
                 if (!blockReason.isNullOrBlank()) append("\n$blockReason")
             }
             textSize = 12.5f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#E2E8F0"))
             setLineSpacing(dp(4).toFloat(), 1f)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         })
@@ -1414,7 +1444,7 @@ class DexOverlayPopupHost(
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = pillBg(bgHex, 14)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 setMargins(dp(4), 0, dp(4), 0)
@@ -1422,17 +1452,544 @@ class DexOverlayPopupHost(
             isClickable = true
             setOnClickListener { onTap() }
         }
-        btnRow.addView(btn("🌐 Trình duyệt DeX", "#2563EB") {
+        btnRow.addView(btn("▶ Chiếu App lên TV", "#16A34A") {
+            hide()
+            onRequestProjectNativeApp(app)
+        })
+        btnRow.addView(btn("🌐 Bản Web DeX", "#2563EB") {
             showWebWindow("https://www.google.com/search?q=${android.net.Uri.encode(app.label)}", "${app.label} · Web DeX", app)
         })
-        btnRow.addView(btn("↺ Thử lại màn rời", "#0EA5E9") {
-            hide()
-            onLaunchApp(app, getPlacement())
-        })
-        btnRow.addView(btn("Đóng", "#334155") { hide() })
+        btnRow.addView(btn("Đóng", "#475569") { hide() })
         card.addView(btnRow)
 
         attachPopupWindow(card, popupW, popupH, xPos, yPos, initialFocusable = false)
+    }
+
+    // =========================================================================
+    // 5. 5 ỨNG DỤNG NATIVE TÍCH HỢP CHẠY ĐỘC LẬP 100% NGAY TRÊN TIVI SAMSUNG DeX
+    //    (Bộ sưu tập Ảnh · Trình quản lý Tệp · Tin nhắn & Thông báo · Máy tính · Ghi chú)
+    // =========================================================================
+
+    private fun computeNativeWindowGeometry(): Quad {
+        val (screenW, screenH) = displaySizePx()
+        val overscanPct = ExternalDisplayManager.state.value.profile.overscanPercent
+        val (padX, padY) = ExternalDisplayManager.computeOverscanInsetsPx(screenW, screenH, overscanPct)
+        val taskbarGap = dp(66) + padY
+        val availW = (screenW - padX * 2 - dp(16)).coerceAtLeast(dp(360))
+        val availH = (screenH - taskbarGap - padY - dp(14)).coerceAtLeast(dp(280))
+        return when (getPlacement()) {
+            DexWindowPlacement.LEFT_HALF -> Quad(availW / 2 - dp(4), availH, padX + dp(8), padY + dp(8))
+            DexWindowPlacement.RIGHT_HALF -> Quad(availW / 2 - dp(4), availH, padX + dp(8) + availW / 2 + dp(4), padY + dp(8))
+            DexWindowPlacement.FULLSCREEN -> Quad(availW, availH, padX + dp(8), padY + dp(8))
+            DexWindowPlacement.FLOATING -> {
+                val w = (availW * 0.80f).toInt().coerceAtLeast(dp(420))
+                val h = (availH * 0.84f).toInt().coerceAtLeast(dp(320))
+                Quad(w, h, (screenW - w) / 2, padY + dp(18))
+            }
+        }
+    }
+
+    private fun buildNativeDexWindowFrame(
+        app: AppItem,
+        title: String,
+        onSnapRelayout: () -> Unit
+    ): Pair<LinearLayout, LinearLayout> {
+        val frame = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#F514284B"), Color.parseColor("#FA0E1D38"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#707DD3FC"))
+            }
+        }
+        val titleBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(8), dp(12), dp(8))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FF1D4ED8"), Color.parseColor("#FF0284C7"))
+            ).apply {
+                cornerRadii = floatArrayOf(dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), 0f, 0f, 0f, 0f)
+            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46))
+        }
+        if (app.iconBitmap != null) {
+            titleBar.addView(ImageView(ctx).apply {
+                setImageBitmap(app.iconBitmap)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) }
+            })
+        }
+        titleBar.addView(TextView(ctx).apply {
+            text = title
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        fun capBtn(glyph: String, bgHex: String = "#33FFFFFF", onTap: () -> Unit): TextView = TextView(ctx).apply {
+            text = glyph
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = pillBg(bgHex, 10)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(28)).apply { marginStart = dp(6) }
+            isClickable = true
+            setOnClickListener { onTap() }
+        }
+        titleBar.addView(capBtn("◧") { onPlacementChanged(DexWindowPlacement.LEFT_HALF); onSnapRelayout() })
+        titleBar.addView(capBtn("◨") { onPlacementChanged(DexWindowPlacement.RIGHT_HALF); onSnapRelayout() })
+        titleBar.addView(capBtn("□") {
+            val next = if (getPlacement() == DexWindowPlacement.FULLSCREEN) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
+            onPlacementChanged(next); onSnapRelayout()
+        })
+        titleBar.addView(capBtn("✕", "#CCDC2626") { hide() })
+        frame.addView(titleBar)
+
+        val body = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        frame.addView(body)
+        return frame to body
+    }
+
+    private fun showNativeGalleryWindow(app: AppItem) {
+        hide()
+        currentKind = DexPopupKind.APP_WINDOW
+        val (winW, winH, xPos, yPos) = computeNativeWindowGeometry()
+        val (frame, body) = buildNativeDexWindowFrame(app, "Bộ sưu tập · Samsung DeX") { showNativeGalleryWindow(app) }
+
+        val previewWrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val previewImg = ImageView(ctx).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val backToGridBtn = TextView(ctx).apply {
+            text = "← Quay lại lưới ảnh"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = pillBg("#2563EB", 14)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+            isClickable = true
+        }
+        previewWrap.addView(previewImg)
+        previewWrap.addView(backToGridBtn)
+
+        val gridCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val statusTv = TextView(ctx).apply {
+            text = "Đang tải ảnh từ bộ nhớ điện thoại..."
+            textSize = 13f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(36), dp(12), dp(36))
+        }
+        gridCol.addView(statusTv)
+        val scroll = ScrollView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(gridCol)
+        }
+        activeScrollView = scroll
+        backToGridBtn.setOnClickListener {
+            previewWrap.visibility = View.GONE
+            scroll.visibility = View.VISIBLE
+        }
+        body.addView(previewWrap)
+        body.addView(scroll)
+
+        attachPopupWindow(frame, winW, winH, xPos, yPos, initialFocusable = false)
+
+        scope.launch {
+            val uris = withContext(Dispatchers.IO) {
+                val out = mutableListOf<Pair<android.net.Uri, String>>()
+                runCatching {
+                    val proj = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
+                    hostContext.contentResolver.query(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        proj, null, null,
+                        "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+                    )?.use { c ->
+                        val idIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                        val nameIdx = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                        while (c.moveToNext() && out.size < 24) {
+                            val id = c.getLong(idIdx)
+                            val name = c.getString(nameIdx).orEmpty()
+                            val uri = android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                            out.add(uri to name)
+                        }
+                    }
+                }
+                out
+            }
+            if (!isShowing || currentKind != DexPopupKind.APP_WINDOW) return@launch
+            gridCol.removeAllViews()
+            if (uris.isEmpty()) {
+                gridCol.addView(TextView(ctx).apply {
+                    text = "Chưa có ảnh hoặc cần cấp quyền Bộ nhớ/Ảnh cho Pixdesk.\nBạn có thể bấm nút bên dưới để mở trực tiếp Bộ sưu tập gốc lên TV."
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    gravity = Gravity.CENTER
+                    setPadding(dp(16), dp(24), dp(16), dp(16))
+                })
+                gridCol.addView(TextView(ctx).apply {
+                    text = "▶ Chiếu Bộ sưu tập gốc lên TV"
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(18), dp(10), dp(18), dp(10))
+                    background = pillBg("#2563EB", 14)
+                    isClickable = true
+                    setOnClickListener { hide(); onRequestProjectNativeApp(app) }
+                })
+                return@launch
+            }
+            uris.chunked(4).forEach { rowItems ->
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(136)).apply {
+                        bottomMargin = dp(10)
+                    }
+                }
+                rowItems.forEach { (uri, name) ->
+                    val cell = FrameLayout(ctx).apply {
+                        background = pillBg("#26FFFFFF", 14)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                            marginEnd = dp(8)
+                        }
+                        isClickable = true
+                        setOnClickListener {
+                            scope.launch {
+                                val fullBmp = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        hostContext.contentResolver.openInputStream(uri)?.use { ins ->
+                                            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                                            BitmapFactory.decodeStream(ins, null, opts)
+                                        }
+                                    }.getOrNull()
+                                }
+                                if (fullBmp != null && isShowing) {
+                                    previewImg.setImageBitmap(fullBmp)
+                                    scroll.visibility = View.GONE
+                                    previewWrap.visibility = View.VISIBLE
+                                }
+                            }
+                        }
+                    }
+                    val thumb = ImageView(ctx).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        contentDescription = name
+                    }
+                    cell.addView(thumb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                    row.addView(cell)
+                    scope.launch {
+                        val bmp = withContext(Dispatchers.IO) {
+                            runCatching {
+                                hostContext.contentResolver.openInputStream(uri)?.use { ins ->
+                                    val opts = BitmapFactory.Options().apply { inSampleSize = 6 }
+                                    BitmapFactory.decodeStream(ins, null, opts)
+                                }
+                            }.getOrNull()
+                        }
+                        if (bmp != null && isShowing) thumb.setImageBitmap(bmp)
+                    }
+                }
+                repeat(4 - rowItems.size) {
+                    row.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                }
+                gridCol.addView(row)
+            }
+        }
+    }
+
+    private fun showNativeFilesWindow(app: AppItem, dir: File = Environment.getExternalStorageDirectory()) {
+        hide()
+        currentKind = DexPopupKind.APP_WINDOW
+        val (winW, winH, xPos, yPos) = computeNativeWindowGeometry()
+        val (frame, body) = buildNativeDexWindowFrame(app, "Tệp của bạn · ${dir.name.ifBlank { "Bộ nhớ trong" }}") {
+            showNativeFilesWindow(app, dir)
+        }
+
+        val pathBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val parentDir = dir.parentFile
+        if (parentDir != null && dir.absolutePath != Environment.getExternalStorageDirectory().absolutePath) {
+            pathBar.addView(TextView(ctx).apply {
+                text = "← Lên"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = pillBg("#2563EB", 12)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(10)
+                }
+                isClickable = true
+                setOnClickListener { showNativeFilesWindow(app, parentDir) }
+            })
+        }
+        pathBar.addView(TextView(ctx).apply {
+            text = dir.absolutePath
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#93C5FD"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.START
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        body.addView(pathBar)
+
+        val listCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val entries = runCatching {
+            dir.listFiles()?.sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })?.take(50)
+        }.getOrNull().orEmpty()
+        if (entries.isEmpty()) {
+            listCol.addView(TextView(ctx).apply {
+                text = "Thư mục trống hoặc chưa cấp quyền truy cập tệp."
+                textSize = 13f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(dp(12), dp(24), dp(12), dp(24))
+            })
+        } else {
+            entries.forEach { f ->
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = pillBg("#22FFFFFF", 14)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(6)
+                    }
+                    isClickable = f.isDirectory
+                    if (f.isDirectory) setOnClickListener { showNativeFilesWindow(app, f) }
+                }
+                row.addView(TextView(ctx).apply {
+                    text = if (f.isDirectory) "📁  ${f.name}" else "📄  ${f.name}"
+                    textSize = 13f
+                    setTypeface(null, if (f.isDirectory) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(Color.WHITE)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                if (!f.isDirectory) {
+                    val kb = (f.length() / 1024L).coerceAtLeast(1L)
+                    row.addView(TextView(ctx).apply {
+                        text = if (kb >= 1024L) "${"%.1f".format(kb / 1024f)} MB" else "$kb KB"
+                        textSize = 11f
+                        setTextColor(Color.parseColor("#94A3B8"))
+                    })
+                }
+                listCol.addView(row)
+            }
+        }
+        val scroll = ScrollView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(listCol)
+        }
+        activeScrollView = scroll
+        body.addView(scroll)
+        attachPopupWindow(frame, winW, winH, xPos, yPos, initialFocusable = false)
+    }
+
+    private fun showNativeMessagesWindow(app: AppItem) {
+        hide()
+        currentKind = DexPopupKind.APP_WINDOW
+        val (winW, winH, xPos, yPos) = computeNativeWindowGeometry()
+        val (frame, body) = buildNativeDexWindowFrame(app, "Tin nhắn & Thông báo · Samsung DeX") { showNativeMessagesWindow(app) }
+
+        val listCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val items = runCatching { PixdeskNotificationListenerService.notifications.value }.getOrDefault(emptyList())
+        if (items.isEmpty()) {
+            listCol.addView(TextView(ctx).apply {
+                text = "Hiện chưa có tin nhắn hoặc thông báo mới.\nBật quyền Đọc thông báo cho Pixdesk để nhận tin nhắn Zalo, Messenger, SMS ngay trên màn hình DeX!"
+                textSize = 13f
+                setTextColor(Color.parseColor("#E2E8F0"))
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(32), dp(16), dp(20))
+            })
+        } else {
+            items.take(20).forEach { n ->
+                val itemCard = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    background = pillBg("#26FFFFFF", 16)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                }
+                itemCard.addView(TextView(ctx).apply {
+                    text = "${n.appName} · ${n.title}".trim()
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#93C5FD"))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                if (n.text.isNotBlank()) {
+                    itemCard.addView(TextView(ctx).apply {
+                        text = n.text
+                        textSize = 12.5f
+                        setTextColor(Color.WHITE)
+                        setPadding(0, dp(4), 0, 0)
+                    })
+                }
+                listCol.addView(itemCard)
+            }
+        }
+        val scroll = ScrollView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(listCol)
+        }
+        activeScrollView = scroll
+        body.addView(scroll)
+        attachPopupWindow(frame, winW, winH, xPos, yPos, initialFocusable = false)
+    }
+
+    private fun showNativeCalculatorWindow(app: AppItem) {
+        hide()
+        currentKind = DexPopupKind.APP_WINDOW
+        val (screenW, screenH) = displaySizePx()
+        val winW = dp(360).coerceAtMost(screenW - dp(32))
+        val winH = dp(470).coerceAtMost(screenH - dp(100))
+        val (frame, body) = buildNativeDexWindowFrame(app, "Máy tính · Samsung DeX") { showNativeCalculatorWindow(app) }
+
+        var expr = ""
+        var acc = 0.0
+        var pendingOp: Char? = null
+        var freshInput = true
+
+        val displayTv = TextView(ctx).apply {
+            text = "0"
+            textSize = 32f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = pillBg("#26FFFFFF", 16)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(72)).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        body.addView(displayTv)
+
+        fun applyOp(a: Double, b: Double, op: Char): Double = when (op) {
+            '+' -> a + b
+            '−' -> a - b
+            '×' -> a * b
+            '÷' -> if (b != 0.0) a / b else 0.0
+            else -> b
+        }
+        fun fmt(v: Double): String = if (v == v.toLong().toDouble()) v.toLong().toString() else "%.6f".format(v).trimEnd('0').trimEnd('.')
+
+        val rows = listOf(
+            listOf("C", "⌫", "%", "÷"),
+            listOf("7", "8", "9", "×"),
+            listOf("4", "5", "6", "−"),
+            listOf("1", "2", "3", "+"),
+            listOf("0", ".", "=")
+        )
+        rows.forEach { r ->
+            val rowLayout = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                    bottomMargin = dp(8)
+                }
+            }
+            r.forEach { key ->
+                val isOp = key in listOf("÷", "×", "−", "+", "=")
+                val btn = TextView(ctx).apply {
+                    text = key
+                    textSize = 18f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    background = pillBg(if (key == "=") "#2563EB" else if (isOp) "#3B82F6" else "#2AFFFFFF", 16)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, if (key == "0") 2f else 1f).apply {
+                        marginEnd = dp(6)
+                    }
+                    isClickable = true
+                    setOnClickListener {
+                        when (key) {
+                            "C" -> { expr = ""; acc = 0.0; pendingOp = null; freshInput = true; displayTv.text = "0" }
+                            "⌫" -> { expr = expr.dropLast(1); displayTv.text = expr.ifBlank { "0" } }
+                            "%" -> { val cur = (expr.toDoubleOrNull() ?: acc) / 100.0; expr = fmt(cur); displayTv.text = expr }
+                            "+", "−", "×", "÷" -> {
+                                val cur = expr.toDoubleOrNull() ?: acc
+                                acc = if (pendingOp != null && !freshInput) applyOp(acc, cur, pendingOp!!) else cur
+                                pendingOp = key[0]; freshInput = true; expr = ""
+                                displayTv.text = fmt(acc)
+                            }
+                            "=" -> {
+                                val cur = expr.toDoubleOrNull() ?: acc
+                                if (pendingOp != null) acc = applyOp(acc, cur, pendingOp!!)
+                                pendingOp = null; freshInput = true; expr = fmt(acc)
+                                displayTv.text = expr
+                            }
+                            else -> {
+                                if (freshInput) { expr = ""; freshInput = false }
+                                if (key == "." && expr.contains('.')) return@setOnClickListener
+                                expr += key
+                                displayTv.text = expr
+                            }
+                        }
+                    }
+                }
+                rowLayout.addView(btn)
+            }
+            body.addView(rowLayout)
+        }
+        attachPopupWindow(frame, winW, winH, (screenW - winW) / 2, (screenH - dp(68) - winH) / 2, initialFocusable = false)
+    }
+
+    private fun showNativeNotesWindow(app: AppItem) {
+        hide()
+        currentKind = DexPopupKind.APP_WINDOW
+        val (winW, winH, xPos, yPos) = computeNativeWindowGeometry()
+        val (frame, body) = buildNativeDexWindowFrame(app, "Ghi chú nhanh · Samsung DeX") { showNativeNotesWindow(app) }
+        val prefs = hostContext.getSharedPreferences("pixdesk_dex_notes", Context.MODE_PRIVATE)
+        val noteInput = EditText(ctx).apply {
+            setText(prefs.getString("note_body", "").orEmpty())
+            hint = "Nhập ghi chú trên màn hình Samsung DeX (tự động lưu)..."
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = pillBg("#22FFFFFF", 16)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            setOnClickListener { setTempFocusable(true); requestFocus() }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    prefs.edit().putString("note_body", s?.toString().orEmpty()).apply()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        body.addView(noteInput)
+        attachPopupWindow(frame, winW, winH, xPos, yPos, initialFocusable = true)
     }
 
     private fun resolveWebAppUrlForPackage(app: AppItem): String? {
@@ -1559,10 +2116,10 @@ class DexOverlayPopupHost(
 
     private fun buildGlassPanelBg(): GradientDrawable = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(Color.parseColor("#EC0D162A"), Color.parseColor("#F5070C18"))
+        intArrayOf(Color.parseColor("#EE152C52"), Color.parseColor("#F50F2140"))
     ).apply {
         cornerRadius = dp(28).toFloat()
-        setStroke(dp(1), Color.parseColor("#58FFFFFF"))
+        setStroke(dp(1), Color.parseColor("#6693C5FD"))
     }
 
     private fun pillBg(hex: String, radiusDp: Int): GradientDrawable = GradientDrawable().apply {

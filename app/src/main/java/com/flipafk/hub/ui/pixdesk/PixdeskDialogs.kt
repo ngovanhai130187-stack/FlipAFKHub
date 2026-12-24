@@ -673,8 +673,8 @@ fun PixdeskWallpaperDialog(
         Surface(
             modifier = Modifier.fillMaxWidth(0.92f),
             shape = RoundedCornerShape(22.dp),
-            color = if (settings.wallpaperPreset.isDark) Color(0xFF1A1A1A) else Color(0xFFFFFFFF),
-            contentColor = if (settings.wallpaperPreset.isDark) Color(0xFFF7F7F7) else Color(0xFF111111)
+            color = if (settings.wallpaperPreset.isDark) Color(0xFF15294A) else Color(0xFFF8FBFF),
+            contentColor = if (settings.wallpaperPreset.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -682,7 +682,7 @@ fun PixdeskWallpaperDialog(
                     IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) { Icon(Icons.Outlined.Close, "Đóng", Modifier.size(18.dp)) }
                 }
 
-                // 3 phong cách giao diện gọn trong 1 hàng
+                // 3 phong cách giao diện gọn trong 1 hàng (chuẩn Galaxy S24 Ultra — không nền đen!)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     PixdeskUiStyle.entries.forEach { st ->
                         val isSel = settings.uiStyle == st
@@ -692,21 +692,21 @@ fun PixdeskWallpaperDialog(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     when {
-                                        isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFF141414)
-                                        isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFFF0DCC8)
+                                        isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFF1D4ED8)
+                                        isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFFDBEAFE)
                                         isSel -> Color(0xFF2563EB)
-                                        else -> Color(0x22888888)
+                                        else -> Color(0x2264748B)
                                     }
                                 )
                                 .border(
                                     width = if (isSel) 1.4.dp else 0.7.dp,
-                                    color = if (isSel) Color(0xFFF0DCC8) else Color.Gray.copy(alpha = 0.3f),
+                                    color = if (isSel) Color(0xFF60A5FA) else Color.Gray.copy(alpha = 0.3f),
                                     shape = RoundedCornerShape(12.dp)
                                 )
                                 .clickable {
                                     val matchingWp = when (st) {
-                                        PixdeskUiStyle.APPLLAMA_DARK -> if (settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.APPLLAMA_OBSIDIAN
-                                        PixdeskUiStyle.APPLLAMA_LIGHT -> if (!settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.APPLLAMA_LIGHT
+                                        PixdeskUiStyle.APPLLAMA_DARK -> if (settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.S24_OCEAN_GLASS
+                                        PixdeskUiStyle.APPLLAMA_LIGHT -> if (!settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.S24_AURORA_SKY
                                         PixdeskUiStyle.PASTEL_CLASSIC -> if (!settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.PASTEL_SKY_CREAM
                                     }
                                     onUpdate(settings.copy(uiStyle = st, wallpaperPreset = matchingWp))
@@ -719,10 +719,10 @@ fun PixdeskWallpaperDialog(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = when {
-                                    isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFFF0DCC8)
-                                    isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFF221C16)
+                                    isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color.White
+                                    isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFF0F294E)
                                     isSel -> Color.White
-                                    else -> if (settings.wallpaperPreset.isDark) Color(0xFFE5E5E5) else Color(0xFF222222)
+                                    else -> if (settings.wallpaperPreset.isDark) Color(0xFFE2E8F0) else Color(0xFF1E293B)
                                 },
                                 maxLines = 1
                             )

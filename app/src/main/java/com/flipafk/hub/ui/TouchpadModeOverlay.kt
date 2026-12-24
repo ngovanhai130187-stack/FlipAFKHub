@@ -369,11 +369,15 @@ fun TouchpadModeOverlay(
         }
     }
 
-    // Nền đen AMOLED thuần 100% chuẩn Samsung DeX Touchpad chính hãng (S24 Ultra / S25 Ultra / Z Fold)
+    // Nền Galaxy S24 Ultra Xanh Aurora Kính Lỏng sang trọng (V1.3.0 — KHÔNG để nền đen thui!)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF153462), Color(0xFF1E4E8C), Color(0xFF28437C), Color(0xFF173A6B))
+                )
+            )
     ) {
         // =========================================================================
         // 1. BỀ MẶT ĐIỀU KHIỂN SAMSUNG DeX FULL-SCREEN (KHÔNG GIỚI HẠN PHẠM VI!)
@@ -381,12 +385,16 @@ fun TouchpadModeOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(Color(0xFF04060A))
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color(0x38FFFFFF), Color(0x1E93C5FD), Color(0x281E3A8A))
+                    )
+                )
                 .border(
-                    width = if (isHoldingDrag) 1.5.dp else 1.dp,
-                    color = if (isHoldingDrag) Color(0xFF38BDF8) else Color(0xFF191F2C),
+                    width = if (isHoldingDrag) 1.8.dp else 1.2.dp,
+                    color = if (isHoldingDrag) Color(0xFF7DD3FC) else Color(0x66BFDBFE),
                     shape = RoundedCornerShape(28.dp)
                 )
                 .pointerInput(sensitivity, naturalScrolling, rotatePad90) {
@@ -721,7 +729,7 @@ fun TouchpadModeOverlay(
                     modifier = Modifier.padding(horizontal = 32.dp)
                 ) {
                     Canvas(modifier = Modifier.size(68.dp)) {
-                        val strokeCol = if (peripherals.hasMouse) Color(0xFF38BDF8) else Color(0xFF2D3648)
+                        val strokeCol = if (peripherals.hasMouse) Color(0xFF7DD3FC) else Color(0xCCFFFFFF)
                         drawRoundRect(
                             color = strokeCol,
                             topLeft = Offset(size.width * 0.10f, size.height * 0.16f),
@@ -730,12 +738,12 @@ fun TouchpadModeOverlay(
                             style = Stroke(width = 2.dp.toPx())
                         )
                         drawCircle(
-                            color = Color(0xFF38BDF8).copy(alpha = 0.8f),
+                            color = Color(0xFF7DD3FC),
                             radius = 5.5.dp.toPx(),
                             center = Offset(size.width * 0.50f, size.height * 0.44f)
                         )
                         drawLine(
-                            color = strokeCol.copy(alpha = 0.55f),
+                            color = strokeCol.copy(alpha = 0.7f),
                             start = Offset(size.width * 0.34f, size.height * 0.68f),
                             end = Offset(size.width * 0.66f, size.height * 0.68f),
                             strokeWidth = 2.dp.toPx()
@@ -745,11 +753,11 @@ fun TouchpadModeOverlay(
                         text = if (peripherals.hasMouse) {
                             "Chuột ngoài đang điều khiển Samsung DeX"
                         } else {
-                            "Sử dụng điện thoại làm bàn điều khiển"
+                            "Bàn điều khiển Samsung DeX · S24 Ultra"
                         },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (peripherals.hasMouse) Color(0xFF93C5FD) else Color(0xFF94A3B8),
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
                         textAlign = TextAlign.Center
                     )
                     Text(
@@ -759,7 +767,7 @@ fun TouchpadModeOverlay(
                             "1 ngón: Chọn / Kéo thả · 2 ngón: Chuột phải / Cuộn / Phóng to\n3 ngón: Quay lại / Đa nhiệm / Desktop · 4 ngón: Tất cả ứng dụng"
                         },
                         fontSize = 11.5.sp,
-                        color = Color(0xFF4F5D75),
+                        color = Color(0xFFE0F2FE),
                         textAlign = TextAlign.Center,
                         lineHeight = 17.sp
                     )
@@ -799,8 +807,8 @@ fun TouchpadModeOverlay(
                                 else -> "Samsung DeX · $connectedTargetName"
                             },
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF94A3B8),
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE0F2FE),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -936,10 +944,10 @@ fun TouchpadModeOverlay(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(42.dp)
+                            .width(46.dp)
                             .height(4.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF283246))
+                            .background(Color(0x99E0F2FE))
                     )
                 }
             }
@@ -1253,15 +1261,15 @@ private fun SamsungTouchpadIconBtn(
         modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(if (active) Color(0xFF2563EB) else Color(0xB3141923))
-            .border(0.8.dp, if (active) Color(0xFF60A5FA) else Color(0xFF232C3F), CircleShape)
+            .background(if (active) Color(0xFF2563EB) else Color(0x40FFFFFF))
+            .border(0.8.dp, if (active) Color(0xFF93C5FD) else Color(0x66FFFFFF), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (active) Color.White else Color(0xFFCBD5E1),
+            tint = Color.White,
             modifier = Modifier.size(17.dp)
         )
     }
