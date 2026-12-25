@@ -40,7 +40,9 @@ class AlilyVoiceStateMachineTest {
 
         // 4. Nhận replyNonce mới -> đọc TTS duy nhất 1 lần
         assertTrue(sm.tryClaimReplyNonce(1L))
-        val utteranceId = sm.beginSpeaking(messageId = "msg-1")
+        val reply = sm.openReply(messageId = "msg-1")
+        val utteranceId = sm.addReplyPart(reply, "Trời nắng.")
+        sm.closeReply(reply)
         assertEquals(VoiceSessionState.SPEAKING, sm.state.value.sessionState)
         assertEquals("msg-1", sm.state.value.speakingMessageId)
 
@@ -114,7 +116,7 @@ class AlilyVoiceStateMachineTest {
     @Test
     fun staleTtsDoneCallback_doesNotInterruptNewSpeechOrListening() {
         val sm = AlilyVoiceStateMachine()
-        val oldUtt = sm.beginSpeaking("msg-old")
+        val oldUtt = sm.addReplyPart(sm.openReply("msg-old"), "Câu cũ.")
         val (listenId, _) = sm.beginListening()
         assertEquals(VoiceSessionState.LISTENING, sm.state.value.sessionState)
 
@@ -122,5 +124,42 @@ class AlilyVoiceStateMachineTest {
         sm.onTtsFinished(oldUtt)
         assertEquals(VoiceSessionState.LISTENING, sm.state.value.sessionState)
         assertEquals(listenId, sm.state.value.activeListenSessionId)
+    }
+
+    @Test
+    fun streamedReply_staysSpeakingUntilLastSentence() {
+        val sm = AlilyVoiceStateMachine()
+        sm.markProcessingFromText()
+        val reply = sm.openReply("msg-1")
+        assertEquals(VoiceSessionState.PROCESSING, sm.state.value.sessionState)
+
+        val first = sm.addReplyPart(reply, "Câu một.")
+        sm.onTtsStart(first)
+        assertEquals("Câu một.", sm.state.value.liveCaption)
+        assertTrue(sm.state.value.isVoicing)
+
+        // Đọc hết hàng nhưng máy chủ còn đang viết: chờ câu kế tiếp, môi ngừng cử động.
+        sm.onTtsFinished(first)
+        assertEquals(VoiceSessionState.SPEAKING, sm.state.value.sessionState)
+        assertFalse(sm.state.value.isVoicing)
+
+        val second = sm.addReplyPart(reply, "Câu hai.")
+        sm.closeReply(reply)
+        assertEquals(VoiceSessionState.SPEAKING, sm.state.value.sessionState)
+        sm.onTtsFinished(second)
+        assertEquals(VoiceSessionState.IDLE_WAITING, sm.state.value.sessionState)
+    }
+
+    @Test
+    fun interruptedReply_dropsSentencesThatArriveLater() {
+        val sm = AlilyVoiceStateMachine()
+        val reply = sm.openReply("msg-1")
+        sm.addReplyPart(reply, "Câu một.")
+        val (sessionId, _) = sm.beginListening()
+
+        assertNull(sm.addReplyPart(reply, "Câu tới trễ."))
+        sm.closeReply(reply)
+        assertEquals(VoiceSessionState.LISTENING, sm.state.value.sessionState)
+        assertEquals(sessionId, sm.state.value.activeListenSessionId)
     }
 }
