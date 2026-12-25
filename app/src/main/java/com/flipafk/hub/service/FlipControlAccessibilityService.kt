@@ -45,6 +45,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.cover.CoverAppStarter
 import com.flipafk.hub.cover.CoverTaskGuard
 import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AccessibilityGuardManager
@@ -535,6 +536,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         //   Nếu mở nhầm ở màn trong khi đang gập máy thì chuyển ra màn ngoài TRƯỚC, sau đó ẩn lớp phủ & tạm ẩn sạch Trợ năng (tự bật lại khi thoát)!
         if (settings.bankingSafeModeEnabled && AccessibilityGuardManager.shouldProtectPackage(this, pkg)) {
             if (eventDisplayId == Display.DEFAULT_DISPLAY && settings.autoMoveToCoverEnabled &&
+                !CoverAppStarter.isStarting(pkg) &&
                 (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 3500L)
             ) {
                 lastRedirectedPkg = pkg
@@ -641,7 +643,10 @@ class FlipControlAccessibilityService : AccessibilityService() {
             eventTextJoinedForUnfold.contains("unfold phone")
         if (looksLikeUnfoldPrompt && !eventIsFromInnerDisplay) {
             val pendingPkg = CoverSessionStore.state.value.lastCoverUserAppPkg
-            if (!pendingPkg.isNullOrBlank() && pendingPkg != packageName && (now - lastRedirectMs) > 2500L) {
+            // Đang trong lúc mở app thì CoverAppStarter tự xử lý lời chặn này; mở chồng ở đây làm màn hình giật qua giật lại.
+            if (!pendingPkg.isNullOrBlank() && pendingPkg != packageName && (now - lastRedirectMs) > 2500L &&
+                !CoverAppStarter.isStarting(pendingPkg)
+            ) {
                 lastRedirectedPkg = pendingPkg
                 lastRedirectMs = now
                 mainHandler.post {
@@ -665,7 +670,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         // Không tự mở đè lại app nếu vừa bấm khởi chạy trong 2.5s gần đây -> chống hiệu ứng mở app nhảy 2 lần / giật lắc!
         if (pkg.isNotBlank() && msSinceAppLaunch > 2_500L && (settings.autoMoveToCoverEnabled || settings.deadInnerScreenLockEnabled) && !isSystemUiOrLauncher(pkg)) {
             val allowedOnCover = settings.coverAllowedPackages.isEmpty() || pkg in settings.coverAllowedPackages
-            if (allowedOnCover && eventDisplayId == Display.DEFAULT_DISPLAY) {
+            if (allowedOnCover && eventDisplayId == Display.DEFAULT_DISPLAY && !CoverAppStarter.isStarting(pkg)) {
                 if (!CoverTaskGuard.shouldDebounceEvent("redirect:$coverId:$pkg", 300L) &&
                     (pkg != lastRedirectedPkg || (now - lastRedirectMs) > 4500L)
                 ) {
@@ -2323,6 +2328,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     private fun launchCoverWorkspaceOnDisplay(displayId: Int, resetToDefault: Boolean = true) {
+        CoverAppStarter.cancel()
         if (resetToDefault) {
             CoverSessionStore.selectTab(CoverTab.APPS)
         }
@@ -3329,6 +3335,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         fun performBack(targetDisplayId: Int? = null): Boolean {
+            CoverAppStarter.cancel()
             if (targetDisplayId != null && targetDisplayId != Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
                 WirelessAdbEngine.sendKeyEventOnDisplayAsync(targetDisplayId, KeyEvent.KEYCODE_BACK)
                 return true
@@ -3343,6 +3350,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         fun performHome(): Boolean {
+            CoverAppStarter.cancel()
             val svc = instanceRef?.get() ?: return false
             val cover = svc.findActiveCoverDisplay()
             val def = svc.displayManager.getDisplay(Display.DEFAULT_DISPLAY)
@@ -3362,6 +3370,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
 
         fun performRecents(targetDisplayId: Int? = null): Boolean {
+            CoverAppStarter.cancel()
             if (targetDisplayId != null && targetDisplayId != Display.DEFAULT_DISPLAY && WirelessAdbEngine.isConnected()) {
                 WirelessAdbEngine.sendKeyEventOnDisplayAsync(targetDisplayId, KeyEvent.KEYCODE_APP_SWITCH)
                 return true
