@@ -22,6 +22,11 @@ trong `app/src/main/assets/lily`. Điện thoại chỉ giải nén và vẽ t�
 
 ## Nguồn và giấy phép
 
-Lưới cơ thể gốc, các biến dạng hình thể và trọng số xương lấy từ [MakeHuman / MPFB](https://github.com/makehumancommunity/mpfb2),
-phần tài nguyên phát hành theo CC0 1.0 (dùng tự do, không cần ghi công). Khuôn mặt, tóc, áo dài, hoa sen thêu,
-ánh sáng và cử động do dự án này tự dựng.
+- Lưới cơ thể gốc, các biến dạng hình thể và trọng số xương lấy từ [MakeHuman / MPFB](https://github.com/makehumancommunity/mpfb2),
+  phần tài nguyên phát hành theo CC0 1.0.
+- Khuôn mặt, mắt và các biến dạng biểu cảm dựa trên mô hình mẫu HairSample_Female của VRoid Studio, phát hành theo CC0 1.0
+  ([điều kiện sử dụng](https://vroid.pixiv.help/hc/en-us/articles/4402614652569-Do-VRoid-Studio-s-sample-models-come-with-conditions-of-use-)),
+  đã chỉnh tỉ lệ cho ra dáng người lớn và tô lại mắt, môi, má.
+- Tóc, áo dài, hoa sen thêu, ánh sáng và cử động do dự án này tự dựng.
+
+CC0 cho dùng tự do, không bắt buộc ghi công.

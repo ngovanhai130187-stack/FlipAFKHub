@@ -65,7 +65,7 @@ internal enum class LilyFraming(val left: Float, val top: Float, val width: Floa
     FULL(0f, 0f, 560f, 1400f),
 
     /** Từ đầu tới ngang hông, cho màn ngoài và chỗ thấp. */
-    HALF(26f, 8f, 462f, 730f)
+    HALF(26f, 8f, 472f, 745f)
 }
 
 private const val CROSS_FADE_NANOS = 170_000_000f
@@ -177,7 +177,7 @@ internal fun LilyCharacter(
             scale(fit, fit, Offset.Zero)
         }) {
             if (framing == LilyFraming.FULL) drawGroundShadow()
-            scale(lean, lean, Offset(280f, 1385f)) { drawPictures(player) }
+            scale(lean, lean, Offset(270f, 1378f)) { drawPictures(player) }
         }
     }
 }
@@ -252,11 +252,11 @@ private fun DrawScope.drawPictures(player: LilyPlayer) {
 }
 
 private fun DrawScope.drawGroundShadow() {
-    scale(1f, 0.14f, Offset(280f, 1382f)) {
+    scale(1f, 0.14f, Offset(270f, 1374f)) {
         drawCircle(
-            Brush.radialGradient(listOf(Color(0x70000000), Color.Transparent), Offset(280f, 1382f), 230f),
+            Brush.radialGradient(listOf(Color(0x70000000), Color.Transparent), Offset(270f, 1374f), 230f),
             230f,
-            Offset(280f, 1382f)
+            Offset(270f, 1374f)
         )
     }
 }
