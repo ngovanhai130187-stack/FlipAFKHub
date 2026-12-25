@@ -33,7 +33,7 @@ internal fun LilyMood.loop(): LilyClip = when (this) {
  * Chọn khung hình kế tiếp. Đổi việc thì Lily trở về dáng chờ rồi mới sang dáng mới, nên tay không nhảy.
  * Chờ lâu không ai hỏi thì đứng yên để đỡ hao pin.
  */
-internal class LilyTimeline(private val idleLoopsBeforeRest: Int = 12) {
+internal class LilyTimeline(private val idleLoopsBeforeRest: Int = 75) {
     private var clip = LilyClip.IDLE
     private var index = 0
     private var direction = 1

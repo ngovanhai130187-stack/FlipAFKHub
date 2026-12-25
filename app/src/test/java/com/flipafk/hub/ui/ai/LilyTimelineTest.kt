@@ -51,11 +51,12 @@ class LilyTimelineTest {
     }
 
     @Test
-    fun `máy nóng thì hình tĩnh, ấm hoặc tiết kiệm pin thì giảm hình`() {
+    fun `quá nóng hoặc tắt cử động thì hình tĩnh, máy nóng hoặc tiết kiệm pin thì giảm hình`() {
         assertEquals(LilyMotion.FULL, lilyMotionFor(true, PowerManager.THERMAL_STATUS_LIGHT, false))
         assertEquals(LilyMotion.REDUCED, lilyMotionFor(true, PowerManager.THERMAL_STATUS_MODERATE, false))
         assertEquals(LilyMotion.REDUCED, lilyMotionFor(true, PowerManager.THERMAL_STATUS_NONE, true))
-        assertEquals(LilyMotion.STILL, lilyMotionFor(true, PowerManager.THERMAL_STATUS_SEVERE, false))
+        assertEquals(LilyMotion.STILL, lilyMotionFor(true, PowerManager.THERMAL_STATUS_CRITICAL, false))
+        assertEquals(LilyMotion.REDUCED, lilyMotionFor(true, PowerManager.THERMAL_STATUS_SEVERE, false))
         assertEquals(LilyMotion.STILL, lilyMotionFor(false, PowerManager.THERMAL_STATUS_NONE, false))
     }
 

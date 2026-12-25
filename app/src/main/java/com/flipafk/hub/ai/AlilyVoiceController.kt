@@ -14,6 +14,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.voice.VietnameseVoice
+import com.flipafk.hub.voice.VoiceOption
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +74,15 @@ internal class AlilyVoiceStateMachine {
 
     /** Các câu đã đưa vào hàng đọc, theo thứ tự, kèm chữ để hiện phụ đề. */
     private val queuedUtterances = LinkedHashMap<String, String>()
+
+    private var startedUtterance: String? = null
+
+    /** Câu đang đọc hoặc sắp đọc. */
+    @Synchronized
+    fun nextUtterance(): String? = queuedUtterances.keys.firstOrNull()
+
+    @Synchronized
+    fun isStarted(utteranceId: String): Boolean = startedUtterance == utteranceId
 
     /** Câu trả lời đang tới dần: còn mở thì đọc hết hàng vẫn chưa phải là xong. */
     private var openReplyToken: String? = null
@@ -237,6 +247,7 @@ internal class AlilyVoiceStateMachine {
     @Synchronized
     fun onTtsStart(utteranceId: String?) {
         val caption = queuedUtterances[utteranceId ?: return] ?: return
+        startedUtterance = utteranceId
         _state.update {
             it.copy(
                 sessionState = VoiceSessionState.SPEAKING,
@@ -308,6 +319,9 @@ object AlilyVoiceController {
 
     const val DEFAULT_IDLE_CAPTION = "Đang đợi lệnh tiếp theo — chạm micro để nói"
 
+    private const val VOICE_SAMPLE = "Chào bạn, mình là Lily. Bạn nghe giọng này có dễ chịu không?"
+    private const val SILENT_START_MS = 700L
+
     private class PendingUtterance(val text: String, val utteranceId: String)
 
     private val machine = AlilyVoiceStateMachine()
@@ -337,6 +351,9 @@ object AlilyVoiceController {
     /** Chữ của các câu đã giao cho bộ đọc, để khớp môi. Chỉ dùng trên luồng chính. */
     private val utteranceTexts = HashMap<String?, String>()
 
+    /** Giọng cần mạng đã từng lỗi, từ đó chỉ dùng giọng có sẵn trong máy. Chỉ dùng trên luồng chính. */
+    private var networkVoiceFailed = false
+
     @Volatile
     private var lastSpeechRate: Float = 0.90f
 
@@ -348,35 +365,38 @@ object AlilyVoiceController {
 
     private fun ensureTtsInitialized(ctx: Context) {
         if (!ttsInitStarted.compareAndSet(false, true)) return
-        startTts(ctx, enginePackage = null)
+        startTts(ctx, enginePackage = null, lastTry = false)
     }
 
-    private fun startTts(ctx: Context, enginePackage: String?) {
+    /** @param lastTry không đổi bộ đọc nữa, dùng bộ này dù thiếu giọng nữ. */
+    private fun startTts(ctx: Context, enginePackage: String?, lastTry: Boolean) {
         runOnMain {
             var localTts: TextToSpeech? = null
             localTts = TextToSpeech(ctx, { status ->
                 runOnMain {
                     val eng = localTts
                     if (status == TextToSpeech.SUCCESS && eng != null) {
-                        if (!VietnameseVoice.apply(eng, ctx)) {
-                            // Bộ đọc của Samsung thường không có tiếng Việt, trong khi bộ đọc của Google thì có.
-                            val fallback = if (enginePackage == null) VietnameseVoice.fallbackEngine(eng) else null
-                            if (fallback != null) {
-                                eng.shutdown()
-                                startTts(ctx, fallback)
-                                return@runOnMain
+                        val speaksVietnamese = VietnameseVoice.applyForLily(eng, ctx)
+                        if (!lastTry && !(speaksVietnamese && VietnameseVoice.hasFemale(eng))) {
+                            // Bộ đọc mặc định thiếu tiếng Việt hoặc thiếu giọng nữ thì thử bộ đọc của Google,
+                            // không khá hơn thì quay về bộ mặc định.
+                            val google = if (enginePackage == null) VietnameseVoice.fallbackEngine(eng) else null
+                            if (google != null || enginePackage != null) {
+                                val next = google ?: if (speaksVietnamese) enginePackage else null
+                                if (next != enginePackage) {
+                                    eng.shutdown()
+                                    startTts(ctx, next, lastTry = google == null)
+                                    return@runOnMain
+                                }
                             }
-                            runCatching { eng.setLanguage(Locale.getDefault()) }
                         }
+                        if (!speaksVietnamese) runCatching { eng.setLanguage(Locale.getDefault()) }
                         runCatching {
                             eng.setSpeechRate(lastSpeechRate.coerceIn(0.72f, 1.15f))
                             eng.setPitch(1.02f)
                             eng.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                                 override fun onStart(utteranceId: String?) {
-                                    runOnMain {
-                                        machine.onTtsStart(utteranceId)
-                                        utteranceTexts[utteranceId]?.let { lipSync.onUtteranceStart(it, lastSpeechRate, SystemClock.uptimeMillis()) }
-                                    }
+                                    runOnMain { beginUtterance(utteranceId) }
                                 }
 
                                 override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
@@ -397,7 +417,18 @@ object AlilyVoiceController {
                                 }
 
                                 override fun onError(utteranceId: String?, errorCode: Int) {
-                                    runOnMain { finishUtterance(utteranceId) }
+                                    runOnMain {
+                                        val lostNetwork = errorCode == TextToSpeech.ERROR_NETWORK || errorCode == TextToSpeech.ERROR_NETWORK_TIMEOUT
+                                        val text = utteranceTexts[utteranceId]
+                                        if (lostNetwork && !networkVoiceFailed && text != null && utteranceId != null) {
+                                            // Giọng cần mạng mà mất mạng: đọc lại câu này bằng giọng có sẵn trong máy.
+                                            networkVoiceFailed = true
+                                            VietnameseVoice.applyForLily(eng, ctx, allowNetwork = false)
+                                            dispatchTtsSpeakOnMain(text, utteranceId)
+                                        } else {
+                                            finishUtterance(utteranceId)
+                                        }
+                                    }
                                 }
 
                                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
@@ -414,6 +445,10 @@ object AlilyVoiceController {
                         if (machine.state.value.sessionState == VoiceSessionState.SPEAKING) {
                             waiting.forEach { dispatchTtsSpeakOnMain(it.text, it.utteranceId) }
                         }
+                    } else if (enginePackage != null) {
+                        // Bộ đọc của Google không mở được: dùng lại bộ mặc định thay vì im lặng.
+                        eng?.shutdown()
+                        startTts(ctx, null, lastTry = true)
                     } else {
                         ttsInitStarted.set(false)
                         ttsReady = false
@@ -622,8 +657,8 @@ object AlilyVoiceController {
         val token = machine.openReply(messageId)
         runOnMain {
             stopTtsHardwareOnMain()
-            // Người dùng có thể vừa đổi giọng ở màn lái xe.
-            ttsEngine?.takeIf { ttsReady }?.let { VietnameseVoice.apply(it, context.applicationContext) }
+            // Người dùng có thể vừa đổi giọng ở màn lái xe hoặc vừa tải thêm giọng.
+            ttsEngine?.takeIf { ttsReady }?.let { VietnameseVoice.applyForLily(it, context.applicationContext, !networkVoiceFailed) }
         }
         return token
     }
@@ -669,7 +704,7 @@ object AlilyVoiceController {
             utteranceTexts[utteranceId] = cleanText
             eng.speak(cleanText, TextToSpeech.QUEUE_ADD, null, utteranceId) == TextToSpeech.SUCCESS
         }.getOrDefault(false)
-        if (!spokenOk) machine.onTtsFinished(utteranceId)
+        if (!spokenOk) machine.onTtsFinished(utteranceId) else watchForSilentStart()
     }
 
     fun markProcessingFromText() {
@@ -701,9 +736,38 @@ object AlilyVoiceController {
         }
     }
 
+    private fun beginUtterance(utteranceId: String?) {
+        machine.onTtsStart(utteranceId)
+        utteranceTexts[utteranceId]?.let { lipSync.onUtteranceStart(it, lastSpeechRate, SystemClock.uptimeMillis()) }
+    }
+
     private fun finishUtterance(utteranceId: String?) {
         utteranceTexts.remove(utteranceId)
         machine.onTtsFinished(utteranceId)
+        watchForSilentStart()
+    }
+
+    /** Có bộ đọc phát tiếng mà không báo đã bắt đầu; khi đó tự bắt nhịp để môi Lily vẫn cử động. */
+    private fun watchForSilentStart() {
+        val next = machine.nextUtterance() ?: return
+        mainHandler.postDelayed({
+            if (machine.nextUtterance() == next && !machine.isStarted(next) && runCatching { ttsEngine?.isSpeaking }.getOrNull() == true) {
+                beginUtterance(next)
+            }
+        }, SILENT_START_MS)
+    }
+
+    /** Các giọng tiếng Việt trong bộ đọc Lily đang dùng, để chọn trong cài đặt. */
+    fun voiceOptions(): List<VoiceOption> = ttsEngine?.takeIf { ttsReady }?.let(VietnameseVoice::options).orEmpty()
+
+    fun currentVoiceId(context: Context): String? = ttsEngine?.takeIf { ttsReady }?.let { VietnameseVoice.lilyVoiceId(it, context) }
+
+    /** Chọn giọng riêng cho Lily và đọc thử một câu. */
+    fun chooseVoice(context: Context, id: String, speechRate: Float) {
+        VietnameseVoice.selectForLily(context, id)
+        networkVoiceFailed = false
+        ttsEngine?.takeIf { ttsReady }?.let { VietnameseVoice.applyForLily(it, context.applicationContext) }
+        speakManual(context, VOICE_SAMPLE, null, speechRate)
     }
 
     private fun stopTtsHardwareOnMain() {

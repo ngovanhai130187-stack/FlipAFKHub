@@ -1,6 +1,5 @@
 package com.flipafk.hub.ui.ai
 
-import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -22,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.flipafk.hub.R
 import com.flipafk.hub.ai.AlilyVoiceController
+import com.flipafk.hub.ai.LilyAiBoxEngine
 import com.flipafk.hub.ai.LilyViseme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -77,8 +78,8 @@ private const val MOUTH_INTERVAL_NANOS = 32_000_000L
  * Lily đứng trả lời. Nhân vật là mô hình 3D được dựng sẵn thành từng khung hình (xem `docs/lily-3d.md`):
  * thở và chớp mắt khi chờ, nghiêng đầu khi nghe, chống cằm khi nghĩ, đưa tay và nhép môi theo chữ khi nói.
  *
- * Máy tiết kiệm pin hoặc ấm lên thì giảm một nửa số hình; máy nóng, hoặc người dùng tắt hiệu ứng chuyển
- * động, thì Lily chỉ còn là hình tĩnh.
+ * Máy tiết kiệm pin hoặc ấm lên thì giảm một nửa số hình; máy quá nóng, hoặc người dùng tắt cử động
+ * trong cài đặt Lily, thì Lily chỉ còn là hình tĩnh.
  *
  * @param voicing đang thật sự phát ra tiếng, để môi không cử động lúc chờ câu kế tiếp.
  * @param inputLevel độ lớn giọng người dùng (0..1) khi đang nghe.
@@ -265,7 +266,8 @@ private fun DrawScope.drawGroundShadow() {
 @Composable
 private fun rememberLilyMotion(): LilyMotion {
     val context = LocalContext.current
-    val animatorsOn = remember { ValueAnimator.areAnimatorsEnabled() }
+    // Lily có công tắc riêng: nhiều máy tắt hiệu ứng của hệ thống cho nhanh nhưng vẫn muốn Lily cử động.
+    val animate = LilyAiBoxEngine.state.collectAsState().value.config.animateCharacter
     var thermalStatus by remember { mutableIntStateOf(0) }
     var savingPower by remember { mutableStateOf(false) }
     DisposableEffect(context) {
@@ -287,7 +289,7 @@ private fun rememberLilyMotion(): LilyMotion {
             stopThermal?.invoke()
         }
     }
-    return lilyMotionFor(animatorsOn, thermalStatus, savingPower)
+    return lilyMotionFor(animate, thermalStatus, savingPower)
 }
 
 @RequiresApi(Build.VERSION_CODES.Q)
@@ -300,9 +302,9 @@ private fun watchThermal(power: PowerManager, onChange: (Int) -> Unit): () -> Un
     return { runCatching { power.removeThermalStatusListener(listener) } }
 }
 
-/** [thermalStatus] là `PowerManager.THERMAL_STATUS_*`: 1 ấm nhẹ, 2 ấm vừa, 3 trở lên là nóng. */
-internal fun lilyMotionFor(animatorsOn: Boolean, thermalStatus: Int, savingPower: Boolean): LilyMotion = when {
-    !animatorsOn || thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> LilyMotion.STILL
+/** [thermalStatus] là `PowerManager.THERMAL_STATUS_*`: 2 ấm vừa, 3 nóng, 4 trở lên là quá nóng. */
+internal fun lilyMotionFor(animate: Boolean, thermalStatus: Int, savingPower: Boolean): LilyMotion = when {
+    !animate || thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL -> LilyMotion.STILL
     savingPower || thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> LilyMotion.REDUCED
     else -> LilyMotion.FULL
 }

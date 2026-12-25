@@ -179,6 +179,7 @@ data class LilyAiConfig(
     val autoSpeakReplies: Boolean = true,
     val voiceSpeechRate: Float = 0.90f,
     val continuousVoiceMode: Boolean = false,
+    val animateCharacter: Boolean = true,
     val userNickname: String = "Bạn"
 )
 
@@ -216,6 +217,7 @@ object LilyAiBoxEngine {
     private const val KEY_BASE_URL = "lily_base_url"
     private const val KEY_MODEL = "lily_model"
     private const val KEY_DEEP_THINKING = "lily_gemini_deep_thinking"
+    private const val KEY_ANIMATE = "lily_animate"
     private const val KEY_AUTO_SPEAK = "lily_auto_speak"
     private const val KEY_VOICE_RATE = "lily_voice_rate"
     private const val KEY_CONTINUOUS_VOICE = "lily_continuous_voice"
@@ -274,6 +276,7 @@ object LilyAiBoxEngine {
             autoSpeakReplies = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             voiceSpeechRate = prefs.getFloat(KEY_VOICE_RATE, 0.90f).coerceIn(0.72f, 1.15f),
             continuousVoiceMode = false,
+            animateCharacter = prefs.getBoolean(KEY_ANIMATE, true),
             userNickname = prefs.getString(KEY_NICKNAME, "Bạn")?.ifBlank { "Bạn" } ?: "Bạn"
         )
         AlilyVoiceController.updateSpeechRate(cfg.voiceSpeechRate)
@@ -313,6 +316,7 @@ object LilyAiBoxEngine {
             .putBoolean(KEY_AUTO_SPEAK, clamped.autoSpeakReplies)
             .putFloat(KEY_VOICE_RATE, clamped.voiceSpeechRate)
             .putBoolean(KEY_CONTINUOUS_VOICE, clamped.continuousVoiceMode)
+            .putBoolean(KEY_ANIMATE, clamped.animateCharacter)
             .putString(KEY_NICKNAME, clamped.userNickname.trim().ifBlank { "Bạn" })
         if (encryptedOk) {
             editor.remove(KEY_API_KEY)

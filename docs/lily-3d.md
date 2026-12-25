@@ -16,9 +16,9 @@ trong `app/src/main/assets/lily`. Điện thoại chỉ giải nén và vẽ t�
 | `mouth.txt` | Chỗ đặt khẩu hình trong khung hình |
 
 - `LilyTimeline` chọn khung hình, `LilyFrameStore` giải nén vào bộ nhớ dùng lại, `LilyLipSync` chọn khẩu hình theo chữ đang đọc.
-- Tiết kiệm pin hoặc máy ấm (`THERMAL_STATUS_MODERATE`): còn 7,5 hình/giây.
-- Máy nóng (`THERMAL_STATUS_SEVERE`) hoặc tắt hiệu ứng chuyển động: hình tĩnh.
-- Chờ khoảng 48 giây không ai hỏi: đứng yên cho tới lần hỏi kế tiếp.
+- Tiết kiệm pin hoặc máy ấm trở lên (`THERMAL_STATUS_MODERATE`): còn 7,5 hình/giây.
+- Máy quá nóng (`THERMAL_STATUS_CRITICAL`) hoặc tắt "Lily cử động khi trò chuyện" trong cài đặt Lily: hình tĩnh.
+- Chờ khoảng 5 phút không ai hỏi: đứng yên cho tới lần hỏi kế tiếp.
 
 ## Nguồn và giấy phép
 
