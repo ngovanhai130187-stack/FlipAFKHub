@@ -224,6 +224,11 @@
             android:name=".data.PixdeskUpdateResultReceiver"
             android:exported="false" />
 
+        <service
+            android:name="vn.chrelay.dexbpersonal2.feature.wirelessadb.service.AdbReconnectJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Receiver tự khởi động lại Full Cover OS sau khi mở khóa lần đầu sau Reboot -->
         <receiver
             android:name=".cover.BootCompletedCoverReceiver"
@@ -236,11 +241,35 @@
             </intent-filter>
         </receiver>
 
-        <!-- Widget mở nhanh Pixdesk trên Flex Window & Màn hình chính -->
+        <!-- Widget màn hình chính -->
+        <receiver
+            android:name=".widget.PanelWidgetProvider"
+            android:exported="true"
+            android:label="Lối tắt Pixdesk">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/panel_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.DexWidgetProvider"
+            android:exported="true"
+            android:label="Bật tắt DeX">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/dex_widget_info" />
+        </receiver>
+
+        <!-- Widget toàn màn hình ngoài (Flex Window) -->
         <receiver
             android:name=".widget.FlipCoverWidgetProvider"
             android:exported="true"
-            android:label="Pixdesk Flex Launcher">
+            android:label="Pixdesk màn ngoài">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

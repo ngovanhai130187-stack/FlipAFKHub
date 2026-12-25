@@ -36,6 +36,8 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
+import com.flipafk.hub.data.FeatureRequests
+import com.flipafk.hub.data.PixdeskFeature
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemAutoRotate
@@ -127,6 +129,7 @@ class CoverActivity : ComponentActivity() {
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         // Khi bật màn hình ngoài -> luôn chuyển thẳng về giao diện mặc định (tab Ứng dụng) của Pixdesk!
         CoverSessionStore.selectTab(CoverTab.APPS)
+        if (savedInstanceState == null) openRequestedFeature(intent)
         CoverSessionStore.markPixdeskCoverActive()
         runCatching { displayProfileState.value = DisplayProfile.from(this, resources.configuration) }
 
@@ -160,7 +163,6 @@ class CoverActivity : ComponentActivity() {
             runCatching { foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this) }
             runCatching { DexPeripheralManager.start(applicationContext) }
             runCatching { WirelessAdbEngine.init(applicationContext) }
-            // DexB Personal 2.0: không chạy song song WirelessAdbEngine.tryAutoReconnectAsync tránh tranh chấp cổng 127.0.0.1!
             runCatching {
                 val dexb2 = vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext)
                 dexb2.registerForegroundActivity(this)
@@ -281,7 +283,12 @@ class CoverActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_RESET_DEFAULT, true)) {
             CoverSessionStore.selectTab(CoverTab.APPS)
         }
+        openRequestedFeature(intent)
         refreshProfile(force = true)
+    }
+
+    private fun openRequestedFeature(intent: Intent?) {
+        PixdeskFeature.fromName(intent?.getStringExtra(EXTRA_FEATURE))?.let { FeatureRequests.open(it, onCover = true) }
     }
 
     override fun onRestart() {
@@ -564,5 +571,6 @@ class CoverActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_RESET_DEFAULT = "extra_reset_default"
+        const val EXTRA_FEATURE = "extra_feature"
     }
 }

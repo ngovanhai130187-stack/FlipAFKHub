@@ -69,6 +69,8 @@ import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.FeatureRequests
+import com.flipafk.hub.data.PixdeskFeature
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.PixdeskPowerController
@@ -155,12 +157,7 @@ class MainActivity : ComponentActivity() {
 
         forceInnerUiState.value = intent?.getBooleanExtra(EXTRA_FORCE_INNER, false) == true
         if (savedInstanceState == null) {
-            if (intent?.action == ACTION_DEXB_TILE) {
-                openDexbPanelNonce.intValue++
-                runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).requestTileToggleWhenReady() }
-            } else if (intent?.action == ACTION_OPEN_DEXB_PANEL) {
-                openDexbPanelNonce.intValue++
-            }
+            handleLaunchAction(intent)
         }
 
         appRepository = AppRepository(applicationContext)
@@ -376,7 +373,6 @@ class MainActivity : ComponentActivity() {
                             },
                             onShowCoverPresentation = { showCoverPresentationFromActivity(profile) },
                             onCoverRotationChanged = { autoSensor, rDeg -> applyMainCoverOrientation(autoSensor, rDeg) },
-                            onSyncExternalDex = { _, _, _, _ -> },
                             onExternalCursorMove = { x, y ->
                                 dexPresentation?.updateCursorPosition(x, y)
                                 CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
@@ -467,21 +463,27 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(ev)
     }
 
+    /** Lệnh đến từ ô Cài đặt nhanh, thông báo hoặc widget. */
+    private fun handleLaunchAction(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_DEXB_TILE -> {
+                openDexbPanelNonce.intValue++
+                runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).requestTileToggleWhenReady() }
+            }
+            ACTION_OPEN_DEXB_PANEL -> openDexbPanelNonce.intValue++
+            ACTION_OPEN_COVER -> window.decorView.post { displayProfileState.value?.let(::launchCoverWorkspacePreferred) }
+            ACTION_OPEN_DRIVING -> FeatureRequests.open(PixdeskFeature.DRIVING, onCover = false)
+            ACTION_OPEN_LILY -> FeatureRequests.open(PixdeskFeature.LILY, onCover = false)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.hasExtra(EXTRA_FORCE_INNER)) {
             forceInnerUiState.value = intent.getBooleanExtra(EXTRA_FORCE_INNER, false)
         }
-        when (intent.action) {
-            ACTION_DEXB_TILE -> {
-                openDexbPanelNonce.intValue++
-                runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).requestTileToggleWhenReady() }
-            }
-            ACTION_OPEN_DEXB_PANEL -> {
-                openDexbPanelNonce.intValue++
-            }
-        }
+        handleLaunchAction(intent)
         refreshDisplayAndRouting()
     }
 
@@ -767,7 +769,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
             CoverSessionStore.setSystemBlockMessage(
-                "One UI giới hạn đẩy trực tiếp Activity sang màn ngoài #$coverId. Hãy gập máy rồi chạm Widget 'Pixdesk Flex Launcher' hoặc mở Pixdesk từ Good Lock → MultiStar."
+                "One UI giới hạn đẩy trực tiếp Activity sang màn ngoài #$coverId. Hãy gập máy rồi chạm widget Pixdesk màn ngoài hoặc mở Pixdesk từ Good Lock → MultiStar."
             )
         } else if (!profile.isCompactCover) {
             CoverSessionStore.setSystemBlockMessage(
@@ -908,5 +910,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_FORCE_INNER = "extra_force_inner"
         const val ACTION_DEXB_TILE = "com.flipafk.hub.action.DEXB_TILE"
         const val ACTION_OPEN_DEXB_PANEL = "com.flipafk.hub.action.OPEN_DEXB_PANEL"
+        const val ACTION_OPEN_COVER = "com.flipafk.hub.action.OPEN_COVER"
+        const val ACTION_OPEN_DRIVING = "com.flipafk.hub.action.OPEN_DRIVING"
+        const val ACTION_OPEN_LILY = "com.flipafk.hub.action.OPEN_LILY"
     }
 }

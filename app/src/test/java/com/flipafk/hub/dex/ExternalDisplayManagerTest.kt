@@ -140,10 +140,10 @@ class ExternalDisplayManagerTest {
     }
 
     @Test
-    fun v130_defaultThemeIsBrightS24UltraNotBlack() {
+    fun defaultThemeIsLightNotBlack() {
         val defaults = com.flipafk.hub.model.PixdeskSettings()
-        assertEquals(com.flipafk.hub.model.PixdeskUiStyle.APPLLAMA_LIGHT, defaults.uiStyle)
-        assertEquals(com.flipafk.hub.model.PixdeskWallpaperPreset.S24_AURORA_SKY, defaults.wallpaperPreset)
+        assertEquals(com.flipafk.hub.model.PixdeskUiStyle.MEADOW, defaults.uiStyle)
+        assertEquals(com.flipafk.hub.model.PixdeskWallpaperPreset.PLAIN_MEADOW, defaults.wallpaperPreset)
         assertFalse(defaults.wallpaperPreset.isDark)
         // Bảo đảm không có preset hình nền nào dùng nền đen tuyền #000000
         com.flipafk.hub.model.PixdeskWallpaperPreset.entries.forEach { preset ->

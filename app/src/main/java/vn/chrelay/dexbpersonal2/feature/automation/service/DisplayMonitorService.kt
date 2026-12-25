@@ -119,12 +119,8 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
         serviceScope.launch {
             val keepWatching = container.preferencesDataStore.current().autoOpenDexEnabled ||
                 container.displayRepository.observeSavedProfiles().first().any { it.autoLaunchDex }
-            if (keepWatching) {
-                container.dexControllerRepository.stopDesktopIfRunning()
-            } else {
-                container.dexControllerRepository.endSession(exiting = true)
-                stopSelf()
-            }
+            container.dexControllerRepository.stopDesktopIfRunning()
+            if (!keepWatching) stopSelf()
         }
     }
 

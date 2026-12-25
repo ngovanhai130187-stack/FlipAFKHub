@@ -640,6 +640,7 @@ val VIETNAM_QCVN_ROAD_SIGNS: List<VnRoadSignItem> = listOf(
 fun mapHazardToVisual(type: TrafficHazardType, speedLimitKmh: Int? = null): Pair<VnSignVisualType, String> = when (type) {
     TrafficHazardType.SPEED_CAMERA -> VnSignVisualType.RADAR_CAMERA to "CAM"
     TrafficHazardType.TRAFFIC_LIGHT -> VnSignVisualType.LIVE_TRAFFIC_SIGNAL to ""
+    TrafficHazardType.JUNCTION -> VnSignVisualType.WARN_CROSSROAD to ""
     TrafficHazardType.NO_CARS -> VnSignVisualType.NO_CARS to ""
     TrafficHazardType.NO_MOTORBIKES -> VnSignVisualType.NO_MOTORBIKES to ""
     TrafficHazardType.NO_TRUCKS -> VnSignVisualType.NO_TRUCKS to ""

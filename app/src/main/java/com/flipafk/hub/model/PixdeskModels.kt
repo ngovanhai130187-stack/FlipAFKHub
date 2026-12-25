@@ -161,23 +161,26 @@ enum class SplitLayoutPreset(val id: String, val label: String, val windowCount:
     }
 }
 
-enum class PixdeskUiStyle(val id: String, val label: String) {
-    APPLLAMA_LIGHT("appllama_light", "S24 Ultra Kính Sáng"),
-    APPLLAMA_DARK("appllama_dark", "S24 Ultra Xanh Đêm"),
-    PASTEL_CLASSIC("pastel_classic", "Pastel Thanh Lịch");
+/** Theme của Pixdesk. Mỗi theme có bảng màu riêng (AppllamaTheme.paletteOf) và nền đi kèm. */
+enum class PixdeskUiStyle(
+    val id: String,
+    val label: String,
+    val wallpaper: PixdeskWallpaperPreset
+) {
+    MEADOW("meadow", "Vườn sớm", PixdeskWallpaperPreset.PLAIN_MEADOW),
+    DUSK("dusk_hills", "Hoàng hôn", PixdeskWallpaperPreset.DUSK_HILLS),
+    WHITE("white_minimal", "Trắng tối giản", PixdeskWallpaperPreset.PLAIN_WHITE),
+    NIGHT("night_champagne", "Đêm champagne", PixdeskWallpaperPreset.PLAIN_NIGHT),
+    COLORFUL("colorful", "Ô màu tươi", PixdeskWallpaperPreset.PLAIN_PAPER),
+    APPLLAMA_LIGHT("appllama_light", "Kính sáng", PixdeskWallpaperPreset.S24_AURORA_SKY),
+    APPLLAMA_DARK("appllama_dark", "Kính xanh đêm", PixdeskWallpaperPreset.S24_OCEAN_GLASS),
+    PASTEL_CLASSIC("pastel_classic", "Pastel", PixdeskWallpaperPreset.PASTEL_SKY_CREAM);
 
-    val isAppllama: Boolean get() = this == APPLLAMA_DARK || this == APPLLAMA_LIGHT
-    val isDarkStyle: Boolean get() = this == APPLLAMA_DARK
-
-    fun next(): PixdeskUiStyle = when (this) {
-        APPLLAMA_LIGHT -> PASTEL_CLASSIC
-        PASTEL_CLASSIC -> APPLLAMA_DARK
-        APPLLAMA_DARK -> APPLLAMA_LIGHT
-    }
+    val isDarkStyle: Boolean get() = wallpaper.isDark
 
     companion object {
         fun fromId(id: String?): PixdeskUiStyle =
-            entries.firstOrNull { it.id == id } ?: APPLLAMA_LIGHT
+            entries.firstOrNull { it.id == id } ?: MEADOW
     }
 }
 
@@ -190,26 +193,31 @@ enum class PixdeskWallpaperPreset(
     val bottomRightHex: Long,
     val isDark: Boolean = false
 ) {
-    S24_AURORA_SKY("s24_aurora_sky", "S24 Ultra Bình Minh", 0xFFE6F1FF, 0xFFC8E1FF, 0xFFE7DFFF, 0xFFF4F8FF, false),
-    S24_OCEAN_GLASS("s24_ocean_glass", "Đại Dương Kính Lỏng", 0xFF134B8A, 0xFF1F78B4, 0xFF26A69A, 0xFF3949AB, true),
-    S24_SUNSET_CORAL("s24_sunset_coral", "Hoàng Hôn San Hô", 0xFFFFE6D4, 0xFFFFD0DF, 0xFFE4D6FF, 0xFFFFF3E4, false),
-    S24_MINT_BREEZE("s24_mint_breeze", "Ngọc Bích Thanh Mát", 0xFFDCFBF2, 0xFFC5EEFF, 0xFFE4EBFF, 0xFFF3FFFB, false),
-    PASTEL_SKY_CREAM("pastel_sky", "Pastel Xanh Kem", 0xFFF4F7FE, 0xFFB8E6FE, 0xFFFFEAB5, 0xFFDADFFF, false),
-    MINT_SUNSHINE("mint_sun", "Bạc Hà & Nắng", 0xFFE6FFF4, 0xFFC4F1FF, 0xFFFFF3C4, 0xFFE9D8FD, false),
-    SAKURA_ROSE("sakura", "Hồng Phấn Sakura", 0xFFFFE4EC, 0xFFE0E7FF, 0xFFFFF1D6, 0xFFFBCFE8, false),
-    WARM_LINEN("warm_linen", "Kem Ấm Champagne", 0xFFFAF3EA, 0xFFF3E4D2, 0xFFEEDCC8, 0xFFF9EFE4, false),
-    APPLLAMA_LIGHT("appllama_light", "Ngọc Trai Tối Giản", 0xFFF8FAFF, 0xFFEFF4FF, 0xFFF4EFE8, 0xFFEBE4DA, false),
-    S24_ULTRA_TITANIUM("s24_ultra_titanium", "S24 Ultra Titanium", 0xFF16325B, 0xFF22577A, 0xFF2A4B7C, 0xFF3E5C76, true),
-    MIDNIGHT_OCEAN("midnight_ocean", "Đại Dương Xanh Thẳm", 0xFF103766, 0xFF1A5699, 0xFF144272, 0xFF2C74B3, true),
-    ONE_UI_9_AURORA("aurora_dark", "Aurora Xanh Tím", 0xFF1B2B65, 0xFF3546A6, 0xFF175B7A, 0xFF4F46E5, true),
-    FOREST_EMERALD("forest_emerald", "Rừng Ngọc Lục Bảo", 0xFF114B42, 0xFF1B6B5C, 0xFF145349, 0xFF258570, true),
-    CHAMPAGNE_DUSK("champagne_dusk", "Hoàng Hôn Champagne", 0xFF3C281E, 0xFF6B442A, 0xFF4A2E35, 0xFF8C5A34, true),
-    APPLLAMA_OBSIDIAN("appllama_obsidian", "Xanh Than Chiều", 0xFF1B2840, 0xFF263B5E, 0xFF1A2942, 0xFF2F4870, true),
-    AMOLED_PURE("amoled_black", "Xanh Đêm Sâu", 0xFF111E36, 0xFF1A2F52, 0xFF12223D, 0xFF203860, true);
+    PLAIN_MEADOW("plain_meadow", "Xanh sương", 0xFFF4F8F5, 0xFFF4F8F5, 0xFFF1F6F2, 0xFFEFF5F1, false),
+    DUSK_HILLS("dusk_hills", "Đồi hoàng hôn", 0xFF20265A, 0xFF6A4687, 0xFFD9787B, 0xFF2A1B45, true),
+    PLAIN_WHITE("plain_white", "Trắng phẳng", 0xFFF4F5F8, 0xFFF2F4F8, 0xFFEFF2F7, 0xFFEDF0F6, false),
+    PLAIN_NIGHT("plain_night", "Đêm phẳng", 0xFF1D2536, 0xFF19202F, 0xFF151C2A, 0xFF121826, true),
+    PLAIN_PAPER("plain_paper", "Trắng giấy", 0xFFFFFFFF, 0xFFFCFCFE, 0xFFFAFAFD, 0xFFF7F8FC, false),
+    S24_AURORA_SKY("s24_aurora_sky", "Bình minh", 0xFFE6F1FF, 0xFFC8E1FF, 0xFFE7DFFF, 0xFFF4F8FF, false),
+    S24_OCEAN_GLASS("s24_ocean_glass", "Đại dương", 0xFF134B8A, 0xFF1F78B4, 0xFF26A69A, 0xFF3949AB, true),
+    S24_SUNSET_CORAL("s24_sunset_coral", "San hô", 0xFFFFE6D4, 0xFFFFD0DF, 0xFFE4D6FF, 0xFFFFF3E4, false),
+    S24_MINT_BREEZE("s24_mint_breeze", "Ngọc bích", 0xFFDCFBF2, 0xFFC5EEFF, 0xFFE4EBFF, 0xFFF3FFFB, false),
+    PASTEL_SKY_CREAM("pastel_sky", "Xanh kem", 0xFFF4F7FE, 0xFFB8E6FE, 0xFFFFEAB5, 0xFFDADFFF, false),
+    MINT_SUNSHINE("mint_sun", "Bạc hà", 0xFFE6FFF4, 0xFFC4F1FF, 0xFFFFF3C4, 0xFFE9D8FD, false),
+    SAKURA_ROSE("sakura", "Hồng phấn", 0xFFFFE4EC, 0xFFE0E7FF, 0xFFFFF1D6, 0xFFFBCFE8, false),
+    WARM_LINEN("warm_linen", "Kem ấm", 0xFFFAF3EA, 0xFFF3E4D2, 0xFFEEDCC8, 0xFFF9EFE4, false),
+    APPLLAMA_LIGHT("appllama_light", "Ngọc trai", 0xFFF8FAFF, 0xFFEFF4FF, 0xFFF4EFE8, 0xFFEBE4DA, false),
+    S24_ULTRA_TITANIUM("s24_ultra_titanium", "Xanh thép", 0xFF16325B, 0xFF22577A, 0xFF2A4B7C, 0xFF3E5C76, true),
+    MIDNIGHT_OCEAN("midnight_ocean", "Xanh thẳm", 0xFF103766, 0xFF1A5699, 0xFF144272, 0xFF2C74B3, true),
+    ONE_UI_9_AURORA("aurora_dark", "Xanh tím", 0xFF1B2B65, 0xFF3546A6, 0xFF175B7A, 0xFF4F46E5, true),
+    FOREST_EMERALD("forest_emerald", "Lục bảo", 0xFF114B42, 0xFF1B6B5C, 0xFF145349, 0xFF258570, true),
+    CHAMPAGNE_DUSK("champagne_dusk", "Nâu ấm", 0xFF3C281E, 0xFF6B442A, 0xFF4A2E35, 0xFF8C5A34, true),
+    APPLLAMA_OBSIDIAN("appllama_obsidian", "Xanh than", 0xFF1B2840, 0xFF263B5E, 0xFF1A2942, 0xFF2F4870, true),
+    AMOLED_PURE("amoled_black", "Đêm sâu", 0xFF111E36, 0xFF1A2F52, 0xFF12223D, 0xFF203860, true);
 
     companion object {
         fun fromId(id: String?): PixdeskWallpaperPreset =
-            entries.firstOrNull { it.id == id } ?: S24_AURORA_SKY
+            entries.firstOrNull { it.id == id } ?: PLAIN_MEADOW
     }
 }
 
@@ -239,8 +247,8 @@ data class PixdeskSettings(
     val dexPanelToolIds: List<String> = QuickToolId.defaultDexIds,
     val showNotificationBadge: Boolean = true,
     val dockPinMode: DockPinMode = DockPinMode.AUTO,
-    val uiStyle: PixdeskUiStyle = PixdeskUiStyle.APPLLAMA_LIGHT,
-    val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.S24_AURORA_SKY,
+    val uiStyle: PixdeskUiStyle = PixdeskUiStyle.MEADOW,
+    val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.PLAIN_MEADOW,
     val customWallpaperUri: String? = null,
     val hiddenPackages: Set<String> = emptySet(),
     val coverAllowedPackages: Set<String> = emptySet(), // Danh sách app chạy trên màn ngoài
@@ -330,3 +338,17 @@ data class WindowSessionCard(
     val label: String,
     val locationLabel: String
 )
+
+/** Đổi theme, giữ nguyên ảnh nền riêng nếu người dùng đã chọn. */
+fun PixdeskSettings.withTheme(style: PixdeskUiStyle): PixdeskSettings =
+    copy(uiStyle = style, wallpaperPreset = style.wallpaper)
+
+/** Đổi màu nền. Theme chỉ đổi theo khi nền mới khác độ sáng tối, để chữ luôn đọc được. */
+fun PixdeskSettings.withWallpaper(wallpaper: PixdeskWallpaperPreset): PixdeskSettings {
+    val style = when {
+        uiStyle.isDarkStyle == wallpaper.isDark -> uiStyle
+        wallpaper.isDark -> PixdeskUiStyle.APPLLAMA_DARK
+        else -> PixdeskUiStyle.MEADOW
+    }
+    return copy(uiStyle = style, wallpaperPreset = wallpaper, customWallpaperUri = null)
+}

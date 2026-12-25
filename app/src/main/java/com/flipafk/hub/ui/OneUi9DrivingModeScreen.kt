@@ -99,6 +99,7 @@ import com.flipafk.hub.driving.DrivingMapTileCache
 import com.flipafk.hub.driving.DrivingNavigationSnapshot
 import com.flipafk.hub.driving.DrivingRouteEngine
 import com.flipafk.hub.driving.PlaceSearchResult
+import com.flipafk.hub.driving.RoadNetworkEngine
 import com.flipafk.hub.driving.RouteLatLng
 import com.flipafk.hub.driving.TrafficHazardPoint
 import com.flipafk.hub.driving.TrafficHazardType
@@ -109,6 +110,9 @@ import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.driving.Cute3dVehiclePreviewBadge
+import com.flipafk.hub.ui.driving.PhoneFuelCard
+import com.flipafk.hub.ui.driving.PhoneVoicePicker
+import com.flipafk.hub.ui.driving.RoadScene3d
 import com.flipafk.hub.ui.driving.VIETNAM_QCVN_ROAD_SIGNS
 import com.flipafk.hub.ui.driving.VnRoadSignGraphic
 import com.flipafk.hub.ui.driving.VnRoadSignItem
@@ -116,7 +120,9 @@ import com.flipafk.hub.ui.driving.VnSignGroup
 import com.flipafk.hub.ui.driving.VnSignVisualType
 import com.flipafk.hub.ui.driving.buildVehicleAwareSignVoice
 import com.flipafk.hub.ui.driving.drawCute3dVehicleOnMap
+import com.flipafk.hub.ui.driving.drivingColors
 import com.flipafk.hub.ui.driving.mapHazardToVisual
+import com.flipafk.hub.voice.VietnameseVoice
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -228,8 +234,8 @@ fun OneUi9DrivingModeScreen(
     var isFullscreenMap by remember { mutableStateOf(false) }
     var mapViewportSize by remember { mutableStateOf(IntSize(720, 720)) }
     var mapStyle by remember { mutableStateOf(DrivingMapStyle.GOOGLE_ROAD) }
-    var is3dPerspective by remember { mutableStateOf(false) }
-    var headingUpMode by remember { mutableStateOf(false) }
+    var is3dPerspective by remember { mutableStateOf(true) }
+    var headingUpMode by remember { mutableStateOf(true) }
     var showRouteSteps by remember { mutableStateOf(false) }
     var isLocationServiceEnabled by remember { mutableStateOf(isDeviceLocationEnabled(context)) }
     var hasAutoRequestedPerm by remember { mutableStateOf(false) }
@@ -450,14 +456,11 @@ fun OneUi9DrivingModeScreen(
             if (status == TextToSpeech.SUCCESS) {
                 val engine = localTts
                 if (engine != null) {
-                    val viLocale = Locale("vi", "VN")
-                    val res = runCatching { engine.setLanguage(viLocale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    if (!VietnameseVoice.apply(engine, context)) {
                         runCatching { engine.setLanguage(Locale.getDefault()) }
                     }
                     runCatching {
                         engine.setSpeechRate(voiceRate)
-                        engine.setPitch(0.98f)
                         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
                                 uiMainHandler.post { isSpeaking = true }
@@ -595,7 +598,7 @@ fun OneUi9DrivingModeScreen(
                     pt.type == TrafficHazardType.NO_CARS -> "Cảnh báo riêng cho Ô tô · Chú ý lộ trình"
                     pt.type == TrafficHazardType.HEIGHT_WEIGHT_LIMIT -> "Kiểm tra chiều cao & tải trọng ${vehicleType.shortLabel}"
                     pt.distanceMeters <= 40 -> "Tập trung lái ${vehicleType.shortLabel} · Chuẩn bị xử lý"
-                    pt.type == TrafficHazardType.TRAFFIC_LIGHT -> "Quan sát pha đèn xanh / vàng / đỏ"
+                    pt.type == TrafficHazardType.TRAFFIC_LIGHT -> "Tự nhìn màu đèn trên đường"
                     pt.type == TrafficHazardType.NO_STOP_PARK -> "Không dừng hoặc đỗ xe đoạn này"
                     pt.type == TrafficHazardType.SPEED_CAMERA -> "Giữ tốc độ ≤ ${pt.speedLimitKmh ?: activeLimitKmh} km/h"
                     else -> pt.type.label
@@ -663,11 +666,12 @@ fun OneUi9DrivingModeScreen(
     val isNight = settings.drivingNightMode
     val bgTop = if (isNight) Color(0xFF060911) else Color(0xFFF3F6FB)
     val bgBottom = if (isNight) Color(0xFF0E1627) else Color(0xFFE4ECF7)
-    val cardColor = if (isNight) Color(0xFF131B2C) else Color(0xFFFFFFFF)
-    val cardElevated = if (isNight) Color(0xFF1D283D) else Color(0xFFEEF3FA)
+    val themeColors = drivingColors(settings, isNight)
+    val cardColor = themeColors.card
+    val cardElevated = themeColors.button
     val borderCol = if (isNight) Color(0x28FFFFFF) else Color(0x1E0F172A)
-    val textMain = if (isNight) Color(0xFFFFFFFF) else Color(0xFF0F172A)
-    val textSub = if (isNight) Color(0xFF94A3B8) else Color(0xFF475569)
+    val textMain = themeColors.text
+    val textSub = themeColors.muted
 
     // Giữ màn hình luôn sáng khi ở Chế độ Lái xe — TUYỆT ĐỐI KHÔNG tự ý bật Không làm phiền (DND)!
     // Người dùng chỉ bật/tắt Không làm phiền thủ công bằng nút DND trên thanh tiêu đề nếu muốn.
@@ -1092,6 +1096,7 @@ fun OneUi9DrivingModeScreen(
                         followMyLocation = followMyLocation,
                         mapStyle = mapStyle,
                         is3dPerspective = is3dPerspective,
+                        isNight = isNight,
                         headingUpMode = headingUpMode,
                         isCompactCover = isCompactCover,
                         isFullscreen = false,
@@ -1309,6 +1314,10 @@ fun OneUi9DrivingModeScreen(
                         },
                         onOpenFullCatalog = { drivingTab = 1 }
                     )
+                }
+
+                item {
+                    PhoneFuelCard(vehicleType, cardColor, cardElevated, borderCol, textMain, textSub, themeColors.accent, themeColors.onAccent)
                 }
 
                 // 3. CỤM ĐỒNG HỒ BUỒNG LÁI PRO + TỐC ĐỘ ĐI + BIỂN P.127 + PHÒNG TRƯNG BÀY PHƯƠNG TIỆN 3D NGỘ NGHĨNH!
@@ -1614,6 +1623,10 @@ fun OneUi9DrivingModeScreen(
                     }
                 }
 
+                if (ttsReady) item {
+                    PhoneVoicePicker(ttsEngine, cardColor, cardElevated, borderCol, textMain, textSub, themeColors.accent, themeColors.onAccent) { speakVietnamese(VietnameseVoice.SAMPLE, true) }
+                }
+
                 // 3.5. RADAR CAMERA PHẠT NGUỘI · ĐÈN ĐỎ · BIỂN BÁO + CHẠY HUD NỔI CÙNG GOOGLE MAPS
                 item {
                     Column(
@@ -1849,7 +1862,7 @@ fun OneUi9DrivingModeScreen(
                             Icon(Icons.Outlined.Traffic, null, Modifier.size(18.dp), tint = activeLight.color)
                             Column {
                                 Text(
-                                    text = "Đèn xanh đèn đỏ giao thông",
+                                    text = "Học ý nghĩa đèn tín hiệu",
                                     fontSize = if (isCompactCover) 11.5.sp else 13.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = textMain
@@ -1857,7 +1870,7 @@ fun OneUi9DrivingModeScreen(
                                 val nearestLight = radarState.nearestTrafficLight
                                 Text(
                                     text = if (nearestLight != null) "Đèn thật gần nhất: còn ${nearestLight.distanceMeters}m"
-                                    else "Chạm từng màu đèn hoặc bấm thử cảnh báo khoảng cách",
+                                    else "Hình minh họa, không phải màu đèn thật trên đường",
                                     fontSize = 9.5.sp,
                                     color = if (nearestLight != null && nearestLight.distanceMeters <= 120) Color(0xFFF59E0B) else textSub,
                                     maxLines = 1,
@@ -2340,6 +2353,7 @@ fun OneUi9DrivingModeScreen(
                     followMyLocation = followMyLocation,
                     mapStyle = mapStyle,
                     is3dPerspective = is3dPerspective,
+                    isNight = isNight,
                     headingUpMode = headingUpMode,
                     isCompactCover = isCompactCover,
                     isFullscreen = true,
@@ -2941,6 +2955,7 @@ private fun LiveDrivingMapCard(
     followMyLocation: Boolean,
     mapStyle: DrivingMapStyle,
     is3dPerspective: Boolean,
+    isNight: Boolean,
     headingUpMode: Boolean,
     isCompactCover: Boolean,
     isFullscreen: Boolean,
@@ -3084,7 +3099,10 @@ private fun LiveDrivingMapCard(
                 }
         ) {
             // 1. CANVAS BẢN ĐỒ GOOGLE MAPS RETINA (MƯỢT MÀ ZOOM 5..19.5 + TỰ ĐIỀN Ô CHA + VỊ TRÍ THẬT + GHIM ĐỎ!)
-            DrivingMapCanvas(
+            val roadMap by RoadNetworkEngine.map.collectAsState()
+            val showRoadScene = is3dPerspective && followMyLocation && hasRealLocationFix && (roadMap != null || navState.isRouteActive)
+            if (showRoadScene) RoadScene3d(navState, radarState, roadMap, vehicleType, isNight, Modifier.fillMaxSize(), topInset = if (isFullscreen) 130.dp else 70.dp)
+            else DrivingMapCanvas(
                 modifier = Modifier.fillMaxSize(),
                 navState = navState,
                 radarState = radarState,
@@ -3964,36 +3982,6 @@ internal fun DrivingMapCanvas(
             }
         }
     }
-}
-
-private fun DrawScope.drawGoogleBlueLocationDot(
-    center: Offset,
-    headingDeg: Float
-) {
-    // Vòng độ chính xác xanh nhạt đặc trưng Google Maps
-    drawCircle(color = Color(0x2E4285F4), radius = 34f, center = center)
-    drawCircle(color = Color(0x4D4285F4), radius = 34f, center = center, style = Stroke(width = 1.4f))
-    // Chùm định hướng phía trước
-    rotate(degrees = headingDeg, pivot = center) {
-        val beam = Path().apply {
-            moveTo(center.x, center.y)
-            lineTo(center.x - 18f, center.y - 36f)
-            lineTo(center.x + 18f, center.y - 36f)
-            close()
-        }
-        drawPath(
-            path = beam,
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0x004285F4), Color(0x664285F4)),
-                startY = center.y - 36f,
-                endY = center.y
-            )
-        )
-    }
-    // Chấm xanh dương Google Maps viền trắng sắc nét
-    drawCircle(color = Color(0x33000000), radius = 12f, center = Offset(center.x, center.y + 1.5f))
-    drawCircle(color = Color.White, radius = 11f, center = center)
-    drawCircle(color = Color(0xFF4285F4), radius = 8f, center = center)
 }
 
 private fun DrawScope.drawGoogleMapsRedPin(

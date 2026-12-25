@@ -23,12 +23,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import vn.chrelay.dexbpersonal2.feature.wirelessadb.service.AdbReconnectJobService
 import java.io.File
 
 enum class CoverCutoutRatioMode(val id: String, val label: String) {
-    SAFE_AREA("safe_area", "An toàn"),
-    FULL_FLEX("full_flex", "Toàn Flex"),
-    MINI_DESKTOP("mini_desktop", "Mini DPI");
+    SAFE_AREA("safe_area", "Né camera"),
+    FULL_FLEX("full_flex", "Tràn màn"),
+    MINI_DESKTOP("mini_desktop", "Thu nhỏ");
 
     companion object {
         fun fromId(id: String?): CoverCutoutRatioMode =
@@ -356,6 +357,7 @@ class BootCompletedCoverReceiver : BroadcastReceiver() {
 
         val repo = AppRepository(context.applicationContext)
         val settings = runCatching { repo.loadPixdeskSettings() }.getOrNull() ?: return
+        if (settings.pixdeskEnabled) AdbReconnectJobService.schedule(context)
         if (!settings.pixdeskEnabled || !settings.bootAutoStartCoverOs) return
 
         // Khi vừa cập nhật APK (`MY_PACKAGE_REPLACED`), KHÔNG tự bật ForegroundService / CoverActivity từ nền

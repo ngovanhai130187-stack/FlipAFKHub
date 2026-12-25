@@ -6,10 +6,11 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import io.github.muntashirakon.adb.AdbPairingRequiredException
 import io.github.muntashirakon.adb.AdbStream
 import io.github.muntashirakon.adb.android.AdbMdns
+import vn.chrelay.dexbpersonal2.core.ipc.ControllerLaunch
 import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
-import vn.chrelay.dexbpersonal2.core.ipc.WirelessShellBootstrap
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.KeyPairGenerator
@@ -26,7 +27,9 @@ import javax.security.auth.x500.X500Principal
 data class ShellLaunchOutcome(
     val launched: Boolean,
     val outputPreview: String = "",
-    val error: String? = null
+    val error: String? = null,
+    /** adbd không nhận khóa này: phải ghép đôi lại, hoặc thử khóa khác. */
+    val keyRejected: Boolean = false
 )
 
 /**
@@ -36,7 +39,7 @@ data class ShellLaunchOutcome(
  * - Quản lý `AdbStream` hủy được (`closeActiveStream()`) và thu thập `stdout/stderr` của `app_process`
  *   để chẩn đoán chính xác thay vì treo luồng đơn vô hạn!
  */
-class LocalAdbClient : AbsAdbConnectionManager() {
+class LocalAdbClient(legacyKey: Pair<PrivateKey, Certificate>? = null) : AbsAdbConnectionManager() {
 
     private val privateKey: PrivateKey
     private val cert: Certificate
@@ -72,8 +75,8 @@ class LocalAdbClient : AbsAdbConnectionManager() {
                 generator.initialize(spec)
                 generator.generateKeyPair()
             }
-            privateKey = keyStore.getKey(KEYSTORE_ALIAS, null) as PrivateKey
-            cert = keyStore.getCertificate(KEYSTORE_ALIAS)
+            privateKey = legacyKey?.first ?: keyStore.getKey(KEYSTORE_ALIAS, null) as PrivateKey
+            cert = legacyKey?.second ?: keyStore.getCertificate(KEYSTORE_ALIAS)
         }
         setApi(Build.VERSION.SDK_INT)
         setHostAddress("127.0.0.1")
@@ -96,7 +99,8 @@ class LocalAdbClient : AbsAdbConnectionManager() {
         context: Context,
         port: Int,
         token: String,
-        authority: String
+        authority: String,
+        resumeSecret: String
     ): ShellLaunchOutcome {
         if (!ShellDesktopProtocol.isValidPort(port)) {
             return ShellLaunchOutcome(false, error = "Cổng kết nối không hợp lệ ($port). Hãy bật Gỡ lỗi không dây hoặc nhập cổng thủ công.")
@@ -113,11 +117,7 @@ class LocalAdbClient : AbsAdbConnectionManager() {
                     error = "Không kết nối được tới 127.0.0.1:$port (chưa bật Gỡ lỗi không dây hoặc chưa ghép đôi khóa RSA này)."
                 )
             }
-            // Bỏ qua SIGHUP: khi Wi-Fi chập chờn làm đứt luồng ADB, phiên DeX vẫn sống.
-            // Bộ điều khiển tự thoát khi Pixdesk tắt (linkToDeath) hoặc khi nhận lệnh destroy().
-            val cmd = "shell:trap '' HUP; export CLASSPATH='$sourceDir' && exec /system/bin/app_process /system/bin " +
-                "--nice-name=dexb2-shell-desktop ${WirelessShellBootstrap::class.java.name} $token $authority 2>&1"
-            val stream = openStream(cmd)
+            val stream = openStream("shell:" + ControllerLaunch.command(sourceDir, token, authority, resumeSecret))
             activeStream.set(stream)
             stream.use { s ->
                 val buf = ByteArray(512)
@@ -136,6 +136,12 @@ class LocalAdbClient : AbsAdbConnectionManager() {
             } else {
                 ShellLaunchOutcome(true, outputPreview = text)
             }
+        } catch (_: AdbPairingRequiredException) {
+            ShellLaunchOutcome(
+                false,
+                error = "Android không còn nhận khóa đã ghép đôi (thường do đã thu hồi ủy quyền gỡ lỗi). Hãy ghép đôi lại một lần bằng mã 6 số.",
+                keyRejected = true
+            )
         } catch (e: Exception) {
             val text = captured.toString().trim()
             val detail = buildString {
@@ -158,7 +164,12 @@ class LocalAdbClient : AbsAdbConnectionManager() {
         /**
          * Dò cổng mDNS với `WifiManager.MulticastLock` để Samsung Galaxy Z Flip 5 luôn nhận gói tin mDNS nội bộ.
          */
-        fun discoverPort(context: Context, serviceType: String, timeoutSeconds: Long): Int {
+        fun discoverPort(
+            context: Context,
+            serviceType: String,
+            timeoutSeconds: Long,
+            shouldStop: () -> Boolean = { false }
+        ): Int {
             val foundPort = AtomicInteger(0)
             val latch = CountDownLatch(1)
             val wifiManager = context.applicationContext.getSystemService(WifiManager::class.java)
@@ -177,7 +188,10 @@ class LocalAdbClient : AbsAdbConnectionManager() {
             }
             return try {
                 mdns.start()
-                latch.await(timeoutSeconds, TimeUnit.SECONDS)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+                while (!shouldStop() && System.nanoTime() < deadline) {
+                    if (latch.await(100L, TimeUnit.MILLISECONDS)) break
+                }
                 foundPort.get()
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()

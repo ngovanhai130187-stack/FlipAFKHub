@@ -14,18 +14,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
@@ -81,6 +79,8 @@ fun PixdeskAppDrawerScreen(
     val textSub = PixdeskColors.secondaryText(isDark)
     val labelShadow = if (isDark) Shadow(Color(0xD8000000), Offset(0f, 1.5f), 4f) else Shadow(Color(0x99FFFFFF), Offset(0f, 1f), 3f)
 
+    val plainLabelColor = if (settings.customWallpaperUri == null) textMain else null
+
     var selectedCategory by remember { mutableStateOf("ALL") }
     var isGridView by remember { mutableStateOf(true) }
     var isManageHiddenMode by remember { mutableStateOf(false) }
@@ -133,174 +133,136 @@ fun PixdeskAppDrawerScreen(
         val columns = ((availWidthDp - 20f) / cellMinDp).toInt().coerceIn(2, 7)
         val chunkedGridRows = remember(visibleApps, columns) { visibleApps.chunked(columns) }
 
-    if (settings.uiStyle.isAppllama) {
         val palette = AppllamaTheme.paletteFor(settings)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = 14.dp)
         ) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
-            // 1. Hàng Chip danh mục (đã bỏ thanh tìm kiếm để hiển thị chi tiết tối đa ứng dụng!)
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                item(key = "cat_all") {
-                    AppllamaCategoryChip("Tất cả", baseVisible.size, selectedCategory == "ALL", palette) { selectedCategory = "ALL" }
-                }
-                item(key = "cat_pin") {
-                    AppllamaCategoryChip("Đã ghim", pinnedCount, selectedCategory == "PINNED", palette) { selectedCategory = "PINNED" }
-                }
-                if (bankingCount > 0) {
-                    item(key = "cat_bank") {
-                        AppllamaCategoryChip("Ngân hàng", bankingCount, selectedCategory == "BANKING", palette) { selectedCategory = "BANKING" }
+            // 1. Hàng nhóm ứng dụng và nút tuỳ chọn
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item(key = "cat_all") {
+                        AppllamaCategoryChip("Tất cả", selectedCategory == "ALL", palette) { selectedCategory = "ALL" }
+                    }
+                    item(key = "cat_pin") {
+                        AppllamaCategoryChip("Đã ghim", selectedCategory == "PINNED", palette) { selectedCategory = "PINNED" }
+                    }
+                    if (bankingCount > 0) {
+                        item(key = "cat_bank") {
+                            AppllamaCategoryChip("Ngân hàng", selectedCategory == "BANKING", palette) { selectedCategory = "BANKING" }
+                        }
+                    }
+                    item(key = "cat_cov") {
+                        AppllamaCategoryChip("Màn ngoài", selectedCategory == "COVER", palette) { selectedCategory = "COVER" }
+                    }
+                    items(settings.folders, key = { "al_dfld_${it.id}" }) { folder ->
+                        AppllamaCategoryChip(folder.name, false, palette) { onOpenFolder(folder) }
                     }
                 }
-                item(key = "cat_cov") {
-                    AppllamaCategoryChip("Màn ngoài", coverCount, selectedCategory == "COVER", palette) { selectedCategory = "COVER" }
-                }
-                items(settings.folders, key = { "al_dfld_${it.id}" }) { folder ->
-                    AppllamaCategoryChip(folder.name, folder.packageNames.size, false, palette) { onOpenFolder(folder) }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = palette.hairline, thickness = 1.dp)
-            Spacer(Modifier.height(8.dp))
-
-            // 2. Thanh nút Bật / Tắt Ẩn Ứng Dụng nổi bật, rộng thoáng không bao giờ bị ép chữ (V1.3.1)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (isManageHiddenMode) palette.accent else palette.lensCard)
-                        .border(
-                            1.dp,
-                            if (isManageHiddenMode) palette.accent else palette.hairlineStrong,
-                            RoundedCornerShape(18.dp)
-                        )
-                        .clickable {
-                            isManageHiddenMode = !isManageHiddenMode
-                            if (!isManageHiddenMode) manageQuery = ""
-                        }
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = if (isManageHiddenMode) Icons.Outlined.Check else Icons.Outlined.VisibilityOff,
-                        contentDescription = "Bật / Tắt ẩn ứng dụng",
-                        modifier = Modifier.size(16.dp),
-                        tint = if (isManageHiddenMode) palette.accentInk else palette.accent
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = when {
-                            isManageHiddenMode -> "Xong · Quay lại danh sách app"
-                            hiddenCount > 0 -> "Tắt / Mở ẩn ứng dụng (Đã ẩn $hiddenCount)"
-                            else -> "Tắt / Mở ẩn ứng dụng"
-                        },
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isManageHiddenMode) palette.accentInk else palette.labelPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (isManageHiddenMode && hiddenCount > 0) {
+                Box {
+                    var optionsExpanded by remember { mutableStateOf(false) }
                     Box(
                         modifier = Modifier
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.field)
-                            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(18.dp))
-                            .clickable(onClick = onUnhideAllApps)
-                            .padding(horizontal = 12.dp),
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(palette.lensCard)
+                            .clickable { optionsExpanded = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Hiện tất cả", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.accent, maxLines = 1)
+                        Icon(Icons.Outlined.MoreVert, "Tuỳ chọn", Modifier.size(20.dp), tint = palette.labelPrimary)
+                    }
+                    DropdownMenu(expanded = optionsExpanded, onDismissRequest = { optionsExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (isGridView) "Xem dạng danh sách" else "Xem dạng lưới") },
+                            onClick = { optionsExpanded = false; isGridView = !isGridView }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Tạo thư mục") },
+                            onClick = { optionsExpanded = false; onCreateFolderClick() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (hiddenCount > 0) "Ẩn hoặc hiện app ($hiddenCount)" else "Ẩn hoặc hiện app") },
+                            onClick = { optionsExpanded = false; isManageHiddenMode = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Biểu tượng to hơn") },
+                            onClick = { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Biểu tượng nhỏ hơn") },
+                            onClick = { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) }
+                        )
                     }
                 }
             }
 
-            // 3. Thanh công cụ cỡ icon + tạo thư mục + Row/Grid (chỉ hiện khi đang xem lưới/danh sách app)
-            if (!isManageHiddenMode) {
-                Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(10.dp))
+
+            // 2. Khi đang ẩn / hiện app: nút Xong và Hiện tất cả
+            if (isManageHiddenMode) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "${visibleApps.size} ứng dụng",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.labelTertiary,
-                        maxLines = 1
-                    )
                     Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(palette.accent)
+                            .border(
+                                1.dp,
+                                palette.accent,
+                                RoundedCornerShape(18.dp)
+                            )
+                            .clickable {
+                                isManageHiddenMode = false
+                                manageQuery = ""
+                            }
+                            .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        // Tăng/giảm kích thước icon trực tiếp (50%–160%)
-                        Row(
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(CircleShape)
-                                .background(palette.field)
-                                .border(1.dp, palette.hairlineStrong, CircleShape)
-                                .padding(horizontal = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.surfaceRaised)
-                                    .clickable { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) },
-                                contentAlignment = Alignment.Center
-                            ) { Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
-                            Text("${settings.iconScalePercent}%", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary, maxLines = 1)
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.surfaceRaised)
-                                    .clickable { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) },
-                                contentAlignment = Alignment.Center
-                            ) { Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary) }
-                        }
-
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = palette.accentInk
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Xong",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accentInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (hiddenCount > 0) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(18.dp))
                                 .background(palette.field)
-                                .border(1.dp, palette.hairlineStrong, CircleShape)
-                                .clickable(onClick = onCreateFolderClick),
+                                .border(1.dp, palette.hairlineStrong, RoundedCornerShape(18.dp))
+                                .clickable(onClick = onUnhideAllApps)
+                                .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Outlined.Add, "Tạo thư mục", Modifier.size(16.dp), tint = palette.labelPrimary)
+                            Text("Hiện tất cả", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.accent, maxLines = 1)
                         }
-                        AppllamaSegmentedViewToggle(
-                            isGridView = isGridView,
-                            palette = palette,
-                            onSelectGrid = { isGridView = it }
-                        )
                     }
                 }
             }
-
-            Spacer(Modifier.height(9.dp))
 
             if (isManageHiddenMode) {
                 ManageHiddenAppsPanel(
@@ -385,7 +347,7 @@ fun PixdeskAppDrawerScreen(
                                         imageVector = if (app.isPinned) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                                         contentDescription = "Ghim",
                                         modifier = Modifier.size(18.dp),
-                                        tint = if (app.isPinned) palette.brandChampagne else palette.labelTertiary
+                                        tint = if (app.isPinned) palette.accent else palette.labelTertiary
                                     )
                                 }
                                 Box(
@@ -437,7 +399,7 @@ fun PixdeskAppDrawerScreen(
                                             )
                                         }
                                         Spacer(Modifier.height(5.dp))
-                                        HighContrastIconLabel(text = app.label, fontSize = labelSp)
+                                        HighContrastIconLabel(text = app.label, fontSize = labelSp, plainColor = plainLabelColor)
                                     }
                                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                         DropdownMenuItem(text = { Text("Mở ứng dụng") }, onClick = { menuExpanded = false; onLaunchApp(app) })
@@ -453,261 +415,9 @@ fun PixdeskAppDrawerScreen(
             }
             }
         }
-        return@BoxWithConstraints
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 10.dp)
-    ) {
-        // 1. Nút Bật / Tắt Ẩn Ứng Dụng nổi bật cho giao diện Pastel Classic (V1.3.1)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(if (isManageHiddenMode) Color(0xFF2563EB) else cardBg)
-                    .clickable {
-                        isManageHiddenMode = !isManageHiddenMode
-                        if (!isManageHiddenMode) manageQuery = ""
-                    }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = if (isManageHiddenMode) Icons.Outlined.Check else Icons.Outlined.VisibilityOff,
-                    contentDescription = "Bật / Tắt ẩn ứng dụng",
-                    modifier = Modifier.size(16.dp),
-                    tint = if (isManageHiddenMode) Color.White else Color(0xFF2563EB)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = when {
-                        isManageHiddenMode -> "Xong · Quay lại danh sách app"
-                        hiddenCount > 0 -> "Tắt / Mở ẩn ứng dụng (Đã ẩn $hiddenCount)"
-                        else -> "Tắt / Mở ẩn ứng dụng"
-                    },
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isManageHiddenMode) Color.White else textMain,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (isManageHiddenMode && hiddenCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(cardBg)
-                        .clickable(onClick = onUnhideAllApps)
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Hiện tất cả", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2563EB))
-                }
-            }
-        }
-
-        if (!isManageHiddenMode) {
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Tất cả ứng dụng (${visibleApps.size})",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textSub,
-                    maxLines = 1
-                )
-                Row(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(cardBg)
-                        .padding(horizontal = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(btnBg)
-                            .clickable { onChangeIconScale((settings.iconScalePercent - 10).coerceIn(50, 160)) },
-                        contentAlignment = Alignment.Center
-                    ) { Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain) }
-                    Text("${settings.iconScalePercent}%", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(btnBg)
-                            .clickable { onChangeIconScale((settings.iconScalePercent + 10).coerceIn(50, 160)) },
-                        contentAlignment = Alignment.Center
-                    ) { Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain) }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        if (isManageHiddenMode) {
-            ManageHiddenAppsPanel(
-                managedApps = managedApps,
-                hiddenPackages = settings.hiddenPackages,
-                totalCount = allApps.size,
-                visibleCount = baseVisible.size,
-                hiddenCount = hiddenCount,
-                manageFilter = manageFilter,
-                searchQuery = manageQuery,
-                onSearchQueryChange = { manageQuery = it },
-                onSelectFilter = { manageFilter = it },
-                onToggleHiddenApp = onToggleHiddenApp,
-                cardBg = cardBg,
-                chipBg = btnBg,
-                borderCol = if (isDark) Color(0x3893C5FD) else Color(0x281D4ED8),
-                accentCol = Color(0xFF2563EB),
-                accentInk = Color.White,
-                textMain = textMain,
-                textSub = textSub,
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
-        ) {
-            if (settings.folders.isNotEmpty()) {
-                item(key = "folders_row") {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp)
-                    ) {
-                        items(settings.folders, key = { "fld_${it.id}" }) { folder ->
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(cardBg)
-                                    .clickable { onOpenFolder(folder) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Outlined.Folder, null, Modifier.size(14.dp), tint = textMain)
-                                Text(folder.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textMain, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Lưới biểu tượng trong suốt (KHÔNG nền trắng!) — tự điều chỉnh cột theo cỡ icon
-            items(chunkedGridRows.size, key = { idx -> "row_${columns}_$idx" }) { rowIndex ->
-                val rowApps = chunkedGridRows[rowIndex]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    rowApps.forEach { app ->
-                        var menuExpanded by remember { mutableStateOf(false) }
-                        val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.Transparent)
-                                    .combinedClickable(
-                                        onClick = { onLaunchApp(app) },
-                                        onLongClick = { menuExpanded = true }
-                                    )
-                                    .padding(vertical = 6.dp, horizontal = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                if (cachedImg != null) {
-                                    Image(
-                                        bitmap = cachedImg,
-                                        contentDescription = app.label,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(iconDp)
-                                    )
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                HighContrastIconLabel(text = app.label, fontSize = labelSp)
-                            }
-
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Mở ứng dụng") },
-                                    onClick = { menuExpanded = false; onLaunchApp(app) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (app.isPinned) "Bỏ ghim Dock" else "Ghim lên Dock & DeX") },
-                                    onClick = { menuExpanded = false; onTogglePin(app.packageName) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Ẩn khỏi ngăn kéo") },
-                                    onClick = { menuExpanded = false; onHideApp(app.packageName) }
-                                )
-                            }
-                        }
-                    }
-                    repeat(columns - rowApps.size) {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-
-            item(key = "add_folder_btn") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(cardBg)
-                            .clickable(onClick = onCreateFolderClick)
-                            .padding(horizontal = 22.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = "+ Thư mục",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = textMain
-                        )
-                    }
-                }
-            }
-        }
-        }
-    }
     }
 }
 
-/**
- * Bảng công tắc Bật/Tắt Ẩn-Hiện từng ứng dụng trực tiếp trên màn hình Ứng dụng (V1.3.0):
- * - Bật công tắc = Hiển thị trên giao diện điện thoại & màn hình ngoài; Tắt công tắc = Ẩn gọn khỏi danh sách.
- * - Lọc nhanh: Tất cả / Đang hiện / Đang ẩn, kèm nút Hiện tất cả 1 chạm.
- */
 @Composable
 private fun ManageHiddenAppsPanel(
     managedApps: List<AppItem>,
@@ -912,8 +622,23 @@ private fun ManageHiddenAppsPanel(
 fun HighContrastIconLabel(
     text: String,
     fontSize: TextUnit = 10.5.sp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    plainColor: Color? = null
 ) {
+    if (plainColor != null) {
+        // Nền gradient có sẵn đủ tương phản nên không cần viên nền tối
+        Text(
+            text = text,
+            fontSize = fontSize * 1.08f,
+            fontWeight = FontWeight.Medium,
+            color = plainColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = modifier
+        )
+        return
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))

@@ -30,7 +30,7 @@ enum class WirelessDebuggingStatus(val labelVi: String) {
 enum class AdbConnectionState(val labelVi: String) {
     UNPAIRED("Chưa ghép đôi"),
     PAIRED_DISCONNECTED("Đã ghép đôi · Chưa kết nối"),
-    DISCOVERING_PORT("Đang dò cổng mDNS…"),
+    DISCOVERING_PORT("Đang dò cổng…"),
     CONNECTING("Đang kết nối phiên UID 2000…"),
     VERIFIED_CONNECTED("Đã kết nối (Xác minh)"),
     ERROR("Lỗi kết nối")

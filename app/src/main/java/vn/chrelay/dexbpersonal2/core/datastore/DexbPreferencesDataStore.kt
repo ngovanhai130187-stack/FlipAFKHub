@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
+import vn.chrelay.dexbpersonal2.feature.wirelessadb.data.LegacyAdbKey
 import vn.chrelay.dexbpersonal2.core.model.ThemeMode
 import java.io.IOException
 
@@ -64,6 +65,9 @@ class DexbPreferencesDataStore(private val context: Context) {
      */
     suspend fun migrateFromLegacyIfNeeded() {
         val snap = current()
+        if (!snap.wirelessPaired && LegacyAdbKey.isPaired(context)) {
+            dataStore.edit { it[KEY_WIRELESS_PAIRED] = true }
+        }
         if (!snap.legacyMigrated) {
             val legacyWireless = context.getSharedPreferences("dexb_wireless", Context.MODE_PRIVATE)
             val legacyUser = context.getSharedPreferences("dexb_user", Context.MODE_PRIVATE)

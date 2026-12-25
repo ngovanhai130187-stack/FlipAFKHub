@@ -136,7 +136,7 @@ class WirelessAdbViewModel(
         val raw = formState.value.manualPort.trim()
         val port = if (raw.isEmpty()) 0 else (raw.toIntOrNull() ?: -1)
         if (port < 0 || (port != 0 && !ShellDesktopProtocol.isValidPort(port))) {
-            formState.update { it.copy(validationError = "Cổng kết nối phải từ 1 đến 65535 (để trống để tự dò mDNS).") }
+            formState.update { it.copy(validationError = "Cổng kết nối phải từ 1 đến 65535 (để trống để tự dò).") }
             return
         }
         viewModelScope.launch {
@@ -145,7 +145,7 @@ class WirelessAdbViewModel(
                 if (res.isSuccess) {
                     it.copy(
                         validationError = null,
-                        actionMessage = if (port > 0) "Đã lưu cổng dự phòng $port." else "Đã xóa cổng thủ công, dùng tự dò mDNS."
+                        actionMessage = if (port > 0) "Đã lưu cổng dự phòng $port." else "Đã xóa cổng thủ công, dùng tự dò."
                     )
                 } else {
                     it.copy(validationError = res.exceptionOrNull()?.message)

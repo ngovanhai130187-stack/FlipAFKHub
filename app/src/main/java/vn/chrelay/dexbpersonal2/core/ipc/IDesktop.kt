@@ -88,6 +88,10 @@ interface IDesktop : IInterface {
     @Throws(RemoteException::class)
     fun runTaskAction(taskId: Int, action: Int): String
 
+    /** Chạy một lệnh shell dưới UID 2000 và trả về đầu ra (tối đa 32 KB). */
+    @Throws(RemoteException::class)
+    fun exec(command: String): String
+
     @Keep
     abstract class Stub : Binder(), IDesktop {
         init {
@@ -247,6 +251,12 @@ interface IDesktop : IInterface {
                     reply?.writeString(result)
                     return true
                 }
+                TRANSACTION_exec -> {
+                    val result = exec(data.readString().orEmpty())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
                 else -> return super.onTransact(code, data, reply, flags)
             }
         }
@@ -402,6 +412,10 @@ interface IDesktop : IInterface {
                 it.writeInt(action)
             }
 
+            override fun exec(command: String): String = transactString(TRANSACTION_exec) {
+                it.writeString(command)
+            }
+
             private fun transactString(code: Int, writeArgs: (Parcel) -> Unit): String {
                 val data = Parcel.obtain()
                 val reply = Parcel.obtain()
@@ -442,6 +456,7 @@ interface IDesktop : IInterface {
             const val TRANSACTION_setPointerVisible = 20
             const val TRANSACTION_listTasks = 21
             const val TRANSACTION_runTaskAction = 22
+            const val TRANSACTION_exec = 23
 
             fun asInterface(binder: IBinder?): IDesktop? {
                 if (binder == null) return null

@@ -119,7 +119,7 @@ class DexbMonitorService : Service(), DisplayManager.DisplayListener {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        engine.endSession(exiting = true)
+        engine.endSession(exiting = false)
         stopSelf()
     }
 

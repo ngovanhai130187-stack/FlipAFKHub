@@ -187,6 +187,10 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     override fun stepVolume(delta: Int) = quickActions.stepMediaVolume(delta)
 
+    override fun chooseVoice(id: String) = copilot.chooseVoice(id)
+
+    override fun refreshFuelPrices() = FuelPrices.refresh(applicationContext, force = true)
+
     override fun openNotificationAccess() = quickActions.openNotificationListenerSettings()
 
     override fun answerCall() {
@@ -266,7 +270,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
             }
             DrivingVoiceCommand.OpenGoogleMaps -> openGoogleMaps()
             DrivingVoiceCommand.ShowTraffic -> {
-                prefs.update { it.copy(showTraffic = true) }
+                prefs.update { it.copy(showTraffic = true, roadView3d = false) }
                 copilot.reply("Đã bật lớp giao thông trên bản đồ.")
             }
             DrivingVoiceCommand.MusicPlay ->
@@ -281,6 +285,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
             DrivingVoiceCommand.AnswerCall -> answerCall()
             DrivingVoiceCommand.RejectCall -> endCall()
             DrivingVoiceCommand.ReadMessage -> copilot.readLatestMessage()
+            DrivingVoiceCommand.ReadFuelPrice -> copilot.readFuelPrice()
             is DrivingVoiceCommand.Unknown -> copilot.reply("Tôi chưa hiểu: ${command.heard}.")
         }
     }

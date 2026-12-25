@@ -13,14 +13,14 @@ import android.os.IBinder
  */
 object WirelessBinderBroker {
     @Volatile
-    private var receiver: ((String?, IBinder?) -> Boolean)? = null
+    private var receiver: ((token: String?, binder: IBinder?, resumePort: Int) -> Boolean)? = null
 
-    fun registerReceiver(handler: (String?, IBinder?) -> Boolean) {
+    fun registerReceiver(handler: (token: String?, binder: IBinder?, resumePort: Int) -> Boolean) {
         receiver = handler
     }
 
-    fun deliver(token: String?, binder: IBinder?): Boolean {
-        return receiver?.invoke(token, binder) == true
+    fun deliver(token: String?, binder: IBinder?, resumePort: Int): Boolean {
+        return receiver?.invoke(token, binder, resumePort) == true
     }
 }
 
@@ -30,6 +30,10 @@ object WirelessBinderBroker {
  */
 class WirelessBinderProvider : ContentProvider() {
 
+    companion object {
+        const val EXTRA_RESUME_PORT = "resumePort"
+    }
+
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
@@ -37,7 +41,7 @@ class WirelessBinderProvider : ContentProvider() {
             throw SecurityException("UID 2000 local ADB controller required")
         }
         val binder = extras.getBinder("desktop")
-        val accepted = WirelessBinderBroker.deliver(arg, binder)
+        val accepted = WirelessBinderBroker.deliver(arg, binder, extras.getInt(EXTRA_RESUME_PORT, 0))
         return Bundle().apply {
             putBoolean("ok", accepted)
         }
