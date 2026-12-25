@@ -24,7 +24,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -89,10 +91,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.cos
 import kotlin.math.sin
 
-private enum class LilyOrbMood { IDLE, LISTENING, THINKING, SPEAKING }
 private enum class LilyScreenMode { CHAT, LIVE_VOICE, SETTINGS }
 
 private data class LilyStarterPrompt(
@@ -109,8 +109,8 @@ private data class LilyStarterPrompt(
  * - Thiết kế chuẩn trợ lý AI cao cấp (Gemini Live · Claude · One UI 9 Glassmorphism), mượt 120Hz trên cả Màn trong & Màn ngoài Flex Window.
  * - Gồm 3 không gian chuyên biệt:
  *   1. **Trò chuyện Lily Chat**: Màn chào mừng Hero + lưới tính năng Bento + bong bóng Markdown định dạng chuẩn (in đậm, mã lệnh, nút Nghe/Dừng, Sao chép, Tạo lại).
- *   2. **Lily Live (Gọi thoại 2 chiều)**: Quả cầu Aurora 3 lớp phản hồi trực tiếp theo biên độ giọng nói (RMS), phụ đề trực tiếp & chế độ Hội thoại liên tục rảnh tay.
- *   3. **Studio Cài đặt & Bộ nhớ cục bộ**: Chọn mô hình AI (Miễn phí / Gemini 2.5 / OpenAI / Groq / DeepSeek / Xiaozhi), tốc độ giọng đọc & quản lý Bộ nhớ cá nhân trên máy.
+ *   2. **Lily Live**: Lily mặc áo dài đứng nghe, nghĩ và trả lời bằng giọng nói, chữ hiện dần theo ([LilyStage]).
+ *   3. **Cài đặt & Bộ nhớ cục bộ**: chọn mô hình AI, tốc độ giọng đọc và những điều Lily cần nhớ.
  */
 @Composable
 fun LilyAiBoxScreen(
@@ -123,6 +123,7 @@ fun LilyAiBoxScreen(
     LaunchedEffect(context) {
         LilyAiBoxEngine.init(context)
         AlilyVoiceController.init(context)
+        LilyAiBoxEngine.warmUp()
     }
 
     val uiState by LilyAiBoxEngine.state.collectAsState()
@@ -170,6 +171,7 @@ fun LilyAiBoxScreen(
             return
         }
         if (isProcessingVoice || uiState.isThinking) {
+            LilyAiBoxEngine.stopAnswering()
             return
         }
         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -181,16 +183,29 @@ fun LilyAiBoxScreen(
     }
 
     val orbMood = when {
-        isListening -> LilyOrbMood.LISTENING
-        isProcessingVoice || uiState.isThinking -> LilyOrbMood.THINKING
-        isSpeaking -> LilyOrbMood.SPEAKING
-        else -> LilyOrbMood.IDLE
+        isListening -> LilyMood.LISTENING
+        isProcessingVoice || uiState.isThinking -> LilyMood.THINKING
+        isSpeaking -> LilyMood.SPEAKING
+        else -> LilyMood.IDLE
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(uiState.messages.size, uiState.isThinking) {
+    LaunchedEffect(uiState.messages.size, uiState.isThinking, screenMode) {
         if (uiState.messages.isNotEmpty() && screenMode == LilyScreenMode.CHAT) {
-            runCatching { listState.animateScrollToItem(uiState.messages.lastIndex) }
+            // Cuộn quá đáy để thấy cuối tin nhắn dài; danh sách tự dừng ở mép dưới.
+            listState.scrollToItem(uiState.messages.lastIndex, Int.MAX_VALUE / 2)
+        }
+    }
+    // Bám theo chữ đang viết thêm, trừ khi người dùng đã kéo lên đọc phần trên.
+    val writtenLength = if (uiState.streamingMessageId != null) uiState.messages.lastOrNull()?.text?.length ?: 0 else 0
+    LaunchedEffect(writtenLength) {
+        if (writtenLength > 0 && screenMode == LilyScreenMode.CHAT && !listState.isScrollInProgress) {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@LaunchedEffect
+            val hiddenBelow = last.offset + last.size - info.viewportEndOffset
+            if (last.index == info.totalItemsCount - 1 && hiddenBelow < info.viewportSize.height / 3) {
+                listState.scrollBy(hiddenBelow.toFloat().coerceAtLeast(0f))
+            }
         }
     }
 
@@ -227,7 +242,6 @@ fun LilyAiBoxScreen(
             LilyProHeaderBar(
                 config = cfg,
                 orbMood = orbMood,
-                rmsLevel = voiceRmsLevel,
                 screenMode = screenMode,
                 hasMessages = uiState.messages.isNotEmpty(),
                 isCompactCover = isCompactCover,
@@ -346,23 +360,19 @@ fun LilyAiBoxScreen(
 
                     LilyScreenMode.LIVE_VOICE -> {
                         val latestBotMsg = uiState.messages.lastOrNull { !it.isUser }
-                        LilyLiveVoiceStage(
-                            config = cfg,
+                        LilyStage(
                             sessionState = voiceState.sessionState,
-                            orbMood = orbMood,
-                            rmsLevel = voiceRmsLevel,
-                            isListening = isListening,
-                            isSpeaking = isSpeaking,
-                            liveCaption = liveVoiceCaption,
-                            latestReplyText = latestBotMsg?.text.orEmpty(),
+                            mood = orbMood,
+                            voicing = voiceState.isVoicing,
+                            inputLevel = voiceRmsLevel,
+                            caption = liveVoiceCaption,
+                            replyText = if (uiState.isThinking) "" else latestBotMsg?.text.orEmpty(),
+                            replyIsGrowing = uiState.streamingMessageId != null,
                             isCompactCover = isCompactCover,
                             onToggleMic = { toggleVoiceInput() },
                             onToggleSpeak = {
                                 if (isSpeaking) stopSpeaking()
                                 else if (latestBotMsg != null) speakManual(latestBotMsg.text, latestBotMsg.id)
-                            },
-                            onSelectPersona = { p ->
-                                LilyAiBoxEngine.updateConfig(context, cfg.copy(persona = p))
                             },
                             onSwitchToChat = { screenMode = LilyScreenMode.CHAT }
                         )
@@ -411,7 +421,8 @@ fun LilyAiBoxScreen(
                                             message = msg,
                                             isCompactCover = isCompactCover,
                                             isSpeakingThis = isThisSpeaking,
-                                            showRegenerate = isLastBot && !uiState.isThinking,
+                                            isWriting = msg.id == uiState.streamingMessageId,
+                                            showRegenerate = isLastBot && !uiState.isAnswering,
                                             onToggleSpeak = {
                                                 if (isThisSpeaking) stopSpeaking()
                                                 else speakManual(msg.text, msg.id)
@@ -473,16 +484,17 @@ fun LilyAiBoxScreen(
                                 value = inputText,
                                 onValueChange = { inputText = it },
                                 isListening = isListening,
-                                isThinking = uiState.isThinking,
+                                isAnswering = uiState.isAnswering,
                                 isCompactCover = isCompactCover,
                                 onMicClick = { toggleVoiceInput() },
                                 onLiveVoiceClick = {
                                     screenMode = LilyScreenMode.LIVE_VOICE
                                     toggleVoiceInput()
                                 },
+                                onStop = { LilyAiBoxEngine.stopAnswering() },
                                 onSend = {
                                     val msg = inputText.trim()
-                                    if (msg.isNotBlank() && !uiState.isThinking) {
+                                    if (msg.isNotBlank()) {
                                         inputText = ""
                                         LilyAiBoxEngine.sendUserMessage(context, quickActions, msg)
                                     }
@@ -498,7 +510,7 @@ fun LilyAiBoxScreen(
 
 @Composable
 private fun LilyAuroraAmbientBackdrop(
-    mood: LilyOrbMood,
+    mood: LilyMood,
     modifier: Modifier = Modifier
 ) {
     val inf = rememberInfiniteTransition(label = "lily_bg_aurora")
@@ -509,16 +521,16 @@ private fun LilyAuroraAmbientBackdrop(
         label = "lily_bg_drift"
     )
     val c1 = when (mood) {
-        LilyOrbMood.LISTENING -> Color(0xFFEC4899)
-        LilyOrbMood.THINKING -> Color(0xFF38BDF8)
-        LilyOrbMood.SPEAKING -> Color(0xFF10B981)
-        LilyOrbMood.IDLE -> Color(0xFF7C3AED)
+        LilyMood.LISTENING -> Color(0xFFEC4899)
+        LilyMood.THINKING -> Color(0xFF38BDF8)
+        LilyMood.SPEAKING -> Color(0xFF10B981)
+        LilyMood.IDLE -> Color(0xFF7C3AED)
     }
     val c2 = when (mood) {
-        LilyOrbMood.LISTENING -> Color(0xFF8B5CF6)
-        LilyOrbMood.THINKING -> Color(0xFF6366F1)
-        LilyOrbMood.SPEAKING -> Color(0xFF06B6D4)
-        LilyOrbMood.IDLE -> Color(0xFF0284C7)
+        LilyMood.LISTENING -> Color(0xFF8B5CF6)
+        LilyMood.THINKING -> Color(0xFF6366F1)
+        LilyMood.SPEAKING -> Color(0xFF06B6D4)
+        LilyMood.IDLE -> Color(0xFF0284C7)
     }
 
     Canvas(modifier = modifier) {
@@ -549,8 +561,7 @@ private fun LilyAuroraAmbientBackdrop(
 @Composable
 private fun LilyProHeaderBar(
     config: LilyAiConfig,
-    orbMood: LilyOrbMood,
-    rmsLevel: Float,
+    orbMood: LilyMood,
     screenMode: LilyScreenMode,
     hasMessages: Boolean,
     isCompactCover: Boolean,
@@ -569,10 +580,10 @@ private fun LilyProHeaderBar(
         LilyAiProvider.CUSTOM_XIAOZHI -> "Custom"
     }
     val statusDotColor = when (orbMood) {
-        LilyOrbMood.LISTENING -> Color(0xFFF472B6)
-        LilyOrbMood.THINKING -> Color(0xFF38BDF8)
-        LilyOrbMood.SPEAKING -> Color(0xFF34D399)
-        LilyOrbMood.IDLE -> Color(0xFF22C55E)
+        LilyMood.LISTENING -> Color(0xFFF472B6)
+        LilyMood.THINKING -> Color(0xFF38BDF8)
+        LilyMood.SPEAKING -> Color(0xFF34D399)
+        LilyMood.IDLE -> Color(0xFF22C55E)
     }
 
     Row(
@@ -611,11 +622,7 @@ private fun LilyProHeaderBar(
                 )
             }
 
-            LilyAuroraSphere(
-                mood = orbMood,
-                size = if (isCompactCover) 28.dp else 36.dp,
-                rmsLevel = rmsLevel
-            )
+            LilyAvatar(size = if (isCompactCover) 30.dp else 40.dp, ring = statusDotColor)
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -629,7 +636,8 @@ private fun LilyProHeaderBar(
                         color = Color.White,
                         maxLines = 1
                     )
-                    Box(
+                    // Màn hẹp có thêm nút tạo mới thì không đủ chỗ; tên mô hình đã có trên từng tin nhắn.
+                    if (isCompactCover || !hasMessages) Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(7.dp))
                             .background(
@@ -661,9 +669,9 @@ private fun LilyProHeaderBar(
                     Text(
                         text = when {
                             screenMode == LilyScreenMode.SETTINGS -> "Studio Cài đặt & Bộ nhớ"
-                            orbMood == LilyOrbMood.LISTENING -> "Đang lắng nghe bạn..."
-                            orbMood == LilyOrbMood.THINKING -> "Đang phân tích..."
-                            orbMood == LilyOrbMood.SPEAKING -> "Đang trả lời bằng giọng nói..."
+                            orbMood == LilyMood.LISTENING -> "Đang lắng nghe bạn..."
+                            orbMood == LilyMood.THINKING -> "Đang phân tích..."
+                            orbMood == LilyMood.SPEAKING -> "Đang trả lời..."
                             else -> config.persona.title
                         },
                         fontSize = if (isCompactCover) 9.sp else 10.5.sp,
@@ -808,7 +816,7 @@ private fun LilyPersonaStrip(
 private fun LilyWelcomeHeroStage(
     config: LilyAiConfig,
     memoryCount: Int,
-    orbMood: LilyOrbMood,
+    orbMood: LilyMood,
     isCompactCover: Boolean,
     onPromptClick: (String) -> Unit,
     onOpenLiveVoice: () -> Unit,
@@ -865,41 +873,43 @@ private fun LilyWelcomeHeroStage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (isCompactCover) 8.dp else 14.dp)
     ) {
-        if (!isCompactCover) Spacer(Modifier.height(6.dp))
-
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onOpenLiveVoice)
-                .padding(4.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            LilyAuroraSphere(
-                mood = orbMood,
-                size = if (isCompactCover) 64.dp else 96.dp,
-                rmsLevel = 0.2f
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(horizontal = 8.dp)
-        ) {
+        val greetingText: @Composable (TextAlign) -> Unit = { align ->
             Text(
                 text = greeting,
                 fontSize = if (isCompactCover) 15.sp else 21.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
-                textAlign = TextAlign.Center
+                textAlign = align
             )
             Text(
-                text = "Tôi có thể điều khiển máy, tra luật giao thông hoặc trò chuyện cùng bạn ngay bây giờ.",
-                fontSize = if (isCompactCover) 10.sp else 12.5.sp,
-                color = Color(0xFF94A3B8),
-                textAlign = TextAlign.Center,
-                lineHeight = if (isCompactCover) 14.sp else 18.sp
+                text = "Mình là Lily. Bạn cứ hỏi, hoặc chạm vào mình để nói chuyện.",
+                fontSize = if (isCompactCover) 11.sp else 13.sp,
+                color = Color(0xFFCBD5E1),
+                textAlign = align,
+                lineHeight = if (isCompactCover) 15.sp else 18.sp
             )
+        }
+        val talkToLily = Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClickLabel = "Nói chuyện với Lily",
+            onClick = onOpenLiveVoice
+        )
+        if (isCompactCover) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LilyCharacter(orbMood, talkToLily.size(width = 104.dp, height = 150.dp), LilyFraming.HALF)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { greetingText(TextAlign.Start) }
+            }
+        } else {
+            Box(contentAlignment = Alignment.Center) {
+                LilyMoonBackdrop(orbMood, Modifier.matchParentSize())
+                LilyCharacter(orbMood, talkToLily.fillMaxWidth().height(330.dp))
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 8.dp)
+            ) { greetingText(TextAlign.Center) }
         }
 
         // Lưới Bento 2×2 gọn sang chuẩn ứng dụng AI Flagship
@@ -968,6 +978,7 @@ private fun LilyProMessageBubble(
     message: LilyChatMessage,
     isCompactCover: Boolean,
     isSpeakingThis: Boolean,
+    isWriting: Boolean,
     showRegenerate: Boolean,
     onToggleSpeak: () -> Unit,
     onCopy: () -> Unit,
@@ -976,7 +987,9 @@ private fun LilyProMessageBubble(
     val timeLabel = remember(message.timestampMs) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestampMs))
     }
-    val formattedText = remember(message.text) { parseLilyMarkdown(message.text) }
+    val formattedText = remember(message.text, isWriting) {
+        parseLilyMarkdown(if (isWriting) message.text + " ▍" else message.text)
+    }
 
     if (message.isUser) {
         Row(
@@ -1017,11 +1030,7 @@ private fun LilyProMessageBubble(
             verticalAlignment = Alignment.Top
         ) {
             if (!isCompactCover) {
-                LilyAuroraSphere(
-                    mood = if (isSpeakingThis) LilyOrbMood.SPEAKING else LilyOrbMood.IDLE,
-                    size = 26.dp,
-                    rmsLevel = if (isSpeakingThis) 0.55f else 0f
-                )
+                LilyAvatar(size = 30.dp, ring = if (isSpeakingThis) Color(0xFF34D399) else Color(0x66F9A8D4))
             }
             Column(
                 modifier = Modifier
@@ -1081,8 +1090,8 @@ private fun LilyProMessageBubble(
                     lineHeight = if (isCompactCover) 16.5.sp else 20.5.sp
                 )
 
-                // Thanh thao tác dưới câu trả lời AI (Đọc/Dừng · Sao chép · Tạo lại)
-                Row(
+                // Thanh thao tác chỉ hiện khi câu trả lời đã viết xong.
+                if (!isWriting) Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1157,7 +1166,7 @@ private fun LilyThinkingWaveRow(isCompactCover: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (!isCompactCover) {
-            LilyAuroraSphere(mood = LilyOrbMood.THINKING, size = 24.dp, rmsLevel = 0.35f)
+            LilyAvatar(size = 30.dp, ring = Color(0xFF38BDF8))
         }
         Row(
             modifier = Modifier
@@ -1188,10 +1197,11 @@ private fun LilyProComposerBar(
     value: String,
     onValueChange: (String) -> Unit,
     isListening: Boolean,
-    isThinking: Boolean,
+    isAnswering: Boolean,
     isCompactCover: Boolean,
     onMicClick: () -> Unit,
     onLiveVoiceClick: () -> Unit,
+    onStop: () -> Unit,
     onSend: () -> Unit
 ) {
     val hasText = value.isNotBlank()
@@ -1260,23 +1270,24 @@ private fun LilyProComposerBar(
             )
         }
 
-        if (hasText) {
+        if (hasText || isAnswering) {
+            val stops = !hasText
             Box(
                 modifier = Modifier
                     .size(if (isCompactCover) 32.dp else 38.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            if (isThinking) listOf(Color(0xFF334155), Color(0xFF475569))
+                            if (stops) listOf(Color(0xFF334155), Color(0xFF475569))
                             else listOf(Color(0xFF7C3AED), Color(0xFF06B6D4))
                         )
                     )
-                    .clickable(enabled = !isThinking, onClick = onSend),
+                    .clickable(onClick = if (stops) onStop else onSend),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.AutoMirrored.Outlined.Send,
-                    contentDescription = "Gửi",
+                    if (stops) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.Send,
+                    contentDescription = if (stops) "Dừng trả lời" else "Gửi",
                     tint = Color.White,
                     modifier = Modifier.size(17.dp)
                 )
@@ -1297,371 +1308,6 @@ private fun LilyProComposerBar(
                     modifier = Modifier.size(18.dp)
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun LilyLiveVoiceStage(
-    config: LilyAiConfig,
-    sessionState: VoiceSessionState,
-    orbMood: LilyOrbMood,
-    rmsLevel: Float,
-    isListening: Boolean,
-    isSpeaking: Boolean,
-    liveCaption: String,
-    latestReplyText: String,
-    isCompactCover: Boolean,
-    onToggleMic: () -> Unit,
-    onToggleSpeak: () -> Unit,
-    onSelectPersona: (LilyPersona) -> Unit,
-    onSwitchToChat: () -> Unit
-) {
-    val stateBadgeLabel = when (sessionState) {
-        VoiceSessionState.IDLE_WAITING -> "Đợi lệnh"
-        VoiceSessionState.LISTENING -> "Đang nghe"
-        VoiceSessionState.PROCESSING -> "Đang xử lý"
-        VoiceSessionState.SPEAKING -> "Đang đọc"
-    }
-    val stateBadgeColor = when (sessionState) {
-        VoiceSessionState.IDLE_WAITING -> Color(0xFF94A3B8)
-        VoiceSessionState.LISTENING -> Color(0xFFF43F5E)
-        VoiceSessionState.PROCESSING -> Color(0xFF38BDF8)
-        VoiceSessionState.SPEAKING -> Color(0xFF34D399)
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(26.dp))
-            .background(
-                Brush.verticalGradient(listOf(Color(0xD90C1124), Color(0xEB10172F), Color(0xE6080D1C)))
-            )
-            .border(1.dp, Color(0x44A78BFA), RoundedCornerShape(26.dp))
-            .padding(if (isCompactCover) 10.dp else 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Đỉnh: Huy hiệu ALILY LIVE + Trạng thái máy trạng thái đơn lệ
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0x28EC4899))
-                    .border(0.8.dp, Color(0x66F472B6), CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(stateBadgeColor)
-                )
-                Text(
-                    text = "LILY LIVE",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Black,
-                    color = Color.White,
-                    letterSpacing = 1.sp
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0x1EFFFFFF))
-                    .border(0.8.dp, stateBadgeColor.copy(alpha = 0.6f), CircleShape)
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(stateBadgeColor)
-                )
-                Text(
-                    text = stateBadgeLabel,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFE2E8F0)
-                )
-            }
-        }
-
-        // Trung tâm: Quả cầu Lily Aurora sống động phản hồi biên độ RMS + Phụ đề trực tiếp
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (isCompactCover) 8.dp else 14.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleMic)
-                    .padding(6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                LilyAuroraSphere(
-                    mood = orbMood,
-                    size = if (isCompactCover) 116.dp else 172.dp,
-                    rmsLevel = if (isSpeaking) 0.55f else rmsLevel
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0x990F172A))
-                    .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 12.dp, vertical = if (isCompactCover) 8.dp else 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = liveCaption,
-                    fontSize = if (isCompactCover) 11.sp else 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (latestReplyText.isNotBlank()) {
-                    Text(
-                        text = LilyAiBoxEngine.stripMarkdownForVoice(latestReplyText),
-                        fontSize = if (isCompactCover) 10.sp else 12.sp,
-                        color = Color(0xFFCBD5E1),
-                        textAlign = TextAlign.Center,
-                        maxLines = if (isCompactCover) 2 else 4,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = if (isCompactCover) 14.sp else 17.5.sp
-                    )
-                }
-            }
-
-            if (!isCompactCover) {
-                LilyPersonaStrip(selected = config.persona, isCompactCover = false, onSelect = onSelectPersona)
-            }
-        }
-
-        // Đáy: Thanh điều khiển cuộc gọi Lily Live chuẩn flagship
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(if (isCompactCover) 14.dp else 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isCompactCover) 42.dp else 50.dp)
-                        .clip(CircleShape)
-                        .background(if (isSpeaking) Color(0xFFEF4444) else Color(0xFF1E293B))
-                        .border(0.8.dp, Color(0x33FFFFFF), CircleShape)
-                        .clickable(onClick = onToggleSpeak),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (isSpeaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
-                        contentDescription = "Loa",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Text(if (isSpeaking) "Dừng" else "Đọc lại", fontSize = 9.5.sp, color = Color(0xFF94A3B8))
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isCompactCover) 58.dp else 72.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                if (isListening) listOf(Color(0xFFEF4444), Color(0xFFEC4899))
-                                else listOf(Color(0xFF7C3AED), Color(0xFF06B6D4))
-                            )
-                        )
-                        .border(2.dp, Color(0x88FFFFFF), CircleShape)
-                        .clickable(onClick = onToggleMic),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (isListening) Icons.Outlined.MicOff else Icons.Outlined.Mic,
-                        contentDescription = "Nói với Lily",
-                        tint = Color.White,
-                        modifier = Modifier.size(if (isCompactCover) 26.dp else 32.dp)
-                    )
-                }
-                Text(
-                    if (isListening) "Đang nghe" else "Chạm để nói",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isCompactCover) 42.dp else 50.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF1E293B))
-                        .border(0.8.dp, Color(0x33FFFFFF), CircleShape)
-                        .clickable(onClick = onSwitchToChat),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Keyboard, "Nhắn tin", tint = Color.White, modifier = Modifier.size(22.dp))
-                }
-                Text("Nhắn tin", fontSize = 9.5.sp, color = Color(0xFF94A3B8))
-            }
-        }
-    }
-}
-
-/**
- * Quả cầu **Lily Aurora Sphere** 3 lớp động (Vòng sóng âm + Quỹ đạo Aurora xoay + Lõi thủy tinh 3D).
- */
-@Composable
-private fun LilyAuroraSphere(
-    mood: LilyOrbMood,
-    size: Dp,
-    rmsLevel: Float = 0f
-) {
-    val inf = rememberInfiniteTransition(label = "lily_sphere_anim")
-    val pulse by inf.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.09f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when (mood) {
-                    LilyOrbMood.LISTENING -> 560
-                    LilyOrbMood.SPEAKING -> 680
-                    LilyOrbMood.THINKING -> 820
-                    LilyOrbMood.IDLE -> 1800
-                },
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "lily_sphere_pulse"
-    )
-    val orbitDeg by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when (mood) {
-                    LilyOrbMood.THINKING -> 2400
-                    LilyOrbMood.LISTENING -> 3200
-                    LilyOrbMood.SPEAKING -> 3800
-                    LilyOrbMood.IDLE -> 7200
-                },
-                easing = LinearEasing
-            )
-        ),
-        label = "lily_sphere_orbit"
-    )
-    val smoothRms by animateFloatAsState(
-        targetValue = rmsLevel.coerceIn(0f, 1f),
-        animationSpec = tween(110),
-        label = "lily_rms"
-    )
-
-    val palette = when (mood) {
-        LilyOrbMood.LISTENING -> Triple(Color(0xFFF472B6), Color(0xFFEC4899), Color(0xFF8B5CF6))
-        LilyOrbMood.THINKING -> Triple(Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFF7C3AED))
-        LilyOrbMood.SPEAKING -> Triple(Color(0xFF34D399), Color(0xFF06B6D4), Color(0xFF2563EB))
-        LilyOrbMood.IDLE -> Triple(Color(0xFFC084FC), Color(0xFF7C3AED), Color(0xFF0EA5E9))
-    }
-
-    Canvas(modifier = Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        if (w <= 1f || h <= 1f) return@Canvas
-        val center = Offset(w / 2f, h / 2f)
-        val baseR = minOf(w, h) * 0.34f
-        val liveBoost = 1f + smoothRms * 0.22f
-        val haloR = (baseR * 1.44f * pulse * liveBoost).coerceAtLeast(2f)
-
-        // 1. Hào quang ngoài phản hồi âm thanh
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(palette.first.copy(alpha = 0.42f + smoothRms * 0.18f), Color.Transparent),
-                center = center,
-                radius = haloR
-            ),
-            radius = haloR,
-            center = center
-        )
-
-        // 2. Vòng quỹ đạo Aurora xoay mượt 2 hướng
-        rotate(degrees = orbitDeg, pivot = center) {
-            drawArc(
-                brush = Brush.sweepGradient(
-                    listOf(Color.Transparent, palette.first, palette.third, Color.Transparent)
-                ),
-                startAngle = 0f,
-                sweepAngle = 210f,
-                useCenter = false,
-                topLeft = Offset(center.x - baseR * 1.18f, center.y - baseR * 1.18f),
-                size = androidx.compose.ui.geometry.Size(baseR * 2.36f, baseR * 2.36f),
-                style = Stroke(width = (w * 0.032f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
-            )
-        }
-        rotate(degrees = -orbitDeg * 0.7f + 120f, pivot = center) {
-            drawArc(
-                brush = Brush.sweepGradient(
-                    listOf(Color.Transparent, palette.second.copy(alpha = 0.85f), Color.Transparent)
-                ),
-                startAngle = 20f,
-                sweepAngle = 150f,
-                useCenter = false,
-                topLeft = Offset(center.x - baseR * 1.04f, center.y - baseR * 1.04f),
-                size = androidx.compose.ui.geometry.Size(baseR * 2.08f, baseR * 2.08f),
-                style = Stroke(width = (w * 0.022f).coerceAtLeast(1.1f), cap = StrokeCap.Round)
-            )
-        }
-
-        // 3. Lõi thủy tinh 3D chuyển sắc + điểm sáng pha lê
-        val coreR = baseR * (0.94f + (pulse - 0.90f) * 0.25f)
-        drawCircle(
-            brush = Brush.linearGradient(
-                colors = listOf(palette.first, palette.second, palette.third),
-                start = Offset(center.x - coreR, center.y - coreR),
-                end = Offset(center.x + coreR, center.y + coreR)
-            ),
-            radius = coreR,
-            center = center
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = 0.72f), Color.Transparent),
-                center = Offset(center.x - coreR * 0.30f, center.y - coreR * 0.30f),
-                radius = coreR * 0.62f
-            ),
-            radius = coreR * 0.62f,
-            center = Offset(center.x - coreR * 0.30f, center.y - coreR * 0.30f)
-        )
-        drawCircle(
-            color = Color.White.copy(alpha = 0.40f),
-            radius = coreR,
-            center = center,
-            style = Stroke(width = (w * 0.024f).coerceAtLeast(1f))
-        )
-
-        // Hạt sáng sao nhỏ quay quanh quả cầu khi lớn
-        if (w >= 96f) {
-            val rad = Math.toRadians(orbitDeg.toDouble())
-            val starX = center.x + (baseR * 1.18f * cos(rad)).toFloat()
-            val starY = center.y + (baseR * 1.18f * sin(rad)).toFloat()
-            drawCircle(Color.White.copy(alpha = 0.9f), radius = (w * 0.022f).coerceAtLeast(2f), center = Offset(starX, starY))
         }
     }
 }
@@ -1854,7 +1500,7 @@ private fun LilyProSettingsStudio(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    if (verifyingKey) "Đang kiểm tra..." else "Kiểm tra Gemini 2.5 ✓",
+                                    if (verifyingKey) "Đang kiểm tra..." else "Kiểm tra kết nối",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFBBF7D0),
@@ -1903,7 +1549,7 @@ private fun LilyProSettingsStudio(
                             }
                         }
 
-                        // Tùy chọn Suy luận sâu Gemini 2.5 (mặc định TẮT -> thinkingBudget = 0 siêu nhanh, không nuốt token!)
+                        // Suy luận sâu mặc định tắt để chữ đầu tiên tới nhanh.
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1915,10 +1561,10 @@ private fun LilyProSettingsStudio(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Suy luận sâu Gemini 2.5 (Thinking 1024)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("Suy luận sâu (trả lời kỹ hơn nhưng chậm hơn)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 Text(
-                                    if (geminiDeepThinking) "BẬT: tư duy sâu (thinkingBudget=1024, maxTokens=4096)"
-                                    else "TẮT (Khuyên dùng): thinkingBudget=0 — phản hồi tức thì, không bao giờ trả rỗng!",
+                                    if (geminiDeepThinking) "Đang bật: hợp với câu hỏi khó, chờ lâu hơn"
+                                    else "Đang tắt: Lily trả lời ngay",
                                     fontSize = 9.sp,
                                     color = Color(0xFF94A3B8),
                                     lineHeight = 12.sp
@@ -1927,10 +1573,13 @@ private fun LilyProSettingsStudio(
                             Switch(checked = geminiDeepThinking, onCheckedChange = { geminiDeepThinking = it })
                         }
 
-                        // Chọn nhanh Model động (Gemini 2.5 Flash / 3.8 Flash / 4 Hydrogen — tự fallback an toàn!)
+                        // Chọn nhanh mô hình Gemini.
                         Text("Chọn nhanh Model động", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF94A3B8))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf("gemini-2.5-flash" to "2.5 Flash", "gemini-3.8-flash" to "3.8 Flash", "gemini-4-hydrogen" to "4 Hydrogen").forEach { (mId, mLbl) ->
+                            listOf(
+                                GeminiRestClient.DEFAULT_GEMINI_MODEL to "Nhanh nhất",
+                                GeminiRestClient.QUALITY_GEMINI_MODEL to "Kỹ hơn"
+                            ).forEach { (mId, mLbl) ->
                                 val activeM = (model.ifBlank { provider.defaultModel }) == mId
                                 Box(
                                     modifier = Modifier
@@ -2221,7 +1870,7 @@ private fun LilyGlassField(
 /**
  * Trình phân tích Markdown nhẹ chuẩn Chat AI (**in đậm**, *in nghiêng*, `mã lệnh`) cho bong bóng Lily AI Pro.
  */
-private fun parseLilyMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
+internal fun parseLilyMarkdown(raw: String): AnnotatedString = buildAnnotatedString {
     var i = 0
     val n = raw.length
     while (i < n) {

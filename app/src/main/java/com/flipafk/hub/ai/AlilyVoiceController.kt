@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong
  * Tại mọi thời điểm chỉ tồn tại DUY NHẤT một trạng thái:
  * - [IDLE_WAITING]: Trạng thái nghỉ, đợi lệnh tiếp theo — micro TẮT hoàn toàn, TTS im lặng.
  * - [LISTENING]: Đang nghe câu hỏi — TTS bắt buộc dừng hẳn trước khi mở micro.
- * - [PROCESSING]: Đã chốt câu hỏi, đang gọi Gemini 2.5 Flash — micro TẮT hoàn toàn.
+ * - [PROCESSING]: Đã chốt câu hỏi, đang chờ câu trả lời — micro TẮT hoàn toàn.
  * - [SPEAKING]: Đang đọc câu trả lời — micro TẮT hoàn toàn.
  */
 enum class VoiceSessionState {
@@ -41,6 +41,8 @@ data class AlilyVoiceUiState(
     val rmsLevel: Float = 0f,
     val liveCaption: String = AlilyVoiceController.DEFAULT_IDLE_CAPTION,
     val speakingMessageId: String? = null,
+    /** Máy đang thật sự phát tiếng (không tính lúc chờ câu kế tiếp), dùng cho cử động môi của Lily. */
+    val isVoicing: Boolean = false,
     val ttsReady: Boolean = false,
     val activeListenSessionId: String? = null
 )
@@ -67,19 +69,29 @@ internal class AlilyVoiceStateMachine {
     @Volatile
     private var currentHasDeliveredResult: AtomicBoolean = AtomicBoolean(true)
 
-    @Volatile
-    private var activeUtteranceId: String? = null
+    /** Các câu đã đưa vào hàng đọc, theo thứ tự, kèm chữ để hiện phụ đề. */
+    private val queuedUtterances = LinkedHashMap<String, String>()
+
+    /** Câu trả lời đang tới dần: còn mở thì đọc hết hàng vẫn chưa phải là xong. */
+    private var openReplyToken: String? = null
+
+    @Synchronized
+    private fun clearUtterances() {
+        queuedUtterances.clear()
+        openReplyToken = null
+    }
 
     fun beginListening(): Pair<String, AtomicBoolean> {
         val sessionId = UUID.randomUUID().toString()
         val deliveredFlag = AtomicBoolean(false)
         currentListenSessionId = sessionId
         currentHasDeliveredResult = deliveredFlag
-        activeUtteranceId = null
+        clearUtterances()
         _state.update {
             it.copy(
                 sessionState = VoiceSessionState.LISTENING,
                 rmsLevel = 0.15f,
+                isVoicing = false,
                 liveCaption = "Alily đang lắng nghe...",
                 speakingMessageId = null,
                 activeListenSessionId = sessionId
@@ -111,6 +123,7 @@ internal class AlilyVoiceStateMachine {
         _state.update {
             it.copy(
                 rmsLevel = 0f,
+                isVoicing = false,
                 liveCaption = "Đang chốt câu nói của bạn..."
             )
         }
@@ -136,6 +149,7 @@ internal class AlilyVoiceStateMachine {
             it.copy(
                 sessionState = VoiceSessionState.PROCESSING,
                 rmsLevel = 0f,
+                isVoicing = false,
                 liveCaption = "\"$spoken\"",
                 speakingMessageId = null,
                 activeListenSessionId = null
@@ -162,11 +176,12 @@ internal class AlilyVoiceStateMachine {
     fun markProcessingFromText() {
         currentListenSessionId = null
         currentHasDeliveredResult.set(true)
-        activeUtteranceId = null
+        clearUtterances()
         _state.update {
             it.copy(
                 sessionState = VoiceSessionState.PROCESSING,
                 rmsLevel = 0f,
+                isVoicing = false,
                 speakingMessageId = null,
                 activeListenSessionId = null
             )
@@ -182,39 +197,68 @@ internal class AlilyVoiceStateMachine {
         }
     }
 
-    fun beginSpeaking(messageId: String?): String {
+    @Synchronized
+    private fun enqueue(caption: String): String {
+        val id = "alily_utt_${UUID.randomUUID()}"
+        queuedUtterances[id] = caption
+        return id
+    }
+
+    /** Mở một câu trả lời sẽ được đọc từng câu khi chữ về tới. Vẫn ở PROCESSING cho tới câu đầu tiên. */
+    @Synchronized
+    fun openReply(messageId: String): String {
         currentListenSessionId = null
         currentHasDeliveredResult.set(true)
-        val utteranceId = "alily_utt_${UUID.randomUUID()}"
-        activeUtteranceId = utteranceId
+        clearUtterances()
+        val token = UUID.randomUUID().toString()
+        openReplyToken = token
+        _state.update { it.copy(rmsLevel = 0f, isVoicing = false, speakingMessageId = messageId, activeListenSessionId = null) }
+        return token
+    }
+
+    /** Thêm một câu vào hàng đọc. Trả về null khi câu trả lời này đã bị dừng hoặc thay thế. */
+    @Synchronized
+    fun addReplyPart(token: String, caption: String): String? {
+        if (openReplyToken != token) return null
+        _state.update { it.copy(sessionState = VoiceSessionState.SPEAKING, rmsLevel = 0f) }
+        return enqueue(caption)
+    }
+
+    /** Không còn câu nào nữa: đọc hết hàng là xong. */
+    @Synchronized
+    fun closeReply(token: String) {
+        if (openReplyToken != token) return
+        openReplyToken = null
+        if (queuedUtterances.isEmpty()) transitionToIdleWaiting(AlilyVoiceController.DEFAULT_IDLE_CAPTION)
+    }
+
+    @Synchronized
+    fun onTtsStart(utteranceId: String?) {
+        val caption = queuedUtterances[utteranceId ?: return] ?: return
         _state.update {
             it.copy(
                 sessionState = VoiceSessionState.SPEAKING,
-                rmsLevel = 0f,
-                speakingMessageId = messageId,
-                activeListenSessionId = null
+                isVoicing = true,
+                liveCaption = caption.ifBlank { it.liveCaption }
             )
         }
-        return utteranceId
     }
 
-    fun onTtsStart(utteranceId: String?) {
-        if (utteranceId == null || utteranceId != activeUtteranceId) return
-        _state.update { it.copy(sessionState = VoiceSessionState.SPEAKING) }
-    }
-
+    @Synchronized
     fun onTtsFinished(utteranceId: String?) {
-        if (utteranceId == null || utteranceId != activeUtteranceId) return
-        activeUtteranceId = null
-        transitionToIdleWaiting(AlilyVoiceController.DEFAULT_IDLE_CAPTION)
+        if (queuedUtterances.remove(utteranceId ?: return) == null) return
+        if (queuedUtterances.isEmpty()) {
+            if (openReplyToken == null) transitionToIdleWaiting(AlilyVoiceController.DEFAULT_IDLE_CAPTION)
+            else _state.update { it.copy(isVoicing = false) }
+        }
     }
 
     fun stopSpeakingOnly() {
-        activeUtteranceId = null
+        clearUtterances()
         if (_state.value.sessionState == VoiceSessionState.SPEAKING) {
             transitionToIdleWaiting(AlilyVoiceController.DEFAULT_IDLE_CAPTION)
         } else {
-            _state.update { it.copy(speakingMessageId = null) }
+            _state.update { it.copy(speakingMessageId = null, isVoicing = false) }
         }
     }
 
@@ -231,11 +275,12 @@ internal class AlilyVoiceStateMachine {
     fun transitionToIdleWaiting(caption: String = AlilyVoiceController.DEFAULT_IDLE_CAPTION) {
         currentListenSessionId = null
         currentHasDeliveredResult.set(true)
-        activeUtteranceId = null
+        clearUtterances()
         _state.update {
             it.copy(
                 sessionState = VoiceSessionState.IDLE_WAITING,
                 rmsLevel = 0f,
+                isVoicing = false,
                 liveCaption = caption,
                 speakingMessageId = null,
                 activeListenSessionId = null
@@ -261,12 +306,9 @@ object AlilyVoiceController {
 
     const val DEFAULT_IDLE_CAPTION = "Đang đợi lệnh tiếp theo — chạm micro để nói"
 
-    private data class PendingUtterance(
-        val text: String,
-        val messageId: String?,
-        val speechRate: Float,
-        val utteranceId: String
-    )
+    private const val GOOGLE_TTS = "com.google.android.tts"
+
+    private class PendingUtterance(val text: String, val utteranceId: String)
 
     private val machine = AlilyVoiceStateMachine()
     val state: StateFlow<AlilyVoiceUiState> = machine.state
@@ -286,8 +328,8 @@ object AlilyVoiceController {
     @Volatile
     private var speechRecognizer: SpeechRecognizer? = null
 
-    @Volatile
-    private var pendingUtterance: PendingUtterance? = null
+    /** Các câu tới trước khi bộ đọc sẵn sàng. Chỉ dùng trên luồng chính. */
+    private val pendingUtterances = mutableListOf<PendingUtterance>()
 
     @Volatile
     private var lastSpeechRate: Float = 0.90f
@@ -300,15 +342,25 @@ object AlilyVoiceController {
 
     private fun ensureTtsInitialized(ctx: Context) {
         if (!ttsInitStarted.compareAndSet(false, true)) return
+        startTts(ctx, enginePackage = null)
+    }
+
+    private fun startTts(ctx: Context, enginePackage: String?) {
         runOnMain {
             var localTts: TextToSpeech? = null
-            localTts = TextToSpeech(ctx) { status ->
+            localTts = TextToSpeech(ctx, { status ->
                 runOnMain {
                     val eng = localTts
                     if (status == TextToSpeech.SUCCESS && eng != null) {
                         val res = runCatching { eng.setLanguage(Locale("vi", "VN")) }
                             .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
                         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                            // Bộ đọc của Samsung thường không có tiếng Việt, trong khi bộ đọc của Google thì có.
+                            if (enginePackage == null && eng.engines.any { it.name == GOOGLE_TTS }) {
+                                eng.shutdown()
+                                startTts(ctx, GOOGLE_TTS)
+                                return@runOnMain
+                            }
                             runCatching { eng.setLanguage(Locale.getDefault()) }
                         }
                         runCatching {
@@ -344,23 +396,22 @@ object AlilyVoiceController {
                         ttsReady = true
                         machine.setTtsReady(true)
 
-                        // Nếu có câu trả lời đang chờ TTS khởi tạo xong -> phát đúng 1 lần ngay bây giờ
-                        val pending = pendingUtterance
-                        pendingUtterance = null
-                        if (pending != null && machine.state.value.sessionState == VoiceSessionState.SPEAKING) {
-                            dispatchTtsSpeakOnMain(pending.text, pending.speechRate, pending.utteranceId)
+                        val waiting = pendingUtterances.toList()
+                        pendingUtterances.clear()
+                        if (machine.state.value.sessionState == VoiceSessionState.SPEAKING) {
+                            waiting.forEach { dispatchTtsSpeakOnMain(it.text, it.utteranceId) }
                         }
                     } else {
                         ttsInitStarted.set(false)
                         ttsReady = false
                         machine.setTtsReady(false)
-                        pendingUtterance = null
+                        pendingUtterances.clear()
                         if (machine.state.value.sessionState == VoiceSessionState.SPEAKING) {
                             machine.transitionToIdleWaiting(DEFAULT_IDLE_CAPTION)
                         }
                     }
                 }
-            }
+            }, enginePackage)
         }
     }
 
@@ -403,6 +454,8 @@ object AlilyVoiceController {
                 return@runOnMain
             }
 
+            // Người dùng nói chen vào: bỏ câu đang trả lời dở để nghe câu mới.
+            LilyAiBoxEngine.stopAnswering()
             // BẮT BUỘC dừng hẳn TTS và hủy mọi SpeechRecognizer cũ trước khi mở micro
             stopTtsHardwareOnMain()
             destroyRecognizerOnMain()
@@ -537,36 +590,68 @@ object AlilyVoiceController {
     }
 
     private fun speakInternal(cleanText: String, messageId: String?, speechRate: Float) {
-        val clampedRate = speechRate.coerceIn(0.72f, 1.15f)
-        lastSpeechRate = clampedRate
+        setRate(speechRate)
         runOnMain {
             // Micro bắt buộc TẮT hoàn toàn trước khi phát TTS
             destroyRecognizerOnMain()
             stopTtsHardwareOnMain()
+            // Bộ đọc từ chối đoạn dài hơn khoảng 4.000 ký tự, nên bài dài được đọc theo từng câu.
+            val token = machine.openReply(messageId.orEmpty())
+            LilySentenceSplitter().take(cleanText, finished = true).forEach { queueReplyPartOnMain(token, it) }
+            machine.closeReply(token)
+        }
+    }
 
-            val utteranceId = machine.beginSpeaking(messageId)
-            if (ttsReady && ttsEngine != null) {
-                dispatchTtsSpeakOnMain(cleanText, clampedRate, utteranceId)
-            } else {
-                pendingUtterance = PendingUtterance(cleanText, messageId, clampedRate, utteranceId)
-                appContext?.let { ensureTtsInitialized(it) }
+    /** Bắt đầu đọc một câu trả lời đang được viết dần. Trả về mã để gọi [speakReplyPart] và [endReplySpeech]. */
+    internal fun beginReplySpeech(context: Context, messageId: String, speechRate: Float): String {
+        init(context.applicationContext)
+        setRate(speechRate)
+        val token = machine.openReply(messageId)
+        runOnMain { stopTtsHardwareOnMain() }
+        return token
+    }
+
+    internal fun speakReplyPart(token: String, rawText: String) {
+        val clean = LilyAiBoxEngine.stripMarkdownForVoice(rawText)
+        if (clean.none { it.isLetterOrDigit() }) return
+        runOnMain { queueReplyPartOnMain(token, clean) }
+    }
+
+    internal fun endReplySpeech(token: String) {
+        runOnMain { machine.closeReply(token) }
+    }
+
+    /** Dừng đọc câu trả lời đang viết dở, không đụng tới micro đang nghe. */
+    internal fun cancelReplySpeech() {
+        runOnMain {
+            if (machine.state.value.sessionState != VoiceSessionState.LISTENING) {
+                stopTtsHardwareOnMain()
+                machine.transitionToIdleWaiting(DEFAULT_IDLE_CAPTION)
             }
         }
     }
 
-    private fun dispatchTtsSpeakOnMain(cleanText: String, speechRate: Float, utteranceId: String) {
-        val eng = ttsEngine
-        if (eng == null || !ttsReady) {
-            machine.transitionToIdleWaiting(DEFAULT_IDLE_CAPTION)
-            return
+    private fun setRate(speechRate: Float) {
+        lastSpeechRate = speechRate.coerceIn(0.72f, 1.15f)
+    }
+
+    private fun queueReplyPartOnMain(token: String, cleanText: String) {
+        val utteranceId = machine.addReplyPart(token, cleanText) ?: return
+        if (ttsReady && ttsEngine != null) {
+            dispatchTtsSpeakOnMain(cleanText, utteranceId)
+        } else {
+            pendingUtterances += PendingUtterance(cleanText, utteranceId)
+            appContext?.let { ensureTtsInitialized(it) }
         }
+    }
+
+    private fun dispatchTtsSpeakOnMain(cleanText: String, utteranceId: String) {
         val spokenOk = runCatching {
-            eng.setSpeechRate(speechRate.coerceIn(0.72f, 1.15f))
-            eng.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS
+            val eng = checkNotNull(ttsEngine)
+            eng.setSpeechRate(lastSpeechRate)
+            eng.speak(cleanText, TextToSpeech.QUEUE_ADD, null, utteranceId) == TextToSpeech.SUCCESS
         }.getOrDefault(false)
-        if (!spokenOk) {
-            machine.transitionToIdleWaiting(DEFAULT_IDLE_CAPTION)
-        }
+        if (!spokenOk) machine.onTtsFinished(utteranceId)
     }
 
     fun markProcessingFromText() {
@@ -599,7 +684,7 @@ object AlilyVoiceController {
     }
 
     private fun stopTtsHardwareOnMain() {
-        pendingUtterance = null
+        pendingUtterances.clear()
         runCatching { ttsEngine?.stop() }
     }
 
