@@ -1109,18 +1109,6 @@ class CoverWorkspaceService : Service() {
         }
     }
 
-    private fun attachDexHost(host: DexDesktopHost, displayId: Int) {
-        dexSuppressedForDisplayId = null
-        isMirrorModeActive = false
-        hideOverlayReturnBarSync()
-        hideSystemTaskbarSync()
-        dexPresentation = host
-        attachedDexDisplayId = displayId
-        activeDexPresentation = host
-        isDexPresentationShowing = true
-        FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
-    }
-
     private fun hideDexForLaunchedApp(extDisplay: Display, mirroredOnDefault: Boolean = false) {
         // V1.2.1: DeX chạy độc lập tuyệt đối 100% — KHÔNG BAO GIỜ chuyển về chế độ phản chiếu lên điện thoại!
         dexSuppressedForDisplayId = extDisplay.displayId
@@ -1420,75 +1408,6 @@ class CoverWorkspaceService : Service() {
         isOverlayCursorActive = false
     }
 
-    private fun showOverlayReturnBarSync(extDisplay: Display) {
-        hideOverlayReturnBarSync()
-        val dispCtx = createDisplayContext(extDisplay)
-        val overlayCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrDefault(dispCtx)
-        } else dispCtx
-        val wm = overlayCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val density = overlayCtx.resources.displayMetrics.density.coerceAtLeast(1f)
-        fun d(v: Int) = (v * density).toInt()
-
-        val pill = LinearLayout(overlayCtx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(d(12), d(5), d(12), d(5))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E6111622"))
-                cornerRadius = d(20).toFloat()
-                setStroke(d(1), Color.parseColor("#3DFFFFFF"))
-            }
-        }
-        fun btn(label: String, highlight: Boolean = false, onTap: () -> Unit): TextView = TextView(overlayCtx).apply {
-            text = label
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(if (highlight) Color.parseColor("#111827") else Color.WHITE)
-            setPadding(d(11), d(5), d(11), d(5))
-            if (highlight) {
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#F0DCC8"))
-                    cornerRadius = d(14).toFloat()
-                }
-            }
-            setOnClickListener { onTap() }
-        }
-        pill.addView(btn("◁") {
-            if (!FlipControlAccessibilityService.performBack()) {
-                WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_BACK)
-            }
-        })
-        pill.addView(btn("▢") {
-            if (!FlipControlAccessibilityService.performRecents()) {
-                WirelessAdbEngine.sendKeyEventOnDisplayAsync(extDisplay.displayId, KeyEvent.KEYCODE_APP_SWITCH)
-            }
-        })
-        pill.addView(btn("DeX", highlight = true) {
-            dexSuppressedForDisplayId = null
-            showDexPresentationOnExternal()
-        })
-
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = d(8)
-            windowAnimations = 0
-        }
-        runCatching {
-            wm.addView(pill, lp)
-            overlayReturnBarView = pill
-            overlayReturnBarWm = wm
-        }
-    }
-
     private fun hideOverlayReturnBarSync() {
         val v = overlayReturnBarView
         val wm = overlayReturnBarWm
@@ -1549,104 +1468,6 @@ class CoverWorkspaceService : Service() {
             .addAction(0, "Về DeX", openDexIntent)
             .addAction(0, "Tắt", stopIntent)
             .build()
-    }
-
-    @Suppress("DEPRECATION")
-    private fun showOrUpdateCoverSquareGuardSync(coverDisp: Display) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !Settings.canDrawOverlays(this)) {
-            hideCoverSquareGuardSync()
-            return
-        }
-        val rot = runCatching { coverDisp.rotation }.getOrDefault(android.view.Surface.ROTATION_0)
-        if (coverSquareGuardView != null && coverSquareGuardDisplayId == coverDisp.displayId && coverSquareGuardRotation == rot) {
-            return
-        }
-        hideCoverSquareGuardSync()
-
-        val dispCtx = createDisplayContext(coverDisp)
-        val overlayCtx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { dispCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) }.getOrDefault(dispCtx)
-        } else dispCtx
-        val wm = overlayCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-
-        val dm = DisplayMetrics()
-        runCatching { coverDisp.getRealMetrics(dm) }
-        val screenW = dm.widthPixels.takeIf { it > 0 } ?: 720
-        val screenH = dm.heightPixels.takeIf { it > 0 } ?: 748
-        val density = dm.density.takeIf { it > 0f } ?: 2.0f
-
-        var insetBottom = 0
-        var insetTop = 0
-        var insetLeft = 0
-        var insetRight = 0
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                val insets = wm.currentWindowMetrics.windowInsets
-                val nav = insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars())
-                val cut = insets.displayCutout
-                insetBottom = maxOf(nav.bottom, cut?.safeInsetBottom ?: 0)
-                insetTop = maxOf(nav.top, cut?.safeInsetTop ?: 0)
-                insetLeft = maxOf(nav.left, cut?.safeInsetLeft ?: 0)
-                insetRight = maxOf(nav.right, cut?.safeInsetRight ?: 0)
-            }
-        }
-
-        // Xác định đúng cạnh chứa cụm camera + thanh điều hướng màn ngoài Z Flip 5 (mặc định cạnh đáy ~120px = 16% chiều cao 748px!)
-        val minTabPx = (36 * density).toInt().coerceAtMost((screenH * 0.20f).toInt().coerceAtLeast(32))
-        val maxTabPx = (screenH * 0.23f).toInt().coerceAtLeast(minTabPx + 4)
-        val fallbackBottomTab = (screenH * 0.162f).toInt().coerceIn(minTabPx, maxTabPx)
-        val (gravity, widthPx, heightPx, edgeMode) = when {
-            insetTop > insetBottom && insetTop > (24 * density).toInt() ->
-                Quad(Gravity.TOP or Gravity.FILL_HORIZONTAL, WindowManager.LayoutParams.MATCH_PARENT, insetTop, 1)
-            insetLeft > insetBottom && insetLeft > (24 * density).toInt() ->
-                Quad(Gravity.START or Gravity.FILL_VERTICAL, insetLeft, WindowManager.LayoutParams.MATCH_PARENT, 2)
-            insetRight > insetBottom && insetRight > (24 * density).toInt() ->
-                Quad(Gravity.END or Gravity.FILL_VERTICAL, insetRight, WindowManager.LayoutParams.MATCH_PARENT, 3)
-            else -> {
-                val h = maxOf(insetBottom, fallbackBottomTab).coerceIn(minTabPx, maxTabPx)
-                Quad(Gravity.BOTTOM or Gravity.FILL_HORIZONTAL, WindowManager.LayoutParams.MATCH_PARENT, h, 0)
-            }
-        }
-
-        // Dùng TYPE_APPLICATION_OVERLAY + FLAG_NOT_TOUCHABLE:
-        // - Che sạch phần app bên thứ 3 tràn xuống góc trái dưới thanh điều hướng & cụm camera thành nền đen AMOLED!
-        // - Nằm DƯỚI thanh điều hướng hệ thống Samsung (TYPE_NAVIGATION_BAR) -> KHÔNG ảnh hưởng hiển thị & cảm ứng thanh điều hướng!
-        val cornerExtraPx = (16 * density).toInt()
-        val totalW = if (edgeMode == 2 || edgeMode == 3) widthPx + cornerExtraPx else widthPx
-        val totalH = if (edgeMode == 0 || edgeMode == 1) heightPx + cornerExtraPx else heightPx
-
-        val guardView = CoverSquareNavGuardView(overlayCtx, edgeMode, cornerExtraPx.toFloat(), density)
-        val lp = WindowManager.LayoutParams(
-            totalW,
-            totalH,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            this.gravity = gravity
-            x = 0
-            y = 0
-            windowAnimations = 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                } else {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
-        }
-
-        runCatching {
-            wm.addView(guardView, lp)
-            coverSquareGuardView = guardView
-            coverSquareGuardWm = wm
-            coverSquareGuardDisplayId = coverDisp.displayId
-            coverSquareGuardRotation = rot
-        }
     }
 
     private data class Quad(val a: Int, val b: Int, val c: Int, val d: Int)

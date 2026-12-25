@@ -917,17 +917,6 @@ object CoverAppLauncher {
         return result.launched && result.landedOnTargetDisplay
     }
 
-    private fun isLikelyGamePackage(context: Context, packageName: String): Boolean {
-        val info = runCatching { context.packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
-        if (info != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (info.category == android.content.pm.ApplicationInfo.CATEGORY_GAME) return true
-        }
-        val lower = packageName.lowercase()
-        return lower.contains("game") || lower.contains("garena") || lower.contains("mihoyo") ||
-            lower.contains("roblox") || lower.contains("pubg") || lower.contains("freefire") ||
-            lower.contains("supercell") || lower.contains("vng.") || lower.contains("mobile.legends")
-    }
-
     private fun resolveLaunchIntent(context: Context, packageName: String, activityName: String?): Intent? {
         val pmIntent = context.packageManager.getLaunchIntentForPackage(packageName)
         if (pmIntent != null) return pmIntent
@@ -1037,26 +1026,5 @@ object CoverAppLauncher {
             overscanPercent = overscanPct,
             placement = placement
         )
-    }
-
-    fun moveHubToDisplay(context: Context, targetDisplayId: Int): Boolean {
-        val targetCls = if (targetDisplayId != Display.DEFAULT_DISPLAY) CoverActivity::class.java else MainActivity::class.java
-        val intent = Intent(context, targetCls).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            if (targetDisplayId != Display.DEFAULT_DISPLAY) {
-                putExtra(CoverActivity.EXTRA_RESET_DEFAULT, true)
-            }
-        }
-        if (targetDisplayId == Display.DEFAULT_DISPLAY) {
-            return runCatching { context.startActivity(intent); true }.getOrDefault(false)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && canStartActivityOnDisplay(context, targetDisplayId, intent)) {
-            val options = ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }
-            return runCatching {
-                context.startActivity(intent, options.toBundle())
-                true
-            }.getOrDefault(false)
-        }
-        return false
     }
 }

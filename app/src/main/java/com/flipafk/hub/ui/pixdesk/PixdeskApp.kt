@@ -62,7 +62,6 @@ import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import com.flipafk.hub.ui.TouchpadModeOverlay
 import com.flipafk.hub.ui.ai.LilyAiBoxScreen
-import com.flipafk.hub.ui.cover.CoverTvCastDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -85,7 +84,6 @@ fun PixdeskApp(
     onOpenCoverWorkspace: () -> Unit,
     onShowCoverPresentation: () -> Unit,
     onCoverRotationChanged: (Boolean, Int) -> Unit = { _, _ -> },
-    onSyncExternalDex: (DexCustomization, Int, Float, List<AppItem>) -> Unit,
     onExternalCursorMove: (Float, Float) -> Unit,
     onExternalCursorClick: () -> Boolean,
     onExternalCursorDoubleClick: () -> Boolean = { false },

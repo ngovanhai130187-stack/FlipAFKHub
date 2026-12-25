@@ -360,7 +360,6 @@ class MainActivity : ComponentActivity() {
                             },
                             onShowCoverPresentation = { showCoverPresentationFromActivity(profile) },
                             onCoverRotationChanged = { autoSensor, rDeg -> applyMainCoverOrientation(autoSensor, rDeg) },
-                            onSyncExternalDex = { _, _, _, _ -> },
                             onExternalCursorMove = { x, y ->
                                 dexPresentation?.updateCursorPosition(x, y)
                                 CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
