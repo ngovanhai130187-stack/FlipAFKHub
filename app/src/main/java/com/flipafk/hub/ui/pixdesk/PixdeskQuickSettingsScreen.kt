@@ -1197,45 +1197,6 @@ private fun SliderStepperBlock(
 }
 
 @Composable
-private fun StepperRow(
-    title: String,
-    valueText: String,
-    isDark: Boolean,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit
-) {
-    val textMain = PixdeskColors.primaryText(isDark)
-    val btnBg = PixdeskColors.softButtonSurface(isDark)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = title, fontSize = 15.sp, color = textMain)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
-                contentAlignment = Alignment.Center
-            ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
-
-            Text(
-                text = valueText,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = textMain,
-                modifier = Modifier.widthIn(min = 56.dp),
-                textAlign = TextAlign.Center
-            )
-
-            Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
-                contentAlignment = Alignment.Center
-            ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
-        }
-    }
-}
-
-@Composable
 private fun ActionPillRow(
     title: String,
     pillText: String,
@@ -1261,12 +1222,4 @@ private fun ActionPillRow(
             contentAlignment = Alignment.Center
         ) { Text(text = pillText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg) }
     }
-}
-
-private fun formatMs(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val h = totalSec / 3600
-    val m = (totalSec % 3600) / 60
-    val s = totalSec % 60
-    return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }

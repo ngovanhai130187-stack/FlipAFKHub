@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,14 +21,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -49,7 +44,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.sin
 
 enum class PixdeskTab {
     HOME,
@@ -346,51 +340,6 @@ private fun TopNavIconBtn(
                 )
             }
         }
-    }
-}
-
-@Composable
-fun SquigglyMediaProgressBar(
-    progress: Float,
-    isDark: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val activeColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E293B)
-    val trackColor = if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1)
-    val path = remember { Path() }
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(10.dp)
-    ) {
-        val clamped = progress.coerceIn(0.03f, 1f)
-        val splitX = size.width * clamped
-        val midY = size.height / 2f
-
-        drawLine(
-            color = trackColor,
-            start = Offset(splitX, midY),
-            end = Offset(size.width, midY),
-            strokeWidth = 3.2f,
-            cap = StrokeCap.Round
-        )
-
-        path.reset()
-        val amplitude = 2.5f
-        val wavelength = 24f
-        var x = 0f
-        path.moveTo(0f, midY)
-        while (x <= splitX) {
-            val y = midY + sin((x / wavelength) * 2.0 * Math.PI).toFloat() * amplitude
-            path.lineTo(x, y)
-            x += 4f
-        }
-        drawPath(
-            path = path,
-            color = activeColor,
-            style = Stroke(width = 3.4f, cap = StrokeCap.Round)
-        )
     }
 }
 

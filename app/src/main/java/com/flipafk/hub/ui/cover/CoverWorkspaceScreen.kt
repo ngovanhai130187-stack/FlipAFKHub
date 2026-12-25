@@ -125,14 +125,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private data class CoverQuickTile(
-    val icon: ImageVector,
-    val label: String,
-    val active: Boolean,
-    val onClick: () -> Unit,
-    val onLongClick: () -> Unit = onClick
-)
-
 /**
  * Giao diện Màn hình ngoài Flex Window Pixdesk v14.0 (Galaxy Z Flip 5 — 720×748):
  * - Gập máy là mở thẳng trang Ứng dụng (lưới icon gọn đẹp, chạm mở ngay)
@@ -2017,103 +2009,6 @@ private fun formatCoverMediaTime(ms: Long): String {
 }
 
 @Composable
-private fun CoverUpgradedMediaCard(
-    media: MediaPlaybackSnapshot,
-    onExpand: () -> Unit,
-    onPrev: () -> Unit,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit
-) {
-    val accent = Color(media.accentColorHex)
-    val livePos = rememberLiveMediaPositionMs(media)
-    val progress = if (media.durationMs > 0L) (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val artBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
-
-    // Thẻ Phát nhạc nền SIÊU GỌN ĐẸP 1 hàng duy nhất trong tab Điều khiển (không đè lên giao diện app!)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        accent.copy(alpha = 0.42f),
-                        Color(0xEB0F172A)
-                    )
-                )
-            )
-            .border(1.dp, Color(0x36FFFFFF), RoundedCornerShape(18.dp))
-            .clickable(onClick = onExpand)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x33FFFFFF)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (artBitmap != null) {
-                    Image(bitmap = artBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp), tint = Color.White)
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(media.title.ifBlank { "Nhạc nền" }, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    text = media.artist.ifBlank { media.outputLabel },
-                    fontSize = 9.sp,
-                    color = Color(0xFFCBD5E1),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onPrev, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Outlined.SkipPrevious, "Trước", Modifier.size(18.dp), tint = Color.White)
-            }
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .clickable(onClick = onPlayPause),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, Modifier.size(18.dp), tint = Color(0xFF0F172A))
-            }
-            IconButton(onClick = onNext, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Outlined.SkipNext, "Tiếp", Modifier.size(18.dp), tint = Color.White)
-            }
-        }
-
-        if (media.durationMs > 0L) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x33FFFFFF))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(Color.White)
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun CoverFullScreenMusicPlayer(
     media: MediaPlaybackSnapshot,
     volumeFraction: Float,
@@ -2508,16 +2403,6 @@ private fun MiniStepCircle(text: String, bg: Color, fg: Color, onClick: () -> Un
         contentAlignment = Alignment.Center
     ) {
         Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg)
-    }
-}
-
-@Composable
-private fun MiniNavCircle(icon: ImageVector, bg: Color, fg: Color, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier.size(30.dp).clip(CircleShape).background(bg).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, null, Modifier.size(15.dp), tint = fg)
     }
 }
 
