@@ -9,6 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import vn.chrelay.dexbpersonal2.core.database.AutomationRuleDao
 import vn.chrelay.dexbpersonal2.core.database.AutomationRuleEntity
@@ -19,6 +24,7 @@ import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
 import vn.chrelay.dexbpersonal2.core.model.ExternalDisplayInfo
 import vn.chrelay.dexbpersonal2.feature.automation.service.DisplayMonitorService
 import vn.chrelay.dexbpersonal2.feature.dex.data.DexControllerRepository
+import vn.chrelay.dexbpersonal2.feature.display.data.ExternalDisplayRepository
 import vn.chrelay.dexbpersonal2.feature.monitor.data.SystemMonitorRepository
 
 interface AutomationRepository {
@@ -33,9 +39,9 @@ interface AutomationRepository {
     ): Long
     suspend fun toggleRule(id: Long, enabled: Boolean)
     suspend fun deleteRule(id: Long)
-    suspend fun evaluateOnDisplayConnected(display: ExternalDisplayInfo): Int
-    suspend fun evaluateOnDisplayDisconnected(displayId: Int): Int
-    fun syncMonitorServiceState(keepRunning: Boolean)
+
+    /** Mở DeX trên [display] nếu có quy tắc hoặc hồ sơ yêu cầu; `false` khi không có gì áp dụng. */
+    suspend fun autoStartDex(display: ExternalDisplayInfo): Boolean
 }
 
 class AutomationRepositoryImpl(
@@ -43,6 +49,7 @@ class AutomationRepositoryImpl(
     private val ruleDao: AutomationRuleDao,
     private val preferencesDataStore: DexbPreferencesDataStore,
     private val dexControllerRepository: DexControllerRepository,
+    private val displayRepository: ExternalDisplayRepository,
     private val monitorRepository: SystemMonitorRepository
 ) : AutomationRepository {
 
@@ -51,11 +58,79 @@ class AutomationRepositoryImpl(
     init {
         scope.launch {
             ensureSeeded()
-            val prefs = preferencesDataStore.current()
-            if (prefs.autoOpenDexEnabled) {
-                syncMonitorServiceState(true)
+            launch { syncRulesWithAutoOpenSwitch() }
+            launch { keepMonitorServiceWhenNeeded() }
+            launch { runPhoneScreenOffRules() }
+        }
+    }
+
+    /**
+     * Công tắc "Tự chuyển sang DeX" và quy tắc tự mở DeX là hai mặt của cùng một lựa chọn:
+     * đổi công tắc ở bất kỳ màn hình nào (hay nhập/đặt lại cấu hình) thì quy tắc đổi theo.
+     */
+    private suspend fun syncRulesWithAutoOpenSwitch() {
+        preferencesDataStore.preferencesFlow.map { it.autoOpenDexEnabled }.distinctUntilChanged().collect { enabled ->
+            val startRules = ruleDao.observeAll().first().filter(AutomationPolicy::isAutoStartRule)
+            when {
+                !enabled -> startRules.filter { it.enabled }.forEach { ruleDao.setEnabled(it.id, false) }
+                startRules.isEmpty() -> ruleDao.insert(defaultStartRule(enabled = true))
+                startRules.none { it.enabled } -> {
+                    val general = startRules.filter { it.targetDisplayKey == AutomationPolicy.ANY_DISPLAY }
+                    general.ifEmpty { startRules }.forEach { ruleDao.setEnabled(it.id, true) }
+                }
             }
         }
+    }
+
+    private suspend fun keepMonitorServiceWhenNeeded() {
+        combine(
+            preferencesDataStore.preferencesFlow.map { it.autoOpenDexEnabled },
+            displayRepository.observeSavedProfiles().map { profiles -> profiles.any { it.autoLaunchDex } },
+            dexControllerRepository.state.map { it.isDesktopRunning || it.isBusy }
+        ) { autoOpen, profileAuto, sessionActive -> autoOpen || profileAuto || sessionActive }
+            .distinctUntilChanged()
+            .collect { needed -> syncMonitorServiceState(needed) }
+    }
+
+    /** Chạy cho mọi phiên DeX, kể cả phiên mở bằng tay. */
+    private suspend fun runPhoneScreenOffRules() {
+        dexControllerRepository.state
+            .map { if (it.isDesktopRunning) it.activeOutputDisplayId else -1 }
+            .distinctUntilChanged()
+            .collectLatest { displayId ->
+                val display = displayRepository.state.value.connectedDisplays
+                    .firstOrNull { it.displayId == displayId } ?: return@collectLatest
+                val rule = AutomationPolicy.phoneScreenOffRules(ruleDao.getEnabledRules(), display.uniqueKey)
+                    .firstOrNull() ?: return@collectLatest
+                delay(rule.delaySeconds * 1000L)
+                val result = dexControllerRepository.applyPhoneScreenOff(true)
+                if (result.isSuccess) {
+                    ruleDao.markTriggered(rule.id, System.currentTimeMillis())
+                } else {
+                    monitorRepository.recordEvent(
+                        "Automation", DiagnosticSeverity.WARN, "Quy tắc không chạy được: ${rule.name}",
+                        result.exceptionOrNull()?.message.orEmpty()
+                    )
+                }
+            }
+    }
+
+    override suspend fun autoStartDex(display: ExternalDisplayInfo): Boolean {
+        ensureSeeded()
+        val decision = AutomationPolicy.decideAutoStart(
+            enabledRules = ruleDao.getEnabledRules(),
+            displayKey = display.uniqueKey,
+            autoOpenEnabled = preferencesDataStore.current().autoOpenDexEnabled,
+            profileAutoLaunch = displayRepository.getSavedProfile(display.uniqueKey)?.autoLaunchDex == true
+        )
+        if (decision !is AutomationPolicy.AutoStart.Start) return false
+        delay(decision.delaySeconds * 1000L)
+        if (displayRepository.state.value.connectedDisplays.none { it.displayId == display.displayId }) return true
+        val result = dexControllerRepository.startDesktop(display.displayId)
+        if (result.isSuccess && decision.ruleId != null) {
+            ruleDao.markTriggered(decision.ruleId, System.currentTimeMillis())
+        }
+        return true
     }
 
     override fun observeRules(): Flow<List<AutomationRuleEntity>> = ruleDao.observeAll()
@@ -63,16 +138,7 @@ class AutomationRepositoryImpl(
     override suspend fun ensureSeeded() {
         if (ruleDao.count() > 0) return
         val prefs = preferencesDataStore.current()
-        ruleDao.insert(
-            AutomationRuleEntity(
-                name = "Tự mở One UI Desktop khi kết nối màn hình / TV",
-                triggerType = AutomationTriggerType.ON_EXTERNAL_DISPLAY_CONNECTED.storageKey,
-                targetDisplayKey = "*",
-                actionType = AutomationActionType.START_ONEUI_DESKTOP.storageKey,
-                delaySeconds = 1,
-                enabled = prefs.autoOpenDexEnabled
-            )
-        )
+        ruleDao.insert(defaultStartRule(enabled = prefs.autoOpenDexEnabled))
         ruleDao.insert(
             AutomationRuleEntity(
                 name = "Tự tắt tấm nền điện thoại khi DeX đã xác minh",
@@ -105,6 +171,14 @@ class AutomationRepositoryImpl(
         )
     }
 
+    private fun defaultStartRule(enabled: Boolean) = AutomationRuleEntity(
+        name = "Tự mở One UI Desktop khi kết nối màn hình / TV",
+        triggerType = AutomationTriggerType.ON_EXTERNAL_DISPLAY_CONNECTED.storageKey,
+        actionType = AutomationActionType.START_ONEUI_DESKTOP.storageKey,
+        delaySeconds = 1,
+        enabled = enabled
+    )
+
     override suspend fun addRule(
         name: String,
         trigger: AutomationTriggerType,
@@ -124,91 +198,25 @@ class AutomationRepositoryImpl(
             )
         )
         monitorRepository.recordEvent("Automation", DiagnosticSeverity.INFO, "Thêm quy tắc tự động", cleanName)
-        syncMonitorServiceFromEnabledRules()
+        syncAutoOpenSwitchFromRules()
         return id
     }
 
     override suspend fun toggleRule(id: Long, enabled: Boolean) {
         ruleDao.setEnabled(id, enabled)
-        syncMonitorServiceFromEnabledRules()
+        syncAutoOpenSwitchFromRules()
     }
 
     override suspend fun deleteRule(id: Long) {
         ruleDao.deleteById(id)
-        syncMonitorServiceFromEnabledRules()
+        syncAutoOpenSwitchFromRules()
     }
 
-    private suspend fun syncMonitorServiceFromEnabledRules() {
-        val enabled = ruleDao.getEnabledRules()
-        val hasAutoStart = enabled.any {
-            it.triggerType == AutomationTriggerType.ON_EXTERNAL_DISPLAY_CONNECTED.storageKey
-        }
-        preferencesDataStore.setAutoOpenDexEnabled(hasAutoStart)
-        syncMonitorServiceState(hasAutoStart || dexControllerRepository.state.value.isDesktopRunning)
+    private suspend fun syncAutoOpenSwitchFromRules() {
+        preferencesDataStore.setAutoOpenDexEnabled(ruleDao.getEnabledRules().any(AutomationPolicy::isAutoStartRule))
     }
 
-    override suspend fun evaluateOnDisplayConnected(display: ExternalDisplayInfo): Int {
-        ensureSeeded()
-        val rules = ruleDao.getEnabledRules().filter {
-            it.triggerType == AutomationTriggerType.ON_EXTERNAL_DISPLAY_CONNECTED.storageKey &&
-                (it.targetDisplayKey == "*" || it.targetDisplayKey == display.uniqueKey)
-        }
-        var executed = 0
-        for (rule in rules) {
-            if (rule.delaySeconds > 0) delay(rule.delaySeconds * 1000L)
-            when (AutomationActionType.fromKey(rule.actionType)) {
-                AutomationActionType.START_ONEUI_DESKTOP -> {
-                    val res = dexControllerRepository.startDesktop(display.displayId)
-                    if (res.isSuccess) {
-                        ruleDao.markTriggered(rule.id, System.currentTimeMillis())
-                        executed++
-                        evaluateOnDexVerifiedActive(display)
-                    }
-                }
-                AutomationActionType.TURN_OFF_PHONE_SCREEN -> {
-                    if (dexControllerRepository.state.value.isDesktopRunning) {
-                        dexControllerRepository.setPhoneScreenOff(true)
-                        ruleDao.markTriggered(rule.id, System.currentTimeMillis())
-                        executed++
-                    }
-                }
-                else -> Unit
-            }
-        }
-        return executed
-    }
-
-    private suspend fun evaluateOnDexVerifiedActive(display: ExternalDisplayInfo) {
-        val postRules = ruleDao.getEnabledRules().filter {
-            it.triggerType == AutomationTriggerType.ON_DEX_VERIFIED_ACTIVE.storageKey &&
-                (it.targetDisplayKey == "*" || it.targetDisplayKey == display.uniqueKey)
-        }
-        for (rule in postRules) {
-            if (rule.delaySeconds > 0) delay(rule.delaySeconds * 1000L)
-            if (AutomationActionType.fromKey(rule.actionType) == AutomationActionType.TURN_OFF_PHONE_SCREEN) {
-                dexControllerRepository.setPhoneScreenOff(true)
-                ruleDao.markTriggered(rule.id, System.currentTimeMillis())
-            }
-        }
-    }
-
-    override suspend fun evaluateOnDisplayDisconnected(displayId: Int): Int {
-        ensureSeeded()
-        val rules = ruleDao.getEnabledRules().filter {
-            it.triggerType == AutomationTriggerType.ON_EXTERNAL_DISPLAY_DISCONNECTED.storageKey
-        }
-        var executed = 0
-        for (rule in rules) {
-            if (AutomationActionType.fromKey(rule.actionType) == AutomationActionType.RESTORE_DEFAULT_DISPLAY) {
-                dexControllerRepository.endSession(exiting = false)
-                ruleDao.markTriggered(rule.id, System.currentTimeMillis())
-                executed++
-            }
-        }
-        return executed
-    }
-
-    override fun syncMonitorServiceState(keepRunning: Boolean) {
+    private fun syncMonitorServiceState(keepRunning: Boolean) {
         val intent = Intent(context, DisplayMonitorService::class.java)
         runCatching {
             if (keepRunning) {

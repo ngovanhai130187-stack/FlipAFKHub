@@ -9,6 +9,8 @@ import android.os.Looper
 import android.view.Display
 import android.view.Surface
 import android.widget.Toast
+import com.flipafk.hub.dex.DexFreeformWindowManager
+import com.flipafk.hub.model.SplitLayoutPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,6 +53,8 @@ data class DexbUiState(
     val isShizukuGranted: Boolean = false,
     val savedConnectionPort: Int = 0,
     val sessionOutputId: Int = -1,
+    /** Màn thật sự chứa desktop: màn ảo nếu có, nếu không là màn rời; -1 khi DeX chưa chạy. */
+    val desktopDisplayId: Int = -1,
     val selectedDisplayId: Int = -1,
     val screens: List<DexbScreenSummary> = emptyList(),
     val softKeyboardEnabled: Boolean = false,
@@ -173,6 +177,7 @@ class DexbEngineManager private constructor(val appContext: Context) {
                     isShizukuGranted = shi.isPermissionGranted,
                     savedConnectionPort = adb.savedManualPort,
                     sessionOutputId = sessionOutput,
+                    desktopDisplayId = dex.activeVirtualDisplayId.takeIf { it > 0 && dex.isDesktopRunning } ?: sessionOutput,
                     selectedDisplayId = disp.selectedDisplayId,
                     screens = summaries,
                     softKeyboardEnabled = dex.softKeyboardEnabled,
@@ -235,6 +240,41 @@ class DexbEngineManager private constructor(val appContext: Context) {
         }
     }
 
+    /** Mở DeX nếu chưa chạy; khác [toggleDesktop], không bao giờ tắt phiên đang có. */
+    fun ensureDesktop(displayId: Int) {
+        val snap = container.dexControllerRepository.state.value
+        if (snap.isBusy || (snap.isDesktopRunning && snap.activeOutputDisplayId == displayId)) return
+        execute(displayId, open = true) { }
+    }
+
+    /** Mở DeX trên màn rời đang nối; [onDone] nhận kết quả hoặc lý do lỗi để hiện cho người dùng. */
+    fun openDesktop(onDone: (String) -> Unit) {
+        exiting = false
+        scope.launch {
+            val result = container.dexControllerRepository.startDesktop()
+            val message = result.getOrElse { it.message ?: "Không mở được DeX." }
+            mainHandler.post { onDone(message) }
+        }
+    }
+
+    /**
+     * Mở [component] trên desktop, tự mở DeX trước nếu chưa chạy.
+     * Trả về `false` khi chưa có bộ điều khiển, để nơi gọi dùng cách mở app thông thường.
+     */
+    fun launchOnDesktop(displayId: Int, component: String, fullscreen: Boolean, onResult: (Result<Unit>) -> Unit): Boolean {
+        val controller = container.dexControllerRepository
+        if (!controller.state.value.isControllerReady) return false
+        scope.launch {
+            val ready = if (DexbRemote.owns(displayId)) Result.success("") else controller.startDesktop(displayId)
+            val result = ready.fold(
+                { controller.remoteControl { it.launchApp(component, fullscreen) } },
+                { Result.failure(it) }
+            )
+            mainHandler.post { onResult(result) }
+        }
+        return true
+    }
+
     fun execute(displayId: Int, open: Boolean, callback: (String) -> Unit) {
         exiting = false
         scope.launch {
@@ -256,14 +296,35 @@ class DexbEngineManager private constructor(val appContext: Context) {
     }
 
     fun setAutoOpenDex(enabled: Boolean) {
-        scope.launch {
-            container.preferencesDataStore.setAutoOpenDexEnabled(enabled)
-            container.automationRepository.syncMonitorServiceState(enabled)
-        }
+        scope.launch { container.preferencesDataStore.setAutoOpenDexEnabled(enabled) }
     }
 
     fun setPhoneScreenOff(off: Boolean) {
         scope.launch { container.dexControllerRepository.setPhoneScreenOff(off) }
+    }
+
+    /** Gọi sau khi đổi "DPI màn rời" hoặc "Tự động vừa màn hình" để desktop đang chạy cập nhật ngay. */
+    fun reapplyDesktopScale() {
+        scope.launch { container.dexControllerRepository.reapplyDesktopScale() }
+    }
+
+    /** Gọi sau khi đổi "Hướng màn rời". Nếu chưa mở desktop thì lần mở sau sẽ dùng hướng mới. */
+    fun reapplyOutputRotation(onDone: (String) -> Unit) {
+        scope.launch {
+            val error = container.dexControllerRepository.reapplyOutputRotation().exceptionOrNull()?.message
+            mainHandler.post { onDone(error.orEmpty()) }
+        }
+    }
+
+    /** Chia các cửa sổ đang mở trên desktop theo bố cục đã chọn. */
+    fun arrangeSplitLayout(layout: SplitLayoutPreset, onDone: (String) -> Unit) {
+        val snap = container.dexControllerRepository.state.value
+        val desktopId = if (snap.activeVirtualDisplayId > 0) snap.activeVirtualDisplayId else snap.activeOutputDisplayId
+        if (!snap.isDesktopRunning || desktopId <= 0) {
+            onDone("Đã chọn ${layout.label}. Mở desktop trên màn rời rồi chạm lại để xếp cửa sổ.")
+            return
+        }
+        DexFreeformWindowManager.arrangeSplitLayoutAsync(appContext, desktopId, layout) { _, msg -> onDone(msg) }
     }
 
     fun requestAddQuickTile(activity: Activity) {

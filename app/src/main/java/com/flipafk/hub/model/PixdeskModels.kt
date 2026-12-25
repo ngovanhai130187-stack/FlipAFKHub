@@ -142,11 +142,11 @@ enum class PointerSizePreset(val id: String, val label: String, val scale: Float
     }
 }
 
-enum class SplitLayoutPreset(val id: String, val label: String) {
-    TWO("2", "2 cửa sổ"),
-    THREE("3", "3 cửa sổ"),
-    FOUR("4", "4 cửa sổ"),
-    SIX("6", "6 cửa sổ");
+enum class SplitLayoutPreset(val id: String, val label: String, val windowCount: Int) {
+    TWO("2", "2 cửa sổ", 2),
+    THREE("3", "3 cửa sổ", 3),
+    FOUR("4", "4 cửa sổ", 4),
+    SIX("6", "6 cửa sổ", 6);
 
     fun next(): SplitLayoutPreset = when (this) {
         TWO -> THREE
@@ -269,7 +269,7 @@ data class PixdeskSettings(
     val pointerSize: PointerSizePreset = PointerSizePreset.MEDIUM,
     val splitLayout: SplitLayoutPreset = SplitLayoutPreset.TWO,
     val boost120Hz: Boolean = true,                  // Ép xung 120 Hz khi màn rời hỗ trợ
-    val desktopLandscape: Boolean = true,            // Hướng màn hình Ngang / Dọc
+    val desktopRotationDegrees: Int = 0,             // Hướng màn rời: 0 / 90 / 180 / 270 (0 = hướng gốc)
     val autoFitDesktopScreen: Boolean = true,        // Tự động vừa màn hình
 
     // Chế độ An toàn Ngân hàng / Tỉ lệ khung hình Game Màn ngoài & Chế độ Hỗ trợ Lái xe (Biển báo + Đèn + Giọng đọc TTS)

@@ -290,7 +290,7 @@ fun DexDesktopScreen(
                                 true
                             }
                             keyEv.key == Key.Tab && keyEv.isAltPressed -> {
-                                FlipControlAccessibilityService.performRecents()
+                                FlipControlAccessibilityService.performRecents(targetDisplayId)
                                 true
                             }
                             keyEv.key == Key.Escape -> {

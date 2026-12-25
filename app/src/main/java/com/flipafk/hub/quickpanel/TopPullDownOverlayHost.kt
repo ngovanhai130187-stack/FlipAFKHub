@@ -901,7 +901,6 @@ class TopPullDownOverlayHost(
         QuickToolId.FLASHLIGHT.id -> Triple("Đèn pin", toggle.flashlightOn) { quickActions.toggleFlashlight() }
         QuickToolId.AUTO_ROTATE.id -> Triple("Tự xoay", settings.coverAutoRotateEnabled) {
             val next = !settings.coverAutoRotateEnabled
-            appRepository.savePixdeskSettings(settings.copy(coverAutoRotateEnabled = next))
             quickActions.setAutoRotateDirect(next)
         }
         QuickToolId.SOUND.id -> Triple("Âm thanh", toggle.ringerMode != AudioManager.RINGER_MODE_SILENT) { quickActions.cycleSoundMode() }

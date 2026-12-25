@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.R
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
@@ -52,6 +53,7 @@ import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.SessionCloser
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
@@ -296,6 +298,7 @@ fun PixdeskApp(
         }
     }
 
+    val dexbUi by remember(context) { com.flipafk.hub.dexb.DexbEngineManager.get(context) }.uiState.collectAsState()
     val launchTargetApp: (AppItem) -> Unit = remember(
         selectedTargetDisplayId,
         displayProfile.externalDisplayId,
@@ -460,7 +463,8 @@ fun PixdeskApp(
 
                         "MOUSE" -> TouchpadModeOverlay(
                             connectedTargetName = connectedTargetName,
-                            targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
+                            targetMouseDisplayId = dexbUi.desktopDisplayId.takeIf { it > 0 }
+                                ?: displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
                             pinnedApps = (pinnedApps + allApps).distinctBy { it.packageName }.take(16),
                             pointerScale = settings.pointerSize.scale,
                             initialSensitivity = settings.touchSensitivity,
@@ -476,7 +480,9 @@ fun PixdeskApp(
                             onCursorDragHold = onExternalCursorDragHold,
                             onShowDesktopDex = {
                                 val host = CoverWorkspaceService.activeDexPresentation
-                                if (host != null) {
+                                if (DexbRemote.key(android.view.KeyEvent.KEYCODE_HOME)) {
+                                    // Desktop đang chạy tự xử lý phím.
+                                } else if (host != null) {
                                     host.showDesktopFromTouchpad()
                                 } else {
                                     onShowDexDesktopClean()
@@ -485,7 +491,9 @@ fun PixdeskApp(
                             },
                             onToggleDexStartMenu = {
                                 val host = CoverWorkspaceService.activeDexPresentation
-                                if (host != null) {
+                                if (DexbRemote.key(android.view.KeyEvent.KEYCODE_ALL_APPS)) {
+                                    // Desktop đang chạy tự xử lý phím.
+                                } else if (host != null) {
                                     host.toggleStartMenuFromTouchpad()
                                 } else {
                                     val extId = displayProfile.externalDisplayId
@@ -502,7 +510,9 @@ fun PixdeskApp(
                             },
                             onToggleDexSearch = {
                                 val host = CoverWorkspaceService.activeDexPresentation
-                                if (host != null) {
+                                if (DexbRemote.key(android.view.KeyEvent.KEYCODE_SEARCH)) {
+                                    // Desktop đang chạy tự xử lý phím.
+                                } else if (host != null) {
                                     host.toggleSearchFromTouchpad()
                                 } else {
                                     val extId = displayProfile.externalDisplayId
@@ -517,7 +527,9 @@ fun PixdeskApp(
                             },
                             onToggleDexQuickPanel = {
                                 val host = CoverWorkspaceService.activeDexPresentation
-                                if (host != null) {
+                                if (DexbRemote.key(android.view.KeyEvent.KEYCODE_NOTIFICATION)) {
+                                    // Desktop đang chạy tự xử lý phím.
+                                } else if (host != null) {
                                     host.toggleQuickPanelFromTouchpad()
                                 } else {
                                     val extId = displayProfile.externalDisplayId
@@ -532,7 +544,9 @@ fun PixdeskApp(
                             },
                             onToggleDexNotifications = {
                                 val host = CoverWorkspaceService.activeDexPresentation
-                                if (host != null) {
+                                if (DexbRemote.key(android.view.KeyEvent.KEYCODE_NOTIFICATION)) {
+                                    // Desktop đang chạy tự xử lý phím.
+                                } else if (host != null) {
                                     host.toggleNotificationsFromTouchpad()
                                 } else {
                                     val extId = displayProfile.externalDisplayId
@@ -820,6 +834,7 @@ fun PixdeskApp(
                                             },
                                             onShutdownPixdeskCompletely = onShutdownPixdeskCompletely,
                                             onUpdateSettings = ::updateSettings,
+                                            onSetAutoRotate = { quickActions.setAutoRotateDirect(it) },
                                             onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
                                             onOpenCoverWorkspace = {
                                                 CoverSessionStore.selectTab(CoverTab.APPS)
@@ -918,6 +933,7 @@ fun PixdeskApp(
                                         appsByPackage = appsByPackage,
                                         isDark = effectiveIsDark,
                                         taskScalePercent = settings.taskScalePercent,
+                                        adbConnected = wirelessAdbState.isConnected,
                                         onResumeSession = { card ->
                                             if (card.packageName == "com.flipafk.hub") {
                                                 navigateToTab(PixdeskTab.HOME)
@@ -925,8 +941,8 @@ fun PixdeskApp(
                                                 appsByPackage[card.packageName]?.let(launchTargetApp)
                                             }
                                         },
-                                        onCloseSession = { pkg -> CoverSessionStore.closeSession(pkg) },
-                                        onCloseAll = { CoverSessionStore.closeAllSessions() }
+                                        onCloseSession = { pkg -> SessionCloser.closeOne(context, pkg, wirelessAdbState.isConnected) },
+                                        onCloseAll = { SessionCloser.closeAll(context, wirelessAdbState.isConnected) }
                                     )
 
                                     PixdeskTab.SETTINGS -> {

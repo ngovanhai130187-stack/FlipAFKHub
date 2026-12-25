@@ -29,7 +29,8 @@ class DexbQuickTileService : TileService() {
         tile.state = if (isActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = when {
-                dexSnap.verifiedMode == VerifiedDexMode.DEX_ACTIVE_VIRTUAL -> "Virtual 0x20541"
+                dexSnap.verifiedMode == VerifiedDexMode.DEX_ACTIVE_VIRTUAL -> "Màn ảo"
+                dexSnap.verifiedMode == VerifiedDexMode.DEX_ACTIVE_FALLBACK -> "Desktop Pixdesk"
                 dexSnap.verifiedMode == VerifiedDexMode.DEX_ACTIVE_DIRECT -> "Cửa sổ tự do"
                 displays.isEmpty() -> "Chờ màn hình ngoài"
                 dexSnap.isControllerReady -> "Sẵn sàng mở DeX"

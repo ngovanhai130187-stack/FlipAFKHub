@@ -51,6 +51,31 @@ interface IDesktop : IInterface {
     @Throws(RemoteException::class)
     fun setDisplayScale(displayId: Int, width: Int, height: Int, dpi: Int): String
 
+    /** Các lệnh điều khiển từ xa trả về chuỗi rỗng khi thành công, ngược lại là lý do lỗi. */
+    @Throws(RemoteException::class)
+    fun sendPointer(kind: Int, xNorm: Float, yNorm: Float, scrollX: Float, scrollY: Float): String
+
+    @Throws(RemoteException::class)
+    fun sendKey(keyCode: Int): String
+
+    @Throws(RemoteException::class)
+    fun sendText(text: String): String
+
+    @Throws(RemoteException::class)
+    fun launchApp(component: String, fullscreen: Boolean): String
+
+    /** Mở desktop trên màn ảo ngay, bỏ qua bước thử trực tiếp trên màn rời. */
+    @Throws(RemoteException::class)
+    fun openVirtualDesktop(displayId: Int): String
+
+    /** Nhật ký từng bước mở DeX, dùng để gửi khi báo lỗi. */
+    @Throws(RemoteException::class)
+    fun getSessionLog(): String
+
+    /** Xoay riêng màn rời (0/90/180/270). Trả về chuỗi rỗng nếu đã xoay thật, ngược lại là lý do. */
+    @Throws(RemoteException::class)
+    fun setOutputRotation(displayId: Int, degrees: Int): String
+
     @Keep
     abstract class Stub : Binder(), IDesktop {
         init {
@@ -142,6 +167,52 @@ interface IDesktop : IInterface {
                     val height = data.readInt()
                     val dpi = data.readInt()
                     val result = setDisplayScale(displayId, width, height, dpi)
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_sendPointer -> {
+                    val result = sendPointer(
+                        data.readInt(), data.readFloat(), data.readFloat(), data.readFloat(), data.readFloat()
+                    )
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_sendKey -> {
+                    val result = sendKey(data.readInt())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_sendText -> {
+                    val result = sendText(data.readString().orEmpty())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_launchApp -> {
+                    val result = launchApp(data.readString().orEmpty(), data.readInt() != 0)
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_openVirtualDesktop -> {
+                    val result = openVirtualDesktop(data.readInt())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_getSessionLog -> {
+                    val result = getSessionLog()
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_setOutputRotation -> {
+                    val displayId = data.readInt()
+                    val degrees = data.readInt()
+                    val result = setOutputRotation(displayId, degrees)
                     reply?.writeNoException()
                     reply?.writeString(result)
                     return true
@@ -253,6 +324,41 @@ interface IDesktop : IInterface {
                     it.writeInt(dpi)
                 }
 
+            override fun sendPointer(kind: Int, xNorm: Float, yNorm: Float, scrollX: Float, scrollY: Float): String =
+                transactString(TRANSACTION_sendPointer) {
+                    it.writeInt(kind)
+                    it.writeFloat(xNorm)
+                    it.writeFloat(yNorm)
+                    it.writeFloat(scrollX)
+                    it.writeFloat(scrollY)
+                }
+
+            override fun sendKey(keyCode: Int): String = transactString(TRANSACTION_sendKey) {
+                it.writeInt(keyCode)
+            }
+
+            override fun sendText(text: String): String = transactString(TRANSACTION_sendText) {
+                it.writeString(text)
+            }
+
+            override fun launchApp(component: String, fullscreen: Boolean): String =
+                transactString(TRANSACTION_launchApp) {
+                    it.writeString(component)
+                    it.writeInt(if (fullscreen) 1 else 0)
+                }
+
+            override fun openVirtualDesktop(displayId: Int): String = transactString(TRANSACTION_openVirtualDesktop) {
+                it.writeInt(displayId)
+            }
+
+            override fun getSessionLog(): String = transactString(TRANSACTION_getSessionLog) { }
+
+            override fun setOutputRotation(displayId: Int, degrees: Int): String =
+                transactString(TRANSACTION_setOutputRotation) {
+                    it.writeInt(displayId)
+                    it.writeInt(degrees)
+                }
+
             private fun transactString(code: Int, writeArgs: (Parcel) -> Unit): String {
                 val data = Parcel.obtain()
                 val reply = Parcel.obtain()
@@ -283,6 +389,13 @@ interface IDesktop : IInterface {
             const val TRANSACTION_setPhoneScreenOff = 10
             const val TRANSACTION_getDiagnostics = 11
             const val TRANSACTION_setDisplayScale = 12
+            const val TRANSACTION_sendPointer = 13
+            const val TRANSACTION_sendKey = 14
+            const val TRANSACTION_sendText = 15
+            const val TRANSACTION_launchApp = 16
+            const val TRANSACTION_openVirtualDesktop = 17
+            const val TRANSACTION_getSessionLog = 18
+            const val TRANSACTION_setOutputRotation = 19
 
             fun asInterface(binder: IBinder?): IDesktop? {
                 if (binder == null) return null

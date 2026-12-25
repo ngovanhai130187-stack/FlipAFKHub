@@ -2,9 +2,11 @@ package vn.chrelay.dexbpersonal2.core.ipc
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.graphics.Point
 import android.graphics.Rect
+import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
@@ -12,6 +14,7 @@ import android.view.Display
 import androidx.annotation.Keep
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -58,6 +61,9 @@ class DesktopWindowOrchestrator(
     private var hasHardwareKeyboard = false
     private var closed = false
     private var reportedUpdateError = false
+    private val knownTasks = HashSet<Int>()
+    private val keepFullscreen: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private var arrivalsReady = false
 
     init {
         val atmClass = Class.forName("android.app.ActivityTaskManager")
@@ -138,41 +144,36 @@ class DesktopWindowOrchestrator(
         applyTransactionMethod.invoke(organizer, wct)
     }
 
-    @Throws(Exception::class)
-    private fun warmUpOverview() {
-        val waitDeadline = SystemClock.elapsedRealtime() + 2_500L
-        var visible = firstVisible()
-        while (visible == null && SystemClock.elapsedRealtime() < waitDeadline) {
-            Thread.sleep(80L)
-            visible = firstVisible()
+    /**
+     * App vừa sang desktop ở chế độ toàn màn hình (Android nhớ chế độ dùng gần nhất trên điện thoại) được mở lại
+     * thành cửa sổ như DeX. Chỉ làm lúc app mới tới, để cửa sổ người dùng tự phóng to vẫn giữ nguyên.
+     */
+    private fun windowNewArrivals(tasks: List<ActivityManager.RunningTaskInfo>) {
+        val present = HashSet<Int>()
+        for (task in tasks) {
+            if (taskDisplayField.getInt(task) != displayId) continue
+            val packageName = (task.baseActivity ?: task.topActivity ?: continue).packageName
+            present.add(task.taskId)
+            if (!knownTasks.add(task.taskId) || !arrivalsReady) continue
+            val fullscreen = getWindowingModeMethod.invoke(task) as Int == 1
+            if (!fullscreen || packageName in ignoredPackages || packageName in keepFullscreen) continue
+            runCatching {
+                val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+                ActivityOptions::class.java
+                    .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                    .invoke(options, 5)
+                atmService.javaClass
+                    .getMethod("startActivityFromRecents", Int::class.javaPrimitiveType, Bundle::class.java)
+                    .invoke(atmService, task.taskId, options.toBundle())
+            }.onFailure { Log.w(TAG, "Cannot reopen task ${task.taskId} as window", it) }
         }
-        if (visible == null) return
-        if (visible.topActivity?.className != "com.honeyspace.dexservice.SecondaryLauncher") return
+        knownTasks.retainAll(present)
+        arrivalsReady = true
+    }
 
-        val dispArg = displayId.toString()
-        runCommand(arrayOf("/system/bin/input", "-d", dispArg, "keyevent", "KEYCODE_APP_SWITCH"))
-
-        val overviewDeadline = SystemClock.elapsedRealtime() + 2_000L
-        var expandedAt = 0L
-        while (SystemClock.elapsedRealtime() < overviewDeadline) {
-            val top = firstVisible()
-            if (top != null && overviewComponent == top.topActivity) {
-                val winMode = getWindowingModeMethod.invoke(top) as Int
-                if (winMode != 1) expandOverviewTask(top)
-                if (expandedAt == 0L) {
-                    expandedAt = SystemClock.elapsedRealtime()
-                } else if (SystemClock.elapsedRealtime() - expandedAt >= 450L) {
-                    break
-                }
-            } else if (top != null && top.topActivity?.packageName != "com.sec.android.app.launcher") {
-                return
-            }
-            Thread.sleep(70L)
-        }
-
-        val currentTop = firstVisible()
-        if (currentTop == null || overviewComponent != currentTop.topActivity) return
-        runCommand(arrayOf("/system/bin/input", "-d", dispArg, "keyevent", "KEYCODE_HOME"))
+    /** Người dùng chọn mở [packageName] toàn màn hình: không tự thu nó về cửa sổ. */
+    fun keepFullscreen(packageName: String) {
+        keepFullscreen.add(packageName)
     }
 
     @Suppress("DEPRECATION")
@@ -185,6 +186,7 @@ class DesktopWindowOrchestrator(
             display.getRealSize(size)
             val fullBounds = Rect(0, 0, size.x, size.y)
             var immersivePkg: String? = null
+            windowNewArrivals(tasks)
 
             for (task in tasks) {
                 if (taskDisplayField.getInt(task) != displayId) continue
@@ -256,7 +258,6 @@ class DesktopWindowOrchestrator(
     }
 
     fun start() {
-        runCatching { warmUpOverview() }
         worker.scheduleWithFixedDelay({ pollWindows() }, 0L, 400L, TimeUnit.MILLISECONDS)
     }
 
@@ -281,5 +282,6 @@ class DesktopWindowOrchestrator(
 
     companion object {
         private const val TAG = "Dexb2WindowOrch"
+        private val ignoredPackages = setOf("com.sec.android.app.launcher", "com.flipafk.hub", "com.android.systemui", "android")
     }
 }

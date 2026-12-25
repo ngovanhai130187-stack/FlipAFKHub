@@ -906,9 +906,9 @@ class DexOverlayPopupHost(
                 hide()
                 mainHandler.postDelayed({ FlipControlAccessibilityService.performTakeScreenshot() }, 160L)
             },
-            S24CircleToggle("DeX+", "DeX Gốc", WirelessAdbEngine.isConnected()) {
+            S24CircleToggle("DeX+", "Mở DeX", com.flipafk.hub.dexb.DexbRemote.isRunning) {
                 hide()
-                WirelessAdbEngine.launchNativeSamsungDexLauncherAsync(display.displayId) { _, msg ->
+                com.flipafk.hub.dexb.DexbEngineManager.get(hostContext).openDesktop { msg ->
                     android.widget.Toast.makeText(hostContext, msg, android.widget.Toast.LENGTH_LONG).show()
                 }
             },

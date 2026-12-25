@@ -242,6 +242,16 @@ class FakeDexControllerRepository(
         return nextStopResult
     }
 
+    override suspend fun stopDesktopIfRunning() {
+        if (mutableState.value.isDesktopRunning) stopDesktop(null)
+    }
+
+    override suspend fun applyPhoneScreenOff(off: Boolean): Result<Unit> = Result.success(Unit)
+
+    override fun remoteControl(command: (IDesktop) -> String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun sessionLog(): String = "LOG"
+
     override suspend fun toggleDesktop(displayId: Int?): Result<String> =
         if (mutableState.value.isDesktopRunning) stopDesktop(displayId) else startDesktop(displayId)
 
@@ -305,9 +315,7 @@ class FakeAutomationRepository(
         rulesFlow.update { list -> list.filterNot { it.id == id } }
     }
 
-    override suspend fun evaluateOnDisplayConnected(display: ExternalDisplayInfo): Int = 0
-    override suspend fun evaluateOnDisplayDisconnected(displayId: Int): Int = 0
-    override fun syncMonitorServiceState(keepRunning: Boolean) = Unit
+    override suspend fun autoStartDex(display: ExternalDisplayInfo): Boolean = false
 }
 
 class FakeSystemMonitorRepository(

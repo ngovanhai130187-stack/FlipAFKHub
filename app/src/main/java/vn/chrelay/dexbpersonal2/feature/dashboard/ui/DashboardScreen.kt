@@ -50,6 +50,7 @@ import vn.chrelay.dexbpersonal2.core.designsystem.StatusPill
 import vn.chrelay.dexbpersonal2.core.designsystem.StatusTone
 import vn.chrelay.dexbpersonal2.core.model.DexbModuleRoute
 import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
+import vn.chrelay.dexbpersonal2.feature.dex.ui.DexLogActions
 
 /**
  * Giao diện chính Samsung DeX siêu gọn (tối ưu cả màn ngoài Z Flip 5 3.4" lẫn màn trong & màn rời):
@@ -67,7 +68,7 @@ fun DashboardScreen(
     val sem = LocalDexbSemantics.current
 
     val heroTone = when (agg.verifiedDexMode) {
-        VerifiedDexMode.DEX_ACTIVE_DIRECT, VerifiedDexMode.DEX_ACTIVE_VIRTUAL -> StatusTone.VERIFIED
+        VerifiedDexMode.DEX_ACTIVE_DIRECT, VerifiedDexMode.DEX_ACTIVE_VIRTUAL, VerifiedDexMode.DEX_ACTIVE_FALLBACK -> StatusTone.VERIFIED
         VerifiedDexMode.STARTING, VerifiedDexMode.STOPPING, VerifiedDexMode.MIRRORING_ONLY -> StatusTone.PENDING
         VerifiedDexMode.ERROR -> StatusTone.ERROR
         VerifiedDexMode.NO_DISPLAY -> StatusTone.NEUTRAL
@@ -75,6 +76,7 @@ fun DashboardScreen(
 
     val heroBadgeText = when (agg.verifiedDexMode) {
         VerifiedDexMode.DEX_ACTIVE_DIRECT, VerifiedDexMode.DEX_ACTIVE_VIRTUAL -> "DeX đang chạy"
+        VerifiedDexMode.DEX_ACTIVE_FALLBACK -> "Desktop Pixdesk đang chạy"
         VerifiedDexMode.STARTING -> "Đang chuyển…"
         VerifiedDexMode.STOPPING -> "Đang dừng…"
         VerifiedDexMode.MIRRORING_ONLY -> "Đang phản chiếu"
@@ -108,6 +110,7 @@ fun DashboardScreen(
                             modifier = Modifier.padding(10.dp)
                         )
                     }
+                    DexLogActions()
                 } else if (!agg.controllerReady && agg.selectedDisplay != null) {
                     Surface(
                         color = sem.pendingContainer,
@@ -212,7 +215,7 @@ fun DashboardScreen(
                     }
                 }
 
-                // Hàng phụ gọn: Chiếu TV không dây + Ép Virtual 0x20541 khi đang phản chiếu
+                // Hàng phụ gọn: chiếu TV không dây, và mở DeX bằng màn ảo khi đang phản chiếu
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -235,7 +238,7 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Outlined.Layers, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Ép DeX rời", maxLines = 1)
+                            Text("DeX màn ảo", maxLines = 1)
                         }
                     } else {
                         OutlinedButton(

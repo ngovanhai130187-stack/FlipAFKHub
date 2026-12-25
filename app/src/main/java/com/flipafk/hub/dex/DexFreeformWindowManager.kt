@@ -10,6 +10,7 @@ import android.view.Display
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.SplitLayoutPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -140,6 +141,59 @@ object DexFreeformWindowManager {
             } else {
                 postResult(onDone, false, "Không thể đổi kích thước cửa sổ #$taskId (hãy chắc đã bật Freeform & khởi động lại máy 1 lần).")
             }
+        }
+    }
+
+    /**
+     * Xếp các cửa sổ đang mở trên desktop [desktopDisplayId] (mới dùng nhất trước) vào lưới [layout].
+     * [desktopDisplayId] là VirtualDisplay khi One UI Desktop chạy qua Presentation, hoặc chính màn rời khi chạy trực tiếp.
+     */
+    fun arrangeSplitLayoutAsync(
+        context: Context,
+        desktopDisplayId: Int,
+        layout: SplitLayoutPreset,
+        onDone: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        scope.launch {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val desktop = dm.getDisplay(desktopDisplayId)
+            if (desktop == null || desktopDisplayId == Display.DEFAULT_DISPLAY || DisplayProfile.isBuiltInCoverDisplay(desktop)) {
+                postResult(onDone, false, "Hãy mở desktop trên màn rời trước khi chia màn hình.")
+                return@launch
+            }
+            if (!WirelessAdbEngine.isConnected()) {
+                postResult(onDone, false, "Cần kết nối Gỡ lỗi Wi-Fi (ADB) để chia màn hình.")
+                return@launch
+            }
+            val tasks = listTasksOnDisplaySync(desktopDisplayId).take(layout.windowCount)
+            if (tasks.isEmpty()) {
+                postResult(onDone, false, "Đã chọn ${layout.label}. Mở ứng dụng trên desktop rồi chạm lại để xếp.")
+                return@launch
+            }
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            runCatching { desktop.getRealMetrics(metrics) }
+            val cells = DexDisplayTuning.splitCells(
+                width = metrics.widthPixels,
+                height = metrics.heightPixels,
+                taskbarPx = (48 * metrics.density).toInt(),
+                count = layout.windowCount,
+                gapPx = (8 * metrics.density).toInt()
+            )
+            val moved = tasks.zip(cells).count { (task, cell) ->
+                WirelessAdbEngine.execShellOk(
+                    "am task resize ${task.taskId} ${cell.left} ${cell.top} ${cell.right} ${cell.bottom}"
+                )
+            }
+            postResult(
+                onDone,
+                moved == tasks.size,
+                if (moved == tasks.size) {
+                    "Đã xếp $moved cửa sổ theo bố cục ${layout.label}."
+                } else {
+                    "Chỉ xếp được $moved/${tasks.size} cửa sổ. Một số ứng dụng không cho đổi kích thước."
+                }
+            )
         }
     }
 

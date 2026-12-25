@@ -57,6 +57,8 @@ import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexAppCompatibilityFilter
 import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.dex.ExternalDisplayManager
+import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -64,6 +66,10 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.pow
+import vn.chrelay.dexbpersonal2.core.ipc.RemoteInputKind
+
+/** Số pixel cuộn trên bàn di tương đương một nấc bánh xe chuột. */
+private const val WHEEL_STEP_PX = 60f
 
 /**
  * View bắt chuột ngoài (USB-C Hub / Bluetooth) & triệt tiêu 100% con trỏ trên màn hình điện thoại:
@@ -183,6 +189,8 @@ fun TouchpadModeOverlay(
     var showQuickDockSheet by remember { mutableStateOf(false) }
     var hasTouchedOnce by remember { mutableStateOf(false) }
     var isHoldingDrag by remember { mutableStateOf(false) }
+    var showTypingBar by remember { mutableStateOf(false) }
+    var remoteDragging by remember { mutableStateOf(false) }
     var activeTouchPoint by remember { mutableStateOf<Offset?>(null) }
     var pointerCaptureActive by remember { mutableStateOf(false) }
     var captureHostView by remember { mutableStateOf<DexHardwareMouseCaptureView?>(null) }
@@ -241,12 +249,18 @@ fun TouchpadModeOverlay(
                 cursorXNorm = (cursorXNorm + dxPx / targetW).coerceIn(0f, 1f)
                 cursorYNorm = (cursorYNorm + dyPx / targetH).coerceIn(0f, 1f)
             }
+            if (remoteDragging) DexbRemote.pointer(RemoteInputKind.DRAG_MOVE, cursorXNorm, cursorYNorm)
             onCursorMove(cursorXNorm, cursorYNorm)
         }
     }
 
     val performDragHold: (Boolean) -> Unit = remember {
-        { active ->
+        performDragHold@{ active ->
+            if (remoteDragging || (active && DexbRemote.isRunning)) {
+                DexbRemote.pointer(if (active) RemoteInputKind.DRAG_START else RemoteInputKind.DRAG_END, cursorXNorm, cursorYNorm)
+                remoteDragging = active
+                return@performDragHold
+            }
             val handledByDex = onCursorDragHold(active)
             if (!handledByDex || !active) {
                 FlipControlAccessibilityService.setSystemDragHold(active)
@@ -255,7 +269,13 @@ fun TouchpadModeOverlay(
     }
 
     val performSelectAction: () -> Unit = remember(targetMouseDisplayId) {
-        {
+        performSelect@{
+            // Chạm đúp thành hai lần chạm liên tiếp, ứng dụng trên desktop tự nhận ra.
+            if (DexbRemote.pointer(RemoteInputKind.TAP, cursorXNorm, cursorYNorm)) {
+                lastSingleTapTimeMs = System.currentTimeMillis()
+                CoverWorkspaceService.pulseOverlayCursorClick()
+                return@performSelect
+            }
             val now = System.currentTimeMillis()
             val isDoubleTap = (now - lastSingleTapTimeMs) in 35L..220L
             lastSingleTapTimeMs = if (isDoubleTap) 0L else now
@@ -286,7 +306,8 @@ fun TouchpadModeOverlay(
     }
 
     val performContextAction: () -> Unit = remember(targetMouseDisplayId) {
-        {
+        performContext@{
+            if (DexbRemote.pointer(RemoteInputKind.SECONDARY_CLICK, cursorXNorm, cursorYNorm)) return@performContext
             val dexMenu = onCursorRightClick()
             if (!dexMenu) {
                 val accOk = FlipControlAccessibilityService.longPressAtSystemCursor()
@@ -302,10 +323,15 @@ fun TouchpadModeOverlay(
     }
 
     val performScroll: (Float, Float) -> Unit = remember(naturalScrolling, rotatePad90, targetMouseDisplayId) {
-        { rawDx, rawDy ->
+        performScroll@{ rawDx, rawDy ->
             val sx = if (rotatePad90) rawDy else rawDx
             val sy = if (rotatePad90) -rawDx else rawDy
             val dir = if (naturalScrolling) 1f else -1f
+            val sent = DexbRemote.pointer(
+                RemoteInputKind.SCROLL, cursorXNorm, cursorYNorm,
+                scrollX = -sx * dir / WHEEL_STEP_PX, scrollY = sy * dir / WHEEL_STEP_PX
+            )
+            if (sent) return@performScroll
             val dexScrolled = onCursorScroll(sx * dir, sy * dir)
             if (!dexScrolled) {
                 val accOk = FlipControlAccessibilityService.scrollAtSystemCursor(sx * dir, sy * dir)
@@ -339,7 +365,11 @@ fun TouchpadModeOverlay(
     }
 
     val toggleDexKeyboard: () -> Unit = remember(targetMouseDisplayId, floatingKbActive, appSettings.keyboardVietnameseTelex) {
-        {
+        toggleKeyboard@{
+            if (DexbRemote.isRunning) {
+                showTypingBar = !showTypingBar
+                return@toggleKeyboard
+            }
             val toggled = FlipControlAccessibilityService.toggleFloatingKeyboard(targetMouseDisplayId)
             if (toggled) {
                 subtleStatusText = if (!floatingKbActive) "Bàn phím DeX (${if (appSettings.keyboardVietnameseTelex) "VI" else "EN"})" else "Đã ẩn bàn phím DeX"
@@ -365,6 +395,7 @@ fun TouchpadModeOverlay(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 runCatching { captureHostView?.releasePointerCapture() }
             }
+            CoverWorkspaceService.setOverlayMouseVisible(false)
             FlipControlAccessibilityService.setSystemMouseVisible(false)
         }
     }
@@ -1093,6 +1124,13 @@ fun TouchpadModeOverlay(
                 }
             }
         }
+
+        if (showTypingBar) {
+            DexTypingBar(
+                onClose = { showTypingBar = false },
+                modifier = Modifier.align(Alignment.BottomCenter).imePadding().padding(12.dp)
+            )
+        }
     }
 
     // =========================================================================
@@ -1217,13 +1255,13 @@ fun TouchpadModeOverlay(
                             onOpenWirelessAdb()
                         }
                         SamsungGuideActionPill(
-                            "DeX Gốc (FlipEx)",
+                            "Mở Samsung DeX",
                             Icons.Outlined.DesktopWindows,
                             false,
                             Modifier.weight(1f)
                         ) {
                             showGestureGuideDialog = false
-                            WirelessAdbEngine.launchNativeSamsungDexLauncherAsync(targetMouseDisplayId) { _, msg ->
+                            DexbEngineManager.get(context).openDesktop { msg ->
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
                         }

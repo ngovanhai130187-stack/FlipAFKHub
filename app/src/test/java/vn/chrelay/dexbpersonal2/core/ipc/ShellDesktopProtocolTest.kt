@@ -12,9 +12,12 @@ class ShellDesktopProtocolTest {
 
     @Test
     fun virtualDisplayFlagsMatchTrustedSystemDecorationsSpec() {
-        // PUBLIC (0x1) | SUPPORTS_TOUCH (0x40) | DESTROY_CONTENT_ON_REMOVAL (0x100) | TRUSTED (0x400) | SHOULD_SHOW_SYSTEM_DECORATIONS (0x20000)
-        assertEquals(0x20541, ShellDesktopProtocol.VIRTUAL_DISPLAY_FLAGS)
-        assertEquals(132417, ShellDesktopProtocol.VIRTUAL_DISPLAY_FLAGS)
+        for (flags in ShellDesktopProtocol.VIRTUAL_DISPLAY_FLAG_SETS) {
+            assertTrue("PUBLIC", flags and (1 shl 0) != 0)
+            assertTrue("OWN_CONTENT_ONLY", flags and (1 shl 3) != 0)
+            assertTrue("SHOULD_SHOW_SYSTEM_DECORATIONS", flags and (1 shl 9) != 0)
+            assertTrue("TRUSTED", flags and (1 shl 10) != 0)
+        }
     }
 
     @Test
@@ -24,14 +27,6 @@ class ShellDesktopProtocolTest {
         assertNull(ShellDesktopProtocol.parsePairingReply("12345", 41000)) // only 5 digits
         assertNull(ShellDesktopProtocol.parsePairingReply("123456", 0)) // no discovered port
         assertNull(ShellDesktopProtocol.parsePairingReply("99999 123456", 0)) // invalid port > 65535
-    }
-
-    @Test
-    fun shouldFallbackToPresentationCatchesMirroringFailures() {
-        assertTrue(ShellDesktopProtocol.shouldFallbackToPresentation("Display reports canHostTasks false"))
-        assertTrue(ShellDesktopProtocol.shouldFallbackToPresentation("One UI chưa bật cửa sổ tự do."))
-        assertTrue(ShellDesktopProtocol.shouldFallbackToPresentation("SecurityException: untrusted display"))
-        assertFalse(ShellDesktopProtocol.shouldFallbackToPresentation("All good"))
     }
 
     @Test
@@ -82,37 +77,6 @@ class ShellDesktopProtocolTest {
     }
 
     @Test
-    fun desktopLauncherCandidates_neverPicksResolverOrOtherLaunchers() {
-        // Kết quả thật khi máy có nhiều ứng dụng nhận SECONDARY_HOME
-        val out = """
-            2 activities found:
-              Activity #0:
-                priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
-                android/com.android.internal.app.ResolverActivity
-              Activity #1:
-                priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
-                com.example.launcher/.SecondaryLauncher
-              Activity #2:
-                com.sec.android.app.launcher/com.sec.android.app.launcher.NewSecondaryLauncher
-        """.trimIndent()
-        assertEquals(
-            listOf(
-                ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER,
-                "com.sec.android.app.launcher/com.sec.android.app.launcher.NewSecondaryLauncher"
-            ),
-            ShellDesktopProtocol.desktopLauncherCandidates(out)
-        )
-        assertEquals(
-            listOf(ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER),
-            ShellDesktopProtocol.desktopLauncherCandidates("android/com.android.internal.app.ResolverActivity")
-        )
-        assertEquals(
-            listOf(ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER),
-            ShellDesktopProtocol.desktopLauncherCandidates(null)
-        )
-    }
-
-    @Test
     fun isDesktopHome_rejectsResolverActivity() {
         assertTrue(ShellDesktopProtocol.isDesktopHome(ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER))
         assertFalse(ShellDesktopProtocol.isDesktopHome("android/com.android.internal.app.ResolverActivity"))
@@ -135,5 +99,14 @@ class ShellDesktopProtocolTest {
         assertEquals(VerifiedDexMode.MIRRORING_ONLY, ShellDesktopProtocol.resolveVerifiedMode(5, leftover))
         val live = leftover.copy(sessionKind = "VIRTUAL_0x20541", virtualDisplayId = 22)
         assertEquals(VerifiedDexMode.DEX_ACTIVE_VIRTUAL, ShellDesktopProtocol.resolveVerifiedMode(5, live))
+    }
+
+    @Test
+    fun fallbackDesktopIsNeverReportedAsSamsungDex() {
+        assertEquals(ShellOpenOutcome.FallbackActive(9), ShellDesktopProtocol.parseOpenResult("DESKTOP_PIXDESK_OK:9:x/.Y"))
+        val shown = ShellDesktopProtocol.parsePresentResult("DESKTOP_PIXDESK_OK:9:x/.Y") as ShellPresentOutcome.VirtualActive
+        assertTrue(shown.isFallback)
+        val diag = DexSessionDiagnostics(sessionKind = "PIXDESK_FALLBACK", virtualDisplayId = 9)
+        assertEquals(VerifiedDexMode.DEX_ACTIVE_FALLBACK, ShellDesktopProtocol.resolveVerifiedMode(5, diag))
     }
 }

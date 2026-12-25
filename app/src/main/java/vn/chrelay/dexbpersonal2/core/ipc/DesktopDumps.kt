@@ -1,0 +1,116 @@
+package vn.chrelay.dexbpersonal2.core.ipc
+
+import kotlin.math.roundToInt
+
+/** Kích thước vẽ desktop; [scaled] = true khi nhỏ hơn độ phân giải thật của màn rời. */
+data class DesktopSize(val width: Int, val height: Int, val scaled: Boolean)
+
+/** Desk (nhóm cửa sổ của Android 16) trên một màn hình; -1 nghĩa là không có. */
+data class DeskState(val deskId: Int, val activeDeskId: Int)
+
+/** Đọc kết quả `dumpsys`/`wm shell dump` và các phép tính cho phiên desktop. Thuần Kotlin để test được trên JVM. */
+object DesktopDumps {
+
+    /** Từ One UI 8.5, DisplayManager của Samsung chỉ cho màn rời phản chiếu nên desktop phải chạy trên màn ảo. */
+    const val ONE_UI_MIRROR_ONLY = 80_500
+    const val DEX_DPI = 160
+    private const val DEX_MAX_LINES = 1080
+
+    private val ACTIVITY_REGEX = Regex("""ActivityRecord\{\S+ u\d+ ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)""")
+
+    /**
+     * Activity đầu tiên của task màn hình chính (`type=home`) trên [displayId], hoặc null nếu màn đó không có.
+     * Chỉ đọc danh sách theo màn hình ở đầu bản dump: phần "ActivityTaskSupervisor state" phía sau liệt kê lại
+     * cả task của điện thoại nên dễ báo nhầm màn đang phản chiếu là đã có desktop.
+     */
+    fun homeOnDisplay(dump: String, displayId: Int): String? {
+        var inHome = false
+        var homeSeen = false
+        for (line in displaySection(dump, displayId)) {
+            val text = line.trim()
+            if (text.startsWith("* Task{") || text.startsWith("Task{")) {
+                inHome = "type=home" in text
+                homeSeen = homeSeen || inHome
+            }
+            if (inHome) ACTIVITY_REGEX.find(text)?.let { return it.groupValues[1] }
+        }
+        return if (homeSeen) "" else null
+    }
+
+    /** `true` khi [component] có Activity trong danh sách của [displayId]. */
+    fun hasActivity(dump: String, displayId: Int, packageName: String): Boolean =
+        displaySection(dump, displayId).any { line ->
+            ACTIVITY_REGEX.find(line)?.groupValues?.get(1)?.startsWith("$packageName/") == true
+        }
+
+    /** Tiêu đề màn hình và các dòng Task, đủ để biết app nào nằm trên màn nào. */
+    fun taskSummary(dump: String, maxLines: Int = 60): List<String> =
+        dump.lineSequence()
+            .takeWhile { !it.startsWith("ActivityTaskSupervisor") }
+            .map { it.trim() }
+            .filter { it.startsWith("Display #") || it.startsWith("* Task{") || it.startsWith("* Hist") }
+            .take(maxLines)
+            .toList()
+
+    private fun displaySection(dump: String, displayId: Int): List<String> {
+        val header = "Display #$displayId "
+        val out = ArrayList<String>()
+        var inside = false
+        for (line in dump.lineSequence()) {
+            if (line.isBlank()) continue
+            when {
+                line.trim().startsWith("Display #") -> {
+                    if (inside) break
+                    inside = line.trim().startsWith(header)
+                }
+                !line[0].isWhitespace() -> if (inside) break
+                inside -> out.add(line)
+            }
+        }
+        return out
+    }
+
+    fun deskState(dump: String, displayId: Int): DeskState {
+        var inside = false
+        var desk = -1
+        var active = -1
+        for (raw in dump.lineSequence()) {
+            val line = raw.trim()
+            if (line == "Display #$displayId:") {
+                inside = true
+                continue
+            }
+            if (!inside) continue
+            if (line.startsWith("Display #") || line.startsWith("activeTasksListeners")) break
+            if (line.startsWith("Desk #") && desk < 0) {
+                desk = line.removePrefix("Desk #").takeWhile(Char::isDigit).toIntOrNull() ?: -1
+            }
+            if (line.startsWith("activeDesk")) {
+                active = line.substringAfter('=', "").trim().toIntOrNull() ?: -1
+            }
+        }
+        return DeskState(desk, active)
+    }
+
+    /** Như DeX thật: màn trên 1080p được vẽ ở 1080 dòng rồi phóng lên, màn nhỏ hơn giữ nguyên. */
+    fun desktopSize(width: Int, height: Int): DesktopSize {
+        val shortSide = minOf(width, height)
+        if (shortSide <= DEX_MAX_LINES) return DesktopSize(width and 1.inv(), height and 1.inv(), false)
+        val scale = DEX_MAX_LINES / shortSide.toFloat()
+        return DesktopSize(
+            (width * scale).roundToInt() and 1.inv(),
+            (height * scale).roundToInt() and 1.inv(),
+            true
+        )
+    }
+
+    /** Mật độ Samsung lưu cho desktop ngoài; ngoài khoảng hợp lý thì dùng 160 như DeX mặc định. */
+    fun desktopDpi(setting: String?): Int = setting?.trim()?.toIntOrNull()?.takeIf { it in 120..320 } ?: DEX_DPI
+
+    fun oneUiName(version: Int): String =
+        if (version <= 0) "không rõ" else "${version / 10_000}.${version / 100 % 100}"
+
+    /** Component ở dòng cuối của `cmd package resolve-activity --brief`. */
+    fun resolvedComponent(output: String?): String =
+        output.orEmpty().lines().map { it.trim() }.lastOrNull { '/' in it && ' ' !in it }.orEmpty()
+}

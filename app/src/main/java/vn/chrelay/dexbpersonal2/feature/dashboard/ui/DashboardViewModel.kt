@@ -98,7 +98,6 @@ class DashboardViewModel(
     fun toggleAutoOpenDex(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository?.setAutoOpenDexEnabled(enabled)
-            automationRepository?.syncMonitorServiceState(enabled)
             feedbackFlow.value = (if (enabled) "Đã bật: Tự chuyển sang Samsung DeX khi kết nối màn rời/TV." else "Đã tắt tự chuyển DeX.") to null
         }
     }

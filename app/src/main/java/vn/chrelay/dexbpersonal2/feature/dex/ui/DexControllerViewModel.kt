@@ -53,7 +53,7 @@ class DexControllerViewModel(
     fun startAutoMode() {
         viewModelScope.launch {
             banner.value = null to false
-            val res = dexControllerRepository.startDesktop(forceVirtual = false)
+            val res = dexControllerRepository.startDesktop()
             banner.value = if (res.isSuccess) {
                 (res.getOrNull() to false)
             } else {

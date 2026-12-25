@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.cover.AppDisplayProfileStore
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
@@ -71,6 +72,7 @@ import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.PixdeskPowerController
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.SystemAutoRotate
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
@@ -84,6 +86,7 @@ import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
 import com.flipafk.hub.ui.pixdesk.PixdeskApp
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -168,8 +171,14 @@ class MainActivity : ComponentActivity() {
         }
         configureCoverWindowEdgeToEdge(initialProfile?.isCompactCover == true)
 
-        coverAutoRotateOn = initSettings.coverAutoRotateEnabled
-        coverManualRotDeg = if (initSettings.coverAutoRotateEnabled) 0 else ((initSettings.coverRotationDegrees % 360) + 360) % 360
+        runCatching { SystemAutoRotate.start(applicationContext) }
+        SystemAutoRotate.policyOf(AppRepository.settingsFlow.value).let {
+            coverAutoRotateOn = it.autoSensor
+            coverManualRotDeg = it.manualDegrees
+        }
+        lifecycleScope.launch {
+            SystemAutoRotate.coverPolicyFlow.collect { applyMainCoverOrientation(it.autoSensor, it.manualDegrees) }
+        }
         orientationListener = object : OrientationEventListener(this) {
             override fun onOrientationChanged(orientation: Int) {
                 if (!coverAutoRotateOn || orientation == ORIENTATION_UNKNOWN) return
@@ -214,7 +223,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             runCatching { refreshDisplayAndRouting(force = true) }
-            runCatching { applyMainCoverOrientation(initSettings.coverAutoRotateEnabled, 0) }
+            runCatching { applyMainCoverOrientation(coverAutoRotateOn, coverManualRotDeg) }
             runCatching { requestNotificationPermissionIfNeeded() }
         }
 
@@ -503,6 +512,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         runCatching { refreshDisplayAndRouting(force = true) }
+        runCatching { SystemAutoRotate.start(applicationContext) }
         runCatching { syncOrientationSensorState() }
         if (isEnabled) {
             runCatching { ensureCoverKeepAliveServiceIfEnabled() }
@@ -608,13 +618,9 @@ class MainActivity : ComponentActivity() {
         val isCover = displayProfileState.value?.isCompactCover == true
         if (!isCover) {
             coverFallbackRotation.intValue = 0
-            val targetOrientation = if (autoSensor) {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-            if (requestedOrientation != targetOrientation) {
-                runCatching { requestedOrientation = targetOrientation }
+            // Màn trong: để hệ thống tự quyết theo nút Tự xoay / khóa xoay của máy, app không ép hướng nào.
+            if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                runCatching { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
             }
             return
         }
@@ -633,7 +639,7 @@ class MainActivity : ComponentActivity() {
             Surface.ROTATION_270 -> 270
             else -> 0
         }
-        coverFallbackRotation.intValue = ((desiredDeg - sysDeg) % 360 + 360) % 360
+        coverFallbackRotation.intValue = SystemAutoRotate.remainingRotation(desiredDeg, sysDeg)
     }
 
     /**
@@ -690,6 +696,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshDisplayAndRouting(force: Boolean = false) {
+        // Hệ thống có thể xoay 180° mà không báo đổi cấu hình -> luôn tính lại phần app cần tự xoay.
+        if (displayProfileState.value?.isCompactCover == true) {
+            updateMainCoverRotation(if (coverAutoRotateOn) lastCoverSensorDeg else coverManualRotDeg)
+        }
         val topologySig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" }
         if (!force && topologySig == lastDisplayTopologySig && displayProfileState.value != null) {
             return

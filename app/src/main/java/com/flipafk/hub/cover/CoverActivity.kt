@@ -29,6 +29,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
@@ -37,6 +38,7 @@ import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.SystemAutoRotate
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
@@ -48,6 +50,7 @@ import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
+import kotlinx.coroutines.launch
 
 /**
  * Activity chuyên biệt chạy mặc định thay thế Good Lock trên Màn hình ngoài Flex Window (720×748):
@@ -163,7 +166,10 @@ class CoverActivity : ComponentActivity() {
                 dexb2.tryAutoConnectPreferredBackend()
             }
             runCatching { refreshProfile(force = true) }
-            runCatching { applyCoverOrientationPolicy(initialSettings.coverAutoRotateEnabled, initialSettings.coverRotationDegrees) }
+            runCatching { SystemAutoRotate.start(applicationContext) }
+            lifecycleScope.launch {
+                SystemAutoRotate.coverPolicyFlow.collect { applyCoverOrientationPolicy(it.autoSensor, it.manualDegrees) }
+            }
         }
 
         setContent {
@@ -312,6 +318,7 @@ class CoverActivity : ComponentActivity() {
             dexb2.tryAutoConnectPreferredBackend()
         }
         runCatching { refreshProfile(force = true) }
+        runCatching { SystemAutoRotate.start(applicationContext) }
         val latest = runCatching { appRepository.loadPixdeskSettings() }.getOrDefault(com.flipafk.hub.model.PixdeskSettings())
         runCatching { applyCoverOrientationPolicy(latest.coverAutoRotateEnabled, latest.coverRotationDegrees) }
         if (!coverServiceStartedOnce && latest.pixdeskEnabled) {

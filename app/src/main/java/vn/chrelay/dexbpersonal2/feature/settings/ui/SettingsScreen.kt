@@ -96,16 +96,10 @@ fun SettingsScreen(
                 }
 
                 CompactSettingsSwitch(
-                    title = "Ưu tiên Virtual 0x20541 (Z Flip 5)",
-                    subtitle = "Thoát hẳn chế độ phản chiếu trên HDMI & TV Smart View",
+                    title = "Luôn mở DeX bằng màn ảo",
+                    subtitle = "Chỉ bật khi cách tự động không chạy",
                     checked = prefs.preferVirtualPresentation,
                     onCheckedChange = { viewModel.setPreferVirtualPresentation(it) }
-                )
-                CompactSettingsSwitch(
-                    title = "Tự khôi phục màn hình khi rút cáp",
-                    subtitle = "Hoàn trả sạch cài đặt hệ thống khi ngắt màn rời",
-                    checked = prefs.autoRestoreOnDisconnect,
-                    onCheckedChange = { viewModel.setAutoRestoreOnDisconnect(it) }
                 )
             }
         }

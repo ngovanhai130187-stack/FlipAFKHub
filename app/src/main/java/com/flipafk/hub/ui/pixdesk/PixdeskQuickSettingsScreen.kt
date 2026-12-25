@@ -147,7 +147,6 @@ fun PixdeskQuickSettingsScreen(
             onClick = {
                 val nextAuto = !settings.coverAutoRotateEnabled
                 quickActions.setAutoRotateDirect(nextAuto, onOpenPermissionWizard)
-                onUpdateSettings(settings.copy(coverAutoRotateEnabled = nextAuto, coverRotationDegrees = 0))
                 onRefreshToggles()
                 Toast.makeText(
                     context,
@@ -913,32 +912,26 @@ fun PixdeskQuickSettingsScreen(
                 // 2. Thanh kéo Thay đổi giao diện / DPI màn hình rời One UI 9 DeX (160 - 360 dpi)
                 SliderStepperBlock(
                     title = "Giao diện / DPI One UI 9 DeX",
-                    valueText = "${settings.desktopDpi} dpi",
+                    valueText = if (settings.autoFitDesktopScreen) "Tự động" else "${settings.desktopDpi} dpi",
                     value = settings.desktopDpi.toFloat(),
                     valueRange = 160f..360f,
                     isDark = isDark,
                     onValueChange = { next ->
                         val dpi = next.toInt().coerceIn(160, 360)
-                        onUpdateSettings(settings.copy(desktopDpi = dpi))
+                        onUpdateSettings(settings.copy(desktopDpi = dpi, autoFitDesktopScreen = false))
                     },
                     onValueChangeFinished = {
-                        displayProfile.externalDisplayId?.let { extId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(extId, settings.desktopDpi)
-                        }
+                        com.flipafk.hub.dexb.DexbEngineManager.get(context).reapplyDesktopScale()
                     },
                     onMinus = {
                         val dpi = (settings.desktopDpi - 12).coerceIn(160, 360)
-                        onUpdateSettings(settings.copy(desktopDpi = dpi))
-                        displayProfile.externalDisplayId?.let { extId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(extId, dpi)
-                        }
+                        onUpdateSettings(settings.copy(desktopDpi = dpi, autoFitDesktopScreen = false))
+                        com.flipafk.hub.dexb.DexbEngineManager.get(context).reapplyDesktopScale()
                     },
                     onPlus = {
                         val dpi = (settings.desktopDpi + 12).coerceIn(160, 360)
-                        onUpdateSettings(settings.copy(desktopDpi = dpi))
-                        displayProfile.externalDisplayId?.let { extId ->
-                            WirelessAdbEngine.applyDisplayDensityAsync(extId, dpi)
-                        }
+                        onUpdateSettings(settings.copy(desktopDpi = dpi, autoFitDesktopScreen = false))
+                        com.flipafk.hub.dexb.DexbEngineManager.get(context).reapplyDesktopScale()
                     }
                 )
 

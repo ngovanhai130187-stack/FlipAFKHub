@@ -26,13 +26,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.R
+import com.flipafk.hub.data.SessionCloser
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.WindowSessionCard
+import com.flipafk.hub.ui.rememberCloseAllButton
 
 /**
  * Màn hình Đa nhiệm / Cửa sổ đang mở (khớp Ảnh 4):
  * - Các thẻ ứng dụng/phiên làm việc dạng card ngang có nút X góc phải trên, icon lớn, tên app đậm, nhãn ngữ cảnh ("Ở màn trong" / "Ở màn ngoài Flex")
- * - Nút viên thuốc "Đóng tất cả" ở giữa phía dưới
+ * - Nút viên thuốc ở giữa phía dưới: "Đóng tất cả" khi đóng thật được, "Xóa danh sách" khi chưa kết nối Gỡ lỗi Wi-Fi
  */
 @Composable
 fun PixdeskWindowsScreen(
@@ -40,6 +42,7 @@ fun PixdeskWindowsScreen(
     appsByPackage: Map<String, AppItem>,
     isDark: Boolean,
     taskScalePercent: Int = 100,
+    adbConnected: Boolean,
     onResumeSession: (WindowSessionCard) -> Unit,
     onCloseSession: (String) -> Unit,
     onCloseAll: () -> Unit
@@ -99,7 +102,7 @@ fun PixdeskWindowsScreen(
                         ) {
                             Icon(
                                 Icons.Outlined.Close,
-                                contentDescription = "Đóng thẻ",
+                                contentDescription = SessionCloser.closeOneLabel(adbConnected),
                                 modifier = Modifier.size((16f * scale).dp),
                                 tint = textSub
                             )
@@ -153,17 +156,18 @@ fun PixdeskWindowsScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            // Nút "Đóng tất cả" ở giữa phía dưới giống Ảnh 4
+            // Nút đóng tất cả / xóa danh sách ở giữa phía dưới giống Ảnh 4
+            val closeAll = rememberCloseAllButton(adbConnected, onConfirmed = onCloseAll)
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(24.dp))
                     .background(cardBg)
-                    .clickable(onClick = onCloseAll)
+                    .clickable(onClick = closeAll.onClick)
                     .padding(horizontal = 24.dp, vertical = 11.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Đóng tất cả",
+                    text = closeAll.label,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = textMain

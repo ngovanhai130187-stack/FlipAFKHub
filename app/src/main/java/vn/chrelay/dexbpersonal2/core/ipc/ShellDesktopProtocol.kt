@@ -8,12 +8,18 @@ import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 sealed interface ShellOpenOutcome {
     data class DirectActive(val displayId: Int, val topComponent: String) : ShellOpenOutcome
     data class VirtualAlreadyActive(val virtualDisplayId: Int, val topComponent: String) : ShellOpenOutcome
+    /** Desktop của Pixdesk đang chạy vì One UI không mở màn hình chính DeX. */
+    data class FallbackActive(val virtualDisplayId: Int) : ShellOpenOutcome
     data class PresentationRequired(val reason: String) : ShellOpenOutcome
     data class Error(val message: String) : ShellOpenOutcome
 }
 
 sealed interface ShellPresentOutcome {
-    data class VirtualActive(val virtualDisplayId: Int, val topComponent: String) : ShellPresentOutcome
+    data class VirtualActive(
+        val virtualDisplayId: Int,
+        val topComponent: String,
+        val isFallback: Boolean = false
+    ) : ShellPresentOutcome
     data class Error(val message: String) : ShellPresentOutcome
 }
 
@@ -29,12 +35,18 @@ object ShellDesktopProtocol {
     const val VIRTUAL_DISPLAY_NAME = "DexB Personal One UI"
 
     /**
-     * Cờ dựng Trusted VirtualDisplay chuẩn Samsung One UI Desktop (`0x20541` = 132417):
-     * PUBLIC (0x1) | SUPPORTS_TOUCH (0x40) | DESTROY_CONTENT_ON_REMOVAL (0x100) |
-     * TRUSTED (0x400) | SHOULD_SHOW_SYSTEM_DECORATIONS (0x20000).
+     * Các bộ cờ màn ảo, thử lần lượt. Bộ đầu có SHOULD_SHOW_SYSTEM_DECORATIONS (1 shl 9) nên Android tự mở màn hình
+     * chính, hình nền và thanh tác vụ; OWN_CONTENT_ONLY (1 shl 3) bảo đảm không bao giờ phản chiếu điện thoại.
      */
-    const val VIRTUAL_DISPLAY_FLAGS = 0x20541
+    val VIRTUAL_DISPLAY_FLAG_SETS = listOf(
+        (1 shl 0) or (1 shl 1) or (1 shl 3) or (1 shl 6) or (1 shl 9) or (1 shl 10) or
+            (1 shl 11) or (1 shl 12) or (1 shl 13) or (1 shl 14) or (1 shl 15),
+        // Bộ tối thiểu cho máy từ chối các cờ nhóm màn hình và luôn mở khóa.
+        (1 shl 0) or (1 shl 3) or (1 shl 6) or (1 shl 9) or (1 shl 10)
+    )
 
+    const val FALLBACK_OK_PREFIX = "DESKTOP_PIXDESK_OK"
+    const val KIND_FALLBACK = "PIXDESK_FALLBACK"
     const val DIRECT_OK_PREFIX = "DESKTOP_DIRECT_OK"
     const val VIRTUAL_OK_PREFIX = "DESKTOP_VIRTUAL_OK"
     const val PRESENTATION_REQUIRED_PREFIX = "PRESENTATION_REQUIRED"
@@ -73,42 +85,7 @@ object ShellDesktopProtocol {
         }
     }
 
-    /**
-     * Nhận diện các tình huống màn hình ngoài HDMI hoặc TV Smart View / Miracast từ chối host task trực tiếp
-     * (khiến hệ thống chỉ phản chiếu) để tự động chuyển ngay sang Trusted VirtualDisplay (`0x20541`).
-     */
-    fun shouldFallbackToPresentation(errorMessage: String?): Boolean {
-        if (errorMessage.isNullOrBlank()) return false
-        val lower = errorMessage.lowercase()
-        return lower.contains("canhosttasks") ||
-            lower.contains("chưa bật cửa sổ tự do") ||
-            lower.contains("chế độ cửa sổ chưa được hỗ trợ") ||
-            lower.contains("securityexception") ||
-            lower.contains("not allowed") ||
-            lower.contains("mirror") ||
-            lower.contains("secondary_home") ||
-            lower.contains("unable to resolve") ||
-            lower.contains("does not support") ||
-            lower.contains("cannot launch") ||
-            lower.contains("display is private") ||
-            lower.contains("untrusted")
-    }
-
     private val DESKTOP_HOME_PACKAGES = setOf("com.sec.android.app.launcher", "com.sec.android.app.desktoplauncher")
-    private val COMPONENT_REGEX = Regex("^[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+$")
-
-    /**
-     * Chọn launcher desktop từ kết quả `cmd package query-activities --brief`, tốt nhất đứng trước.
-     * Khi máy có nhiều ứng dụng nhận `SECONDARY_HOME`, Android trả về hộp chọn `android/…ResolverActivity`;
-     * mở nó sẽ để màn ảo trống và màn rời chỉ phản chiếu điện thoại, nên chỉ nhận launcher của Samsung.
-     */
-    fun desktopLauncherCandidates(queryOutput: String?): List<String> {
-        val found = queryOutput.orEmpty().lines()
-            .map { it.trim() }
-            .filter { COMPONENT_REGEX.matches(it) && it.substringBefore('/') in DESKTOP_HOME_PACKAGES }
-            .sortedByDescending { it.contains("SecondaryLauncher") }
-        return (listOf(DEFAULT_SECONDARY_LAUNCHER) + found).distinct()
-    }
 
     /** `true` khi [component] thật sự là màn chính desktop, không phải hộp chọn ứng dụng hay chính Pixdesk. */
     fun isDesktopHome(component: String?): Boolean =
@@ -124,6 +101,9 @@ object ShellDesktopProtocol {
             val parts = text.split(':', limit = 3)
             val vdId = parts.getOrNull(1)?.toIntOrNull() ?: -1
             if (vdId > 0) return ShellOpenOutcome.VirtualAlreadyActive(vdId, parts.getOrNull(2).orEmpty())
+        }
+        if (text.startsWith(FALLBACK_OK_PREFIX)) {
+            return ShellOpenOutcome.FallbackActive(text.split(':', limit = 3).getOrNull(1)?.toIntOrNull() ?: -1)
         }
         if (text.startsWith(DIRECT_OK_PREFIX)) {
             val parts = text.split(':', limit = 3)
@@ -142,18 +122,20 @@ object ShellDesktopProtocol {
     fun resolveVerifiedMode(displayId: Int, diag: DexSessionDiagnostics): VerifiedDexMode = when {
         displayId <= 0 -> VerifiedDexMode.NO_DISPLAY
         diag.sessionKind == "VIRTUAL_0x20541" && diag.virtualDisplayId > 0 -> VerifiedDexMode.DEX_ACTIVE_VIRTUAL
+        diag.sessionKind == KIND_FALLBACK && diag.virtualDisplayId > 0 -> VerifiedDexMode.DEX_ACTIVE_FALLBACK
         diag.sessionKind == "DIRECT_FREEFORM" -> VerifiedDexMode.DEX_ACTIVE_DIRECT
         else -> VerifiedDexMode.MIRRORING_ONLY
     }
 
     fun parsePresentResult(raw: String?): ShellPresentOutcome {
         val text = raw?.trim().orEmpty()
-        if (text.startsWith(VIRTUAL_OK_PREFIX)) {
+        val isFallback = text.startsWith(FALLBACK_OK_PREFIX)
+        if (isFallback || text.startsWith(VIRTUAL_OK_PREFIX)) {
             val parts = text.split(':', limit = 3)
             val vdId = parts.getOrNull(1)?.toIntOrNull() ?: -1
             val topComp = parts.getOrNull(2).orEmpty()
             return if (vdId > 0) {
-                ShellPresentOutcome.VirtualActive(vdId, topComp)
+                ShellPresentOutcome.VirtualActive(vdId, topComp, isFallback)
             } else {
                 ShellPresentOutcome.Error("VirtualDisplay không hợp lệ ($text).")
             }

@@ -335,14 +335,13 @@ class CoverWorkspaceService : Service() {
                 hideDexPopupHostSync()
                 hideDexBackdropOverlaySync()
                 hideSystemTaskbarSync()
-                hideOverlayMouseCursorSync()
                 runCatching {
                     val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
                     dexb.exiting = false
                     val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
                         ?: dexb.screens().firstOrNull()?.displayId
                     if (dexb.service != null && extId != null && extId > 0) {
-                        dexb.toggleDesktop(extId)
+                        dexb.ensureDesktop(extId)
                     } else {
                         val openIntent = Intent(this, MainActivity::class.java).apply {
                             setAction(MainActivity.ACTION_OPEN_DEXB_PANEL)
@@ -474,7 +473,10 @@ class CoverWorkspaceService : Service() {
         dismissDexPresentation()
         hideDexPopupHostSync()
         hideDexBackdropOverlaySync()
-        hideOverlayMouseCursorSync()
+        // Con trỏ của bàn di chuột nằm trên desktop đang chạy: chỉ gỡ khi màn đó đã mất.
+        if (overlayCursorDisplayId == Display.DEFAULT_DISPLAY || displayManager.getDisplay(overlayCursorDisplayId) == null) {
+            hideOverlayMouseCursorSync()
+        }
         hideOverlayReturnBarSync()
         hideSystemTaskbarSync()
         runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).changed() }
@@ -1690,7 +1692,7 @@ class CoverWorkspaceService : Service() {
         const val ACTION_STOP = "com.flipafk.hub.cover.STOP"
 
         @Volatile
-        var activeDexPlacement: DexWindowPlacement = DexWindowPlacement.FULLSCREEN
+        var activeDexPlacement: DexWindowPlacement = DexWindowPlacement.FLOATING
 
         @Volatile
         var activeDexPresentation: DexDesktopHost? = null

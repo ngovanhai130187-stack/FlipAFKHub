@@ -44,6 +44,7 @@ import vn.chrelay.dexbpersonal2.core.designsystem.StatusPill
 import vn.chrelay.dexbpersonal2.core.designsystem.StatusTone
 import vn.chrelay.dexbpersonal2.core.model.AutomationActionType
 import vn.chrelay.dexbpersonal2.core.model.AutomationTriggerType
+import vn.chrelay.dexbpersonal2.feature.automation.data.AutomationPolicy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,8 +59,7 @@ fun AutomationScreen(
     val sem = LocalDexbSemantics.current
 
     var ruleName by remember { mutableStateOf("") }
-    var selectedTrigger by remember { mutableStateOf(AutomationTriggerType.ON_EXTERNAL_DISPLAY_CONNECTED) }
-    var selectedAction by remember { mutableStateOf(AutomationActionType.START_ONEUI_DESKTOP) }
+    var selected by remember { mutableStateOf(AutomationPolicy.creatableRules.first()) }
     var delaySecInput by remember { mutableStateOf("1") }
 
     LazyColumn(
@@ -69,8 +69,8 @@ fun AutomationScreen(
     ) {
         item(key = "auto_rules_list") {
             OneUiSectionCard(
-                title = "Trung tâm Tự động hóa (Module F)",
-                subtitle = "Quy tắc lưu bền vững trong Room và chạy qua DisplayMonitorService",
+                title = "Tự động hóa",
+                subtitle = "Trả màn hình về mặc định khi rút cáp và ẩn bàn phím ảo khi có phím rời luôn chạy, không cần quy tắc.",
                 trailing = {
                     StatusPill(
                         label = "${ui.enabledCount}/${ui.rules.size} bật",
@@ -85,7 +85,7 @@ fun AutomationScreen(
                 }
 
                 val fmt = SimpleDateFormat("HH:mm · dd/MM", Locale.getDefault())
-                ui.rules.forEach { rule ->
+                ui.rules.filter(AutomationPolicy::isUserRule).forEach { rule ->
                     val trig = AutomationTriggerType.fromKey(rule.triggerType)
                     val act = AutomationActionType.fromKey(rule.actionType)
                     Surface(
@@ -133,7 +133,7 @@ fun AutomationScreen(
         item(key = "auto_add_rule") {
             OneUiSectionCard(
                 title = "Tạo quy tắc tự động mới",
-                subtitle = "Chọn sự kiện hệ thống thật và hành động tương ứng"
+                subtitle = "Chọn việc Pixdesk tự làm cho bạn"
             ) {
                 OutlinedTextField(
                     value = ruleName,
@@ -144,30 +144,15 @@ fun AutomationScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("Khi xảy ra sự kiện:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    AutomationTriggerType.entries.forEach { trigger ->
+                    AutomationPolicy.creatableRules.forEach { rule ->
                         FilterChip(
-                            selected = selectedTrigger == trigger,
-                            onClick = { selectedTrigger = trigger },
-                            label = { Text(trigger.labelVi, fontSize = 12.sp) }
-                        )
-                    }
-                }
-
-                Text("Thực hiện hành động:", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    AutomationActionType.entries.forEach { action ->
-                        FilterChip(
-                            selected = selectedAction == action,
-                            onClick = { selectedAction = action },
-                            label = { Text(action.labelVi, fontSize = 12.sp) }
+                            selected = selected == rule,
+                            onClick = { selected = rule },
+                            label = { Text("${rule.first.labelVi} → ${rule.second.labelVi}", fontSize = 12.sp) }
                         )
                     }
                 }
@@ -184,8 +169,8 @@ fun AutomationScreen(
                     onClick = {
                         viewModel.addRule(
                             name = ruleName,
-                            trigger = selectedTrigger,
-                            action = selectedAction,
+                            trigger = selected.first,
+                            action = selected.second,
                             delaySeconds = delaySecInput.toIntOrNull() ?: 0
                         )
                         ruleName = ""

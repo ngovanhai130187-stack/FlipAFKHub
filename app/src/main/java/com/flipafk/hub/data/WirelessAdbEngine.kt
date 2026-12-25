@@ -29,6 +29,7 @@ import android.sun.security.x509.X509CertImpl
 import android.sun.security.x509.X509CertInfo
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.model.CoverAspectPreset
 import com.flipafk.hub.service.CoverWorkspaceService
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
@@ -97,6 +98,8 @@ object WirelessAdbEngine {
     private const val KEY_DESKTOP_FLAGS = "adb_desktop_flags_on"
     private const val PRIV_KEY_FILE = "pixdesk_adb_key.pk8"
     private const val CERT_FILE = "pixdesk_adb_cert.der"
+
+    private val PACKAGE_NAME_REGEX = Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")
 
     private const val NSD_TYPE_PAIRING = "_adb-tls-pairing._tcp."
     private const val NSD_TYPE_CONNECT = "_adb-tls-connect._tcp."
@@ -980,6 +983,21 @@ object WirelessAdbEngine {
     fun setNfcEnabledDirect(enabled: Boolean): Boolean =
         execShellOk("svc nfc ${if (enabled) "enable" else "disable"}")
 
+    /**
+     * Buộc dừng một ứng dụng và chỉ trả về true khi tiến trình chính của nó không còn chạy.
+     * `am force-stop` không báo lỗi khi thất bại nên phải kiểm tra lại bằng `pidof`.
+     */
+    fun forceStopPackage(packageName: String): Boolean {
+        if (!PACKAGE_NAME_REGEX.matches(packageName)) return false
+        val stopped = execShellOk(
+            "am force-stop --user current $packageName && sleep 0.3 && ! pidof $packageName"
+        )
+        if (!stopped && !isConnected()) {
+            _state.update { it.copy(isConnected = false) }
+        }
+        return stopped
+    }
+
     fun setDndEnabledDirect(enabled: Boolean): Boolean =
         execShellOk("cmd notification set_dnd ${if (enabled) "priority" else "off"}") ||
             execShellOk("settings put global zen_mode ${if (enabled) "1" else "0"}")
@@ -1202,6 +1220,7 @@ object WirelessAdbEngine {
      * -> bấm Back / Recents / Enter / Paste trên DeX KHÔNG BAO GIỜ tác động lên màn hình điện thoại!
      */
     fun sendKeyEventOnDisplayAsync(displayId: Int, keyCode: Int, onDone: ((Boolean) -> Unit)? = null) {
+        if (DexbRemote.owns(displayId) && DexbRemote.key(keyCode) { ok -> onDone?.let { cb -> mainHandler.post { cb(ok) } } }) return
         if (!isConnected()) {
             onDone?.let { mainHandler.post { it(false) } }
             return
@@ -1217,7 +1236,8 @@ object WirelessAdbEngine {
      * Gửi ký tự ASCII trực tiếp lên màn hình [displayId] (dùng cho tiếng Anh trên DeX khi ô nhập không hỗ trợ Accessibility).
      */
     fun sendAsciiTextOnDisplayAsync(displayId: Int, text: String) {
-        if (!isConnected() || text.isEmpty()) return
+        if (text.isEmpty() || (DexbRemote.owns(displayId) && DexbRemote.text(text))) return
+        if (!isConnected()) return
         ioScope.launch {
             val displayArg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && displayId >= 0) "-d $displayId " else ""
             if (text == " ") {
@@ -1878,69 +1898,6 @@ object WirelessAdbEngine {
         return output.contains("Starting:", ignoreCase = true) ||
             output.contains("Status: ok", ignoreCase = true) ||
             output.contains("Warning: Activity not started", ignoreCase = true)
-    }
-
-    /**
-     * Kỹ thuật kích hoạt Native Samsung DeX `SecondaryLauncher` tiềm ẩn trong firmware One UI Z Flip 5
-     * (tham khảo FlipEx / LibreDeX trên GitHub):
-     * - Mở khoá các cờ desktop cho màn hình rời (KHÔNG bật `force_desktop_mode` toàn cục tránh lỗi màn trong!).
-     * - Thử khởi chạy `com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher` hoặc
-     *   `com.sec.android.app.desktoplauncher` lên đúng `--display $externalDisplayId`.
-     * - Trả `true` nếu firmware cho phép chạy Samsung DeX gốc; trả `false` để tự động dùng Pixdesk One UI 9 DeX.
-     */
-    fun launchNativeSamsungDexLauncherAsync(
-        externalDisplayId: Int,
-        onResult: (Boolean, String) -> Unit = { _, _ -> }
-    ) {
-        if (externalDisplayId == Display.DEFAULT_DISPLAY) {
-            mainHandler.post { onResult(false, "Chưa phát hiện màn hình rời để kích hoạt Samsung DeX gốc.") }
-            return
-        }
-        ioScope.launch {
-            if (!ensureConnectedFast()) {
-                mainHandler.post { onResult(false, "Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần để kích hoạt Samsung DeX gốc (kiểu FlipEx).") }
-                return@launch
-            }
-            enableTrueDesktopFlagsNow()
-            val candidates = listOf(
-                "com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher",
-                "com.sec.android.app.desktoplauncher/.Launcher",
-                "com.sec.android.app.desktoplauncher/com.android.launcher3.Launcher"
-            )
-            var launched = false
-            for (comp in candidates) {
-                val out = execShellWithFastRetry(
-                    "am start --user 0 --display $externalDisplayId -f 0x10200000 -n \"$comp\""
-                )
-                if (isAmStartSuccessful(out) && out?.contains("Must be root", ignoreCase = true) != true) {
-                    launched = true
-                    break
-                }
-            }
-            mainHandler.post {
-                if (launched) {
-                    onResult(true, "Đã kích hoạt Native Samsung DeX (SecondaryLauncher) trên màn hình rời #$externalDisplayId!")
-                } else {
-                    onResult(false, "Firmware One UI hiện tại khoá SecondaryLauncher — đang dùng Pixdesk One UI 9 DeX độc lập.")
-                }
-            }
-        }
-    }
-
-    fun enableTrueDesktopFlagsNow(): Boolean {
-        val ok1 = execShellOk("settings put global force_desktop_mode_on_external_displays 1")
-        execShellOk("settings put global hidden_api_policy 1")
-        execShellOk("settings put global force_desktop_mode 0")
-        val ok2 = execShellOk("settings put global enable_freeform_support 1")
-        val ok3 = execShellOk("settings put global force_resizable_activities 1")
-        val ok4 = execShellOk("settings put global enable_non_resizable_multi_window 1")
-        val anyOk = ok1 || ok2 || ok3 || ok4
-        if (anyOk) {
-            appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()
-                ?.putBoolean(KEY_DESKTOP_FLAGS, true)?.apply()
-            _state.update { it.copy(desktopFlagsEnabled = true) }
-        }
-        return anyOk
     }
 
     private fun buildCandidateHosts(preferredHost: String): List<String> {

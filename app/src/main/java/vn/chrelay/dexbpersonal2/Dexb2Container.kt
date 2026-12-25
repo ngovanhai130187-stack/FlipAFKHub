@@ -5,6 +5,10 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import vn.chrelay.dexbpersonal2.core.database.DexbDatabase
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
@@ -60,7 +64,7 @@ class Dexb2Container private constructor(val appContext: Context) {
         monitorRepository = monitorRepository
     )
 
-    val dexControllerRepository: DexControllerRepository = DexControllerRepositoryImpl(
+    private val dexControllerImpl = DexControllerRepositoryImpl(
         context = appContext,
         preferencesDataStore = preferencesDataStore,
         wirelessAdbRepository = wirelessAdbRepository,
@@ -69,11 +73,14 @@ class Dexb2Container private constructor(val appContext: Context) {
         monitorRepository = monitorRepository
     )
 
+    val dexControllerRepository: DexControllerRepository = dexControllerImpl
+
     val automationRepository: AutomationRepository = AutomationRepositoryImpl(
         context = appContext,
         ruleDao = database.automationRuleDao(),
         preferencesDataStore = preferencesDataStore,
         dexControllerRepository = dexControllerRepository,
+        displayRepository = displayRepository,
         monitorRepository = monitorRepository
     )
 
@@ -93,15 +100,20 @@ class Dexb2Container private constructor(val appContext: Context) {
     )
 
     init {
+        dexControllerImpl.autoStartHandler = automationRepository::autoStartDex
         // Khi phát hiện cắm màn hình ngoài mới (HDMI / Smart View TV) mà UID 2000 chưa nối -> tự kết nối lại ngay để tự chuyển sang DeX!
         appScope.launch {
             var previousCount = 0
-            displayRepository.state.collect { snap ->
-                val count = snap.connectedDisplays.size
-                if (count > previousCount && !dexControllerRepository.state.value.isControllerReady) {
+            displayRepository.state.map { it.connectedDisplays.size }.distinctUntilChanged().collectLatest { count ->
+                val added = count > previousCount
+                previousCount = count
+                if (!added) return@collectLatest
+                // Wi-Fi và cổng gỡ lỗi có thể chưa sẵn sàng đúng lúc cắm cáp: thử lại vài lần rồi thôi.
+                for (waitMs in CONNECT_RETRY_DELAYS_MS) {
+                    delay(waitMs)
+                    if (dexControllerRepository.state.value.isControllerReady) break
                     tryAutoConnectPreferredBackend()
                 }
-                previousCount = count
             }
         }
     }
@@ -128,8 +140,13 @@ class Dexb2Container private constructor(val appContext: Context) {
     }
 
     companion object {
+        private val CONNECT_RETRY_DELAYS_MS = longArrayOf(0L, 6_000L, 15_000L)
+
         @Volatile
         private var instance: Dexb2Container? = null
+
+        /** Container nếu đã được tạo, dùng cho nơi không có Context. */
+        fun peek(): Dexb2Container? = instance
 
         fun get(context: Context): Dexb2Container {
             return instance ?: synchronized(this) {

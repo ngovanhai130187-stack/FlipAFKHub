@@ -8,13 +8,16 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.data.AppRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -25,12 +28,14 @@ import kotlinx.coroutines.withContext
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopPresentationHost
 import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
+import vn.chrelay.dexbpersonal2.core.ipc.OutputBackdrop
 import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
 import vn.chrelay.dexbpersonal2.core.ipc.ShellOpenOutcome
 import vn.chrelay.dexbpersonal2.core.ipc.ShellPresentOutcome
 import vn.chrelay.dexbpersonal2.core.model.ControllerSessionInfo
 import vn.chrelay.dexbpersonal2.core.model.DexSessionDiagnostics
 import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
+import vn.chrelay.dexbpersonal2.core.model.ExternalDisplayInfo
 import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
 import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 import vn.chrelay.dexbpersonal2.feature.automation.service.DisplayMonitorService
@@ -67,11 +72,23 @@ interface DexControllerRepository {
     fun registerForegroundActivity(activity: Activity?)
     suspend fun startDesktop(displayId: Int? = null, forceVirtual: Boolean? = null): Result<String>
     suspend fun stopDesktop(displayId: Int? = null): Result<String>
+    /** Đóng phiên nếu đang chạy, nhưng vẫn giữ bộ điều khiển và chế độ tự mở cho lần cắm sau. */
+    suspend fun stopDesktopIfRunning()
     suspend fun toggleDesktop(displayId: Int? = null): Result<String>
     suspend fun setSoftKeyboard(enabled: Boolean): Result<Unit>
     suspend fun setPhoneScreenOff(off: Boolean): Result<Unit>
+    /** Tắt/bật tấm nền cho phiên hiện tại, không đổi cài đặt đã lưu của người dùng. */
+    suspend fun applyPhoneScreenOff(off: Boolean): Result<Unit>
     suspend fun setPreferVirtualPresentation(prefer: Boolean)
+    /** Gửi một thao tác điều khiển tới desktop đang chạy. Có gọi IPC nên không chạy trên Main Thread. */
+    fun remoteControl(command: (IDesktop) -> String): Result<Unit>
     suspend fun refreshVerifiedState(): DexSessionDiagnostics
+    /** Nhật ký từng bước mở DeX lấy từ bộ điều khiển, để người dùng sao chép hoặc chia sẻ. */
+    suspend fun sessionLog(): String
+    /** Áp dụng lại DPI (tự động hoặc chỉnh tay) cho desktop đang chạy. */
+    suspend fun reapplyDesktopScale() = Unit
+    /** Xoay màn rời của phiên đang chạy theo mục "Hướng màn rời". */
+    suspend fun reapplyOutputRotation(): Result<Unit> = Result.success(Unit)
     suspend fun endSession(exiting: Boolean)
 }
 
@@ -98,13 +115,22 @@ class DexControllerRepositoryImpl(
     @Volatile
     private var activePresentation: DesktopPresentationHost? = null
     @Volatile
+    private var outputBackdrop: OutputBackdrop? = null
+    @Volatile
     private var foregroundActivityRef: WeakReference<Activity>? = null
     @Volatile
     private var manuallyStoppedDisplayId: Int = -1
     @Volatile
     private var autoLaunchAttemptedDisplayId: Int = -1
     @Volatile
-    private var autoLaunchInFlight: Boolean = false
+    private var autoLaunchJob: Job? = null
+
+    /**
+     * Quyết định tự mở DeX cho một màn vừa nối (quy tắc Tự động hóa + hồ sơ màn hình).
+     * Trả về `false` khi không có quy tắc nào áp dụng, để lần đổi cài đặt sau được xét lại.
+     */
+    @Volatile
+    var autoStartHandler: (suspend (ExternalDisplayInfo) -> Boolean)? = null
 
     init {
         scope.launch {
@@ -174,6 +200,7 @@ class DexControllerRepositoryImpl(
                 }
                 if (autoLaunchAttemptedDisplayId > 0 && dispState.connectedDisplays.none { it.displayId == autoLaunchAttemptedDisplayId }) {
                     autoLaunchAttemptedDisplayId = -1
+                    autoLaunchJob?.cancel()
                 }
 
                 val adbSnap = wirelessAdbRepository.state.value
@@ -213,23 +240,20 @@ class DexControllerRepositoryImpl(
                 }
 
                 // TỰ ĐỘNG CHUYỂN TỪ CHẾ ĐỘ PHẢN CHIẾU SANG SAMSUNG ONE UI DEX NGAY KHI CẮM MÀN RỜI / TV!
-                val candidateDisplayId = dispState.selectedDisplay?.displayId ?: -1
-                val shouldAutoEnterDex = prefs.autoOpenDexEnabled &&
+                val candidate = dispState.selectedDisplay
+                val handler = autoStartHandler
+                if (candidate != null && handler != null &&
                     chosenService != null &&
-                    candidateDisplayId > 0 &&
                     !_state.value.isBusy &&
                     !_state.value.isDesktopRunning &&
-                    !autoLaunchInFlight &&
-                    candidateDisplayId != manuallyStoppedDisplayId &&
-                    candidateDisplayId != autoLaunchAttemptedDisplayId
-                if (shouldAutoEnterDex) {
-                    autoLaunchAttemptedDisplayId = candidateDisplayId
-                    autoLaunchInFlight = true
-                    scope.launch {
-                        try {
-                            startDesktop(candidateDisplayId)
-                        } finally {
-                            autoLaunchInFlight = false
+                    autoLaunchJob?.isActive != true &&
+                    candidate.displayId != manuallyStoppedDisplayId &&
+                    candidate.displayId != autoLaunchAttemptedDisplayId
+                ) {
+                    autoLaunchAttemptedDisplayId = candidate.displayId
+                    autoLaunchJob = scope.launch {
+                        if (!handler(candidate) && autoLaunchAttemptedDisplayId == candidate.displayId) {
+                            autoLaunchAttemptedDisplayId = -1
                         }
                     }
                 }
@@ -306,26 +330,21 @@ class DexControllerRepositoryImpl(
             val useVirtualFirst = forceVirtual
                 ?: (savedProfile?.preferVirtualPresentation == true || _state.value.preferVirtualPresentation)
 
+            val rotationError = applyOutputRotation(svc, targetId).exceptionOrNull()?.message
             val outcomeResult: Result<Pair<VerifiedDexMode, String>> = try {
-                if (useVirtualFirst) {
-                    // Ưu tiên Trusted VirtualDisplay 0x20541 (thay thế hoàn toàn hình phản chiếu trên Z Flip 5 HDMI & Smart View TV);
-                    // nếu Presentation bị ROM chặn thì tự dự phòng sang Direct Freeform!
-                    val virtualRes = launchViaVirtualPresentation(targetId, svc)
-                    if (virtualRes.isSuccess) {
-                        virtualRes
-                    } else {
-                        val directFallback = launchDirectOrVirtual(targetId, svc, allowVirtualFallback = false)
-                        if (directFallback.isSuccess) directFallback else virtualRes
-                    }
-                } else {
-                    launchDirectOrVirtual(targetId, svc, allowVirtualFallback = true)
-                }
+                mapOpenOutcome(targetId, svc, if (useVirtualFirst) svc.openVirtualDesktop(targetId) else svc.openDesktop(targetId))
             } catch (e: Exception) {
                 Result.failure(e)
             }
 
             if (outcomeResult.isSuccess) {
-                val (verifiedMode, successMsg) = outcomeResult.getOrThrow()
+                val (verifiedMode, openedMsg) = outcomeResult.getOrThrow()
+                val successMsg = if (rotationError == null) openedMsg else "$openedMsg $rotationError"
+                if (activePresentation == null && !pixdeskSettings().autoFitDesktopScreen) {
+                    runCatching {
+                        svc.setDisplayScale(targetId, displayInfo.width, displayInfo.height, pixdeskSettings().desktopDpi)
+                    }
+                }
                 val diag = queryDiagnosticsSafe(svc, targetId)
                 if (_state.value.phoneScreenOffEnabled) {
                     runCatching { svc.setPhoneScreenOff(true) }
@@ -359,6 +378,7 @@ class DexControllerRepositoryImpl(
             } else {
                 val errMsg = outcomeResult.exceptionOrNull()?.message ?: "Không thể khởi chạy One UI Desktop."
                 dismissPresentationSafe()
+                runCatching { svc.setOutputRotation(targetId, 0) }
                 releaseProcessKeepAlive()
                 val diag = queryDiagnosticsSafe(svc, targetId)
                 _state.update {
@@ -386,38 +406,44 @@ class DexControllerRepositoryImpl(
             }
         }
 
-    private suspend fun launchDirectOrVirtual(
+    private suspend fun mapOpenOutcome(
         targetId: Int,
         svc: IDesktop,
-        allowVirtualFallback: Boolean
-    ): Result<Pair<VerifiedDexMode, String>> {
-        val rawOpen = svc.openDesktop(targetId)
-        return when (val parsed = ShellDesktopProtocol.parseOpenResult(rawOpen)) {
-            is ShellOpenOutcome.DirectActive -> {
-                Result.success(
-                    VerifiedDexMode.DEX_ACTIVE_DIRECT to
-                        "Đã mở One UI Desktop trực tiếp trên #${parsed.displayId} (${parsed.topComponent.ifBlank { "SecondaryLauncher" }})."
-                )
-            }
-            is ShellOpenOutcome.VirtualAlreadyActive -> {
-                Result.success(
-                    VerifiedDexMode.DEX_ACTIVE_VIRTUAL to
-                        "One UI Desktop đang chạy trên màn ảo #${parsed.virtualDisplayId}."
-                )
-            }
-            is ShellOpenOutcome.PresentationRequired -> {
-                if (!allowVirtualFallback) {
-                    return Result.failure(IllegalStateException("Màn hình #$targetId yêu cầu VirtualDisplay (${parsed.reason})."))
-                }
-                monitorRepository.recordEvent(
-                    "DexController",
-                    DiagnosticSeverity.INFO,
-                    "Tự chuyển sang Trusted VirtualDisplay 0x20541",
-                    "Màn hình #$targetId báo ${parsed.reason} → mở Presentation 0x20541."
-                )
-                launchViaVirtualPresentation(targetId, svc)
-            }
-            is ShellOpenOutcome.Error -> Result.failure(IllegalStateException(parsed.message))
+        reply: String
+    ): Result<Pair<VerifiedDexMode, String>> = when (val parsed = ShellDesktopProtocol.parseOpenResult(reply)) {
+        is ShellOpenOutcome.DirectActive ->
+            Result.success(VerifiedDexMode.DEX_ACTIVE_DIRECT to "Samsung DeX đang chạy trực tiếp trên màn rời.")
+        is ShellOpenOutcome.VirtualAlreadyActive -> {
+            showOutputBackdrop(targetId)
+            Result.success(VerifiedDexMode.DEX_ACTIVE_VIRTUAL to "Samsung DeX đang chạy trên màn rời.")
+        }
+        is ShellOpenOutcome.FallbackActive -> {
+            showOutputBackdrop(targetId)
+            Result.success(VerifiedDexMode.DEX_ACTIVE_FALLBACK to FALLBACK_MESSAGE)
+        }
+        is ShellOpenOutcome.PresentationRequired -> {
+            monitorRepository.recordEvent(
+                "DexController",
+                DiagnosticSeverity.INFO,
+                "Dùng cửa sổ của ứng dụng để xuất hình",
+                "Màn hình #$targetId: ${parsed.reason}."
+            )
+            launchViaVirtualPresentation(targetId, svc)
+        }
+        is ShellOpenOutcome.Error -> Result.failure(IllegalStateException(parsed.message))
+    }
+
+    private suspend fun showOutputBackdrop(displayId: Int) = withContext(Dispatchers.Main) {
+        if (activePresentation != null || outputBackdrop?.display?.displayId == displayId) return@withContext
+        val display = displayRepository.getPhysicalDisplay(displayId) ?: return@withContext
+        outputBackdrop?.dismiss()
+        val shown = OutputBackdrop.show(context, display)
+        outputBackdrop = shown.getOrNull()
+        shown.exceptionOrNull()?.let {
+            monitorRepository.recordEvent(
+                "DexController", DiagnosticSeverity.WARN, "Không giữ được nội dung riêng trên màn rời",
+                "${it.javaClass.simpleName}: ${it.message}. Hãy cấp quyền Hiển thị trên ứng dụng khác nếu màn rời vẫn phản chiếu."
+            )
         }
     }
 
@@ -492,13 +518,10 @@ class DexControllerRepositoryImpl(
 
     private fun mapPresentOutcome(outcome: ShellPresentOutcome): Result<Pair<VerifiedDexMode, String>> {
         return when (outcome) {
-            is ShellPresentOutcome.VirtualActive -> {
-                val comp = outcome.topComponent.ifBlank { "SecondaryLauncher" }
-                Result.success(
-                    VerifiedDexMode.DEX_ACTIVE_VIRTUAL to
-                        "Đã xác minh One UI Desktop trên Trusted VirtualDisplay #${outcome.virtualDisplayId} ($comp)."
-                )
-            }
+            is ShellPresentOutcome.VirtualActive -> Result.success(
+                if (outcome.isFallback) VerifiedDexMode.DEX_ACTIVE_FALLBACK to FALLBACK_MESSAGE
+                else VerifiedDexMode.DEX_ACTIVE_VIRTUAL to "Samsung DeX đang chạy trên màn rời."
+            )
             is ShellPresentOutcome.Error -> Result.failure(IllegalStateException(outcome.message))
         }
     }
@@ -541,6 +564,11 @@ class DexControllerRepositoryImpl(
         Result.success(reply)
     }
 
+    override suspend fun stopDesktopIfRunning() {
+        val snap = _state.value
+        if (snap.isDesktopRunning) stopDesktop(snap.activeOutputDisplayId)
+    }
+
     override suspend fun toggleDesktop(displayId: Int?): Result<String> {
         val targetId = resolveTargetDisplayId(displayId)
         val currentlyActiveOnTarget = _state.value.isDesktopRunning && _state.value.activeOutputDisplayId == targetId
@@ -566,19 +594,43 @@ class DexControllerRepositoryImpl(
 
     override suspend fun setPhoneScreenOff(off: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         preferencesDataStore.setPhoneScreenOffEnabled(off)
-        val svc = activeService ?: return@withContext Result.success(Unit)
+        if (activeService == null) return@withContext Result.success(Unit)
         if (!_state.value.isDesktopRunning && off) {
             _state.update { it.copy(phoneScreenOffEnabled = true, statusMessage = "Đã lưu: sẽ tự tắt màn hình điện thoại ngay khi One UI Desktop chạy.") }
             return@withContext Result.success(Unit)
         }
+        _state.update { it.copy(phoneScreenOffEnabled = off) }
+        applyPhoneScreenOff(off)
+    }
+
+    override suspend fun applyPhoneScreenOff(off: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        val svc = activeService
+            ?: return@withContext Result.failure(IllegalStateException("Bộ điều khiển chưa kết nối."))
         val err = runCatching { svc.setPhoneScreenOff(off) }.getOrElse { it.message.orEmpty() }
         if (err.isBlank()) {
-            _state.update { it.copy(phoneScreenOffEnabled = off, statusMessage = if (off) "Đã tắt tấm nền điện thoại" else "Đã bật lại màn hình điện thoại") }
+            _state.update { it.copy(statusMessage = if (off) "Đã tắt tấm nền điện thoại" else "Đã bật lại màn hình điện thoại") }
             Result.success(Unit)
         } else {
             _state.update { it.copy(lastError = err, statusMessage = err) }
             Result.failure(IllegalStateException(err))
         }
+    }
+
+    override fun remoteControl(command: (IDesktop) -> String): Result<Unit> {
+        val svc = activeService
+        if (svc == null || !_state.value.isDesktopRunning) {
+            return Result.failure(IllegalStateException("One UI Desktop chưa chạy."))
+        }
+        val error = runCatching { command(svc) }.getOrElse { it.message ?: it.javaClass.simpleName }
+        return if (error.isBlank()) Result.success(Unit) else Result.failure(IllegalStateException(error))
+    }
+
+    override suspend fun sessionLog(): String = withContext(Dispatchers.IO) {
+        val snap = _state.value
+        val summary = "Trạng thái: ${snap.verifiedMode.labelVi}\nThông báo: ${snap.lastError ?: snap.statusMessage}"
+        val detail = activeService?.let { svc -> runCatching { svc.getSessionLog() }.getOrElse { "Không đọc được nhật ký: ${it.message}" } }
+            ?: "Bộ điều khiển chưa kết nối nên chưa có nhật ký. Hãy kết nối ADB không dây hoặc Shizuku trước."
+        "$summary\n$detail"
     }
 
     override suspend fun setPreferVirtualPresentation(prefer: Boolean) {
@@ -653,10 +705,53 @@ class DexControllerRepositoryImpl(
         }
     }
 
-    /** Khi tắt "Tự chuyển sang DeX", dịch vụ giám sát chỉ cần chạy trong lúc có phiên. */
+    /** Khi không có tự động mở DeX nào, dịch vụ giám sát chỉ cần chạy trong lúc có phiên. */
     private suspend fun releaseProcessKeepAlive() {
         if (preferencesDataStore.current().autoOpenDexEnabled) return
+        if (displayRepository.observeSavedProfiles().first().any { it.autoLaunchDex }) return
         runCatching { context.stopService(Intent(context, DisplayMonitorService::class.java)) }
+    }
+
+    private fun pixdeskSettings() = AppRepository(context).loadPixdeskSettings()
+
+    override suspend fun reapplyOutputRotation(): Result<Unit> = withContext(Dispatchers.IO) {
+        val snap = _state.value
+        val svc = activeService
+        if (!snap.isDesktopRunning || svc == null) {
+            Result.success(Unit)
+        } else {
+            applyOutputRotation(svc, snap.activeOutputDisplayId)
+        }
+    }
+
+    private fun applyOutputRotation(svc: IDesktop, displayId: Int): Result<Unit> = runCatching {
+        val error = svc.setOutputRotation(displayId, pixdeskSettings().desktopRotationDegrees)
+        if (error.isNotEmpty()) throw IllegalStateException(error)
+    }.onFailure {
+        monitorRepository.recordEvent("DexController", DiagnosticSeverity.WARN, "Chưa xoay được màn rời", it.message.orEmpty())
+    }
+
+    override suspend fun reapplyDesktopScale() {
+        val snap = _state.value
+        if (!snap.isDesktopRunning) return
+        val window = activePresentation
+        if (window != null) {
+            mainHandler.post { window.reapplyDesktopScale() }
+            return
+        }
+        withContext(Dispatchers.IO) {
+            val svc = activeService ?: return@withContext
+            val info = displayRepository.state.value.connectedDisplays
+                .firstOrNull { it.displayId == snap.activeOutputDisplayId } ?: return@withContext
+            val settings = pixdeskSettings()
+            runCatching {
+                if (settings.autoFitDesktopScreen) {
+                    svc.setDisplayScale(info.displayId, 0, 0, 0)
+                } else {
+                    svc.setDisplayScale(info.displayId, info.width, info.height, settings.desktopDpi)
+                }
+            }
+        }
     }
 
     private fun queryDiagnosticsSafe(svc: IDesktop, displayId: Int): DexSessionDiagnostics {
@@ -666,10 +761,19 @@ class DexControllerRepositoryImpl(
     }
 
     private fun dismissPresentationSafe() {
-        val current = activePresentation ?: return
+        val current = activePresentation
+        val backdrop = outputBackdrop
         activePresentation = null
+        outputBackdrop = null
+        if (current == null && backdrop == null) return
         mainHandler.post {
-            runCatching { current.dismiss() }
+            runCatching { current?.dismiss() }
+            runCatching { backdrop?.dismiss() }
         }
+    }
+
+    private companion object {
+        const val FALLBACK_MESSAGE =
+            "One UI không mở Samsung DeX nên Pixdesk đã mở desktop riêng trên màn rời. Hãy gửi nhật ký DeX để biết lý do."
     }
 }

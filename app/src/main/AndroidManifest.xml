@@ -104,10 +104,11 @@
             android:turnScreenOn="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|keyboardHidden" />
 
-        <!-- Activity Desktop dự phòng (đã bỏ SECONDARY_HOME để không tranh chấp với Samsung One UI SecondaryLauncher trên Trusted VirtualDisplay 0x20541) -->
+        <!-- Desktop dự phòng. Không khai SECONDARY_HOME để không tranh với màn hình chính DeX của Samsung; quyền DUMP để chỉ adb shell mở được từ ngoài. -->
         <activity
             android:name=".dex.DexDesktopActivity"
-            android:exported="false"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
             android:label="Pixdesk DeX Desktop"
             android:launchMode="singleTask"
             android:taskAffinity=".dex_desktop"

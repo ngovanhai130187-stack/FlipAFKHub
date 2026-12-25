@@ -172,7 +172,7 @@ class AppRepository(private val context: Context) {
             pointerSize = PointerSizePreset.fromId(prefs.getString(KEY_POINTER_SIZE, null)),
             splitLayout = SplitLayoutPreset.fromId(prefs.getString(KEY_SPLIT_LAYOUT, null)),
             boost120Hz = prefs.getBoolean(KEY_BOOST_120, true),
-            desktopLandscape = prefs.getBoolean(KEY_LANDSCAPE, true),
+            desktopRotationDegrees = prefs.getInt(KEY_DESKTOP_ROTATION, 0),
             autoFitDesktopScreen = prefs.getBoolean(KEY_AUTO_FIT, true),
             bankingSafeModeEnabled = prefs.getBoolean(KEY_BANKING_SAFE_MODE, true),
             coverAspectPreset = CoverAspectPreset.fromId(prefs.getString(KEY_COVER_ASPECT_PRESET, null)),
@@ -254,7 +254,7 @@ class AppRepository(private val context: Context) {
             .putString(KEY_POINTER_SIZE, clamped.pointerSize.id)
             .putString(KEY_SPLIT_LAYOUT, clamped.splitLayout.id)
             .putBoolean(KEY_BOOST_120, clamped.boost120Hz)
-            .putBoolean(KEY_LANDSCAPE, clamped.desktopLandscape)
+            .putInt(KEY_DESKTOP_ROTATION, clamped.desktopRotationDegrees)
             .putBoolean(KEY_AUTO_FIT, clamped.autoFitDesktopScreen)
             .putBoolean(KEY_BANKING_SAFE_MODE, clamped.bankingSafeModeEnabled)
             .putString(KEY_COVER_ASPECT_PRESET, clamped.coverAspectPreset.id)
@@ -650,7 +650,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_POINTER_SIZE = "pix_pointer_size"
         private const val KEY_SPLIT_LAYOUT = "pix_split_layout"
         private const val KEY_BOOST_120 = "pix_boost_120"
-        private const val KEY_LANDSCAPE = "pix_landscape"
+        private const val KEY_DESKTOP_ROTATION = "pix_desktop_rotation"
         private const val KEY_AUTO_FIT = "pix_auto_fit"
         private const val KEY_BANKING_SAFE_MODE = "pix_banking_safe_mode"
         private const val KEY_COVER_ASPECT_PRESET = "pix_cover_aspect_preset"

@@ -1,48 +1,78 @@
 package vn.chrelay.dexbpersonal2.core.ipc
 
-import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
+import android.view.KeyEvent
 import android.view.Surface
 import androidx.annotation.Keep
+import com.flipafk.hub.dex.DexDisplayTuning
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * Dịch vụ đặc quyền chạy dưới `UID 2000 (com.android.shell)` của **DexB Personal 2.0**:
- * Sửa triệt để lỗi "chỉ xuất được chế độ phản chiếu" trên Samsung Galaxy Z Flip 5:
- * 1. Chủ động bật tạm cờ hệ thống `enable_freeform_support=1`, `force_desktop_mode_on_external_displays=1`,
- *    `enable_non_resizable_multi_window=1` có nhật ký nguyên tử (`AtomicSessionSetting`) hoàn trả sạch khi thoát.
- * 2. Tự động nhận diện đầu ra HDMI (`EXTERNAL`) và TV không dây (`WIFI`/`OVERLAY`), phát hiện `canHostTasks false`
- *    hoặc lỗi từ chối direct task hosting để chuyển ngay sang Trusted `VirtualDisplay` (`0x20541`).
- * 3. Sau khi dựng `VirtualDisplay (0x20541)`, CHỦ ĐỘNG ép `wm set-display-windowing-mode -d <vdId> 5`
- *    và xác minh/khởi chạy Samsung `SecondaryLauncher` (hoặc `SECONDARY_HOME` thực tế trên ROM) lên `<vdId>` —
- *    khắc phục tình trạng màn hình ảo trống / rơi về phản chiếu trên One UI 6.1, 7, 8 và 9!
- * 4. Cung cấp `getDiagnostics(displayId)` trả về JSON xác minh thật (không bao giờ báo giả trạng thái).
+ * Dịch vụ chạy dưới UID 2000 (com.android.shell), đưa desktop One UI lên màn rời theo ba đường, lần lượt:
+ * 1. Trực tiếp (One UI 8.0 trở về trước): bật "system decorations" cho màn rời để Android tự mở màn hình chính DeX.
+ * 2. Màn ảo (One UI 8.5 trở lên chỉ cho màn rời phản chiếu, hoặc khi đường 1 hỏng): tạo màn ảo có system decorations
+ *    và vẽ nó lên màn rời.
+ * 3. Desktop dự phòng của Pixdesk trên màn ảo khi One UI không chịu mở màn hình chính DeX.
+ *
+ * Không bao giờ gọi thẳng component SecondaryLauncher: One UI sẽ coi nó là ứng dụng thường, từ chối mở hoặc mất
+ * thanh tác vụ. Chỉ báo thành công khi `dumpsys activity` thấy màn hình chính trên đúng màn đó.
  */
 @Keep
 class ShellDesktopService @Keep constructor(private val context: Context) : IDesktop.Stub() {
 
     private val phonePanel = PhonePanelPowerController()
-    private val freeformSetting = AtomicSessionSetting(::runShell, "global", "enable_freeform_support")
-    private val forceDesktopSetting = AtomicSessionSetting(::runShell, "global", "force_desktop_mode_on_external_displays")
-    private val nonResizableSetting = AtomicSessionSetting(::runShell, "global", "enable_non_resizable_multi_window")
+    private val log = DesktopSessionLog()
 
-    private var virtualDisplay: VirtualDisplay? = null
+    /** Cài đặt hệ thống đổi tạm trong phiên; giá trị cũ được ghi lại và trả về khi kết thúc. */
+    private val sessionSettings = listOf(
+        TemporarySetting("global", "enable_freeform_support", "1"),
+        TemporarySetting("global", "force_desktop_mode_on_external_displays", "1"),
+        TemporarySetting("global", "enable_non_resizable_multi_window", "1"),
+        TemporarySetting("global", "taskbar_recent_apps_enabled", "1"),
+        TemporarySetting("global", "taskbar_max_recent_count", "8"),
+        // Cờ mà launcher của Samsung đọc để hiện hình nền và thanh tác vụ DeX đầy đủ.
+        TemporarySetting("system", "dex_on_external_display", "1")
+    )
+    /** Chỉ dùng cho màn ảo: thanh kéo để đưa app toàn màn hình về lại cửa sổ. */
+    private val virtualSettings = listOf(TemporarySetting("global", "multi_window_menu_in_full_screen", "1"))
+
+    private inner class TemporarySetting(group: String, private val name: String, private val value: String) {
+        private val journal = AtomicSessionSetting(::runShell, group, name)
+
+        fun apply() {
+            runCatching { journal.apply(value, skipIfCurrentlySet = false) }
+                .onFailure { log.add("Không đặt được $name: ${describe(it)}") }
+        }
+
+        fun recover() {
+            runCatching { journal.recover() }.onFailure { log.add("Không trả lại được $name: ${describe(it)}") }
+        }
+    }
+
+    @Volatile private var virtualDisplay: VirtualDisplay? = null
     private var virtualOutputId: Int = -1
-    private var directOutputId: Int = -1
-    private var resetDirectOnExit: Boolean = false
+    @Volatile private var directOutputId: Int = -1
+    private var layerWindow: SurfaceLayerWindow? = null
+    private var virtualSize: Triple<Int, Int, Int>? = null
+    private var pixdeskFallback: Boolean = false
+    private var watcher: ScheduledExecutorService? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var inputRouter: DesktopInputRouter? = null
     private var windowOrchestrator: DesktopWindowOrchestrator? = null
     private var softKeyboardPref: Boolean? = null
@@ -51,46 +81,69 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private var resolvedLauncherCache: String? = null
     private var lastNote: String = ""
 
+    private val shellContext: Context by lazy { context.createPackageContext("com.android.shell", 0) }
+    private val inputInjector: DesktopInputInjector by lazy {
+        DesktopInputInjector(shellContext.getSystemService(InputManager::class.java))
+    }
+
+    private val outputRotation = OutputRotation(::runShell, { displayId ->
+        shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.rotation
+    })
+
     private val ownerDeathRecipient = IBinder.DeathRecipient {
         destroy()
     }
 
     init {
-        runCatching { freeformSetting.recover() }
-        runCatching { forceDesktopSetting.recover() }
-        runCatching { nonResizableSetting.recover() }
+        (sessionSettings + virtualSettings).forEach { it.recover() }
     }
 
     private fun failMessage(e: Exception): String {
         Log.w(TAG, "Desktop IPC command failed", e)
-        lastNote = e.message ?: e.javaClass.simpleName
+        lastNote = describe(e)
+        log.add("LỖI: $lastNote")
         return "Lỗi: $lastNote"
+    }
+
+    private fun describe(error: Throwable): String {
+        val cause = (error as? java.lang.reflect.InvocationTargetException)?.targetException ?: error
+        return "${cause.javaClass.simpleName}: ${cause.message.orEmpty()}"
     }
 
     @Throws(Exception::class)
     fun runShell(command: Array<String>): String {
+        val (exit, output) = execute(command)
+        if (exit != 0 || output.contains("Exception") || output.contains("Error:")) {
+            throw IllegalStateException(output.ifEmpty { "Lệnh ${command.joinToString(" ")} thất bại (mã $exit)." })
+        }
+        return output
+    }
+
+    /** Đọc hết đầu ra trong lúc chờ: `dumpsys` dài hơn bộ đệm của pipe nên chờ trước rồi mới đọc sẽ treo. */
+    private fun execute(command: Array<String>): Pair<Int, String> {
         val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+        val timeout = commandTimer.schedule({ process.destroyForcibly() }, 12L, TimeUnit.SECONDS)
         try {
-            if (!process.waitFor(12L, TimeUnit.SECONDS)) {
-                throw IllegalStateException("Lệnh hệ thống phản hồi quá chậm.")
-            }
-            val sb = StringBuilder()
-            BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
-                var line = reader.readLine()
-                while (line != null) {
-                    sb.append(line).append('\n')
-                    line = reader.readLine()
-                }
-            }
-            val output = sb.toString().trim()
-            if (process.exitValue() != 0 || output.contains("Exception") || output.contains("Error:")) {
-                throw IllegalStateException(output.ifEmpty { "Lệnh hệ thống thất bại (mã ${process.exitValue()})." })
-            }
-            return output
+            val output = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+            val exit = process.waitFor()
+            if (timeout.isDone) throw IllegalStateException("Lệnh ${command.joinToString(" ")} phản hồi quá chậm.")
+            return exit to output
         } finally {
+            timeout.cancel(false)
             process.destroy()
         }
     }
+
+    /** Chạy lệnh chẩn đoán: không ném lỗi và ghi lại kết quả nguyên văn. */
+    private fun tryShell(vararg command: String): String {
+        val result = runCatching { execute(arrayOf(*command)) }
+        val text = result.fold({ it.second }, { describe(it) })
+        log.add("$ ${command.joinToString(" ") { it.substringAfterLast("/bin/") }} → ${text.ifBlank { "(xong)" }.take(1_500)}")
+        return text
+    }
+
+    private fun activityDump(): String =
+        runCatching { execute(arrayOf("/system/bin/dumpsys", "activity", "activities")).second }.getOrDefault("")
 
     @Throws(Exception::class)
     private fun requireExternalDisplay(displayId: Int) {
@@ -127,18 +180,6 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         return null
     }
 
-    private fun isWirelessOrOverlayDisplay(displayId: Int): Boolean {
-        val target = displayId.toString()
-        for (type in arrayOf("WIFI", "OVERLAY")) {
-            val ids = runCatching {
-                runShell(arrayOf("/system/bin/cmd", "display", "get-displays", "--type", type, "--ids-only"))
-                    .split(Regex("\\s+"))
-            }.getOrDefault(emptyList())
-            if (ids.contains(target)) return true
-        }
-        return false
-    }
-
     @Throws(Exception::class)
     private fun readWindowingMode(displayId: Int): String {
         val out = runShell(arrayOf("/system/bin/wm", "get-display-windowing-mode", "-d", displayId.toString()))
@@ -155,58 +196,136 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     private fun ensureDesktopFlagsApplied() {
-        runCatching { freeformSetting.apply("1", skipIfCurrentlySet = false) }
-        runCatching { forceDesktopSetting.apply("1", skipIfCurrentlySet = false) }
-        runCatching { nonResizableSetting.apply("1", skipIfCurrentlySet = false) }
+        sessionSettings.forEach { it.apply() }
         freeformFlagsActive = true
     }
 
     private fun recoverDesktopFlags() {
-        runCatching { freeformSetting.recover() }
-        runCatching { forceDesktopSetting.recover() }
-        runCatching { nonResizableSetting.recover() }
+        (sessionSettings + virtualSettings).forEach { it.recover() }
         freeformFlagsActive = false
     }
 
-    private fun launcherCandidates(): List<String> {
-        val out = runCatching {
-            runShell(
-                arrayOf(
-                    "/system/bin/cmd", "package", "query-activities", "--brief",
-                    "-a", "android.intent.action.MAIN",
-                    "-c", "android.intent.category.SECONDARY_HOME"
-                )
-            )
-        }.getOrNull()
-        return ShellDesktopProtocol.desktopLauncherCandidates(out)
+    private fun logEnvironment(displayId: Int) {
+        log.add("— Mở DeX trên màn #$displayId · ${Build.MODEL} · One UI ${DesktopDumps.oneUiName(oneUiVersion)} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.DISPLAY}")
+        tryShell("/system/bin/cmd", "display", "get-displays")
+        tryShell("/system/bin/cmd", "role", "get-role-holders", "android.app.role.HOME")
+    }
+
+    private fun desktopHomeOn(displayId: Int): String? =
+        DesktopDumps.homeOnDisplay(activityDump(), displayId)?.takeIf(ShellDesktopProtocol::isDesktopHome)
+
+    /** Chờ One UI tự đặt màn hình chính DeX lên [displayId]; chuỗi rỗng khi hết giờ. */
+    private fun awaitDesktopHome(displayId: Int, timeoutMs: Long): String {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        do {
+            desktopHomeOn(displayId)?.let { return it }
+            SystemClock.sleep(300L)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        return ""
     }
 
     /**
-     * Mở launcher desktop của Samsung bằng đúng tên Component.
-     * Không bao giờ gọi `am start` chỉ với category `SECONDARY_HOME`: Android sẽ hiện hộp chọn ứng dụng.
+     * Xin One UI mở màn hình chính phụ theo đúng cách của Android: chỉ dùng category.
+     * Bỏ qua khi máy sẽ hiện hộp chọn ứng dụng, vì hộp chọn không phải desktop.
      */
-    @Throws(Exception::class)
-    private fun launchSecondaryHome(displayId: Int): String {
-        val errors = ArrayList<String>()
-        for (launcher in launcherCandidates()) {
-            val attempt = runCatching {
-                runShell(
-                    arrayOf(
-                        "/system/bin/am", "start", "-W",
-                        "--display", displayId.toString(),
-                        "-a", "android.intent.action.MAIN",
-                        "-c", "android.intent.category.SECONDARY_HOME",
-                        "-n", launcher
-                    )
-                )
-            }
-            if (attempt.getOrNull()?.contains("Status: ok") == true) {
-                resolvedLauncherCache = launcher
-                return launcher
-            }
-            errors.add("$launcher: ${(attempt.exceptionOrNull()?.message ?: attempt.getOrNull()).orEmpty().take(160)}")
+    private fun requestSecondaryHome(displayId: Int) {
+        val resolved = DesktopDumps.resolvedComponent(
+            tryShell(
+                "/system/bin/cmd", "package", "resolve-activity", "--brief",
+                "-a", ACTION_MAIN, "-c", CATEGORY_SECONDARY_HOME
+            )
+        )
+        if (!ShellDesktopProtocol.isDesktopHome(resolved)) {
+            log.add("SECONDARY_HOME trỏ tới '$resolved', không phải One UI Home, nên không gọi thủ công.")
+            return
         }
-        throw IllegalStateException("Không mở được desktop One UI (${errors.joinToString("; ")})")
+        resolvedLauncherCache = resolved
+        tryShell(
+            "/system/bin/am", "start", "--display", displayId.toString(),
+            "-a", ACTION_MAIN, "-c", CATEGORY_SECONDARY_HOME
+        )
+    }
+
+    /** Chờ màn hình chính DeX tự lên, nếu không thì xin một lần rồi chờ tiếp. */
+    private fun bringUpDesktopHome(displayId: Int): String {
+        awaitDesktopHome(displayId, 3_000L).takeIf { it.isNotBlank() }?.let { return it }
+        requestSecondaryHome(displayId)
+        val home = awaitDesktopHome(displayId, 3_500L)
+        if (home.isBlank()) {
+            log.add("Màn #$displayId chưa có màn hình chính. Các task hiện tại:\n" + DesktopDumps.taskSummary(activityDump()).joinToString("\n"))
+        }
+        return home
+    }
+
+    private fun windowManager(): Any =
+        Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
+
+    private fun setSystemDecors(displayId: Int, show: Boolean): Boolean {
+        val service = windowManager()
+        val api = Class.forName("android.view.IWindowManager")
+        api.getMethod("setShouldShowSystemDecors", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+            .invoke(service, displayId, show)
+        return api.getMethod("shouldShowSystemDecors", Int::class.javaPrimitiveType).invoke(service, displayId) as Boolean
+    }
+
+    /** Màn rời mới cắm có thể từ chối trong vài giây đầu nên thử lại. */
+    private fun enableSystemDecors(displayId: Int): Boolean {
+        var last = ""
+        repeat(8) {
+            val attempt = runCatching { setSystemDecors(displayId, true) }
+            if (attempt.getOrNull() == true) {
+                log.add("Đã bật system decorations cho màn #$displayId.")
+                return true
+            }
+            val error = attempt.exceptionOrNull()
+            last = error?.let(::describe) ?: "One UI trả về false"
+            if (error is NoSuchMethodException) {
+                log.add("Bản One UI này không còn setShouldShowSystemDecors.")
+                return false
+            }
+            SystemClock.sleep(600L)
+        }
+        log.add("Không bật được system decorations: $last")
+        return false
+    }
+
+    /** Android 16 chỉ hiện app trên thanh tác vụ khi màn có một desk đang hoạt động. */
+    private fun ensureDesk(displayId: Int) {
+        val id = displayId.toString()
+        fun state() = DesktopDumps.deskState(
+            runCatching { execute(arrayOf("/system/bin/wm", "shell", "dump")).second }.getOrDefault(""),
+            displayId
+        )
+        var desk = state()
+        if (desk.deskId < 0) {
+            tryShell("/system/bin/wm", "shell", "desktopmode", "createDesk", id)
+            desk = state()
+        }
+        if (desk.deskId >= 0 && desk.activeDeskId < 0) {
+            tryShell("/system/bin/wm", "shell", "desktopmode", "activateDesk", desk.deskId.toString(), id)
+        }
+        log.add("Desk trên màn #$displayId: ${state()}")
+    }
+
+    /** Việc sau khi desktop đã lên. Lỗi ở đây không làm mất desktop nên chỉ ghi nhật ký. */
+    private fun onDesktopUp(display: Display) {
+        runCatching { attachInputAndWindowHooks(shellContext, display) }
+            .onFailure { log.add("Không gắn được chuột/cửa sổ vào desktop: ${describe(it)}") }
+        if (!pixdeskFallback && Build.VERSION.SDK_INT >= 36) runCatching { ensureDesk(display.displayId) }
+        runCatching {
+            @Suppress("DEPRECATION")
+            val lock = shellContext.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "pixdesk:dex")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wakeLock = lock
+        }.onFailure { log.add("Không giữ được màn hình sáng: ${describe(it)}") }
+        log.add("Chuột/bàn phím đã chuyển sang desktop: ${inputRouter?.routedDeviceNames().orEmpty()}")
+    }
+
+    private fun releaseWakeLock() {
+        runCatching { wakeLock?.release() }
+        wakeLock = null
     }
 
     private fun releaseInputAndWindowHooks() {
@@ -258,222 +377,295 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     @Synchronized
-    override fun openDesktop(displayId: Int): String {
-        var changedMode = false
-        return try {
-            requireExternalDisplay(displayId)
-            val existingVd = virtualDisplay
-            if (existingVd != null && virtualOutputId == displayId) {
-                val top = windowOrchestrator?.currentTopComponent().orEmpty()
-                return "${ShellDesktopProtocol.VIRTUAL_OK_PREFIX}:${existingVd.display.displayId}:$top"
-            }
-            if (directOutputId == displayId && inputRouter != null) {
-                val top = windowOrchestrator?.currentTopComponent().orEmpty()
-                return "${ShellDesktopProtocol.DIRECT_OK_PREFIX}:$displayId:$top"
-            }
-
+    override fun openDesktop(displayId: Int): String = try {
+        requireExternalDisplay(displayId)
+        activeSessionReply(displayId) ?: run {
+            closeDirect()
+            closePresentation(-1)
+            logEnvironment(displayId)
             ensureDesktopFlagsApplied()
-
-            val canHost = queryCanHostTasks(displayId)
-            if (canHost == false) {
-                lastNote = "Màn hình #$displayId báo canHostTasks=false → chuyển Trusted VirtualDisplay 0x20541."
-                return "${ShellDesktopProtocol.PRESENTATION_REQUIRED_PREFIX}:canHostTasks_false"
+            when {
+                oneUiVersion >= DesktopDumps.ONE_UI_MIRROR_ONLY ->
+                    log.add("One UI ${DesktopDumps.oneUiName(oneUiVersion)} chỉ cho màn rời phản chiếu, dùng màn ảo.")
+                queryCanHostTasks(displayId) == false ->
+                    log.add("Màn #$displayId báo canHostTasks=false, dùng màn ảo.")
+                else -> openDirect(displayId)
             }
-
-            val wireless = isWirelessOrOverlayDisplay(displayId)
-            try {
-                if (readWindowingMode(displayId) != "freeform") {
-                    applyWindowingMode(displayId, "5")
-                    changedMode = true
-                }
-                if (readWindowingMode(displayId) != "freeform") {
-                    throw IllegalStateException("One UI chưa bật cửa sổ tự do trên màn hình #$displayId.")
-                }
-                requireExternalDisplay(displayId)
-                launchSecondaryHome(displayId)
-            } catch (directErr: Exception) {
-                if (changedMode) {
-                    runCatching { applyWindowingMode(displayId, "0") }
-                    changedMode = false
-                }
-                if (wireless || ShellDesktopProtocol.shouldFallbackToPresentation(directErr.message)) {
-                    val reason = directErr.message?.take(120) ?: "direct_unsupported"
-                    lastNote = "Chuyển sang Trusted VirtualDisplay 0x20541 ($reason)."
-                    Log.i(TAG, "Direct desktop unsupported on $displayId: $reason")
-                    return "${ShellDesktopProtocol.PRESENTATION_REQUIRED_PREFIX}:$reason"
-                }
-                throw directErr
-            }
-
-            val shellCtx = context.createPackageContext("com.android.shell", 0)
-            val dm = shellCtx.getSystemService(DisplayManager::class.java)
-            val display = dm.getDisplay(displayId)
-                ?: throw IllegalStateException("Màn hình ngoài (#$displayId) đã ngắt.")
-            attachInputAndWindowHooks(shellCtx, display)
-
-            // Xác minh thực tế xem có task Desktop đang hiện trên displayId hay màn hình vẫn đang chỉ phản chiếu!
-            val verifiedTop = waitForDesktopHome(4_000L)
-            if (verifiedTop.isBlank()) {
-                releaseInputAndWindowHooks()
-                if (changedMode) {
-                    runCatching { applyWindowingMode(displayId, "0") }
-                    changedMode = false
-                }
-                lastNote = "Màn hình #$displayId không hiện task trực tiếp (đang phản chiếu) → tự chuyển Trusted VirtualDisplay 0x20541."
-                Log.i(TAG, "Direct desktop produced no visible task on $displayId, falling back to Presentation 0x20541")
-                return "${ShellDesktopProtocol.PRESENTATION_REQUIRED_PREFIX}:direct_no_visible_task"
-            }
-
-            directOutputId = displayId
-            resetDirectOnExit = changedMode
-            val top = verifiedTop
-            lastNote = "One UI Desktop trực tiếp đang chạy trên #$displayId ($top)."
-            "${ShellDesktopProtocol.DIRECT_OK_PREFIX}:$displayId:$top"
-        } catch (e: Exception) {
-            releaseInputAndWindowHooks()
-            if (changedMode) {
-                runCatching { applyWindowingMode(displayId, "0") }
-            }
-            if (virtualDisplay == null && directOutputId <= 0) {
-                recoverDesktopFlags()
-            }
-            failMessage(e)
+            if (directOutputId == displayId) activeSessionReply(displayId)!! else openLayered(displayId)
         }
+    } catch (e: Exception) {
+        abandonSession(displayId, e)
     }
 
     @Synchronized
-    override fun present(outputId: Int, surface: Surface?, width: Int, height: Int, dpi: Int): String {
-        return try {
-            requireExternalDisplay(outputId)
-            if (surface == null || !surface.isValid || width <= 0 || height <= 0 || dpi <= 0) {
-                throw IllegalStateException("Surface màn hình ngoài chưa sẵn sàng (${width}x$height @ ${dpi}dpi).")
-            }
-            val existing = virtualDisplay
-            if (existing != null && virtualOutputId != outputId) {
-                throw IllegalStateException("Một màn hình khác (#$virtualOutputId) đang dùng phiên Desktop.")
-            }
-            if (existing != null) {
-                existing.resize(width, height, dpi)
-                existing.surface = surface
-                val top = windowOrchestrator?.currentTopComponent().orEmpty()
-                return "${ShellDesktopProtocol.VIRTUAL_OK_PREFIX}:${existing.display.displayId}:$top"
-            }
-
+    override fun openVirtualDesktop(displayId: Int): String = try {
+        requireExternalDisplay(displayId)
+        activeSessionReply(displayId) ?: run {
+            closeDirect()
+            closePresentation(-1)
+            logEnvironment(displayId)
             ensureDesktopFlagsApplied()
+            openLayered(displayId)
+        }
+    } catch (e: Exception) {
+        abandonSession(displayId, e)
+    }
 
-            val shellCtx = context.createPackageContext("com.android.shell", 0)
-            val dm = shellCtx.getSystemService(DisplayManager::class.java)
-            val created = dm.createVirtualDisplay(
-                ShellDesktopProtocol.VIRTUAL_DISPLAY_NAME,
-                width,
-                height,
-                dpi,
-                surface,
-                ShellDesktopProtocol.VIRTUAL_DISPLAY_FLAGS
-            ) ?: throw IllegalStateException("One UI chưa cấp Trusted VirtualDisplay (0x20541).")
+    private fun abandonSession(displayId: Int, error: Exception): String {
+        closePresentation(displayId)
+        if (virtualDisplay == null && directOutputId <= 0) recoverDesktopFlags()
+        return failMessage(error)
+    }
 
-            virtualDisplay = created
-            virtualOutputId = outputId
-            val vd = created.display
-            val vdId = vd.displayId
-
-            // BƯỚC SỬA TRIỆT ĐỂ LỖI CHỈ PHẢN CHIẾU / MÀN ẢO TRỐNG TRÊN ONE UI 6.1–9:
-            // 1. Ép chế độ cửa sổ tự do (mode 5 = freeform) cho chính VirtualDisplay vừa tạo.
-            runCatching {
-                if (readWindowingMode(vdId) != "freeform") {
-                    applyWindowingMode(vdId, "5")
-                }
-            }
-
-            // 2. Tạo bộ điều phối & kiểm tra ngay xem One UI có tự dựng SecondaryLauncher nhờ cờ 0x20541 không;
-            //    nếu chưa thấy sau 300ms thì chủ động khởi chạy SecondaryLauncher TRƯỚC khi warm-up Overview!
-            releaseInputAndWindowHooks()
-            val orch = DesktopWindowOrchestrator(::runShell, vd)
-            windowOrchestrator = orch
-            runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
-
-            var topComp = waitForDesktopHome(300L)
-            if (topComp.isBlank()) {
-                launchSecondaryHome(vdId)
-                topComp = waitForDesktopHome(6_000L)
-            }
-            if (topComp.isBlank()) {
-                // Màn ảo không có nội dung riêng sẽ phản chiếu điện thoại: báo lỗi thật thay vì báo "DeX đang chạy".
-                val seen = orch.visibleComponents().joinToString().ifBlank { "không có cửa sổ nào" }
-                throw IllegalStateException("Desktop One UI không hiện trên màn ảo #$vdId (đang thấy: $seen).")
-            }
-
-            // 3. Định tuyến chuột/bàn phím rời & khởi động bộ điều phối cửa sổ
-            val inputManager = shellCtx.getSystemService(InputManager::class.java)
-            val router = DesktopInputRouter(inputManager, vd) { hasHwKeyboard ->
-                orch.onHardwareKeyboardChanged(hasHwKeyboard)
-            }
-            inputRouter = router
-            router.start()
-            orch.start()
-
-            lastNote = "Trusted VirtualDisplay #$vdId (${width}x$height @ ${dpi}dpi) -> $topComp"
-            Log.i(TAG, "Verified virtual desktop #$vdId on output #$outputId ($topComp)")
-            "${ShellDesktopProtocol.VIRTUAL_OK_PREFIX}:$vdId:$topComp"
-        } catch (e: Exception) {
-            closePresentation(outputId)
-            failMessage(e)
-        } finally {
-            runCatching { surface?.release() }
+    private fun activeSessionReply(displayId: Int): String? {
+        val top = windowOrchestrator?.currentTopComponent().orEmpty()
+        val vd = virtualDisplay
+        return when {
+            vd != null && virtualOutputId == displayId -> virtualReply(vd, top)
+            directOutputId == displayId -> "${ShellDesktopProtocol.DIRECT_OK_PREFIX}:$displayId:$top"
+            else -> null
         }
     }
 
-    private fun currentDesktopHome(): String =
-        windowOrchestrator?.visibleComponents()?.firstOrNull(ShellDesktopProtocol::isDesktopHome).orEmpty()
+    private fun virtualReply(vd: VirtualDisplay, top: String): String {
+        val prefix = if (pixdeskFallback) ShellDesktopProtocol.FALLBACK_OK_PREFIX else ShellDesktopProtocol.VIRTUAL_OK_PREFIX
+        return "$prefix:${vd.display.displayId}:$top"
+    }
 
-    /** Chờ launcher desktop hiện thật trên màn hình; trả về chuỗi rỗng nếu hết giờ. */
-    private fun waitForDesktopHome(timeoutMs: Long): String {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        while (SystemClock.elapsedRealtime() < deadline) {
-            val home = currentDesktopHome()
-            if (home.isNotBlank()) return home
-            runCatching { Thread.sleep(75L) }
+    private fun physicalSize(displayId: Int): DesktopSize {
+        val display = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)
+            ?: throw IllegalStateException("Màn hình ngoài (#$displayId) đã ngắt.")
+        val mode = display.mode
+        return DesktopDumps.desktopSize(mode.physicalWidth, mode.physicalHeight)
+    }
+
+    /** Khổ màn ảo theo hướng đang đặt cho màn rời: xoay 90/270 độ thì đổi chiều. */
+    private fun virtualDesktopSize(displayId: Int): Pair<Int, Int> {
+        val size = physicalSize(displayId)
+        val rotation = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.rotation
+        val sideways = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+        return if (sideways) size.height to size.width else size.width to size.height
+    }
+
+    private fun systemDesktopDpi(): Int = DesktopDumps.desktopDpi(
+        runCatching {
+            runShell(arrayOf("/system/bin/settings", "get", "global", "screen_zoom_on_external_desktop_display"))
+        }.getOrNull()
+    )
+
+    /** Đường 1: biến chính màn rời thành màn desktop. Không thành công thì trả màn rời về như cũ. */
+    private fun openDirect(displayId: Int) {
+        val id = displayId.toString()
+        val size = physicalSize(displayId)
+        tryShell("/system/bin/wm", "density", systemDesktopDpi().toString(), "-d", id)
+        if (size.scaled) tryShell("/system/bin/wm", "size", "${size.width}x${size.height}", "-d", id)
+        val home = if (enableSystemDecors(displayId)) {
+            tryShell("/system/bin/wm", "set-display-windowing-mode", "-d", id, "0")
+            bringUpDesktopHome(displayId)
+        } else {
+            ""
         }
-        return currentDesktopHome()
+        if (home.isBlank()) {
+            log.add("Không mở được desktop trực tiếp trên màn #$displayId, chuyển sang màn ảo.")
+            resetDirectDisplay(displayId)
+            return
+        }
+        directOutputId = displayId
+        resolvedLauncherCache = home
+        val display = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)
+            ?: throw IllegalStateException("Màn hình ngoài (#$displayId) đã ngắt.")
+        onDesktopUp(display)
+        lastNote = "Desktop One UI chạy trực tiếp trên màn #$displayId ($home)."
+        log.add(lastNote)
+    }
+
+    private fun resetDirectDisplay(displayId: Int) {
+        val id = displayId.toString()
+        runCatching { setSystemDecors(displayId, false) }
+        tryShell("/system/bin/wm", "size", "reset", "-d", id)
+        tryShell("/system/bin/wm", "density", "reset", "-d", id)
+        tryShell("/system/bin/wm", "set-display-windowing-mode", "-d", id, "0")
+    }
+
+    /** Đường 2 với hình do tiến trình này tự vẽ lên màn rời; không tạo được lớp hình thì nhờ cửa sổ của ứng dụng. */
+    private fun openLayered(displayId: Int): String {
+        val (width, height) = virtualDesktopSize(displayId)
+        val layer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { SurfaceLayerWindow(displayId, width, height) }
+                .onFailure { log.add("Không tạo được lớp hình trên màn #$displayId: ${describe(it)}") }
+                .getOrNull()
+        } else {
+            null
+        } ?: return "${ShellDesktopProtocol.PRESENTATION_REQUIRED_PREFIX}:no_layer"
+        layerWindow = layer
+        return startVirtualDesktop(displayId, layer.surface, width, height, systemDesktopDpi())
+    }
+
+    @Synchronized
+    override fun present(outputId: Int, surface: Surface?, width: Int, height: Int, dpi: Int): String = try {
+        requireExternalDisplay(outputId)
+        if (surface == null || !surface.isValid || width <= 0 || height <= 0 || dpi <= 0) {
+            throw IllegalStateException("Surface màn hình ngoài chưa sẵn sàng (${width}x$height @ ${dpi}dpi).")
+        }
+        val existing = virtualDisplay
+        if (existing != null && virtualOutputId != outputId) {
+            throw IllegalStateException("Một màn hình khác (#$virtualOutputId) đang dùng phiên Desktop.")
+        }
+        if (existing != null) {
+            existing.resize(width, height, dpi)
+            existing.surface = surface
+            virtualSize = Triple(width, height, dpi)
+            virtualReply(existing, windowOrchestrator?.currentTopComponent().orEmpty())
+        } else {
+            ensureDesktopFlagsApplied()
+            startVirtualDesktop(outputId, surface, width, height, dpi)
+        }
+    } catch (e: Exception) {
+        abandonSession(outputId, e)
+    } finally {
+        runCatching { surface?.release() }
+    }
+
+    private fun createVirtualDisplay(
+        outputId: Int,
+        surface: Surface,
+        width: Int,
+        height: Int,
+        dpi: Int,
+        flags: Int
+    ): VirtualDisplay {
+        val manager = shellContext.getSystemService(DisplayManager::class.java)
+        val name = ShellDesktopProtocol.VIRTUAL_DISPLAY_NAME
+        val rate = manager.getDisplay(outputId)?.refreshRate ?: 60f
+        // Màn ảo mặc định chỉ báo 60 Hz: xin đúng tần số của màn rời khi nó chạy nhanh hơn.
+        val fast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && DexDisplayTuning.isHighRefresh(rate)) {
+            runCatching {
+                manager.createVirtualDisplay(
+                    VirtualDisplayConfig.Builder(name, width, height, dpi)
+                        .setFlags(flags).setSurface(surface).setRequestedRefreshRate(rate).build()
+                )
+            }.onFailure { log.add("Không tạo được màn ảo ${rate}Hz: ${describe(it)}") }.getOrNull()
+        } else {
+            null
+        }
+        return fast ?: manager.createVirtualDisplay(name, width, height, dpi, surface, flags)
+            ?: throw IllegalStateException("One UI không cấp màn ảo.")
+    }
+
+    /** Dựng màn ảo, chờ màn hình chính DeX, và chuyển sang desktop của Pixdesk nếu One UI không mở. */
+    private fun startVirtualDesktop(outputId: Int, surface: Surface, width: Int, height: Int, dpi: Int): String {
+        virtualSettings.forEach { it.apply() }
+        val vd = ShellDesktopProtocol.VIRTUAL_DISPLAY_FLAG_SETS.firstNotNullOfOrNull { flags ->
+            runCatching { createVirtualDisplay(outputId, surface, width, height, dpi, flags) }
+                .onSuccess {
+                    log.add("Đã tạo màn ảo #${it.display.displayId} ${width}x$height @ ${dpi}dpi, cờ 0x${flags.toString(16)}.")
+                }
+                .onFailure { log.add("Màn ảo cờ 0x${flags.toString(16)} bị từ chối: ${describe(it)}") }
+                .getOrNull()
+        } ?: throw IllegalStateException("One UI từ chối tạo màn ảo. Xem nhật ký DeX để biết lý do.")
+        virtualDisplay = vd
+        virtualOutputId = outputId
+        virtualSize = Triple(width, height, dpi)
+        var home = bringUpDesktopHome(vd.display.displayId)
+        if (home.isBlank()) {
+            home = startPixdeskDesktop(vd.display.displayId)
+            pixdeskFallback = true
+        } else {
+            resolvedLauncherCache = home
+        }
+        onDesktopUp(vd.display)
+        startWatcher()
+        lastNote = "Desktop ${if (pixdeskFallback) "dự phòng của Pixdesk" else "One UI"} chạy trên màn ảo #${vd.display.displayId} ($home)."
+        log.add(lastNote)
+        return virtualReply(vd, home)
+    }
+
+    /** Đường 3: desktop của chính Pixdesk, vẫn chạy độc lập với điện thoại trên màn ảo. */
+    private fun startPixdeskDesktop(displayId: Int): String {
+        log.add("One UI không mở màn hình chính DeX, chuyển sang desktop của Pixdesk.")
+        launchPixdeskDesktop(displayId)
+        repeat(20) {
+            if (DesktopDumps.hasActivity(activityDump(), displayId, PIXDESK_PACKAGE)) return PIXDESK_DESKTOP
+            SystemClock.sleep(200L)
+        }
+        throw IllegalStateException("Cả desktop One UI và desktop dự phòng đều không mở được. Hãy gửi nhật ký DeX.")
+    }
+
+    private fun launchPixdeskDesktop(displayId: Int) {
+        tryShell(
+            "/system/bin/am", "start", "--display", displayId.toString(), "--windowingMode", "1", "-n", PIXDESK_DESKTOP
+        )
+    }
+
+    /** Màn ảo luôn mở khóa nên phải gỡ hình khỏi màn rời khi điện thoại khóa. */
+    private fun startWatcher() {
+        val layer = layerWindow ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val keyguard = shellContext.getSystemService(KeyguardManager::class.java)
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        watcher = executor
+        executor.scheduleWithFixedDelay({
+            runCatching {
+                layer.setVisible(!keyguard.isDeviceLocked)
+                layer.refreshPlacement()
+            }.onFailure { Log.w(TAG, "Layer watcher", it) }
+        }, 0L, 500L, TimeUnit.MILLISECONDS)
+    }
+
+    private fun closeLayer() {
+        watcher?.shutdown()
+        runCatching { watcher?.awaitTermination(1L, TimeUnit.SECONDS) }
+        watcher = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { layerWindow?.release() }
+        layerWindow = null
     }
 
     @Synchronized
     override fun closePresentation(outputId: Int) {
-        val current = virtualDisplay ?: return
-        if (virtualOutputId != outputId && outputId != -1) return
-        runCatching { setPhoneScreenOff(false) }
-        releaseInputAndWindowHooks()
-        runCatching { current.release() }
+        if (virtualDisplay != null && virtualOutputId != outputId && outputId != -1) return
+        if (virtualDisplay != null) {
+            runCatching { setPhoneScreenOff(false) }
+            releaseInputAndWindowHooks()
+            releaseWakeLock()
+            runCatching { virtualDisplay?.release() }
+            log.add("Đã đóng màn ảo.")
+        }
         virtualDisplay = null
         virtualOutputId = -1
-        if (directOutputId <= 0) {
-            recoverDesktopFlags()
-        }
+        virtualSize = null
+        pixdeskFallback = false
+        closeLayer()
+        if (directOutputId <= 0) recoverDesktopFlags()
+    }
+
+    private fun closeDirect() {
+        val displayId = directOutputId
+        if (displayId <= 0) return
+        runCatching { setPhoneScreenOff(false) }
+        releaseInputAndWindowHooks()
+        releaseWakeLock()
+        directOutputId = -1
+        resetDirectDisplay(displayId)
+        log.add("Đã trả màn #$displayId về phản chiếu.")
     }
 
     @Synchronized
-    override fun restoreDisplay(displayId: Int): String {
-        return try {
-            if (virtualDisplay != null && virtualOutputId == displayId) {
-                closePresentation(displayId)
-                lastNote = "Đã đóng VirtualDisplay và trả màn hình #$displayId về mặc định."
-                return "Đã trả màn hình về mặc định của One UI."
-            }
-            if (directOutputId == displayId) {
-                setPhoneScreenOff(false)
-                releaseInputAndWindowHooks()
-                directOutputId = -1
-                resetDirectOnExit = false
-            }
-            runCatching { applyWindowingMode(displayId, "0") }
-            if (virtualDisplay == null && directOutputId <= 0) {
-                recoverDesktopFlags()
-            }
-            lastNote = "Đã trả màn hình #$displayId về mặc định."
-            "Đã trả màn hình về mặc định của One UI."
-        } catch (e: Exception) {
-            failMessage(e)
-        }
+    override fun restoreDisplay(displayId: Int): String = try {
+        if (directOutputId == displayId) closeDirect()
+        closePresentation(displayId)
+        outputRotation.restore()
+        lastNote = "Đã trả màn hình #$displayId về mặc định."
+        "Đã trả màn hình về mặc định của One UI."
+    } catch (e: Exception) {
+        failMessage(e)
+    }
+
+    @Synchronized
+    override fun getSessionLog(): String {
+        val header = "Pixdesk · nhật ký DeX\n${Build.MANUFACTURER} ${Build.MODEL} · One UI ${DesktopDumps.oneUiName(oneUiVersion)} " +
+            "· Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.DISPLAY}"
+        val tasks = DesktopDumps.taskSummary(activityDump()).joinToString("\n")
+        return "$header\n\n${log.text().ifBlank { "Chưa mở DeX lần nào từ khi kết nối." }}\n\nTask hiện tại:\n$tasks"
     }
 
     @Synchronized
@@ -517,7 +709,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
         val canHost = if (displayId > 0) queryCanHostTasks(displayId) else null
         val sessionKind = when {
-            vd != null && (displayId <= 0 || virtualOutputId == displayId) -> "VIRTUAL_0x20541"
+            vd != null && (displayId <= 0 || virtualOutputId == displayId) ->
+                if (pixdeskFallback) ShellDesktopProtocol.KIND_FALLBACK else "VIRTUAL_0x20541"
             directOutputId > 0 && (displayId <= 0 || directOutputId == displayId) -> "DIRECT_FREEFORM"
             displayId > 0 -> "MIRROR_OR_IDLE"
             else -> "INACTIVE"
@@ -547,18 +740,22 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         return try {
             val targetId = virtualDisplay?.display?.displayId ?: displayId
             if (targetId <= 0) return "Lỗi: Chưa có màn hình đích."
+            val vd = virtualDisplay
+            if (vd != null) {
+                // Lớp hình có kích thước cố định nên chỉ đổi mật độ; dpi = 0 nghĩa là về mặc định của DeX.
+                val (currentWidth, currentHeight, _) = virtualSize ?: return "Lỗi: Màn ảo chưa sẵn sàng."
+                val newDpi = dpi.takeIf { it > 0 } ?: systemDesktopDpi()
+                vd.resize(currentWidth, currentHeight, newDpi)
+                virtualSize = Triple(currentWidth, currentHeight, newDpi)
+                return "Đã áp dụng ${newDpi}dpi cho desktop."
+            }
             if (width <= 0 || height <= 0 || dpi <= 0) {
                 runCatching { runShell(arrayOf("/system/bin/wm", "size", "reset", "-d", targetId.toString())) }
                 runCatching { runShell(arrayOf("/system/bin/wm", "density", "reset", "-d", targetId.toString())) }
                 return "Đã đặt lại tỉ lệ gốc cho màn hình #$targetId."
             }
-            val vd = virtualDisplay
-            if (vd != null && vd.display.displayId == targetId) {
-                vd.resize(width, height, dpi)
-            } else {
-                runShell(arrayOf("/system/bin/wm", "size", "${width}x$height", "-d", targetId.toString()))
-                runShell(arrayOf("/system/bin/wm", "density", dpi.toString(), "-d", targetId.toString()))
-            }
+            runShell(arrayOf("/system/bin/wm", "size", "${width}x$height", "-d", targetId.toString()))
+            runShell(arrayOf("/system/bin/wm", "density", dpi.toString(), "-d", targetId.toString()))
             "Đã áp dụng ${width}×$height @ ${dpi}dpi trên màn hình #$targetId."
         } catch (e: Exception) {
             failMessage(e)
@@ -566,17 +763,83 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     @Synchronized
+    override fun setOutputRotation(displayId: Int, degrees: Int): String = try {
+        requireExternalDisplay(displayId)
+        outputRotation.apply(displayId, degrees)
+        val (width, height) = virtualDesktopSize(displayId)
+        val current = virtualSize?.takeIf { layerWindow != null && virtualOutputId == displayId }
+        if (current != null && (current.first != width || current.second != height)) {
+            "Màn rời đã xoay. Hãy tắt rồi bật lại DeX để desktop đổi theo khổ mới."
+        } else {
+            ""
+        }
+    } catch (e: Exception) {
+        failMessage(e)
+    }
+
+    /** Màn hình đang chứa desktop: màn ảo nếu có, nếu không thì màn rời chạy trực tiếp. */
+    private fun requireDesktopDisplay(): Display =
+        virtualDisplay?.display
+            ?: directOutputId.takeIf { it > 0 }?.let {
+                shellContext.getSystemService(DisplayManager::class.java).getDisplay(it)
+            }
+            ?: throw IllegalStateException("One UI Desktop chưa chạy.")
+
+    // Không @Synchronized: thao tác tay không được chờ present()/getDiagnostics() đang giữ khóa.
+    private inline fun remoteCommand(block: () -> Boolean): String = try {
+        if (block()) "" else "One UI không nhận thao tác điều khiển."
+    } catch (e: Exception) {
+        Log.w(TAG, "Remote control command failed", e)
+        val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
+        "Lỗi điều khiển: ${cause.message ?: cause.javaClass.simpleName}"
+    }
+
+    override fun sendPointer(kind: Int, xNorm: Float, yNorm: Float, scrollX: Float, scrollY: Float): String =
+        remoteCommand {
+            val action = RemoteInputKind.fromCode(kind) ?: throw IllegalArgumentException("Thao tác $kind không hỗ trợ.")
+            inputInjector.pointer(requireDesktopDisplay(), action, xNorm, yNorm, scrollX, scrollY)
+        }
+
+    override fun sendKey(keyCode: Int): String = remoteCommand {
+        val displayId = requireDesktopDisplay().displayId
+        if (keyCode == KeyEvent.KEYCODE_HOME) {
+            if (pixdeskFallback) {
+                launchPixdeskDesktop(displayId)
+                true
+            } else {
+                inputInjector.key(displayId, keyCode)
+            }
+        } else {
+            inputInjector.key(displayId, keyCode)
+        }
+    }
+
+    override fun sendText(text: String): String = remoteCommand {
+        inputInjector.text(requireDesktopDisplay().displayId, text)
+    }
+
+    override fun launchApp(component: String, fullscreen: Boolean): String = remoteCommand {
+        if (fullscreen) windowOrchestrator?.keepFullscreen(component.substringBefore('/'))
+        runShell(
+            arrayOf(
+                "/system/bin/am", "start",
+                "--display", requireDesktopDisplay().displayId.toString(),
+                "-a", "android.intent.action.MAIN",
+                "-c", "android.intent.category.LAUNCHER",
+                "-f", "0x10200000",
+                "--windowingMode", if (fullscreen) "1" else "5",
+                "-n", component
+            )
+        )
+        true
+    }
+
+    @Synchronized
     override fun endSession() {
         runCatching { setPhoneScreenOff(false) }
-        if (virtualOutputId >= 0) {
-            closePresentation(virtualOutputId)
-        }
-        releaseInputAndWindowHooks()
-        if (directOutputId > 0 && resetDirectOnExit) {
-            runCatching { applyWindowingMode(directOutputId, "0") }
-        }
-        directOutputId = -1
-        resetDirectOnExit = false
+        closeDirect()
+        closePresentation(-1)
+        outputRotation.restore()
         recoverDesktopFlags()
     }
 
@@ -588,5 +851,22 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     companion object {
         private const val TAG = "Dexb2ShellService"
+        private const val ACTION_MAIN = "android.intent.action.MAIN"
+        private const val CATEGORY_SECONDARY_HOME = "android.intent.category.SECONDARY_HOME"
+        private const val PIXDESK_PACKAGE = "com.flipafk.hub"
+        private const val PIXDESK_DESKTOP = "$PIXDESK_PACKAGE/com.flipafk.hub.dex.DexDesktopActivity"
+        private val commandTimer = Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "pixdesk-shell-timeout").apply { isDaemon = true }
+        }
+
+        /** Phiên bản One UI theo cách ghi của Samsung (8.0 = 80000), 0 nếu không đọc được. */
+        private val oneUiVersion: Int by lazy {
+            runCatching {
+                val value = Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String::class.java, String::class.java)
+                    .invoke(null, "ro.build.version.oneui", "0") as String
+                value.trim().toInt()
+            }.getOrDefault(0)
+        }
     }
 }

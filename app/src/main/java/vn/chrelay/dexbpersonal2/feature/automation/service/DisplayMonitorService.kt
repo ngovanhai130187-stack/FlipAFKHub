@@ -18,18 +18,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import vn.chrelay.dexbpersonal2.Dexb2Container
 
 /**
  * Foreground Service (`specialUse`) theo dõi sự kiện `DisplayManager` thực tế
- * để thực thi quy tắc trong Trung tâm Tự động hóa (Module F) và dọn phiên sạch khi rút cáp / đóng app.
+ * để giữ tiến trình sống chờ quy tắc Tự động hóa, và đóng phiên DeX khi người dùng đóng app.
  */
 class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var attemptedDisplayId: Int = -1
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -65,8 +65,9 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
             startForeground(NOTIF_ID, notice)
         }
 
-        evaluateConnectedDisplays()
-        return START_NOT_STICKY
+        connectWhenDisplayPresent()
+        // Hệ thống dựng lại dịch vụ sau khi thu hồi bộ nhớ (intent == null): AutomationRepository tự dừng nếu không cần nữa.
+        return START_STICKY
     }
 
     private fun buildNotification(text: String): Notification {
@@ -95,47 +96,35 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
             .build()
     }
 
-    private fun evaluateConnectedDisplays() {
+    /** Kết nối sẵn bộ điều khiển; việc mở DeX do quy tắc trong AutomationRepository quyết định. */
+    private fun connectWhenDisplayPresent() {
         val container = Dexb2Container.get(applicationContext)
         container.displayRepository.refreshDisplays()
-        val displays = container.displayRepository.state.value.connectedDisplays
-        if (displays.isEmpty()) return
-        val target = displays.first()
-        if (container.dexControllerRepository.state.value.activeOutputDisplayId == target.displayId) return
+        if (container.displayRepository.state.value.connectedDisplays.isEmpty()) return
         if (!container.dexControllerRepository.state.value.isControllerReady) {
-            // Tự kết nối lại Wireless ADB / Shizuku ngay khi cắm cáp để tự động thoát chế độ phản chiếu!
             container.tryAutoConnectPreferredBackend()
-            return
-        }
-        if (target.displayId == attemptedDisplayId) return
-
-        attemptedDisplayId = target.displayId
-        serviceScope.launch {
-            if (!container.preferencesDataStore.current().autoOpenDexEnabled) return@launch
-            container.automationRepository.evaluateOnDisplayConnected(target)
         }
     }
 
-    override fun onDisplayAdded(displayId: Int) = evaluateConnectedDisplays()
+    override fun onDisplayAdded(displayId: Int) = connectWhenDisplayPresent()
 
     override fun onDisplayChanged(displayId: Int) = Unit
 
-    override fun onDisplayRemoved(displayId: Int) {
-        if (attemptedDisplayId == displayId) attemptedDisplayId = -1
-        // Gập/mở Z Flip 5 cũng báo gỡ màn trong/màn ngoài, và đóng màn ảo cũng báo gỡ màn:
-        // chỉ dọn phiên khi đúng màn rời đang xuất DeX bị ngắt.
-        val container = Dexb2Container.get(applicationContext)
-        if (container.dexControllerRepository.state.value.activeOutputDisplayId != displayId) return
-        serviceScope.launch {
-            container.automationRepository.evaluateOnDisplayDisconnected(displayId)
-        }
-    }
+    // Dọn phiên khi rút cáp do DexControllerRepository lo, dựa trên đúng màn đang xuất.
+    override fun onDisplayRemoved(displayId: Int) = Unit
 
+    /** Vuốt Pixdesk khỏi đa nhiệm: đóng phiên DeX, nhưng vẫn chờ cắm màn nếu người dùng bật tự động. */
     override fun onTaskRemoved(rootIntent: Intent?) {
         val container = Dexb2Container.get(applicationContext)
         serviceScope.launch {
-            container.dexControllerRepository.endSession(exiting = true)
-            stopSelf()
+            val keepWatching = container.preferencesDataStore.current().autoOpenDexEnabled ||
+                container.displayRepository.observeSavedProfiles().first().any { it.autoLaunchDex }
+            if (keepWatching) {
+                container.dexControllerRepository.stopDesktopIfRunning()
+            } else {
+                container.dexControllerRepository.endSession(exiting = true)
+                stopSelf()
+            }
         }
     }
 

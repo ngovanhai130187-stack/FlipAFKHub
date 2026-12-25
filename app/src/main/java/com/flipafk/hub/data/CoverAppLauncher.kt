@@ -18,6 +18,8 @@ import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.dex.DexDesktopActivity
+import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import java.lang.ref.WeakReference
 
@@ -311,6 +313,26 @@ object CoverAppLauncher {
 
         val resolvedActivity = activityName?.takeIf { it.isNotBlank() }
             ?: resolveLauncherComponent(context, packageName)?.className
+        val fullscreen = placement == DexWindowPlacement.FULLSCREEN
+        if (resolvedActivity != null) {
+            val sent = DexbEngineManager.get(context).launchOnDesktop(
+                externalDisplayId,
+                "$packageName/$resolvedActivity",
+                fullscreen
+            ) { result ->
+                val desktopId = DexbRemote.desktopDisplayId
+                if (result.isSuccess) snapToHalf(context, dm, packageName, desktopId, placement)
+                onResult(
+                    LaunchResult(
+                        launched = result.isSuccess,
+                        landedOnTargetDisplay = result.isSuccess,
+                        effectiveDisplayId = if (result.isSuccess) desktopId else externalDisplayId,
+                        message = result.exceptionOrNull()?.message
+                    )
+                )
+            }
+            if (sent) return
+        }
         val isMirrorDisplay = isWirelessOrMirrorDisplay(extDisp)
         val targetBounds = computeDesktopPlacementBounds(
             display = extDisp,
@@ -380,6 +402,27 @@ object CoverAppLauncher {
             // Tầng 2: Native Multi-Display chuẩn Open Android DeX (0 chặn giả, 0 phản chiếu về điện thoại!)
             handleStrictExternalOnlyRun()
         }
+    }
+
+    /** Xếp cửa sổ vừa mở vào nửa trái/phải desktop; cửa sổ tự do và toàn màn hình để One UI tự đặt. */
+    private fun snapToHalf(
+        context: Context,
+        displayManager: DisplayManager,
+        packageName: String,
+        desktopId: Int,
+        placement: DexWindowPlacement
+    ) {
+        if (placement != DexWindowPlacement.LEFT_HALF && placement != DexWindowPlacement.RIGHT_HALF) return
+        if (!WirelessAdbEngine.isConnected()) return
+        val desktop = displayManager.getDisplay(desktopId) ?: return
+        val bounds = computeDesktopPlacementBounds(
+            display = desktop,
+            placement = placement,
+            reserveTaskbar = true,
+            context = context,
+            packageName = packageName
+        )
+        WirelessAdbEngine.reclaimTaskToDisplayAsync(packageName, desktopId, bounds)
     }
 
     /**

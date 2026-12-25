@@ -58,7 +58,7 @@ fun DexControllerScreen(
     val sem = LocalDexbSemantics.current
 
     val modeTone = when (snap.verifiedMode) {
-        VerifiedDexMode.DEX_ACTIVE_DIRECT, VerifiedDexMode.DEX_ACTIVE_VIRTUAL -> StatusTone.VERIFIED
+        VerifiedDexMode.DEX_ACTIVE_DIRECT, VerifiedDexMode.DEX_ACTIVE_VIRTUAL, VerifiedDexMode.DEX_ACTIVE_FALLBACK -> StatusTone.VERIFIED
         VerifiedDexMode.STARTING, VerifiedDexMode.STOPPING, VerifiedDexMode.MIRRORING_ONLY -> StatusTone.PENDING
         VerifiedDexMode.ERROR -> StatusTone.ERROR
         VerifiedDexMode.NO_DISPLAY -> StatusTone.NEUTRAL
@@ -71,8 +71,8 @@ fun DexControllerScreen(
     ) {
         item(key = "dex_control_card") {
             OneUiSectionCard(
-                title = "Samsung One UI Desktop Controller (Module D)",
-                subtitle = "Hỗ trợ tự động Direct Freeform và Trusted VirtualDisplay (0x20541) + SecondaryLauncher",
+                title = "Samsung DeX trên màn rời",
+                subtitle = "Tự chọn cách mở phù hợp với bản One UI của máy",
                 trailing = { StatusPill(snap.verifiedMode.labelVi, modeTone) }
             ) {
                 if (ui.displays.isNotEmpty()) {
@@ -124,7 +124,7 @@ fun DexControllerScreen(
                         Icon(Icons.Outlined.PlayArrow, null, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Text("Khởi chạy One UI Desktop (Tự động)")
+                    Text("Mở Samsung DeX")
                 }
 
                 Row(
@@ -139,7 +139,7 @@ fun DexControllerScreen(
                     ) {
                         Icon(Icons.Outlined.Layers, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Ép Virtual 0x20541")
+                        Text("Mở bằng màn ảo")
                     }
                     OutlinedButton(
                         onClick = { viewModel.stopDesktop() },
@@ -156,11 +156,20 @@ fun DexControllerScreen(
             }
         }
 
+        item(key = "dex_log_card") {
+            OneUiSectionCard(
+                title = "Nhật ký mở DeX",
+                subtitle = "Ghi từng bước và lỗi nguyên văn của One UI. Hãy gửi kèm khi DeX không lên."
+            ) {
+                DexLogActions()
+            }
+        }
+
         item(key = "dex_options_card") {
             OneUiSectionCard(title = "Tùy chọn phiên Desktop & Ngoại vi") {
                 DexToggleItem(
-                    title = "Luôn ưu tiên Trusted VirtualDisplay (0x20541)",
-                    subtitle = "Khuyến nghị cho Z Flip 5 & TV Smart View để thoát phản chiếu ngay lập tức",
+                    title = "Luôn mở bằng màn ảo",
+                    subtitle = "Bỏ qua bước thử trực tiếp trên màn rời. Chỉ bật khi cách tự động không chạy.",
                     checked = snap.preferVirtualPresentation,
                     onCheckedChange = { viewModel.setPreferVirtualPresentation(it) }
                 )

@@ -50,12 +50,13 @@ enum class VerifiedDexMode(val labelVi: String) {
     MIRRORING_ONLY("Chỉ đang phản chiếu (Mirror)"),
     STARTING("Đang khởi chạy One UI Desktop…"),
     DEX_ACTIVE_DIRECT("One UI Desktop (Trực tiếp)"),
-    DEX_ACTIVE_VIRTUAL("One UI Desktop (Virtual 0x20541)"),
+    DEX_ACTIVE_VIRTUAL("One UI Desktop (Màn ảo)"),
+    DEX_ACTIVE_FALLBACK("Desktop dự phòng của Pixdesk"),
     STOPPING("Đang trả màn hình về mặc định…"),
     ERROR("Lỗi khởi chạy DeX");
 
     val isDesktopActive: Boolean
-        get() = this == DEX_ACTIVE_DIRECT || this == DEX_ACTIVE_VIRTUAL
+        get() = this == DEX_ACTIVE_DIRECT || this == DEX_ACTIVE_VIRTUAL || this == DEX_ACTIVE_FALLBACK
 }
 
 enum class DisplayConnectionType(val storageKey: String, val labelVi: String) {

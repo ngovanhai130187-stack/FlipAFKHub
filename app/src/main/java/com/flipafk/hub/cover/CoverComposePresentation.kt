@@ -22,6 +22,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistry
@@ -31,9 +32,12 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.SystemAutoRotate
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Presentation chuyên biệt hỗ trợ Jetpack Compose trên màn hình ngoài (Flex Window) của Galaxy Z Flip 5:
@@ -62,6 +66,7 @@ class CoverComposePresentation(
     private var lastSensorDeg = 0
     private var lastSensorUpdateMs = 0L
     private var orientationListener: OrientationEventListener? = null
+    private var rotationPolicyJob: Job? = null
     private var destroyed = false
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
@@ -75,14 +80,14 @@ class CoverComposePresentation(
         }
     }
 
-    private fun applyOrientationPolicy(autoSensor: Boolean) {
+    private fun applyOrientationPolicy(autoSensor: Boolean, manualDegrees: Int) {
         autoRotateSensorEnabled = autoSensor
         if (autoSensor) {
             runCatching { orientationListener?.enable() }
             mainHandler.post { fallbackRotationState.intValue = lastSensorDeg }
         } else {
             runCatching { orientationListener?.disable() }
-            mainHandler.post { fallbackRotationState.intValue = 0 }
+            mainHandler.post { fallbackRotationState.intValue = manualDegrees }
         }
     }
 
@@ -135,7 +140,7 @@ class CoverComposePresentation(
                         appRepository = appRepository,
                         quickActions = quickActions,
                         fallbackRotationDegrees = fallbackRotationState.intValue,
-                        onCoverRotationChanged = { autoSensor, _ -> applyOrientationPolicy(autoSensor) },
+                        onCoverRotationChanged = { autoSensor, degrees -> applyOrientationPolicy(autoSensor, degrees) },
                         onExpandToInnerScreen = onExpandToInnerScreen,
                         onKeepOnCoverScreen = { /* Đang chạy trực tiếp trên Cover Presentation */ },
                         onLaunchExternalDex = {
@@ -204,11 +209,16 @@ class CoverComposePresentation(
         if (!destroyed) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-            applyOrientationPolicy(appRepository.loadPixdeskSettings().coverAutoRotateEnabled)
+            SystemAutoRotate.start(hostContext)
+            rotationPolicyJob?.cancel()
+            rotationPolicyJob = lifecycleScope.launch {
+                SystemAutoRotate.coverPolicyFlow.collect { applyOrientationPolicy(it.autoSensor, it.manualDegrees) }
+            }
         }
     }
 
     override fun onStop() {
+        rotationPolicyJob?.cancel()
         runCatching { orientationListener?.disable() }
         if (!destroyed && lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)

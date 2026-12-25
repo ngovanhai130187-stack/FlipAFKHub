@@ -52,6 +52,9 @@ import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.ui.rememberCloseAllButton
+import com.flipafk.hub.data.lockCoverRotation
 import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
@@ -106,6 +109,7 @@ fun OneUi9QuickPanelSheet(
 
     val cfg by QuickTileOrderStore.config.collectAsState()
     val settings by AppRepository.settingsFlow.collectAsState()
+    val wirelessAdbState by WirelessAdbEngine.state.collectAsState()
     val toggleState by QuickActionsController.stateFlow.collectAsState()
     val thermal by SnapdragonThermalRamGovernor.state.collectAsState()
     val notifications by PixdeskNotificationListenerService.notifications.collectAsState()
@@ -205,9 +209,8 @@ fun OneUi9QuickPanelSheet(
                 settings.coverAutoRotateEnabled, Color(0xFF22D3EE),
                 onClick = {
                     val next = !settings.coverAutoRotateEnabled
-                    onUpdateSettings(settings.copy(coverAutoRotateEnabled = next, coverRotationDegrees = 0))
                     quickActions.setAutoRotateDirect(next)
-                    showActionHint(if (next) "Đã bật Tự xoay màn phụ" else "Đã khóa hướng xoay")
+                    showActionHint(if (next) "Đã bật Tự xoay của máy" else "Đã khóa xoay của máy")
                 }
             ),
             QuickToolId.SOUND.id to VerticalQuickTileSpec(
@@ -755,7 +758,7 @@ fun OneUi9QuickPanelSheet(
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     val nextDeg = (settings.coverRotationDegrees + 90) % 360
                                     SheetActionChip("Xoay ${settings.coverRotationDegrees}° ›", !settings.coverAutoRotateEnabled, Modifier.weight(1f)) {
-                                        onUpdateSettings(settings.copy(coverAutoRotateEnabled = false, coverRotationDegrees = nextDeg))
+                                        lockCoverRotation(settings, nextDeg, quickActions, onUpdateSettings)
                                         showActionHint("Đã xoay màn phụ sang ${nextDeg}°")
                                     }
                                     SheetActionChip("Đ.hướng", settings.virtualNavBarEnabled, Modifier.weight(0.9f)) {
@@ -857,12 +860,18 @@ fun OneUi9QuickPanelSheet(
                                         controller.collapseImmediately()
                                         FlipControlAccessibilityService.performBack(targetCoverDisplayId)
                                     }
-                                    SheetActionChip("▢ Đóng hết", false, Modifier.weight(1f)) {
+                                    val closeAll = rememberCloseAllButton(
+                                        adbConnected = wirelessAdbState.isConnected,
+                                        label = if (wirelessAdbState.isConnected) "▢ Đóng hết" else "▢ Xóa danh sách",
+                                        warningLabel = "Chạm lại để đóng hẳn",
+                                        onWarn = { showActionHint("Dữ liệu chưa lưu trong các ứng dụng sẽ mất.") }
+                                    ) {
                                         controller.collapseImmediately()
-                                        CoverTaskGuard.closeAllCoverAppsAsync(context, targetCoverDisplayId) { msg ->
+                                        CoverTaskGuard.closeAllCoverAppsAsync(context, targetCoverDisplayId, wirelessAdbState.isConnected) { msg ->
                                             showActionHint(msg)
                                         }
                                     }
+                                    SheetActionChip(closeAll.label, false, Modifier.weight(1f), closeAll.onClick)
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     SheetActionChip(

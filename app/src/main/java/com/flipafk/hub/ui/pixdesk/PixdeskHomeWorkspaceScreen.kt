@@ -62,6 +62,7 @@ fun PixdeskHomeWorkspaceScreen(
     onToggleMasterEnabled: (Boolean) -> Unit,
     onShutdownPixdeskCompletely: () -> Unit = {},
     onUpdateSettings: (PixdeskSettings) -> Unit,
+    onSetAutoRotate: (Boolean) -> Unit,
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
@@ -103,6 +104,7 @@ fun PixdeskHomeWorkspaceScreen(
             onToggleMasterEnabled = onToggleMasterEnabled,
             onShutdownPixdeskCompletely = onShutdownPixdeskCompletely,
             onUpdateSettings = onUpdateSettings,
+            onSetAutoRotate = onSetAutoRotate,
             onToggleAdvancedCoverBar = onToggleAdvancedCoverBar,
             onOpenCoverWorkspace = onOpenCoverWorkspace,
             onOpenCoverAppsPicker = onOpenCoverAppsPicker,
@@ -520,12 +522,12 @@ fun PixdeskHomeWorkspaceScreen(
                 )
                 HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
                 CompactToggleRow(
-                    title = "Tự xoay màn hình ngoài Flex",
-                    subtitle = "Xoay linh hoạt 4 chiều theo cảm biến khi gập máy",
+                    title = "Tự xoay màn hình",
+                    subtitle = "Chung với nút Tự xoay của máy, cho cả màn trong và màn ngoài",
                     checked = settings.coverAutoRotateEnabled,
                     textMain = textMain,
                     textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(coverAutoRotateEnabled = it, coverRotationDegrees = 0)) }
+                    onCheckedChange = { onSetAutoRotate(it) }
                 )
                 HorizontalDivider(color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2), thickness = 0.6.dp)
                 CompactToggleRow(
@@ -720,6 +722,7 @@ private fun AppllamaHomeWorkspaceContent(
     onToggleMasterEnabled: (Boolean) -> Unit,
     onShutdownPixdeskCompletely: () -> Unit = {},
     onUpdateSettings: (PixdeskSettings) -> Unit,
+    onSetAutoRotate: (Boolean) -> Unit,
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
@@ -1204,12 +1207,12 @@ private fun AppllamaHomeWorkspaceContent(
                 )
                 HorizontalDivider(color = palette.hairline, thickness = 0.8.dp)
                 CompactToggleRow(
-                    title = "Tự xoay màn hình ngoài Flex",
-                    subtitle = "Xoay 4 chiều linh hoạt theo cảm biến",
+                    title = "Tự xoay màn hình",
+                    subtitle = "Chung với nút Tự xoay của máy, cho cả màn trong và màn ngoài",
                     checked = settings.coverAutoRotateEnabled,
                     textMain = palette.labelPrimary,
                     textSub = palette.labelTertiary,
-                    onCheckedChange = { onUpdateSettings(settings.copy(coverAutoRotateEnabled = it, coverRotationDegrees = 0)) }
+                    onCheckedChange = { onSetAutoRotate(it) }
                 )
                 HorizontalDivider(color = palette.hairline, thickness = 0.8.dp)
                 CompactToggleRow(
