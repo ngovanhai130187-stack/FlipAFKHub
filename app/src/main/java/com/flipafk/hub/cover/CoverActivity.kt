@@ -29,6 +29,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.data.AccessibilityGuardManager
@@ -304,7 +305,7 @@ class CoverActivity : ComponentActivity() {
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         PixdeskAutoUpdater.checkForUpdatesAsync(force = false)
         CoverSessionStore.markPixdeskCoverActive()
-        AccessibilityGuardManager.restoreIfSuspended(this)
+        restoreAccessibilityWhenSettled()
         val activeCoverId = displayProfileState.value?.coverDisplayId
             ?: runCatching { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.displayId else null }.getOrNull()
         if (activeCoverId != null && activeCoverId != Display.DEFAULT_DISPLAY) {
@@ -318,8 +319,27 @@ class CoverActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Bật lại Trợ năng khi người dùng thật sự về Pixdesk. App ngân hàng hay game vừa mở có thể làm màn này hiện thoáng qua;
+     * bật lại ngay lúc đó khiến Trợ năng tắt bật liên tục và app báo lỗi.
+     */
+    private fun restoreAccessibilityWhenSettled() {
+        mainHandler.removeCallbacks(restoreAccessibilityRunnable)
+        val sinceLaunch = System.currentTimeMillis() - CoverSessionStore.state.value.lastCoverUserAppLaunchMs
+        if (sinceLaunch < APP_OPENING_MS) {
+            mainHandler.postDelayed(restoreAccessibilityRunnable, APP_OPENING_MS - sinceLaunch)
+        } else {
+            AccessibilityGuardManager.restoreIfSuspended(this)
+        }
+    }
+
+    private val restoreAccessibilityRunnable = Runnable {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) AccessibilityGuardManager.restoreIfSuspended(this)
+    }
+
     override fun onStart() {
         super.onStart()
+        CoverAppStarter.prepareAllowListAsync(this)
         runCatching { displayManager.registerDisplayListener(displayListener, mainHandler) }
         runCatching {
             val dexb2 = vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext)
@@ -570,6 +590,8 @@ class CoverActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Khoảng thời gian một app cần để hiện hẳn sau khi chạm. */
+        private const val APP_OPENING_MS = 3_000L
         const val EXTRA_RESET_DEFAULT = "extra_reset_default"
         const val EXTRA_FEATURE = "extra_feature"
     }

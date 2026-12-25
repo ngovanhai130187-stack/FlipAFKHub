@@ -152,6 +152,7 @@ object CoverTaskGuard {
         val resolvedInstantPkg = packageNameHint?.takeIf { it.isNotBlank() && it != appCtx.packageName }
             ?: resolveCurrentCoverForegroundPackage(appCtx, coverDisplayId)
 
+        CoverAppStarter.cancel()
         // TẦNG 1 (0ms — chạy ngay KHÔNG cần ADB!):
         // Gửi GLOBAL_ACTION_HOME để thoát hẳn game/app đang chiếm màn hình ngoài, rồi đưa CoverActivity lên trên!
         CoverSessionStore.clearCoverUserAppLaunch()
@@ -300,6 +301,7 @@ object CoverTaskGuard {
      * (ưu tiên PendingIntent.send + MODE_BACKGROUND_ACTIVITY_START_ALLOWED -> startActivity -> ADB fallback!).
      */
     fun bringCoverLauncherToFront(context: Context, coverDisplayId: Int) {
+        CoverAppStarter.cancel()
         CoverSessionStore.selectTab(CoverTab.APPS)
         CoverSessionStore.markPixdeskCoverActive()
         val intent = Intent(context, CoverActivity::class.java).apply {

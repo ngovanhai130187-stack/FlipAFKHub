@@ -5,6 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,6 +57,7 @@ import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.model.withTheme
 import com.flipafk.hub.model.withWallpaper
+import com.flipafk.hub.model.withWallpaperPhoto
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.pixdesk.AppllamaPalette
 import com.flipafk.hub.ui.pixdesk.PixCard
@@ -127,7 +132,7 @@ fun CoverSettingsPage(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         when (group) {
                             null -> GroupList(palette, hasExternalDisplay, actions) { group = it }
-                            CoverSettingsGroup.LOOK -> LookGroup(settings, palette, actions.update)
+                            CoverSettingsGroup.LOOK -> LookGroup(settings, palette, appRepository, actions.update)
                             CoverSettingsGroup.SCREEN -> ScreenGroup(settings, palette, coverDisplayId, quickActions, actions)
                             CoverSettingsGroup.FOLD -> FoldGroup(settings, palette, coverServiceActive, quickActions, actions)
                             CoverSettingsGroup.SAFETY -> SafetyGroup(settings, palette, accessibilityReady, actions)
@@ -186,7 +191,12 @@ private fun ShortcutButton(icon: ImageVector, label: String, palette: AppllamaPa
 }
 
 @Composable
-private fun LookGroup(settings: PixdeskSettings, palette: AppllamaPalette, update: (PixdeskSettings) -> Unit) {
+private fun LookGroup(
+    settings: PixdeskSettings,
+    palette: AppllamaPalette,
+    appRepository: AppRepository,
+    update: (PixdeskSettings) -> Unit
+) {
     PixCard(palette) { PixThemePicker(settings.uiStyle, palette) { update(settings.withTheme(it)) } }
     PixCard(palette) {
         Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -200,12 +210,43 @@ private fun LookGroup(settings: PixdeskSettings, palette: AppllamaPalette, updat
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            // Giao diện chạy dạng lớp phủ không có Activity để nhận ảnh trả về.
+            if (LocalActivityResultRegistryOwner.current != null) {
+                WallpaperPhotoRow(settings, palette, appRepository, update)
+            }
         }
     }
     PixCard(palette) {
         PixSwitchRow("Tương phản cao ngoài nắng", "Nền đen, chữ trắng", settings.coverSunlightHighContrast, palette) {
             update(settings.copy(coverSunlightHighContrast = it))
         }
+    }
+}
+
+@Composable
+private fun WallpaperPhotoRow(
+    settings: PixdeskSettings,
+    palette: AppllamaPalette,
+    appRepository: AppRepository,
+    update: (PixdeskSettings) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latestSettings by rememberUpdatedState(settings)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = appRepository.persistPickedWallpaper(uri)
+            if (saved != null) {
+                update(latestSettings.withWallpaperPhoto(saved))
+            } else {
+                Toast.makeText(context, "Không đọc được ảnh này", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    PixNavRow(Icons.Outlined.Image, "Chọn ảnh của bạn", if (settings.customWallpaperUri != null) "Đang dùng" else null, palette) {
+        runCatching { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            .onFailure { Toast.makeText(context, "Máy không mở được trình chọn ảnh", Toast.LENGTH_SHORT).show() }
     }
 }
 

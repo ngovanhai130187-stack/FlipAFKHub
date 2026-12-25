@@ -16,7 +16,8 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
-import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.cover.CoverAppStarter
+import com.flipafk.hub.cover.CoverTaskGuard
 import com.flipafk.hub.dex.DexDesktopActivity
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.DexbRemote
@@ -122,6 +123,9 @@ object CoverAppLauncher {
         }
         return Display.DEFAULT_DISPLAY
     }
+
+    /** Activity của Pixdesk đang nằm trên [displayId] nếu có, để hệ thống cho mở app ngay tại đó. */
+    fun launchContextFor(fallback: Context, displayId: Int): Context = resolveLaunchContext(fallback, displayId)
 
     private fun resolveLaunchContext(fallback: Context, preferredDisplayId: Int? = null): Context {
         if (preferredDisplayId != null && preferredDisplayId != Display.DEFAULT_DISPLAY) {
@@ -660,7 +664,27 @@ object CoverAppLauncher {
             prepareBankingSafeModeIfNeeded(packageName)
         }
 
-        // Trường hợp 1: Mở ứng dụng trên CHÍNH màn hình hiện tại (Màn trong / Màn hình ngoài Flex Window)
+        val launchDisplayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val coverTarget = launchDisplayManager.getDisplay(targetDisplayId)?.takeIf {
+            it.state != Display.STATE_OFF && com.flipafk.hub.model.DisplayProfile.isBuiltInCoverDisplay(it)
+        }
+        if (coverTarget != null) {
+            if (CoverTaskGuard.shouldDebounceEvent("launch:$targetDisplayId:$packageName", 300L)) {
+                return LaunchResult(true, true, targetDisplayId)
+            }
+            val component = resolveLauncherComponent(context, packageName, resolvedActivity)
+            val startOnCover: () -> Unit = {
+                CoverAppStarter.start(context, launchIntent, component, packageName, targetDisplayId)
+            }
+            if (isA11ySensitive) {
+                AccessibilityGuardManager.prepareForSensitiveAppLaunch(context, packageName, startOnCover)
+            } else {
+                startOnCover()
+            }
+            return LaunchResult(true, true, targetDisplayId)
+        }
+
+        // Trường hợp 1: Mở ứng dụng trên CHÍNH màn hình hiện tại (Màn trong / màn rời)
         if (targetDisplayId == currentDisplayId) {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             val isOnCoverDisplay = currentDisplayId != Display.DEFAULT_DISPLAY

@@ -14,6 +14,7 @@ import android.view.Display
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.cover.CoverAppStarter
 import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.model.CoverAspectPreset
 import com.flipafk.hub.service.CoverWorkspaceService
@@ -552,6 +553,7 @@ object WirelessAdbEngine {
                 }
             }
         }
+        CoverAppStarter.prepareAllowListAsync(context)
         // Tự động khôi phục khung màn hình ngoài gốc (720×748) nếu từng bị kẹt override kích thước (wm size) từ bản cũ!
         repairAllBuiltInCoverDisplaysSync(context)
     }
@@ -704,6 +706,11 @@ object WirelessAdbEngine {
      */
     private fun resetSingleCoverDisplaySync(displayId: Int, resetDensityToo: Boolean = true): Pair<Boolean, String> {
         if (displayId <= 0) return false to "Không có màn hình ngoài"
+        // Khung đang nguyên gốc thì không ghi gì: mỗi lệnh reset thừa làm app đang mở phải vẽ lại và màn hình giật.
+        val current = execShell("wm size -d $displayId; wm density -d $displayId").orEmpty()
+        if (current.contains("Physical size") && current.contains("Physical density") && !current.contains("Override")) {
+            return true to "Màn hình ngoài đang ở khung gốc ✅"
+        }
         execShell("wm size -d $displayId reset")
         execShell("wm size reset -d $displayId")
         execShell("settings delete global display_size_forced")
@@ -1265,7 +1272,9 @@ object WirelessAdbEngine {
         val out1 = execShellWithFastRetry(
             "am start --user 0 --display $coverDisplayId --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f $cleanCoverFlags -n \"$resolvedComponent\""
         )
-        val trapped1 = out1?.contains("Warning: Activity not started", ignoreCase = true) == true
+        // Cảnh báo này cũng xuất hiện khi app đã ở đúng màn và chỉ được đưa lên trên; khi đó buộc dừng app là sai.
+        val trapped1 = out1?.contains("Warning: Activity not started", ignoreCase = true) == true &&
+            !isPackageVisibleOnDisplay(packageName, coverDisplayId)
         if (isAmStartSuccessful(out1) && !trapped1) {
             return true
         }

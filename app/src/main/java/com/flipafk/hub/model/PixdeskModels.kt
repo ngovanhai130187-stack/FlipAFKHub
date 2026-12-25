@@ -339,9 +339,11 @@ data class WindowSessionCard(
     val locationLabel: String
 )
 
+// Tương phản cao phủ nền đen lên màn ngoài, nên chọn theme hay hình nền mới phải tắt nó thì mới thấy thay đổi.
+
 /** Đổi theme, giữ nguyên ảnh nền riêng nếu người dùng đã chọn. */
 fun PixdeskSettings.withTheme(style: PixdeskUiStyle): PixdeskSettings =
-    copy(uiStyle = style, wallpaperPreset = style.wallpaper)
+    copy(uiStyle = style, wallpaperPreset = style.wallpaper, coverSunlightHighContrast = false)
 
 /** Đổi màu nền. Theme chỉ đổi theo khi nền mới khác độ sáng tối, để chữ luôn đọc được. */
 fun PixdeskSettings.withWallpaper(wallpaper: PixdeskWallpaperPreset): PixdeskSettings {
@@ -350,5 +352,14 @@ fun PixdeskSettings.withWallpaper(wallpaper: PixdeskWallpaperPreset): PixdeskSet
         wallpaper.isDark -> PixdeskUiStyle.APPLLAMA_DARK
         else -> PixdeskUiStyle.MEADOW
     }
-    return copy(uiStyle = style, wallpaperPreset = wallpaper, customWallpaperUri = null)
+    return copy(
+        uiStyle = style,
+        wallpaperPreset = wallpaper,
+        customWallpaperUri = null,
+        coverSunlightHighContrast = false
+    )
 }
+
+/** Dùng ảnh riêng làm hình nền. */
+fun PixdeskSettings.withWallpaperPhoto(uri: String): PixdeskSettings =
+    copy(customWallpaperUri = uri, coverSunlightHighContrast = false)
