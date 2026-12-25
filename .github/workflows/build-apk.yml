@@ -63,7 +63,13 @@ jobs:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASS: ${{ secrets.KEY_PASS }}
-        run: gradle testDebugUnitTest assembleRelease assembleDebug
+        run: |
+          set -o pipefail
+          if ! gradle testDebugUnitTest assembleRelease assembleDebug --no-daemon 2>&1 | tee gradle-build.log; then
+            ERR_SUMMARY=$(grep -E "(^e: |FAILURE:|What went wrong:|OutOfMemoryError|Missing class|Execution failed for task|Caused by:|FAILED)" gradle-build.log | tail -n 25 | tr '\n' ' | ' | cut -c1-1800)
+            echo "::error title=Gradle Build Failure::${ERR_SUMMARY}"
+            exit 1
+          fi
 
       - name: Rename Direct APK Files & Generate Auto-Update Manifest
         run: |

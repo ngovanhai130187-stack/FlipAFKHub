@@ -2,9 +2,19 @@
 -keep class com.flipafk.hub.** { *; }
 -keep class com.flipafk.hub.dexb.** { *; }
 -keep class rikka.shizuku.** { *; }
--dontwarn rikka.shizuku.**
+-dontwarn rikka.**
 -keep class moe.shizuku.** { *; }
 -dontwarn moe.shizuku.**
+-dontwarn org.lsposed.**
+-dontwarn io.github.muntashirakon.**
+-dontwarn android.app.ActivityThread
+-dontwarn android.app.IActivityManager
+-dontwarn android.app.IActivityTaskManager
+-dontwarn android.content.IContentProvider
+-dontwarn android.hardware.display.IDisplayManager
+-dontwarn android.os.ServiceManager
+-dontwarn android.view.IWindowManager
+-dontwarn android.window.**
 -keep @androidx.annotation.Keep class * { *; }
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
