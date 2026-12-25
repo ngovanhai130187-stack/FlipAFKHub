@@ -50,6 +50,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -114,6 +115,7 @@ import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.HighContrastIconLabel
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
 import com.flipafk.hub.ui.pixdesk.PixdeskColors
+import com.flipafk.hub.ui.pixdesk.PixdeskMaterialTheme
 import com.flipafk.hub.ui.pixdesk.PixdeskPermissionWizardDialog
 import com.flipafk.hub.ui.pixdesk.PixdeskWirelessAdbDialog
 import kotlinx.coroutines.Dispatchers
@@ -203,6 +205,7 @@ fun CoverWorkspaceScreen(
     var showCoverTvCastDialog by remember { mutableStateOf(false) }
     var showCoverWirelessAdbDialog by remember { mutableStateOf(false) }
     var showCoverPermissionWizard by remember { mutableStateOf(false) }
+    var showCoverAdvanced by remember { mutableStateOf(false) }
     var editingCoverTools by remember { mutableStateOf(false) }
     var isCoverManageHiddenMode by remember { mutableStateOf(false) }
     var coverHiddenFilter by remember { mutableStateOf("ALL") }
@@ -299,6 +302,15 @@ fun CoverWorkspaceScreen(
     val btnBg = if (highContrastSun) Color(0xFF1E293B) else if (isAppllama) alPalette.surfaceRaised else PixdeskColors.softButtonSurface(isDark)
     val textMain = if (highContrastSun) Color.White else if (isAppllama) alPalette.labelPrimary else PixdeskColors.primaryText(isDark)
     val textSub = if (highContrastSun) Color(0xFFE2E8F0) else if (isAppllama) alPalette.labelSecondary else PixdeskColors.secondaryText(isDark)
+
+    // Nền gradient sáng dùng chữ đậm màu, còn nền tối hoặc ảnh riêng dùng chữ trắng có bóng
+    val labelOnPlainLight = !isDark && settings.customWallpaperUri == null
+    val appLabelColor = if (labelOnPlainLight) textMain else Color.White
+    val appLabelStyle = if (labelOnPlainLight) {
+        TextStyle.Default
+    } else {
+        TextStyle(shadow = Shadow(color = Color(0xE6000000), offset = Offset(0f, 1.2f), blurRadius = 4f))
+    }
 
     fun refreshTogglesAsync() {
         quickActions.refreshNowAsync()
@@ -423,6 +435,7 @@ fun CoverWorkspaceScreen(
     ReportCoverRotation(normalizedRot)
 
     CompositionLocalProvider(LocalDensity provides scaledDensity, LocalCoverRotation provides normalizedRot) {
+        PixdeskMaterialTheme(if (highContrastSun) AppllamaTheme.Dark else alPalette) {
         val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val cutoutBottomInset = WindowInsets.displayCutout.asPaddingValues().calculateBottomPadding()
         val systemBottomInset = maxOf(navBottomInset, cutoutBottomInset)
@@ -586,13 +599,7 @@ fun CoverWorkspaceScreen(
                         // Góc trên bên trái: Đồng hồ + Chế độ mạng (5G/4G/3G/Wi-Fi/Máy bay) + Pin + Biểu tượng nhỏ các chế độ đang bật!
                         Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(cardBg)
-                                .border(
-                                    width = 0.7.dp,
-                                    color = if (isDark) Color(0x2AFFFFFF) else Color(0x1E000000),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
+                                .weight(1f)
                                 .pointerInput(settings.doubleTapToSleepEnabled) {
                                     detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
                                 }
@@ -603,7 +610,7 @@ fun CoverWorkspaceScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(timeStr, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                Text(timeStr, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain)
                                 when {
                                     toggleState.airplaneModeOn -> {
                                         Icon(Icons.Outlined.AirplanemodeActive, null, Modifier.size(11.dp), tint = Color(0xFFFF9F0A))
@@ -636,7 +643,7 @@ fun CoverWorkspaceScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Text(dateStr, fontSize = 8.sp, color = textSub, maxLines = 1)
+                                Text(dateStr, fontSize = 10.sp, color = textSub, maxLines = 1)
                                 if (!toggleState.airplaneModeOn && toggleState.wifiConnected && toggleState.mobileDataConnected) {
                                     Text(
                                         text = toggleState.mobileNetworkType.ifBlank { "4G" },
@@ -675,31 +682,7 @@ fun CoverWorkspaceScreen(
                             }
                         }
 
-                        // Nút Giả lập / Chuyển thẳng sang Màn trong siêu gọn rõ ràng!
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(PixdeskColors.ActiveGlowBrush)
-                                .clickable { onExpandToInnerScreen() }
-                                .padding(horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Outlined.OpenInFull, null, Modifier.size(11.dp), tint = Color(0xFF111827))
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = "Màn trong",
-                                fontSize = 9.2.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF111827),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        // Nút kéo xuống One UI 9 Quick Panel + nút Bật/Tắt ẩn app + 3 tab gọn
+                        // Bảng nhanh, sang màn trong, rồi 3 trang: ứng dụng, đa nhiệm, cài đặt
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(18.dp))
@@ -710,17 +693,8 @@ fun CoverWorkspaceScreen(
                             CoverNavBtn(Icons.Outlined.KeyboardArrowDown, false, isDark) {
                                 topPullController.openQuick(PullChannel.QUICK_PANEL, expanded = true)
                             }
-                            CoverNavBtn(
-                                icon = if (isCoverManageHiddenMode) Icons.Outlined.Check else Icons.Outlined.VisibilityOff,
-                                selected = isCoverManageHiddenMode,
-                                isDark = isDark
-                            ) {
-                                isCoverManageHiddenMode = !isCoverManageHiddenMode
-                                if (isCoverManageHiddenMode && pagerState.targetPage != 0) {
-                                    smoothGoToCoverPage(0)
-                                }
-                            }
-                            CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0 && !isCoverManageHiddenMode, isDark) {
+                            CoverNavBtn(Icons.Outlined.OpenInFull, false, isDark) { onExpandToInnerScreen() }
+                            CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0, isDark) {
                                 isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(0)
                             }
@@ -728,7 +702,7 @@ fun CoverWorkspaceScreen(
                                 isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(1)
                             }
-                            CoverNavBtn(Icons.Outlined.Home, pagerState.targetPage == 2, isDark) {
+                            CoverNavBtn(Icons.Outlined.Tune, pagerState.targetPage == 2, isDark) {
                                 isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(2)
                             }
@@ -1055,7 +1029,7 @@ fun CoverWorkspaceScreen(
                                                                         updateSettings(settings.copy(hiddenPackages = settings.hiddenPackages + app.packageName))
                                                                         Toast.makeText(
                                                                             context,
-                                                                            "Đã ẩn '${app.label}' · Bấm biểu tượng con mắt ở trên để hiện lại",
+                                                                            "Đã ẩn '${app.label}' · Vào trang Cài đặt màn ngoài để hiện lại",
                                                                             Toast.LENGTH_SHORT
                                                                         ).show()
                                                                     }
@@ -1076,18 +1050,12 @@ fun CoverWorkspaceScreen(
                                                                 text = app.label,
                                                                 fontSize = labelSp,
                                                                 fontWeight = FontWeight.SemiBold,
-                                                                color = Color.White,
+                                                                color = appLabelColor,
                                                                 maxLines = 2,
                                                                 overflow = TextOverflow.Ellipsis,
                                                                 textAlign = TextAlign.Center,
                                                                 lineHeight = (labelSp.value + 2f).sp,
-                                                                style = TextStyle(
-                                                                    shadow = Shadow(
-                                                                        color = Color(0xE6000000),
-                                                                        offset = Offset(0f, 1.2f),
-                                                                        blurRadius = 4f
-                                                                    )
-                                                                )
+                                                                style = appLabelStyle
                                                             )
                                                         }
                                                     }
@@ -1150,7 +1118,7 @@ fun CoverWorkspaceScreen(
                                                     },
                                                     modifier = Modifier.align(Alignment.TopEnd).size(24.dp)
                                                 ) {
-                                                    Icon(Icons.Outlined.Close, "Đóng", Modifier.size(15.dp), tint = Color(0xFFEF4444))
+                                                    Icon(Icons.Outlined.Close, "Đóng", Modifier.size(16.dp), tint = textSub)
                                                 }
                                                 Column(
                                                     modifier = Modifier.align(Alignment.Center).padding(top = 8.dp),
@@ -1188,7 +1156,7 @@ fun CoverWorkspaceScreen(
                                             .clickable(onClick = closeAll.onClick)
                                             .padding(horizontal = 20.dp, vertical = 7.dp)
                                     ) {
-                                        Text("✕ ${closeAll.label}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                                        Text(closeAll.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C))
                                     }
                                 }
                             }
@@ -1199,8 +1167,8 @@ fun CoverWorkspaceScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(bottom = 14.dp)
                             ) {
-                                // Thẻ Chuyển đổi Màn ngoài ↔ Màn trong nổi bật ở ngay trên cùng
-                                item(key = "cover_screen_switcher_card") {
+                                // Lối tắt chính, mỗi việc một nút
+                                item(key = "cover_actions_card") {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1209,370 +1177,53 @@ fun CoverWorkspaceScreen(
                                             .padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
-                                        Text(
-                                            text = "Chuyển đổi Màn ngoài ↔ Màn trong",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = textMain
-                                        )
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            CoverPillBtn("↗ Chuyển sang Màn trong", true, btnBg, textMain, Modifier.weight(1.3f)) {
-                                                onExpandToInnerScreen()
-                                            }
-                                            CoverPillBtn("⊞ Ở lại Màn ngoài", false, btnBg, textMain, Modifier.weight(1f)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            CoverPillBtn("Mở màn trong", true, btnBg, textMain, Modifier.weight(1f)) { onExpandToInnerScreen() }
+                                            CoverPillBtn(
+                                                if (displayProfile.hasExternalDexDisplay) "DeX: đã cắm" else "DeX và TV",
+                                                displayProfile.hasExternalDexDisplay, btnBg, textMain, Modifier.weight(1f)
+                                            ) { showCoverTvCastDialog = true }
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            CoverPillBtn("Ở lại màn ngoài", false, btnBg, textMain, Modifier.weight(1f)) {
                                                 onKeepOnCoverScreen()
+                                                smoothGoToCoverPage(0)
+                                            }
+                                            CoverPillBtn(
+                                                if (settings.hiddenPackages.isEmpty()) "Ẩn ứng dụng" else "Ẩn ứng dụng (${settings.hiddenPackages.size})",
+                                                false, btnBg, textMain, Modifier.weight(1f)
+                                            ) {
+                                                isCoverManageHiddenMode = true
                                                 smoothGoToCoverPage(0)
                                             }
                                         }
                                     }
                                 }
 
-                                // THẺ FULL COVER OS MODE (V1.1.1 — CHẠY ĐỘC LẬP MÀN NGOÀI, CỨU HỘ MÀN TRONG, PHÍM CỨNG & JSON BACKUP)
-                                item(key = "full_cover_os_v111_card") {
+                                // Thẻ Cài đặt nhanh màn ngoài (Thay Good Lock, Xoay cảm biến, Nhấp 2 lần tắt màn)
+                                item(key = "cover_pro_toggles") {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(22.dp))
                                             .background(cardBg)
-                                            .border(
-                                                width = 0.8.dp,
-                                                color = if (highContrastSun) Color(0x88FFFFFF) else Color(0x2838BDF8),
-                                                shape = RoundedCornerShape(22.dp)
-                                            )
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "Full Cover OS · V1.5.0",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = textMain
-                                            )
-                                            val foldBadge = when (foldSnap.mode) {
-                                                DeviceFoldMode.UNFOLDED_NORMAL -> "Mở gập · Tự do"
-                                                DeviceFoldMode.FOLDED_COVER_OS -> "Gập · Flex OS"
-                                                DeviceFoldMode.DEX_EXTERNAL_ACTIVE -> "DeX rời"
-                                                DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK -> "Khóa #0"
-                                            }
-                                            Text(
-                                                text = "$foldBadge · ${thermalSnap.shortBadgeVi}",
-                                                fontSize = 8.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (foldSnap.mode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) {
-                                                    Color(0xFFF97316)
-                                                } else {
-                                                    Color(0xFF38BDF8)
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        CoverSwitchLine("An toàn cho app ngân hàng", settings.bankingSafeModeEnabled, textMain) {
+                                            updateSettings(settings.copy(bankingSafeModeEnabled = it))
                                         }
-
-                                        // Điều khiển Desktop One UI (DexB 1.6 Engine) ngay từ Màn hình ngoài Z Flip 5!
-                                        val dexbEngine = remember(context) { com.flipafk.hub.dexb.DexbEngineManager.get(context) }
-                                        val dexbUi by dexbEngine.uiState.collectAsState()
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(com.flipafk.hub.ui.pixdesk.DexbSkinColors.PrimaryBtn)
-                                                .border(0.8.dp, com.flipafk.hub.ui.pixdesk.DexbSkinColors.Stroke, RoundedCornerShape(14.dp))
-                                                .clickable { showCoverTvCastDialog = true }
-                                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                text = if (dexbUi.isRunningOnSelected) {
-                                                    "DexB One UI đang chạy · Chạm điều khiển"
-                                                } else if (dexbUi.isConnected) {
-                                                    "DexB One UI sẵn sàng · Mở DeX / Chiếu TV"
-                                                } else {
-                                                    "DexB One UI · Thiết lập & Chiếu TV"
-                                                },
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Text(
-                                                text = if (dexbUi.isRunningOnSelected) "Tắt/Xem" else "Mở DexB",
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = com.flipafk.hub.ui.pixdesk.DexbSkinColors.GreenText
-                                            )
+                                        CoverSwitchLine("Dùng Pixdesk khi gập máy", settings.replaceSamsungCoverHome, textMain) {
+                                            updateSettings(settings.copy(replaceSamsungCoverHome = it))
                                         }
-
-                                        // Nút Tắt hẳn Pixdesk 1 chạm ngay từ Màn hình ngoài (0 chạy ngầm · 0 xung đột!)
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(Color(0xFFDC2626))
-                                                .clickable {
-                                                    if (onShutdownPixdeskCompletely != null) {
-                                                        onShutdownPixdeskCompletely()
-                                                    } else {
-                                                        com.flipafk.hub.data.PixdeskPowerController.powerOffCompletely(
-                                                            context = context,
-                                                            activityToClose = context as? android.app.Activity,
-                                                            disableAccessibility = true
-                                                        )
-                                                    }
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(Icons.Outlined.PowerSettingsNew, null, Modifier.size(14.dp), tint = Color.White)
-                                            Spacer(Modifier.width(5.dp))
-                                            Text(
-                                                text = "Tắt hẳn Pixdesk (0 chạy ngầm · 0 xung đột)",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White,
-                                                maxLines = 1
-                                            )
+                                        CoverSwitchLine("Tự xoay (chung với nút của máy)", settings.coverAutoRotateEnabled, textMain) {
+                                            quickActions.setAutoRotateDirect(it)
                                         }
-
-                                        // 3 chế độ tỷ lệ né cụm camera (An toàn / Toàn Flex / Mini DPI + Watchdog 15s)
-                                        Text("Tỷ lệ màn hình phụ (Né cụm camera)", fontSize = 9.5.sp, color = textSub)
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            CoverCutoutRatioMode.entries.forEach { mode ->
-                                                val sel = settings.coverCutoutMode == mode.id
-                                                CoverPillBtn(
-                                                    label = mode.label,
-                                                    highlight = sel,
-                                                    btnBg = btnBg,
-                                                    textMain = textMain,
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    if (mode == CoverCutoutRatioMode.MINI_DESKTOP) {
-                                                        val applied = SafeRollbackWatchdog.applyCoverDpiWithWatchdog(
-                                                            context = context,
-                                                            coverDisplayId = targetCoverDisplayId,
-                                                            targetDpi = 240
-                                                        )
-                                                        if (applied) {
-                                                            updateSettings(settings.copy(coverCutoutMode = mode.id))
-                                                        } else {
-                                                            Toast.makeText(
-                                                                context,
-                                                                "Bật ADB Wi-Fi để áp Mini DPI 240 kèm bảo vệ tự hoàn tác 15s!",
-                                                                Toast.LENGTH_SHORT
-                                                            ).show()
-                                                            showCoverWirelessAdbDialog = true
-                                                        }
-                                                    } else {
-                                                        SafeRollbackWatchdog.rollbackNow()
-                                                        updateSettings(settings.copy(coverCutoutMode = mode.id))
-                                                    }
-                                                }
-                                            }
+                                        CoverSwitchLine("Chạm hai lần để tắt màn hình", settings.doubleTapToSleepEnabled, textMain) {
+                                            updateSettings(settings.copy(doubleTapToSleepEnabled = it))
                                         }
-
-                                        // Xoay thủ công 4 hướng (0° / 90° / 180° / 270°) né cụm camera & bàn phím
-                                        Text("Xoay thủ công 4 hướng (Né camera)", fontSize = 9.5.sp, color = textSub)
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            listOf(0, 90, 180, 270).forEach { deg ->
-                                                val activeDeg = !settings.coverAutoRotateEnabled && settings.coverRotationDegrees == deg
-                                                CoverPillBtn(
-                                                    label = "${deg}°",
-                                                    highlight = activeDeg,
-                                                    btnBg = btnBg,
-                                                    textMain = textMain,
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    lockCoverRotation(settings, deg, quickActions, ::updateSettings)
-                                                }
-                                            }
-                                        }
-
-                                        // Các công tắc cốt lõi Full Cover OS (Khóa màn trong yêu cầu xác nhận 2 bước!)
-                                        CoverSwitchLine("Khóa màn trong hỏng (Xác nhận 2 bước)", settings.deadInnerScreenLockEnabled, textMain) { wantEnable ->
-                                            if (!wantEnable) {
-                                                pendingConfirmDeadInnerLock = false
-                                                DeviceFoldStateMachine.setManualInnerBrokenLock(false)
-                                                updateSettings(settings.copy(deadInnerScreenLockEnabled = false, innerTouchLocked = false))
-                                                DeviceFoldStateMachine.dispatchRestoreInnerImmediately("cover_switch_off")
-                                                Toast.makeText(context, "Đã MỞ KHÓA màn hình trong hoàn toàn!", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                pendingConfirmDeadInnerLock = true
-                                            }
-                                        }
-                                        if (pendingConfirmDeadInnerLock && !settings.deadInnerScreenLockEnabled) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(Color(0x28F97316))
-                                                    .border(0.9.dp, Color(0x88F97316), RoundedCornerShape(14.dp))
-                                                    .padding(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = "⚠ CHỈ bật nếu màn hình trong đã hỏng hoàn toàn! Khi bật, màn hình trong sẽ bị chặn chạm. (Nhấn giữ Vol− hoặc mở lại công tắc này để hủy)",
-                                                    fontSize = 9.sp,
-                                                    color = Color(0xFFFED7AA),
-                                                    lineHeight = 12.sp
-                                                )
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    CoverPillBtn("Hủy", false, btnBg, textMain, Modifier.weight(1f)) {
-                                                        pendingConfirmDeadInnerLock = false
-                                                    }
-                                                    CoverPillBtn("Xác nhận khóa (2/2)", true, Color(0xFFEA580C), Color.White, Modifier.weight(1.4f)) {
-                                                        pendingConfirmDeadInnerLock = false
-                                                        DeviceFoldStateMachine.setManualInnerBrokenLock(true)
-                                                        updateSettings(settings.copy(deadInnerScreenLockEnabled = true))
-                                                        Toast.makeText(context, "Đã bật chế độ Khóa màn trong (Xác nhận 2/2)", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        CoverSwitchLine("Phím âm lượng khẩn cấp (Vol−/Vol+)", settings.emergencyHardwareKeysEnabled, textMain) {
-                                            updateSettings(settings.copy(emergencyHardwareKeysEnabled = it))
-                                        }
-                                        if (settings.emergencyHardwareKeysEnabled) {
-                                            Text(
-                                                text = "2× Vol−: Home · Giữ Vol−: Giải cứu treo · Giữ Vol+: Alily · 3× Vol+: Reset DPI",
-                                                fontSize = 8.5.sp,
-                                                color = textSub
-                                            )
-                                        }
-                                        CoverSwitchLine("Tự bật Cover OS sau khi khởi động lại", settings.bootAutoStartCoverOs, textMain) {
-                                            updateSettings(settings.copy(bootAutoStartCoverOs = it))
-                                        }
-                                        CoverSwitchLine("Tương phản cao ngoài trời nắng", settings.coverSunlightHighContrast, textMain) {
-                                            updateSettings(settings.copy(coverSunlightHighContrast = it))
-                                        }
-
-                                        // Cầu nối cứu hộ Màn hình trong bị hỏng (Display #0 capture + FLAG_SECURE + Tap forwarding)
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            CoverPillBtn(
-                                                label = "Cứu hộ Màn trong (#0)",
-                                                highlight = rescueState.isActive,
-                                                btnBg = btnBg,
-                                                textMain = textMain,
-                                                modifier = Modifier.weight(1.4f)
-                                            ) {
-                                                FlipControlAccessibilityService.refreshInnerScreenSnapshotNow()
-                                                InnerScreenRescueBridge.captureInnerDisplayFrameAsync(
-                                                    packageName = innerMirrorSnap?.packageName ?: "",
-                                                    appLabel = innerMirrorSnap?.appLabel ?: "Màn hình trong"
-                                                )
-                                            }
-                                            if (rescueState.isActive) {
-                                                CoverPillBtn("Ẩn", false, btnBg, textMain, Modifier.weight(0.6f)) {
-                                                    InnerScreenRescueBridge.dismiss()
-                                                }
-                                            }
-                                        }
-                                        if (rescueState.isActive) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(Color(0xFF090E1A))
-                                                    .border(1.dp, Color(0x4438BDF8), RoundedCornerShape(14.dp))
-                                                    .padding(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = rescueState.statusHint,
-                                                    fontSize = 9.sp,
-                                                    color = if (rescueState.isFlagSecureDetected) Color(0xFFFDE68A) else Color(0xFFBAE6FD)
-                                                )
-                                                val bmp = rescueState.previewBitmap
-                                                if (bmp != null) {
-                                                    Image(
-                                                        bitmap = bmp.asImageBitmap(),
-                                                        contentDescription = "Cửa sổ cứu hộ màn hình trong",
-                                                        contentScale = ContentScale.FillBounds,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .height(148.dp)
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .pointerInput(bmp) {
-                                                                detectTapGestures { offset ->
-                                                                    val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                                                    val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                                                    InnerScreenRescueBridge.forwardTapNormalized(nx, ny)
-                                                                    scope.launch {
-                                                                        delay(550L)
-                                                                        InnerScreenRescueBridge.captureInnerDisplayFrameAsync(
-                                                                            rescueState.stuckPackageName,
-                                                                            rescueState.stuckLabel
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                    )
-                                                } else if (rescueState.isFlagSecureDetected) {
-                                                    CoverPillBtn(
-                                                        label = "Xuất HDMI / TV DeX thay thế ›",
-                                                        highlight = true,
-                                                        btnBg = btnBg,
-                                                        textMain = textMain,
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        showCoverTvCastDialog = true
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        // Sao lưu & Khôi phục cấu hình JSON 1 chạm
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            CoverPillBtn("Sao lưu JSON", false, btnBg, textMain, Modifier.weight(1f)) {
-                                                val json = AppDisplayProfileStore.exportFullCoverOsBackupJson(context)
-                                                runCatching {
-                                                    File(context.filesDir, "pixdesk_cover_os_backup.json").writeText(json)
-                                                }
-                                                runCatching {
-                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                    cm?.setPrimaryClip(ClipData.newPlainText("PixdeskCoverOS", json))
-                                                }
-                                                Toast.makeText(
-                                                    context,
-                                                    "Đã sao lưu cấu hình Cover OS vào Clipboard & bộ nhớ máy!",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                            CoverPillBtn("Khôi phục JSON", false, btnBg, textMain, Modifier.weight(1f)) {
-                                                val clipText = runCatching {
-                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                    cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-                                                }.getOrNull()
-                                                val raw = when {
-                                                    !clipText.isNullOrBlank() && clipText.startsWith("{") -> clipText
-                                                    else -> runCatching {
-                                                        val f = File(context.filesDir, "pixdesk_cover_os_backup.json")
-                                                        if (f.exists()) f.readText() else null
-                                                    }.getOrNull()
-                                                }
-                                                val ok = !raw.isNullOrBlank() &&
-                                                    AppDisplayProfileStore.importFullCoverOsBackupJson(context, appRepository, raw)
-                                                if (ok) {
-                                                    // Bản sao lưu không được đè lên chế độ xoay hiện tại của máy.
-                                                    SystemAutoRotate.sync(context)
-                                                    FlipControlAccessibilityService.syncCoverConfig()
-                                                    val restored = AppRepository.settingsFlow.value
-                                                    onCoverRotationChanged(restored.coverAutoRotateEnabled, restored.coverRotationDegrees)
-                                                    Toast.makeText(context, "Đã khôi phục cấu hình Cover OS thành công!", Toast.LENGTH_SHORT).show()
-                                                } else {
-                                                    Toast.makeText(context, "Chưa có bản sao lưu JSON hợp lệ trong Clipboard hoặc máy!", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
+                                        CoverSwitchLine("Giữ Pixdesk chạy nền", sharedState.isCoverServiceActive, textMain) {
+                                            startCoverService(if (sharedState.isCoverServiceActive) CoverWorkspaceService.ACTION_STOP else CoverWorkspaceService.ACTION_START)
                                         }
                                     }
                                 }
@@ -1592,8 +1243,8 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("Giao diện & Kéo mép trên One UI 9", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain)
-                                            CoverPillBtn("▾ Mở bảng nhanh", true, btnBg, textMain) {
+                                            Text("Giao diện", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain)
+                                            CoverPillBtn("Mở bảng nhanh", true, btnBg, textMain) {
                                                 topPullController.openQuick(PullChannel.QUICK_PANEL, expanded = true)
                                             }
                                         }
@@ -1678,11 +1329,6 @@ fun CoverWorkspaceScreen(
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (upd != null) Color(0xFF111827) else textMain
                                             )
-                                            Text(
-                                                text = "Màn #$targetCoverDisplayId",
-                                                fontSize = 9.sp,
-                                                color = if (upd != null) Color(0xFF334155) else textSub
-                                            )
                                         }
                                         if (updateState.downloading) {
                                             LinearProgressIndicator(progress = { updateState.downloadProgress }, modifier = Modifier.fillMaxWidth())
@@ -1718,7 +1364,7 @@ fun CoverWorkspaceScreen(
                                                     text = if (updateState.downloadedReadyToInstall) {
                                                         "Cài đặt ngay (đã tải xong)"
                                                     } else {
-                                                        "Tải & Cài đặt ngay trên màn ngoài"
+                                                        "Tải và cài đặt"
                                                     },
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
@@ -1732,7 +1378,7 @@ fun CoverWorkspaceScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = updateState.statusMessage ?: "Kiểm tra bản APK mới trực tiếp trên màn ngoài",
+                                                    text = updateState.statusMessage ?: "Tìm bản mới và cài ngay trên màn ngoài",
                                                     fontSize = 10.sp,
                                                     color = textSub,
                                                     maxLines = 2,
@@ -1754,71 +1400,345 @@ fun CoverWorkspaceScreen(
                                     }
                                 }
 
-                                // Thẻ Cài đặt nhanh màn ngoài (Thay Good Lock, Xoay cảm biến, Nhấp 2 lần tắt màn)
-                                item(key = "cover_pro_toggles") {
+                                // Nâng cao: camera, xoay, phím cứng, cứu hộ màn trong, sao lưu
+                                item(key = "full_cover_os_v111_card") {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(22.dp))
                                             .background(cardBg)
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        CoverSwitchLine("An toàn app Ngân hàng màn ngoài", settings.bankingSafeModeEnabled, textMain) {
-                                            updateSettings(settings.copy(bankingSafeModeEnabled = it))
-                                        }
-                                        CoverSwitchLine("Thay mặc định Good Lock", settings.replaceSamsungCoverHome, textMain) {
-                                            updateSettings(settings.copy(replaceSamsungCoverHome = it))
-                                        }
-                                        CoverSwitchLine("Tự xoay (chung với nút của máy)", settings.coverAutoRotateEnabled, textMain) {
-                                            quickActions.setAutoRotateDirect(it)
-                                        }
-                                        CoverSwitchLine("Nhấp 2 lần tắt màn hình", settings.doubleTapToSleepEnabled, textMain) {
-                                            updateSettings(settings.copy(doubleTapToSleepEnabled = it))
-                                        }
-                                    }
-                                }
-
-                                // Thẻ Chuyển nhanh & Quyền gọn
-                                item(key = "cover_actions_card") {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(22.dp))
-                                            .background(cardBg)
+                                            .border(
+                                                width = 0.8.dp,
+                                                color = if (highContrastSun) Color(0x88FFFFFF) else Color(0x2838BDF8),
+                                                shape = RoundedCornerShape(22.dp)
+                                            )
                                             .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            CoverPillBtn("Mở màn trong", true, btnBg, textMain, Modifier.weight(1f)) { onExpandToInnerScreen() }
-                                            CoverPillBtn(
-                                                if (displayProfile.hasExternalDexDisplay) "DexB DeX ✅" else "DexB / Chiếu TV",
-                                                displayProfile.hasExternalDexDisplay, btnBg, textMain, Modifier.weight(1.3f)
-                                            ) {
-                                                showCoverTvCastDialog = true
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { showCoverAdvanced = !showCoverAdvanced }
+                                                .padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Nâng cao",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textMain,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            val foldBadge = when (foldSnap.mode) {
+                                                DeviceFoldMode.UNFOLDED_NORMAL -> "Mở gập · Tự do"
+                                                DeviceFoldMode.FOLDED_COVER_OS -> "Gập · Flex OS"
+                                                DeviceFoldMode.DEX_EXTERNAL_ACTIVE -> "DeX rời"
+                                                DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK -> "Khóa #0"
                                             }
-                                        }
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            CoverPillBtn("Chạm 2 lần bật", false, btnBg, textMain, Modifier.weight(1f)) {
-                                                quickActions.openDoubleTapWakeSettings()
-                                            }
-                                            CoverPillBtn(
-                                                if (sharedState.isCoverServiceActive) "Nền: BẬT" else "Giữ nền",
-                                                false, btnBg, textMain, Modifier.weight(1f)
-                                            ) {
-                                                startCoverService(if (sharedState.isCoverServiceActive) CoverWorkspaceService.ACTION_STOP else CoverWorkspaceService.ACTION_START)
-                                            }
-                                            CoverPillBtn(
-                                                if (toggleState.accessibilityReady) "Tắt Trợ năng" else "Trợ năng",
-                                                toggleState.accessibilityReady, btnBg, textMain, Modifier.weight(1f)
-                                            ) {
-                                                if (toggleState.accessibilityReady && FlipControlAccessibilityService.disableServiceSelf()) {
-                                                    refreshTogglesAsync()
-                                                    Toast.makeText(context, "Đã tắt nhanh Trợ năng cho App Ngân hàng / Game!", Toast.LENGTH_SHORT).show()
+                                            Text(
+                                                text = "$foldBadge · ${thermalSnap.shortBadgeVi}",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (foldSnap.mode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) {
+                                                    Color(0xFFF97316)
                                                 } else {
-                                                    quickActions.openAccessibilitySettings()
+                                                    textSub
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Icon(
+                                                imageVector = if (showCoverAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                                contentDescription = if (showCoverAdvanced) "Thu gọn" else "Mở",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = textSub
+                                            )
+                                        }
+
+                                        if (showCoverAdvanced) {
+                                            // 3 chế độ tỷ lệ né cụm camera (An toàn / Toàn Flex / Mini DPI + Watchdog 15s)
+                                            Text("Vùng hiển thị quanh camera", fontSize = 9.5.sp, color = textSub)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                CoverCutoutRatioMode.entries.forEach { mode ->
+                                                    val sel = settings.coverCutoutMode == mode.id
+                                                    CoverPillBtn(
+                                                        label = mode.label,
+                                                        highlight = sel,
+                                                        btnBg = btnBg,
+                                                        textMain = textMain,
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        if (mode == CoverCutoutRatioMode.MINI_DESKTOP) {
+                                                            val applied = SafeRollbackWatchdog.applyCoverDpiWithWatchdog(
+                                                                context = context,
+                                                                coverDisplayId = targetCoverDisplayId,
+                                                                targetDpi = 240
+                                                            )
+                                                            if (applied) {
+                                                                updateSettings(settings.copy(coverCutoutMode = mode.id))
+                                                            } else {
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    "Bật ADB Wi-Fi để áp Mini DPI 240 kèm bảo vệ tự hoàn tác 15s!",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                                showCoverWirelessAdbDialog = true
+                                                            }
+                                                        } else {
+                                                            SafeRollbackWatchdog.rollbackNow()
+                                                            updateSettings(settings.copy(coverCutoutMode = mode.id))
+                                                        }
+                                                    }
                                                 }
                                             }
+
+                                            // Xoay thủ công 4 hướng (0° / 90° / 180° / 270°) né cụm camera & bàn phím
+                                            Text("Hướng xoay", fontSize = 9.5.sp, color = textSub)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                listOf(0, 90, 180, 270).forEach { deg ->
+                                                    val activeDeg = !settings.coverAutoRotateEnabled && settings.coverRotationDegrees == deg
+                                                    CoverPillBtn(
+                                                        label = "${deg}°",
+                                                        highlight = activeDeg,
+                                                        btnBg = btnBg,
+                                                        textMain = textMain,
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        lockCoverRotation(settings, deg, quickActions, ::updateSettings)
+                                                    }
+                                                }
+                                            }
+
+                                            // Các công tắc cốt lõi Full Cover OS (Khóa màn trong yêu cầu xác nhận 2 bước!)
+                                            CoverSwitchLine("Khoá màn trong bị hỏng", settings.deadInnerScreenLockEnabled, textMain) { wantEnable ->
+                                                if (!wantEnable) {
+                                                    pendingConfirmDeadInnerLock = false
+                                                    DeviceFoldStateMachine.setManualInnerBrokenLock(false)
+                                                    updateSettings(settings.copy(deadInnerScreenLockEnabled = false, innerTouchLocked = false))
+                                                    DeviceFoldStateMachine.dispatchRestoreInnerImmediately("cover_switch_off")
+                                                    Toast.makeText(context, "Đã MỞ KHÓA màn hình trong hoàn toàn!", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    pendingConfirmDeadInnerLock = true
+                                                }
+                                            }
+                                            if (pendingConfirmDeadInnerLock && !settings.deadInnerScreenLockEnabled) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(Color(0x28F97316))
+                                                        .border(0.9.dp, Color(0x88F97316), RoundedCornerShape(14.dp))
+                                                        .padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "⚠ CHỈ bật nếu màn hình trong đã hỏng hoàn toàn! Khi bật, màn hình trong sẽ bị chặn chạm. (Nhấn giữ Vol− hoặc mở lại công tắc này để hủy)",
+                                                        fontSize = 9.sp,
+                                                        color = Color(0xFFFED7AA),
+                                                        lineHeight = 12.sp
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        CoverPillBtn("Hủy", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                            pendingConfirmDeadInnerLock = false
+                                                        }
+                                                        CoverPillBtn("Xác nhận khóa (2/2)", true, Color(0xFFEA580C), Color.White, Modifier.weight(1.4f)) {
+                                                            pendingConfirmDeadInnerLock = false
+                                                            DeviceFoldStateMachine.setManualInnerBrokenLock(true)
+                                                            updateSettings(settings.copy(deadInnerScreenLockEnabled = true))
+                                                            Toast.makeText(context, "Đã bật chế độ Khóa màn trong (Xác nhận 2/2)", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            CoverSwitchLine("Phím âm lượng khẩn cấp", settings.emergencyHardwareKeysEnabled, textMain) {
+                                                updateSettings(settings.copy(emergencyHardwareKeysEnabled = it))
+                                            }
+                                            if (settings.emergencyHardwareKeysEnabled) {
+                                                Text(
+                                                    text = "2× Vol−: Home · Giữ Vol−: Giải cứu treo · Giữ Vol+: Alily · 3× Vol+: Reset DPI",
+                                                    fontSize = 8.5.sp,
+                                                    color = textSub
+                                                )
+                                            }
+                                            CoverSwitchLine("Tự bật sau khi khởi động lại", settings.bootAutoStartCoverOs, textMain) {
+                                                updateSettings(settings.copy(bootAutoStartCoverOs = it))
+                                            }
+                                            CoverSwitchLine("Tương phản cao ngoài nắng", settings.coverSunlightHighContrast, textMain) {
+                                                updateSettings(settings.copy(coverSunlightHighContrast = it))
+                                            }
+
+                                            // Cầu nối cứu hộ Màn hình trong bị hỏng (Display #0 capture + FLAG_SECURE + Tap forwarding)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                CoverPillBtn(
+                                                    label = "Cứu hộ Màn trong (#0)",
+                                                    highlight = rescueState.isActive,
+                                                    btnBg = btnBg,
+                                                    textMain = textMain,
+                                                    modifier = Modifier.weight(1.4f)
+                                                ) {
+                                                    FlipControlAccessibilityService.refreshInnerScreenSnapshotNow()
+                                                    InnerScreenRescueBridge.captureInnerDisplayFrameAsync(
+                                                        packageName = innerMirrorSnap?.packageName ?: "",
+                                                        appLabel = innerMirrorSnap?.appLabel ?: "Màn hình trong"
+                                                    )
+                                                }
+                                                if (rescueState.isActive) {
+                                                    CoverPillBtn("Ẩn", false, btnBg, textMain, Modifier.weight(0.6f)) {
+                                                        InnerScreenRescueBridge.dismiss()
+                                                    }
+                                                }
+                                            }
+                                            if (rescueState.isActive) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(Color(0xFF090E1A))
+                                                        .border(1.dp, Color(0x4438BDF8), RoundedCornerShape(14.dp))
+                                                        .padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = rescueState.statusHint,
+                                                        fontSize = 9.sp,
+                                                        color = if (rescueState.isFlagSecureDetected) Color(0xFFFDE68A) else Color(0xFFBAE6FD)
+                                                    )
+                                                    val bmp = rescueState.previewBitmap
+                                                    if (bmp != null) {
+                                                        Image(
+                                                            bitmap = bmp.asImageBitmap(),
+                                                            contentDescription = "Cửa sổ cứu hộ màn hình trong",
+                                                            contentScale = ContentScale.FillBounds,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(148.dp)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .pointerInput(bmp) {
+                                                                    detectTapGestures { offset ->
+                                                                        val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                                                        val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                                                        InnerScreenRescueBridge.forwardTapNormalized(nx, ny)
+                                                                        scope.launch {
+                                                                            delay(550L)
+                                                                            InnerScreenRescueBridge.captureInnerDisplayFrameAsync(
+                                                                                rescueState.stuckPackageName,
+                                                                                rescueState.stuckLabel
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                        )
+                                                    } else if (rescueState.isFlagSecureDetected) {
+                                                        CoverPillBtn(
+                                                            label = "Xuất HDMI / TV DeX thay thế ›",
+                                                            highlight = true,
+                                                            btnBg = btnBg,
+                                                            textMain = textMain,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            showCoverTvCastDialog = true
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Sao lưu & Khôi phục cấu hình JSON 1 chạm
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                CoverPillBtn("Sao lưu cài đặt", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                    val json = AppDisplayProfileStore.exportFullCoverOsBackupJson(context)
+                                                    runCatching {
+                                                        File(context.filesDir, "pixdesk_cover_os_backup.json").writeText(json)
+                                                    }
+                                                    runCatching {
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                        cm?.setPrimaryClip(ClipData.newPlainText("PixdeskCoverOS", json))
+                                                    }
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Đã sao lưu cấu hình Cover OS vào Clipboard & bộ nhớ máy!",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                CoverPillBtn("Khôi phục", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                    val clipText = runCatching {
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                        cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                                    }.getOrNull()
+                                                    val raw = when {
+                                                        !clipText.isNullOrBlank() && clipText.startsWith("{") -> clipText
+                                                        else -> runCatching {
+                                                            val f = File(context.filesDir, "pixdesk_cover_os_backup.json")
+                                                            if (f.exists()) f.readText() else null
+                                                        }.getOrNull()
+                                                    }
+                                                    val ok = !raw.isNullOrBlank() &&
+                                                        AppDisplayProfileStore.importFullCoverOsBackupJson(context, appRepository, raw)
+                                                    if (ok) {
+                                                        // Bản sao lưu không được đè lên chế độ xoay hiện tại của máy.
+                                                        SystemAutoRotate.sync(context)
+                                                        FlipControlAccessibilityService.syncCoverConfig()
+                                                        val restored = AppRepository.settingsFlow.value
+                                                        onCoverRotationChanged(restored.coverAutoRotateEnabled, restored.coverRotationDegrees)
+                                                        Toast.makeText(context, "Đã khôi phục cấu hình Cover OS thành công!", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        Toast.makeText(context, "Chưa có bản sao lưu JSON hợp lệ trong Clipboard hoặc máy!", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                CoverPillBtn("Chạm 2 lần bật màn", false, btnBg, textMain, Modifier.weight(1f)) {
+                                                    quickActions.openDoubleTapWakeSettings()
+                                                }
+                                                CoverPillBtn(
+                                                    if (toggleState.accessibilityReady) "Tắt Trợ năng" else "Bật Trợ năng",
+                                                    false, btnBg, textMain, Modifier.weight(1f)
+                                                ) {
+                                                    if (toggleState.accessibilityReady && FlipControlAccessibilityService.disableServiceSelf()) {
+                                                        refreshTogglesAsync()
+                                                        Toast.makeText(context, "Đã tắt nhanh Trợ năng cho App Ngân hàng / Game!", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        quickActions.openAccessibilitySettings()
+                                                    }
+                                                }
+                                            }
+                                            val offInk = if (isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                                            // Tắt hẳn Pixdesk
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color(0x1FEF4444))
+                                                    .clickable {
+                                                        if (onShutdownPixdeskCompletely != null) {
+                                                            onShutdownPixdeskCompletely()
+                                                        } else {
+                                                            com.flipafk.hub.data.PixdeskPowerController.powerOffCompletely(
+                                                                context = context,
+                                                                activityToClose = context as? android.app.Activity,
+                                                                disableAccessibility = true
+                                                            )
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(Icons.Outlined.PowerSettingsNew, null, Modifier.size(14.dp), tint = offInk)
+                                                Spacer(Modifier.width(5.dp))
+                                                Text(
+                                                    text = "Tắt hẳn Pixdesk",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = offInk,
+                                                    maxLines = 1
+                                                )
+                                            }
+
                                         }
                                     }
                                 }
@@ -1982,6 +1902,7 @@ fun CoverWorkspaceScreen(
                     onDismiss = { showCoverPermissionWizard = false }
                 )
             }
+        }
         }
         }
         }
@@ -2456,13 +2377,13 @@ private fun CoverNavBtn(
 ) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(36.dp)
             .clip(CircleShape)
             .then(if (selected) Modifier.background(PixdeskColors.ActiveGlowBrush) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, Modifier.size(16.dp), tint = if (selected) Color(0xFF111827) else PixdeskColors.primaryText(isDark))
+        Icon(icon, null, Modifier.size(19.dp), tint = if (selected) Color(0xFF111827) else PixdeskColors.primaryText(isDark))
     }
 }
 
@@ -2473,8 +2394,8 @@ private fun CoverSwitchLine(title: String, checked: Boolean, textMain: Color, on
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = textMain)
-        Switch(checked = checked, onCheckedChange = onChange)
+        Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = textMain, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.scale(0.8f))
     }
 }
 
@@ -2492,10 +2413,11 @@ private fun CoverPillBtn(
             .clip(RoundedCornerShape(14.dp))
             .then(if (highlight) Modifier.background(PixdeskColors.ActiveGlowBrush) else Modifier.background(btnBg))
             .clickable(onClick = onClick)
-            .padding(vertical = 7.dp, horizontal = 6.dp),
+            .heightIn(min = 38.dp)
+            .padding(vertical = 7.dp, horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (highlight) Color(0xFF111827) else textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (highlight) Color(0xFF111827) else textMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

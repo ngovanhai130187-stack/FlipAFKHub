@@ -140,124 +140,6 @@ object AppllamaTheme {
 }
 
 /**
- * Thẻ .AppLens đặc trưng của Appllama: nền #1A1A1A (hoặc #F5F5F5), bo góc lớn 28dp và viền specular mảnh 1dp.
- */
-@Composable
-fun AppllamaLensCard(
-    palette: AppllamaPalette,
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 26.dp,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val shape = RoundedCornerShape(cornerRadius)
-    val rimBrush = remember(palette.rimTop, palette.hairline) {
-        Brush.verticalGradient(listOf(palette.rimTop, palette.hairline))
-    }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(palette.lensCard)
-            .border(1.dp, rimBrush, shape)
-            .padding(contentPadding),
-        content = content
-    )
-}
-
-/**
- * Nút CTA chính .btn-accent của Appllama (#F0DCC8 champagne fill, #2B2725 ink, pill bo tròn tuyệt đối).
- */
-@Composable
-fun AppllamaPrimaryPillButton(
-    text: String,
-    palette: AppllamaPalette,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    onClick: () -> Unit
-) {
-    val topSheen = remember(palette.isDark) {
-        Brush.verticalGradient(
-            if (palette.isDark) listOf(Color(0xFF2E9BFF), Color(0xFF0A84FF))
-            else listOf(Color(0xFF1E8FFF), Color(0xFF007AFF))
-        )
-    }
-    Row(
-        modifier = modifier
-            .height(48.dp)
-            .clip(CircleShape)
-            .background(topSheen)
-            .border(1.dp, if (palette.isDark) Color(0x55FFFFFF) else Color(0x22FFFFFF), CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        if (icon != null) {
-            Icon(icon, null, Modifier.size(17.dp), tint = palette.accentInk)
-            Spacer(Modifier.width(7.dp))
-        }
-        Text(
-            text = text,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = palette.accentInk,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/**
- * Nút phụ .btn-glass của Appllama (kính mờ tối đa với viền sáng 1dp ở cạnh trên giống "Browse apps").
- */
-@Composable
-fun AppllamaGlassPillButton(
-    text: String,
-    palette: AppllamaPalette,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    onClick: () -> Unit
-) {
-    val glassFill = remember(palette.isDark) {
-        Brush.verticalGradient(
-            if (palette.isDark) listOf(Color(0xFF262C3B), Color(0xFF191E2A))
-            else listOf(Color(0xFFFFFFFF), Color(0xFFECECF2))
-        )
-    }
-    val glassBorder = remember(palette.isDark) {
-        Brush.verticalGradient(
-            if (palette.isDark) listOf(Color(0x3DFFFFFF), Color(0x14FFFFFF))
-            else listOf(Color(0x26000000), Color(0x12000000))
-        )
-    }
-    Row(
-        modifier = modifier
-            .height(48.dp)
-            .clip(CircleShape)
-            .background(glassFill)
-            .border(1.dp, glassBorder, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        if (icon != null) {
-            Icon(icon, null, Modifier.size(17.dp), tint = palette.labelPrimary)
-            Spacer(Modifier.width(7.dp))
-        }
-        Text(
-            text = text,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = palette.labelPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/**
  * Chip lọc danh mục chuẩn appllama.io (Active: nền trắng đậm #F7F7F7 chữ đen #141414 + số đếm; Inactive: mờ tối giản).
  */
 @Composable
@@ -378,9 +260,7 @@ fun AppllamaSegmentedViewToggle(
 }
 
 /**
- * Thanh đầu trang 2 tầng chuẩn Mobile appllama.io:
- * - Hàng 1: Avatar vuông bo góc (nhấp đúp khoá màn) + Thanh tìm kiếm viên thuốc + Vòng tròn Pin/Thông báo
- * - Hàng 2: Thanh tab chữ cuộn ngang (Trang chủ / Ứng dụng / Cửa sổ / Điều khiển / Thông báo) có gạch chân 2dp sắc nét!
+ * Thanh đầu trang: đồng hồ và trạng thái máy, nút sang màn ngoài, nút thông báo, rồi bốn tab chính.
  */
 @Composable
 fun AppllamaMobileTopBar(
@@ -390,274 +270,132 @@ fun AppllamaMobileTopBar(
     settings: PixdeskSettings,
     palette: AppllamaPalette,
     onSelectTab: (PixdeskTab) -> Unit,
-    onSearchBarClick: () -> Unit,
-    onQuickStyleCycle: () -> Unit,
-    onOpenWallpaper: () -> Unit = onQuickStyleCycle,
-    onOpenCoverWorkspace: () -> Unit = {},
-    onDoubleTapAvatar: () -> Unit
+    onOpenCoverWorkspace: () -> Unit,
+    onDoubleTapClock: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val nowMillis = rememberSystemMinuteClockMillis(context)
     val timeStr = remember(nowMillis) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis))
     }
+    val network = when {
+        toggleState.airplaneModeOn -> "Máy bay"
+        toggleState.wifiConnected -> "Wi-Fi"
+        toggleState.mobileDataConnected -> toggleState.mobileNetworkType.ifBlank { "4G" }
+        else -> "Không có mạng"
+    }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (palette.isDark) Color(0xB8141414) else Color(0xC2FFFFFF))
+        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Hàng 1: Avatar squircle + Pill Search Bar + Nút Màn ngoài + Thông báo (cân đối, gọn gàng tuyệt đối trên 360dp!)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Avatar squircle (chạm -> Home, nhấp đúp -> tắt màn)
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.brandChampagne)
-                    .border(1.dp, palette.hairlineStrong, RoundedCornerShape(10.dp))
-                    .pointerInput(onSelectTab, onDoubleTapAvatar) {
-                        detectTapGestures(
-                            onTap = { onSelectTab(PixdeskTab.HOME) },
-                            onDoubleTap = { onDoubleTapAvatar() }
-                        )
-                    }
-                    .padding(2.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.app_avatar),
-                    contentDescription = "Pixdesk",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
-                )
-            }
-
-            // Thanh trạng thái giờ / mạng / pin + nút Đổi nền gọn gàng (đã bỏ thanh tìm kiếm!)
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .background(palette.field)
-                    .border(1.dp, palette.hairlineStrong, CircleShape)
-                    .clickable(onClick = onSearchBarClick)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val netBadge = when {
-                    toggleState.airplaneModeOn -> "✈"
-                    toggleState.wifiConnected -> "Wi-Fi"
-                    toggleState.mobileDataConnected && toggleState.mobileNetworkType.isNotEmpty() -> toggleState.mobileNetworkType
-                    toggleState.mobileDataConnected -> "4G"
-                    else -> ""
-                }
-                Text(
-                    text = listOfNotNull(
-                        timeStr,
-                        netBadge.ifBlank { null },
-                        "${toggleState.batteryPercent}%"
-                    ).joinToString(" · "),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.labelPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    imageVector = Icons.Outlined.Image,
-                    contentDescription = "Đổi hình nền",
-                    modifier = Modifier
-                        .size(17.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onOpenWallpaper),
-                    tint = palette.accent
-                )
-            }
-
-            // Nút chuyển thẳng sang Màn hình ngoài Flex rõ ràng, không chèn ép thanh công cụ
-            Row(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .background(palette.accent)
-                    .border(1.dp, palette.hairlineStrong, CircleShape)
-                    .clickable(onClick = onOpenCoverWorkspace)
-                    .padding(horizontal = 10.dp),
+                    .height(42.dp)
+                    .pointerInput(onDoubleTapClock) { detectTapGestures(onDoubleTap = { onDoubleTapClock() }) }
+                    .padding(start = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Outlined.Smartphone, null, Modifier.size(13.dp), tint = palette.accentInk)
+                Text(timeStr, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary)
                 Text(
-                    text = "Ngoài",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.accentInk,
-                    maxLines = 1
+                    text = "$network · ${toggleState.batteryPercent}%",
+                    fontSize = 13.sp,
+                    color = palette.labelSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-
-            // Vòng tròn Thông báo góc phải
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(if (activeTab == PixdeskTab.NOTIFICATIONS) palette.accent else palette.surfaceRaised)
-                    .border(1.dp, palette.hairlineStrong, CircleShape)
-                    .clickable { onSelectTab(PixdeskTab.NOTIFICATIONS) },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Outlined.Notifications,
-                    contentDescription = "Thông báo",
-                    modifier = Modifier.size(17.dp),
-                    tint = if (activeTab == PixdeskTab.NOTIFICATIONS) palette.accentInk else palette.labelPrimary
-                )
-                if (settings.showNotificationBadge && notificationCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 2.dp, y = (-2).dp)
-                            .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
-                            .clip(CircleShape)
-                            .background(palette.critical)
-                            .padding(horizontal = 3.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (notificationCount > 99) "99" else "$notificationCount",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            lineHeight = 10.sp
-                        )
-                    }
-                }
-            }
+            TopBarCircle(Icons.Outlined.Smartphone, "Mở màn ngoài", false, palette, onClick = onOpenCoverWorkspace)
+            TopBarCircle(
+                icon = Icons.Outlined.Notifications,
+                description = "Thông báo",
+                selected = activeTab == PixdeskTab.NOTIFICATIONS,
+                palette = palette,
+                badgeCount = if (settings.showNotificationBadge) notificationCount else 0
+            ) { onSelectTab(PixdeskTab.NOTIFICATIONS) }
         }
 
-        // Hàng 2: Thanh tab chữ cuộn ngang có gạch chân 2dp màu trắng sắc nét giống appllama.io!
-        val tabMeta = listOf(
-            PixdeskTab.HOME to "Trang chủ",
-            PixdeskTab.APPS to "Ứng dụng",
-            PixdeskTab.SETTINGS to "Điều khiển",
-            PixdeskTab.WINDOWS to "Cửa sổ",
-            PixdeskTab.NOTIFICATIONS to "Thông báo"
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(42.dp)
+                .clip(CircleShape)
+                .background(palette.lensCard)
+                .padding(4.dp)
         ) {
-            tabMeta.forEach { (tab, title) ->
+            listOf(
+                PixdeskTab.HOME to "Trang chủ",
+                PixdeskTab.APPS to "Ứng dụng",
+                PixdeskTab.SETTINGS to "Điều khiển",
+                PixdeskTab.WINDOWS to "Cửa sổ"
+            ).forEach { (tab, title) ->
                 val selected = activeTab == tab
-                Column(
+                Box(
                     modifier = Modifier
-                        .clickable { onSelectTab(tab) }
-                        .padding(top = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(if (selected) palette.accent else Color.Transparent)
+                        .clickable { onSelectTab(tab) },
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = title,
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) palette.labelPrimary else palette.labelTertiary,
+                        color = if (selected) palette.accentInk else palette.labelSecondary,
                         maxLines = 1
-                    )
-                    Spacer(Modifier.height(7.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(if (selected) 36.dp else 0.dp)
-                            .height(2.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) palette.labelPrimary else Color.Transparent)
                     )
                 }
             }
         }
-        HorizontalDivider(color = palette.hairline, thickness = 1.dp)
     }
 }
 
-/**
- * Thẻ chân trang Champagne ấm áp đặc trưng của appllama.io (#F0DCC8 + chữ mờ debossed pixdesk)
- * cho phép chuyển nhanh phong cách giao diện (Appllama Đen / Sáng / Pastel) chỉ 1 chạm!
- */
 @Composable
-fun AppllamaWarmFooterBanner(
-    currentStyle: PixdeskUiStyle,
+private fun TopBarCircle(
+    icon: ImageVector,
+    description: String,
+    selected: Boolean,
     palette: AppllamaPalette,
-    versionLabel: String,
-    onCycleStyle: () -> Unit,
-    onOpenWallpaper: () -> Unit = {},
-    onCheckUpdate: () -> Unit
+    badgeCount: Int = 0,
+    onClick: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .background(palette.footerBg)
-            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(26.dp))
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Box {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(if (selected) palette.accent else palette.lensCard)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Pixdesk Pro · $versionLabel",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    color = palette.footerInk
-                )
-                Text(
-                    text = "Giao diện: ${currentStyle.label}",
-                    fontSize = 11.sp,
-                    color = palette.footerMuted
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(palette.accent)
-                    .clickable(onClick = onCycleStyle)
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-            ) {
-                Text("Đổi style", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.accentInk)
-            }
+            Icon(icon, description, Modifier.size(20.dp), tint = if (selected) palette.accentInk else palette.labelPrimary)
         }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (badgeCount > 0) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
                     .clip(CircleShape)
-                    .background(palette.footerWatermark)
-                    .clickable(onClick = onOpenWallpaper)
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .background(palette.critical)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text("Đổi hình nền", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.footerInk)
-            }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(palette.footerWatermark)
-                    .clickable(onClick = onCheckUpdate)
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-            ) {
-                Text("Kiểm tra cập nhật APK", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.footerInk)
+                Text(
+                    text = if (badgeCount > 99) "99" else "$badgeCount",
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
             }
         }
     }
