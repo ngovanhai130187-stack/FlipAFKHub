@@ -26,7 +26,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.model.DrivingVehicleType
-import com.flipafk.hub.voice.VietnameseVoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -169,8 +168,14 @@ object DrivingHudOverlayController {
         local = TextToSpeech(ctx) { status ->
             val engine = local
             if (status == TextToSpeech.SUCCESS && engine != null) {
-                if (!VietnameseVoice.apply(engine, ctx)) runCatching { engine.setLanguage(Locale.getDefault()) }
-                runCatching { engine.setSpeechRate(voiceSpeechRate) }
+                val res = runCatching { engine.setLanguage(Locale("vi", "VN")) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    runCatching { engine.setLanguage(Locale.getDefault()) }
+                }
+                runCatching {
+                    engine.setSpeechRate(voiceSpeechRate)
+                    engine.setPitch(0.98f)
+                }
                 tts = engine
                 ttsReady = true
             }
@@ -295,7 +300,6 @@ object DrivingHudOverlayController {
                 val iconPrefix = when (prox.type) {
                     TrafficHazardType.SPEED_CAMERA -> "📷"
                     TrafficHazardType.TRAFFIC_LIGHT -> "🚦"
-                    TrafficHazardType.JUNCTION -> "✚"
                     TrafficHazardType.NO_CARS, TrafficHazardType.NO_MOTORBIKES, TrafficHazardType.NO_TRUCKS,
                     TrafficHazardType.HEIGHT_WEIGHT_LIMIT, TrafficHazardType.NO_OVERTAKING,
                     TrafficHazardType.NO_STOP_PARK, TrafficHazardType.NO_PARKING,

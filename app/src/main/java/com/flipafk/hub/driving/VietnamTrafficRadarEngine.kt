@@ -28,8 +28,7 @@ enum class TrafficHazardType(
     val isCriticalSafety: Boolean = false
 ) {
     SPEED_CAMERA("Camera phạt nguội", "CAM", "camera phạt nguội", 280, 10, false),
-    TRAFFIC_LIGHT("Đèn xanh đèn đỏ", "ĐÈN", "đèn giao thông", 150, 9, false),
-    JUNCTION("Giao lộ", "W.205", "giao lộ", 130, 6, false),
+    TRAFFIC_LIGHT("Đèn xanh đèn đỏ", "ĐÈN", "đèn giao thông", 110, 9, false),
     NO_CARS("Cấm xe ô tô", "P.103a", "biển cấm ô tô", 120, 10, true),
     NO_MOTORBIKES("Cấm xe máy", "P.104", "biển cấm xe máy", 100, 10, true),
     NO_TRUCKS("Cấm xe tải", "P.106a", "biển cấm xe tải", 150, 10, true),
@@ -61,9 +60,7 @@ data class TrafficHazardPoint(
     val lat: Double,
     val lon: Double,
     val speedLimitKmh: Int? = null,
-    val distanceMeters: Int = 0,
-    /** "Ngã ba", "Ngã tư", "Vòng xuyến"… khi điểm này nằm tại một giao lộ có trong bản đồ. */
-    val junctionLabel: String = ""
+    val distanceMeters: Int = 0
 )
 
 data class TrafficRadarSnapshot(
@@ -95,7 +92,7 @@ data class TrafficRadarSnapshot(
  *   • Biển báo thực tế trên đường (`highway=stop`, `highway=give_way`, `highway=crossing`, `railway=level_crossing`, `traffic_sign`)
  *   • Khu vực trường học (`amenity=school`)
  *   • Tên đường & giới hạn tốc độ thực tế (`way[name]`, `way[maxspeed]`)
- * - Giao lộ và đèn được đối chiếu với đường xe sắp đi ([RoadNetworkEngine]) để không báo nhầm đường khác.
+ * - Kết hợp cơ sở dữ liệu offline các điểm camera phạt nguội trọng điểm trên các tuyến Quốc lộ / Cao tốc / Đô thị VN!
  * - Chạy hoàn toàn trên IO thread với bộ đệm khoảng cách 480m / 45s -> siêu mượt, 0% giật lag hay nóng máy.
  */
 object VietnamTrafficRadarEngine {
@@ -111,7 +108,7 @@ object VietnamTrafficRadarEngine {
     @Volatile private var cachedOsmHazards: List<TrafficHazardPoint> = emptyList()
     @Volatile private var cachedRoadName: String = ""
     @Volatile private var cachedRoadMaxSpeed: Int? = null
-    @Volatile private var cachedSourceLabel: String = "Đang tải dữ liệu bản đồ"
+    @Volatile private var cachedSourceLabel: String = "Cơ sở dữ liệu VN"
     @Volatile private var lastHeadingDeg: Float = 0f
     @Volatile private var activeVehicleType: DrivingVehicleType = DrivingVehicleType.CAR
     @Volatile private var lastSimulatedHazards: List<TrafficHazardPoint>? = null
@@ -191,7 +188,6 @@ object VietnamTrafficRadarEngine {
             TrafficHazardType.GIVE_WAY,
             TrafficHazardType.ROUNDABOUT -> false
             TrafficHazardType.PEDESTRIAN_CROSSING -> currentSpeedKmh >= 30
-            TrafficHazardType.JUNCTION -> currentSpeedKmh >= 20
             TrafficHazardType.SPEED_BUMP -> vehicle != DrivingVehicleType.MOTORBIKE && currentSpeedKmh >= 32
             TrafficHazardType.NO_PARKING -> currentSpeedKmh in 5..35
             else -> true
@@ -202,6 +198,27 @@ object VietnamTrafficRadarEngine {
     fun effectiveAlertRadiusMeters(type: TrafficHazardType, vehicle: DrivingVehicleType = activeVehicleType): Int {
         return (type.alertRadiusMeters * vehicle.alertLeadMultiplier).roundToInt().coerceIn(45, 360)
     }
+
+    // Điểm Camera phạt nguội trọng điểm trên toàn quốc (dự phòng khi đi cao tốc / mất sóng 4G)
+    private val VIETNAM_CORE_CAMERAS: List<TrafficHazardPoint> = listOf(
+        TrafficHazardPoint("vn_hn_1", TrafficHazardType.SPEED_CAMERA, "Camera Võ Chí Công – Cầu Nhật Tân", 21.0808, 105.8124, 80),
+        TrafficHazardPoint("vn_hn_2", TrafficHazardType.SPEED_CAMERA, "Camera Đại lộ Thăng Long", 21.0056, 105.7478, 100),
+        TrafficHazardPoint("vn_hn_3", TrafficHazardType.SPEED_CAMERA, "Camera Pháp Vân – Cầu Giẽ", 20.9412, 105.8615, 100),
+        TrafficHazardPoint("vn_hn_4", TrafficHazardType.SPEED_CAMERA, "Camera Vành đai 3 trên cao (Khuất Duy Tiến)", 20.9948, 105.7995, 80),
+        TrafficHazardPoint("vn_hn_5", TrafficHazardType.SPEED_CAMERA, "Camera Ngã tư Sở – Tây Sơn", 21.0036, 105.8206, 50),
+        TrafficHazardPoint("vn_hn_6", TrafficHazardType.SPEED_CAMERA, "Camera Cao tốc Hà Nội – Hải Phòng", 20.9775, 105.9720, 120),
+        TrafficHazardPoint("vn_hn_7", TrafficHazardType.SPEED_CAMERA, "Camera Cao tốc Nội Bài – Lào Cai", 21.2290, 105.7850, 100),
+        TrafficHazardPoint("vn_hcm_1", TrafficHazardType.SPEED_CAMERA, "Camera Mai Chí Thọ – Hầm Thủ Thiêm", 10.7749, 106.7219, 60),
+        TrafficHazardPoint("vn_hcm_2", TrafficHazardType.SPEED_CAMERA, "Camera Xa lộ Hà Nội – Thủ Đức", 10.8342, 106.7685, 80),
+        TrafficHazardPoint("vn_hcm_3", TrafficHazardType.SPEED_CAMERA, "Camera Phạm Văn Đồng – Gò Vấp", 10.8229, 106.7042, 60),
+        TrafficHazardPoint("vn_hcm_4", TrafficHazardType.SPEED_CAMERA, "Camera Cao tốc TP.HCM – Long Thành", 10.7931, 106.8415, 120),
+        TrafficHazardPoint("vn_hcm_5", TrafficHazardType.SPEED_CAMERA, "Camera Võ Văn Kiệt – Quận 1", 10.7595, 106.6968, 60),
+        TrafficHazardPoint("vn_hcm_6", TrafficHazardType.SPEED_CAMERA, "Camera Quốc lộ 13 – Bình Dương", 10.9465, 106.6924, 60),
+        TrafficHazardPoint("vn_hcm_7", TrafficHazardType.SPEED_CAMERA, "Camera Quốc lộ 51 – Đồng Nai", 10.8482, 106.9565, 80),
+        TrafficHazardPoint("vn_dn_1", TrafficHazardType.SPEED_CAMERA, "Camera Cầu Rồng – Ngô Quyền (Đà Nẵng)", 16.0611, 108.2345, 60),
+        TrafficHazardPoint("vn_dn_2", TrafficHazardType.SPEED_CAMERA, "Camera Nguyễn Văn Linh – Đà Nẵng", 16.0604, 108.2152, 50),
+        TrafficHazardPoint("vn_ct_1", TrafficHazardType.SPEED_CAMERA, "Camera Cầu Cần Thơ – QL1A", 10.0329, 105.8104, 80)
+    )
 
     fun updateLocation(
         lat: Double,
@@ -217,7 +234,6 @@ object VietnamTrafficRadarEngine {
             lastHeadingDeg = ((bearingDegrees % 360f) + 360f) % 360f
         }
         recomputeDistances(lat, lon)
-        RoadNetworkEngine.update(lat, lon) { recomputeDistances(lastKnownLat, lastKnownLon) }
 
         val now = System.currentTimeMillis()
         val movedMeters = if (lastFetchMs == 0L) 9999.0 else haversineMeters(lastFetchLat, lastFetchLon, lat, lon)
@@ -272,15 +288,11 @@ object VietnamTrafficRadarEngine {
                 DrivingVehicleType.SUV -> "Xe gầm cao chú ý chiều cao cầu phía trước $rounded mét."
                 else -> "Phía trước $rounded mét có giới hạn chiều cao."
             }
-            TrafficHazardType.TRAFFIC_LIGHT -> if (pt.junctionLabel.isNotBlank()) {
-                "Phía trước $rounded mét là ${pt.junctionLabel.lowercase()} có đèn tín hiệu."
-            } else when (vehicle) {
+            TrafficHazardType.TRAFFIC_LIGHT -> when (vehicle) {
                 DrivingVehicleType.TRUCK -> "Còn $rounded mét tới đèn giao thông, xe tải giảm tốc sớm."
                 DrivingVehicleType.MOTORBIKE -> "Còn $rounded mét tới đèn giao thông, chú ý giảm ga."
                 else -> "Phía trước $rounded mét tới đèn giao thông."
             }
-            TrafficHazardType.JUNCTION ->
-                "Phía trước $rounded mét là ${pt.junctionLabel.ifBlank { "giao lộ" }.lowercase()}, chú ý quan sát."
             TrafficHazardType.NO_STOP_PARK -> when (vehicle) {
                 DrivingVehicleType.TRUCK -> "Phía trước $rounded mét cấm dừng đỗ xe tải."
                 else -> "Phía trước $rounded mét cấm dừng và đỗ xe."
@@ -434,52 +446,9 @@ object VietnamTrafficRadarEngine {
         )
     }
 
-    private fun currentRoadAhead(lat: Double, lon: Double): RoadAhead? {
-        val nav = DrivingRouteEngine.state.value
-        val route = if (nav.isRouteActive && !nav.isDemoSimulating) nav.routePolyline else emptyList()
-        return RoadNetworkEngine.map.value?.ahead(lat, lon, lastHeadingDeg, route)
-    }
-
-    /**
-     * Thêm giao lộ trên đường xe sắp đi và gộp các đèn của cùng một giao lộ thành một điểm.
-     * Khi đã biết đường xe sắp đi thì bỏ đèn nằm trên đường khác.
-     */
-    internal fun mergeWithJunctions(points: List<TrafficHazardPoint>, ahead: RoadAhead?): List<TrafficHazardPoint> {
-        val map = RoadNetworkEngine.map.value
-        if (ahead == null || map == null) return points
-        return mergeWithJunctions(points, ahead, map)
-    }
-
-    internal fun mergeWithJunctions(points: List<TrafficHazardPoint>, ahead: RoadAhead, map: RoadMap): List<TrafficHazardPoint> {
-        val junctions = ahead.junctions.filter { it.isImportant }.map {
-            val at = map.toLatLng(it.junction.center)
-            val light = it.junction.hasTrafficLight
-            TrafficHazardPoint(
-                id = it.junction.id,
-                type = when {
-                    light -> TrafficHazardType.TRAFFIC_LIGHT
-                    it.junction.roundabout -> TrafficHazardType.ROUNDABOUT
-                    else -> TrafficHazardType.JUNCTION
-                },
-                name = listOf(it.junction.label + if (light) " có đèn tín hiệu" else "", it.crossRoadName)
-                    .filter(String::isNotBlank).joinToString(" · "),
-                lat = at.lat,
-                lon = at.lon,
-                distanceMeters = it.distanceMeters,
-                junctionLabel = it.junction.label
-            )
-        }
-        val others = points.filter { point ->
-            if (point.type != TrafficHazardType.TRAFFIC_LIGHT) return@filter true
-            val at = map.toGround(point.lat, point.lon)
-            ahead.distanceFromPath(at) <= 25f && ahead.junctions.none { it.junction.hasTrafficLight && it.junction.center.distanceTo(at) <= 60f }
-        }
-        return (others + junctions).sortedBy { it.distanceMeters }
-    }
-
     private fun recomputeDistances(lat: Double, lon: Double) {
         val vehicle = activeVehicleType
-        val merged = cachedOsmHazards
+        val merged = (cachedOsmHazards + VIETNAM_CORE_CAMERAS)
             .filter { isRelevantForVehicle(it.type, vehicle) }
             .distinctBy { "${it.type.name}_${(it.lat * 1000).roundToInt()}_${(it.lon * 1000).roundToInt()}" }
             .map { pt -> pt.copy(distanceMeters = haversineMeters(lat, lon, pt.lat, pt.lon).roundToInt()) }
@@ -491,8 +460,7 @@ object VietnamTrafficRadarEngine {
         } else {
             merged
         }
-        val ahead = currentRoadAhead(lat, lon)
-        val upcoming = mergeWithJunctions(forwardPool, ahead).filter {
+        val upcoming = forwardPool.filter {
             it.distanceMeters <= 450 &&
                 it.type != TrafficHazardType.FUEL_STATION &&
                 it.type != TrafficHazardType.HOSPITAL_ZONE &&
@@ -513,9 +481,8 @@ object VietnamTrafficRadarEngine {
             currentLat = lat,
             currentLon = lon,
             headingDegrees = lastHeadingDeg,
-            detectedRoadName = ahead?.way?.name?.ifBlank { null } ?: cachedRoadName,
-            // Đã biết đúng con đường đang chạy thì chỉ tin số liệu của con đường đó.
-            detectedRoadMaxSpeedKmh = if (ahead?.way != null) ahead.way.maxSpeedKmh else cachedRoadMaxSpeed,
+            detectedRoadName = cachedRoadName,
+            detectedRoadMaxSpeedKmh = cachedRoadMaxSpeed,
             nearestCamera = cams.firstOrNull(),
             nearestTrafficLight = lights.firstOrNull(),
             nearestSchool = schools.firstOrNull(),
@@ -582,7 +549,7 @@ object VietnamTrafficRadarEngine {
                 return
             }
         }
-        cachedSourceLabel = "Dữ liệu đã tải trước (Offline)"
+        cachedSourceLabel = "Cơ sở dữ liệu VN (Offline)"
     }
 
     private data class ParsedOverpass(

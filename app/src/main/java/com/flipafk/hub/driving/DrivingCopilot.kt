@@ -20,8 +20,6 @@ import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.ui.hasFineOrCoarseLocationPermission
 import com.flipafk.hub.ui.isBetterLocation
 import com.flipafk.hub.ui.startAccurateLocationTracking
-import com.flipafk.hub.voice.VietnameseVoice
-import com.flipafk.hub.voice.VoiceOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.roundToInt
 
 data class DrivingCopilotState(
@@ -45,9 +44,7 @@ data class DrivingCopilotState(
     val breakDue: Boolean = false,
     val listening: Boolean = false,
     val heard: String = "",
-    val vietnameseVoiceMissing: Boolean = false,
-    val voices: List<VoiceOption> = emptyList(),
-    val voiceId: String? = null
+    val vietnameseVoiceMissing: Boolean = false
 ) {
     val isOverSpeed: Boolean get() = speedKmh >= limitKmh + 3
     val isMoving: Boolean get() = speedKmh >= TYPING_LOCK_KMH
@@ -109,7 +106,6 @@ class DrivingCopilot(
         lastNavCueSeq = DrivingRouteEngine.state.value.voiceCueSeq
         startTts()
         startLocation()
-        FuelPrices.refresh(context)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { s ->
             s.launch {
                 while (true) {
@@ -153,19 +149,6 @@ class DrivingCopilot(
     fun reply(text: String) {
         _state.update { it.copy(heard = text) }
         speak(text, Speech.REPLY)
-    }
-
-    fun readFuelPrice() {
-        FuelPrices.refresh(context)
-        val board = FuelPrices.board.value
-        val price = board.mainFor(settings.drivingVehicleType)
-        if (price == null || board.priceDate == null) {
-            reply("Chưa tải được giá xăng dầu.")
-            return
-        }
-        val amount = price.forZone(prefs.state.value.fuelZone2)
-        val old = if (board.isOld(System.currentTimeMillis())) " Giá này có thể đã cũ." else ""
-        reply("${price.name} giá ${formatDong(amount)} đồng một lít, cập nhật ngày ${board.priceDate.dayOfMonth} tháng ${board.priceDate.monthValue}.$old")
     }
 
     fun readLatestMessage() {
@@ -256,9 +239,6 @@ class DrivingCopilot(
     private fun speakHazard(point: TrafficHazardPoint?, speedKmh: Int) {
         val vehicle = settings.drivingVehicleType
         if (point == null || speedKmh < 5 || !ttsReady || point.id in spokenHazards) return
-        // Sắp rẽ ngay tại giao lộ này thì câu chỉ đường đã đủ.
-        val nav = DrivingRouteEngine.state.value
-        if (point.type == TrafficHazardType.JUNCTION && nav.isRouteActive && nav.distanceToNextManeuverMeters <= point.distanceMeters + 60) return
         if (!VietnamTrafficRadarEngine.shouldAutoSpeakHazard(point, vehicle, speedKmh)) return
         if (point.distanceMeters !in 12..VietnamTrafficRadarEngine.effectiveAlertRadiusMeters(point.type, vehicle)) return
         val prompt = VietnamTrafficRadarEngine.buildProximityVoicePrompt(point, _state.value.limitKmh, vehicle)
@@ -295,21 +275,15 @@ class DrivingCopilot(
                 _state.update { it.copy(vietnameseVoiceMissing = true) }
                 return@TextToSpeech
             }
-            val missing = !VietnameseVoice.apply(ready, context)
+            val result = runCatching { ready.setLanguage(Locale("vi", "VN")) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            val missing = result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED
             // Bộ đọc của Samsung thường không có tiếng Việt, trong khi bộ đọc của Google thì có.
-            val fallback = if (missing && enginePackage == null) VietnameseVoice.fallbackEngine(ready) else null
-            if (fallback != null) {
+            if (missing && enginePackage == null && ready.engines.any { it.name == GOOGLE_TTS }) {
                 ready.shutdown()
-                startTts(fallback)
+                startTts(GOOGLE_TTS)
                 return@TextToSpeech
             }
-            _state.update {
-                it.copy(
-                    vietnameseVoiceMissing = missing,
-                    voices = if (missing) emptyList() else VietnameseVoice.options(ready),
-                    voiceId = VietnameseVoice.selectedId(context) ?: ready.voice?.name
-                )
-            }
+            _state.update { it.copy(vietnameseVoiceMissing = missing) }
             ready.setAudioAttributes(SPEECH_ATTRIBUTES)
             ready.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
@@ -329,15 +303,6 @@ class DrivingCopilot(
             ttsReady = !missing
         }, enginePackage)
         tts = engine
-    }
-
-    /** Đổi giọng rồi đọc thử một câu để người lái nghe và chọn. */
-    fun chooseVoice(id: String) {
-        val engine = tts ?: return
-        VietnameseVoice.select(context, id)
-        VietnameseVoice.apply(engine, context)
-        _state.update { it.copy(voiceId = id) }
-        speak(VietnameseVoice.SAMPLE, Speech.REPLY)
     }
 
     /** Câu quan trọng hơn sẽ ngắt câu đang đọc; cảnh báo thường bị bỏ qua nếu đang đọc câu khác để không dồn tiếng. */
@@ -463,6 +428,7 @@ class DrivingCopilot(
         var isActive: Boolean = false
             private set
 
+        private const val GOOGLE_TTS = "com.google.android.tts"
         private const val GPS_STALE_MS = 5_000L
         private const val OVERSPEED_REPEAT_MS = 20_000L
         private const val MAX_MESSAGE_CHARS = 200

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -12,6 +13,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.voice.VietnameseVoice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -306,12 +308,13 @@ object AlilyVoiceController {
 
     const val DEFAULT_IDLE_CAPTION = "Đang đợi lệnh tiếp theo — chạm micro để nói"
 
-    private const val GOOGLE_TTS = "com.google.android.tts"
-
     private class PendingUtterance(val text: String, val utteranceId: String)
 
     private val machine = AlilyVoiceStateMachine()
     val state: StateFlow<AlilyVoiceUiState> = machine.state
+
+    /** Khẩu hình khớp với chữ đang đọc, cho nhân vật Lily. */
+    internal val lipSync = LilyLipSync()
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val ttsInitStarted = AtomicBoolean(false)
@@ -330,6 +333,9 @@ object AlilyVoiceController {
 
     /** Các câu tới trước khi bộ đọc sẵn sàng. Chỉ dùng trên luồng chính. */
     private val pendingUtterances = mutableListOf<PendingUtterance>()
+
+    /** Chữ của các câu đã giao cho bộ đọc, để khớp môi. Chỉ dùng trên luồng chính. */
+    private val utteranceTexts = HashMap<String?, String>()
 
     @Volatile
     private var lastSpeechRate: Float = 0.90f
@@ -352,13 +358,12 @@ object AlilyVoiceController {
                 runOnMain {
                     val eng = localTts
                     if (status == TextToSpeech.SUCCESS && eng != null) {
-                        val res = runCatching { eng.setLanguage(Locale("vi", "VN")) }
-                            .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-                        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        if (!VietnameseVoice.apply(eng, ctx)) {
                             // Bộ đọc của Samsung thường không có tiếng Việt, trong khi bộ đọc của Google thì có.
-                            if (enginePackage == null && eng.engines.any { it.name == GOOGLE_TTS }) {
+                            val fallback = if (enginePackage == null) VietnameseVoice.fallbackEngine(eng) else null
+                            if (fallback != null) {
                                 eng.shutdown()
-                                startTts(ctx, GOOGLE_TTS)
+                                startTts(ctx, fallback)
                                 return@runOnMain
                             }
                             runCatching { eng.setLanguage(Locale.getDefault()) }
@@ -368,27 +373,35 @@ object AlilyVoiceController {
                             eng.setPitch(1.02f)
                             eng.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                                 override fun onStart(utteranceId: String?) {
-                                    runOnMain { machine.onTtsStart(utteranceId) }
+                                    runOnMain {
+                                        machine.onTtsStart(utteranceId)
+                                        utteranceTexts[utteranceId]?.let { lipSync.onUtteranceStart(it, lastSpeechRate, SystemClock.uptimeMillis()) }
+                                    }
+                                }
+
+                                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                                    val now = SystemClock.uptimeMillis()
+                                    runOnMain { lipSync.onWord(start, now) }
                                 }
 
                                 override fun onDone(utteranceId: String?) {
                                     runOnMain {
                                         // Đọc xong 1 lần -> dừng hoàn toàn ở IDLE_WAITING, KHÔNG tự mở lại micro!
-                                        machine.onTtsFinished(utteranceId)
+                                        finishUtterance(utteranceId)
                                     }
                                 }
 
                                 @Deprecated("Deprecated in Java")
                                 override fun onError(utteranceId: String?) {
-                                    runOnMain { machine.onTtsFinished(utteranceId) }
+                                    runOnMain { finishUtterance(utteranceId) }
                                 }
 
                                 override fun onError(utteranceId: String?, errorCode: Int) {
-                                    runOnMain { machine.onTtsFinished(utteranceId) }
+                                    runOnMain { finishUtterance(utteranceId) }
                                 }
 
                                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                                    runOnMain { machine.onTtsFinished(utteranceId) }
+                                    runOnMain { finishUtterance(utteranceId) }
                                 }
                             })
                         }
@@ -607,7 +620,11 @@ object AlilyVoiceController {
         init(context.applicationContext)
         setRate(speechRate)
         val token = machine.openReply(messageId)
-        runOnMain { stopTtsHardwareOnMain() }
+        runOnMain {
+            stopTtsHardwareOnMain()
+            // Người dùng có thể vừa đổi giọng ở màn lái xe.
+            ttsEngine?.takeIf { ttsReady }?.let { VietnameseVoice.apply(it, context.applicationContext) }
+        }
         return token
     }
 
@@ -649,6 +666,7 @@ object AlilyVoiceController {
         val spokenOk = runCatching {
             val eng = checkNotNull(ttsEngine)
             eng.setSpeechRate(lastSpeechRate)
+            utteranceTexts[utteranceId] = cleanText
             eng.speak(cleanText, TextToSpeech.QUEUE_ADD, null, utteranceId) == TextToSpeech.SUCCESS
         }.getOrDefault(false)
         if (!spokenOk) machine.onTtsFinished(utteranceId)
@@ -683,8 +701,15 @@ object AlilyVoiceController {
         }
     }
 
+    private fun finishUtterance(utteranceId: String?) {
+        utteranceTexts.remove(utteranceId)
+        machine.onTtsFinished(utteranceId)
+    }
+
     private fun stopTtsHardwareOnMain() {
         pendingUtterances.clear()
+        utteranceTexts.clear()
+        lipSync.stop()
         runCatching { ttsEngine?.stop() }
     }
 

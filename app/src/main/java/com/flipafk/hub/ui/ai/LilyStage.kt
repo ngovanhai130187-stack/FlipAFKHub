@@ -1,10 +1,7 @@
 package com.flipafk.hub.ui.ai
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,6 +65,7 @@ internal fun LilyStage(
     onToggleSpeak: () -> Unit,
     onSwitchToChat: () -> Unit
 ) {
+    val palette = lilyPalette
     val talk = Modifier.clickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
@@ -82,12 +79,12 @@ internal fun LilyStage(
         Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(26.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF1B1F45), Color(0xFF33254F), Color(0xFF4A2B4C))))
+            .background(Brush.verticalGradient(listOf(palette.surfaceRaised, palette.surface)))
     ) {
         if (isCompactCover || maxWidth > maxHeight) {
             Row(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(if (isCompactCover) 0.40f else 0.36f).fillMaxHeight()) {
-                    LilyMoonBackdrop(mood, Modifier.fillMaxSize())
+                    LilyMoonBackdrop(Modifier.fillMaxSize())
                     LilyCharacter(
                         mood,
                         talk.fillMaxSize().padding(top = 8.dp),
@@ -109,7 +106,7 @@ internal fun LilyStage(
             val panelMax = maxHeight * 0.36f
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    LilyMoonBackdrop(mood, Modifier.fillMaxSize())
+                    LilyMoonBackdrop(Modifier.fillMaxSize())
                     LilyCharacter(mood, talk.fillMaxSize().padding(top = 14.dp), LilyFraming.FULL, voicing, inputLevel)
                 }
                 Column(
@@ -135,6 +132,7 @@ private fun LilyReplyPanel(
     isCompact: Boolean,
     modifier: Modifier
 ) {
+    val palette = lilyPalette
     val scroll = rememberScrollState()
     val showsReply = replyText.isNotBlank() && (mood == LilyMood.SPEAKING || mood == LilyMood.IDLE || isGrowing)
     LaunchedEffect(replyText, scroll.maxValue) {
@@ -143,8 +141,7 @@ private fun LilyReplyPanel(
     Column(
         modifier
             .clip(PanelShape)
-            .background(Color(0xB30F1430))
-            .border(1.dp, Color(0x33FFFFFF), PanelShape)
+            .background(palette.lensCard)
             .padding(horizontal = if (isCompact) 11.dp else 16.dp, vertical = if (isCompact) 9.dp else 13.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -157,7 +154,7 @@ private fun LilyReplyPanel(
             },
             fontSize = if (isCompact) 10.5.sp else 12.sp,
             fontWeight = FontWeight.Bold,
-            color = mood.accent()
+            color = palette.accent
         )
         if (showsReply) {
             Text(
@@ -165,7 +162,7 @@ private fun LilyReplyPanel(
                 modifier = Modifier.verticalScroll(scroll),
                 fontSize = if (isCompact) 12.5.sp else 15.sp,
                 lineHeight = if (isCompact) 17.5.sp else 22.sp,
-                color = Color(0xFFF8FAFC)
+                color = palette.labelPrimary
             )
         } else {
             Text(
@@ -173,7 +170,7 @@ private fun LilyReplyPanel(
                 fontSize = if (isCompact) 13.sp else 16.sp,
                 lineHeight = if (isCompact) 18.sp else 23.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color.White,
+                color = palette.labelPrimary,
                 maxLines = 6,
                 overflow = TextOverflow.Ellipsis
             )
@@ -221,47 +218,37 @@ private fun StageButton(
     primary: Boolean = false,
     onClick: () -> Unit
 ) {
+    val palette = lilyPalette
     val size = if (primary) (if (isCompact) 50.dp else 68.dp) else (if (isCompact) 42.dp else 50.dp)
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(
             Modifier
                 .size(size)
                 .clip(CircleShape)
-                .background(if (primary) Color(0xFFE0527F) else Color(0x33FFFFFF))
+                .background(if (primary) palette.accent else palette.lensCard)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(size * 0.46f))
+            Icon(icon, contentDescription = label, tint = if (primary) palette.accentInk else palette.labelPrimary, modifier = Modifier.size(size * 0.46f))
         }
-        Text(label, fontSize = if (isCompact) 10.sp else 11.5.sp, color = Color(0xFFE2E8F0), textAlign = TextAlign.Center)
+        Text(label, fontSize = if (isCompact) 10.sp else 11.5.sp, color = palette.labelSecondary, textAlign = TextAlign.Center)
     }
 }
 
-/** Vầng trăng sáng nhẹ sau lưng Lily, đổi màu theo việc Lily đang làm. */
+/** Vầng trăng nhạt sau lưng Lily, theo màu nhấn của theme. */
 @Composable
-internal fun LilyMoonBackdrop(mood: LilyMood, modifier: Modifier = Modifier) {
-    val glow by animateColorAsState(mood.accent(), tween(500), label = "lily_moon")
+internal fun LilyMoonBackdrop(modifier: Modifier = Modifier) {
+    val palette = lilyPalette
+    val moon = if (palette.isDark) Color(0xFFFFE9CF) else palette.accent
     Canvas(modifier) {
         val center = Offset(size.width / 2f, size.height * 0.36f)
         val radius = minOf(size.width * 0.42f, size.height * 0.34f)
         if (radius <= 0f) return@Canvas
         drawCircle(
-            Brush.radialGradient(listOf(glow.copy(alpha = 0.34f), Color.Transparent), center, radius * 1.7f),
-            radius * 1.7f,
+            Brush.radialGradient(listOf(moon.copy(alpha = 0.20f), Color.Transparent), center, radius * 1.6f),
+            radius * 1.6f,
             center
         )
-        drawCircle(
-            Brush.radialGradient(listOf(Color(0x40FFF3DC), Color(0x1AFFE3C2)), center, radius),
-            radius,
-            center
-        )
-        drawCircle(Color(0x55FFE9C9), radius, center, style = Stroke(1.dp.toPx()))
+        drawCircle(moon.copy(alpha = 0.12f), radius, center)
     }
-}
-
-private fun LilyMood.accent(): Color = when (this) {
-    LilyMood.IDLE -> Color(0xFFF9A8D4)
-    LilyMood.LISTENING -> Color(0xFFFDA4AF)
-    LilyMood.THINKING -> Color(0xFF7DD3FC)
-    LilyMood.SPEAKING -> Color(0xFF86EFAC)
 }
