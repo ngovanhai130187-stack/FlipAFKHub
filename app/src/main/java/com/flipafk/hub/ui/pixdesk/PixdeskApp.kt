@@ -393,6 +393,23 @@ fun PixdeskApp(
         Toast.makeText(context, "Giao diện: ${nextStyle.label}", Toast.LENGTH_SHORT).show()
     }
 
+    fun repairCoverGeometry() {
+        updateSettings(
+            settings.copy(
+                coverUiScalePercent = 88,
+                coverLayoutMode = "fit_full",
+                iconScalePercent = 100,
+                coverGridColumns = 4,
+                coverAspectPreset = com.flipafk.hub.model.CoverAspectPreset.NATIVE
+            )
+        )
+        WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { ok, msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            onRefreshDisplayProfile()
+            if (!ok) showWirelessAdbDialog = true
+        }
+    }
+
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
         PixdeskMaterialTheme(appllamaPalette) {
         PixdeskBackdrop(
@@ -629,25 +646,30 @@ fun PixdeskApp(
                             totalInstalledApps = allApps.size,
                             quickActions = quickActions,
                             onUpdateSettings = ::updateSettings,
+                            onSetAutoRotate = { quickActions.setAutoRotateDirect(it) },
                             onToggleInnerLock = ::setInnerTouchLocked,
                             onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
+                            onToggleVirtualNavBar = ::setVirtualNavBarEnabled,
+                            onCycleUiStyle = ::cycleUiStyleQuick,
                             onOpenAirMouse = {
                                 if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                             },
-                            onLaunchDexNow = {
-                                val extId = displayProfile.externalDisplayId
-                                if (extId != null) {
-                                    onLaunchDexDesktop(extId)
-                                    showFullControlScreen = false
-                                    isMouseModeActive = true
-                                } else {
-                                    showConnectDexDialog = true
-                                }
-                            },
                             onOpenTvCast = { showConnectDexDialog = true },
                             onOpenWallpaper = { showWallpaperDialog = true },
+                            onOpenHiddenApps = { showHiddenAppsDialog = true },
                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },
                             onOpenPermissionWizard = { showPermissionWizard = true },
+                            onOpenWirelessAdb = { showWirelessAdbDialog = true },
+                            onRepairCoverGeometry = ::repairCoverGeometry,
+                            onDisableAccessibility = {
+                                if (FlipControlAccessibilityService.disableServiceSelf()) {
+                                    refreshTogglesAsync()
+                                    Toast.makeText(context, "Đã tạm tắt Trợ năng của Pixdesk", Toast.LENGTH_LONG).show()
+                                } else {
+                                    quickActions.openAccessibilitySettings()
+                                }
+                            },
+                            onShutdownPixdeskCompletely = onShutdownPixdeskCompletely,
                             onBack = { showFullControlScreen = false }
                         )
 
@@ -827,10 +849,6 @@ fun PixdeskApp(
                                                 onToggleCoverService(enabled)
                                                 refreshTogglesAsync()
                                             },
-                                            onShutdownPixdeskCompletely = onShutdownPixdeskCompletely,
-                                            onUpdateSettings = ::updateSettings,
-                                            onSetAutoRotate = { quickActions.setAutoRotateDirect(it) },
-                                            onToggleAdvancedCoverBar = ::setAdvancedCoverBar,
                                             onOpenCoverWorkspace = {
                                                 CoverSessionStore.selectTab(CoverTab.APPS)
                                                 onOpenCoverWorkspace()
@@ -838,8 +856,6 @@ fun PixdeskApp(
                                             onOpenHiddenApps = { showHiddenAppsDialog = true },
                                             onOpenWallpaper = { showWallpaperDialog = true },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
-                                            onCycleUiStyle = ::cycleUiStyleQuick,
-                                            onCheckAutoUpdate = { scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) } },
                                             onInstallAutoUpdate = { upd ->
                                                 PixdeskAutoUpdater.startDownloadAndInstall(
                                                     context = context,
@@ -851,32 +867,7 @@ fun PixdeskApp(
                                             onOpenDexbOneUi = { showDexbOneUiScreen = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
-                                            onDisableAccessibilityCompat = {
-                                                if (FlipControlAccessibilityService.disableServiceSelf()) {
-                                                    refreshTogglesAsync()
-                                                    Toast.makeText(context, "Đã tắt Pixdesk Quick Control — mở mọi App Ngân hàng & Game mượt!", Toast.LENGTH_LONG).show()
-                                                } else {
-                                                    quickActions.openAccessibilitySettings()
-                                                }
-                                            },
-                                            onRepairCoverGeometry = {
-                                                updateSettings(
-                                                    settings.copy(
-                                                        coverUiScalePercent = 88,
-                                                        coverLayoutMode = "fit_full",
-                                                        iconScalePercent = 100,
-                                                        coverGridColumns = 4,
-                                                        coverAspectPreset = com.flipafk.hub.model.CoverAspectPreset.NATIVE
-                                                    )
-                                                )
-                                                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { ok, msg ->
-                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                                    onRefreshDisplayProfile()
-                                                    if (!ok) {
-                                                        showWirelessAdbDialog = true
-                                                    }
-                                                }
-                                            },
+                                            onOpenSettings = { showFullControlScreen = true },
                                             onCancelCountdown = { mouseCountdownSeconds = null }
                                         )
                                     }

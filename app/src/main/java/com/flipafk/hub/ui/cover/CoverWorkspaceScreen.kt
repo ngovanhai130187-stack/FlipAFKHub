@@ -1208,20 +1208,14 @@ fun CoverWorkspaceScreen(
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        CoverSwitchLine("An toàn cho app ngân hàng", settings.bankingSafeModeEnabled, textMain) {
-                                            updateSettings(settings.copy(bankingSafeModeEnabled = it))
-                                        }
                                         CoverSwitchLine("Dùng Pixdesk khi gập máy", settings.replaceSamsungCoverHome, textMain) {
                                             updateSettings(settings.copy(replaceSamsungCoverHome = it))
                                         }
-                                        CoverSwitchLine("Tự xoay (chung với nút của máy)", settings.coverAutoRotateEnabled, textMain) {
+                                        CoverSwitchLine("Tự xoay màn hình", settings.coverAutoRotateEnabled, textMain) {
                                             quickActions.setAutoRotateDirect(it)
                                         }
                                         CoverSwitchLine("Chạm hai lần để tắt màn hình", settings.doubleTapToSleepEnabled, textMain) {
                                             updateSettings(settings.copy(doubleTapToSleepEnabled = it))
-                                        }
-                                        CoverSwitchLine("Giữ Pixdesk chạy nền", sharedState.isCoverServiceActive, textMain) {
-                                            startCoverService(if (sharedState.isCoverServiceActive) CoverWorkspaceService.ACTION_STOP else CoverWorkspaceService.ACTION_START)
                                         }
                                     }
                                 }
@@ -1233,25 +1227,15 @@ fun CoverWorkspaceScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(22.dp))
                                             .background(cardBg)
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Text("Giao diện", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textMain)
-                                            CoverPillBtn("Mở bảng nhanh", true, btnBg, textMain) {
-                                                topPullController.openQuick(PullChannel.QUICK_PANEL, expanded = true)
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text("Nền", fontSize = 10.sp, color = textSub)
+                                            Text("Màu nền", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = textMain)
                                             LazyRow(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 items(PixdeskWallpaperPreset.entries, key = { "ov_wp_${it.name}" }) { wp ->
                                                     val sel = settings.customWallpaperUri == null && settings.wallpaperPreset == wp
@@ -1273,126 +1257,85 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
                                         }
-                                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Cỡ Icon (${settings.iconScalePercent}%)", fontSize = 10.5.sp, color = textMain)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                MiniStepCircle("−", btnBg, textMain) {
-                                                    updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160)))
-                                                }
-                                                MiniStepCircle("+", btnBg, textMain) {
-                                                    updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160)))
-                                                }
-                                                CoverPillBtn("${settings.coverGridColumns} cột", false, btnBg, textMain) {
-                                                    val nextCols = if (settings.coverGridColumns >= 5) 3 else settings.coverGridColumns + 1
-                                                    updateSettings(settings.copy(coverGridColumns = nextCols))
-                                                }
-                                            }
-                                        }
-                                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Cỡ UI (${settings.coverUiScalePercent}%) · Phím ${settings.keyboardHeightPercent}%", fontSize = 10.sp, color = textMain)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                MiniStepCircle("−", btnBg, textMain) {
-                                                    updateSettings(settings.copy(coverUiScalePercent = (settings.coverUiScalePercent - 5).coerceIn(75, 125)))
-                                                }
-                                                MiniStepCircle("+", btnBg, textMain) {
-                                                    updateSettings(settings.copy(coverUiScalePercent = (settings.coverUiScalePercent + 5).coerceIn(75, 125)))
-                                                }
-                                            }
-                                        }
+                                        CoverStepperLine(
+                                            title = "Cỡ biểu tượng",
+                                            value = "${settings.iconScalePercent}%",
+                                            btnBg = btnBg,
+                                            textMain = textMain,
+                                            onMinus = { updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160))) },
+                                            onPlus = { updateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160))) }
+                                        )
+                                        CoverStepperLine(
+                                            title = "Cỡ giao diện",
+                                            value = "${settings.coverUiScalePercent}%",
+                                            btnBg = btnBg,
+                                            textMain = textMain,
+                                            onMinus = { updateSettings(settings.copy(coverUiScalePercent = (settings.coverUiScalePercent - 5).coerceIn(75, 125))) },
+                                            onPlus = { updateSettings(settings.copy(coverUiScalePercent = (settings.coverUiScalePercent + 5).coerceIn(75, 125))) }
+                                        )
+                                        CoverStepperLine(
+                                            title = "Số cột ứng dụng",
+                                            value = "${settings.coverGridColumns}",
+                                            btnBg = btnBg,
+                                            textMain = textMain,
+                                            onMinus = { updateSettings(settings.copy(coverGridColumns = (settings.coverGridColumns - 1).coerceIn(3, 5))) },
+                                            onPlus = { updateSettings(settings.copy(coverGridColumns = (settings.coverGridColumns + 1).coerceIn(3, 5))) }
+                                        )
                                     }
                                 }
 
                                 // Thẻ Tự cập nhật & kiểm tra bản mới ngay trên màn hình ngoài (cài trực tiếp trên Display hiện tại!)
                                 item(key = "cover_auto_update") {
                                     val upd = updateState.availableUpdate
-                                    Column(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .then(
-                                                if (upd != null) Modifier.background(PixdeskColors.ActiveGlowBrush)
-                                                else Modifier.background(cardBg)
-                                            )
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(cardBg)
+                                            .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = if (upd != null) "Có bản mới ${upd.tagName}" else "Cập nhật Pixdesk",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (upd != null) Color(0xFF111827) else textMain
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = textMain,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                        }
-                                        if (updateState.downloading) {
-                                            LinearProgressIndicator(progress = { updateState.downloadProgress }, modifier = Modifier.fillMaxWidth())
-                                            Text(
-                                                "Đang tải ${(updateState.downloadProgress * 100).toInt()}%...",
-                                                fontSize = 10.sp,
-                                                color = if (upd != null) Color(0xFF1E293B) else textSub
-                                            )
-                                        } else if (upd != null) {
-                                            updateState.statusMessage?.let { msg ->
-                                                Text(
-                                                    text = msg,
-                                                    fontSize = 9.5.sp,
-                                                    color = Color(0xFF1E293B),
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
+                                            if (updateState.downloading) {
+                                                LinearProgressIndicator(
+                                                    progress = { updateState.downloadProgress },
+                                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                                                 )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(Color(0xFF111827))
-                                                    .clickable {
-                                                        PixdeskAutoUpdater.startDownloadAndInstall(
-                                                            context = context,
-                                                            info = upd,
-                                                            targetDisplayId = targetCoverDisplayId
-                                                        )
-                                                    }
-                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (updateState.downloadedReadyToInstall) {
-                                                        "Cài đặt ngay (đã tải xong)"
-                                                    } else {
-                                                        "Tải và cài đặt"
-                                                    },
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White
-                                                )
-                                            }
-                                        } else {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = updateState.statusMessage ?: "Tìm bản mới và cài ngay trên màn ngoài",
-                                                    fontSize = 10.sp,
-                                                    color = textSub,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                                )
-                                                CoverPillBtn(
-                                                    label = if (updateState.checking) "Đang tìm..." else "Kiểm tra",
-                                                    highlight = false,
-                                                    btnBg = btnBg,
-                                                    textMain = textMain
-                                                ) {
-                                                    if (!updateState.checking) {
-                                                        scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) }
-                                                    }
+                                            } else if (upd == null) {
+                                                updateState.statusMessage?.let { msg ->
+                                                    Text(msg, fontSize = 10.5.sp, color = textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                 }
+                                            }
+                                        }
+                                        CoverPillBtn(
+                                            label = when {
+                                                updateState.downloading -> "${(updateState.downloadProgress * 100).toInt()}%"
+                                                updateState.checking -> "Đang tìm…"
+                                                upd == null -> "Kiểm tra"
+                                                updateState.downloadedReadyToInstall -> "Cài đặt"
+                                                else -> "Tải về"
+                                            },
+                                            highlight = upd != null,
+                                            btnBg = btnBg,
+                                            textMain = textMain
+                                        ) {
+                                            when {
+                                                updateState.downloading || updateState.checking -> Unit
+                                                upd != null -> PixdeskAutoUpdater.startDownloadAndInstall(
+                                                    context = context,
+                                                    info = upd,
+                                                    targetDisplayId = targetCoverDisplayId
+                                                )
+                                                else -> scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) }
                                             }
                                         }
                                     }
@@ -1405,12 +1348,8 @@ fun CoverWorkspaceScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(22.dp))
                                             .background(cardBg)
-                                            .border(
-                                                width = 0.8.dp,
-                                                color = if (highContrastSun) Color(0x88FFFFFF) else Color(0x2838BDF8),
-                                                shape = RoundedCornerShape(22.dp)
-                                            )
-                                            .padding(10.dp),
+                                            .then(if (highContrastSun) Modifier.border(0.8.dp, Color(0x88FFFFFF), RoundedCornerShape(22.dp)) else Modifier)
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         Row(
@@ -1423,28 +1362,10 @@ fun CoverWorkspaceScreen(
                                         ) {
                                             Text(
                                                 text = "Nâng cao",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Medium,
                                                 color = textMain,
                                                 modifier = Modifier.weight(1f)
-                                            )
-                                            val foldBadge = when (foldSnap.mode) {
-                                                DeviceFoldMode.UNFOLDED_NORMAL -> "Mở gập · Tự do"
-                                                DeviceFoldMode.FOLDED_COVER_OS -> "Gập · Flex OS"
-                                                DeviceFoldMode.DEX_EXTERNAL_ACTIVE -> "DeX rời"
-                                                DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK -> "Khóa #0"
-                                            }
-                                            Text(
-                                                text = "$foldBadge · ${thermalSnap.shortBadgeVi}",
-                                                fontSize = 8.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (foldSnap.mode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) {
-                                                    Color(0xFFF97316)
-                                                } else {
-                                                    textSub
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Icon(
                                                 imageVector = if (showCoverAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -1455,8 +1376,26 @@ fun CoverWorkspaceScreen(
                                         }
 
                                         if (showCoverAdvanced) {
+                                            val foldBadge = when (foldSnap.mode) {
+                                                DeviceFoldMode.UNFOLDED_NORMAL -> "Mở gập · Tự do"
+                                                DeviceFoldMode.FOLDED_COVER_OS -> "Gập · Flex OS"
+                                                DeviceFoldMode.DEX_EXTERNAL_ACTIVE -> "DeX rời"
+                                                DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK -> "Khóa #0"
+                                            }
+                                            Text(
+                                                text = "$foldBadge · ${thermalSnap.shortBadgeVi}",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (foldSnap.mode == DeviceFoldMode.INNER_BROKEN_MANUAL_LOCK) {
+                                                    Color(0xFFF97316)
+                                                } else {
+                                                    textSub
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                             // 3 chế độ tỷ lệ né cụm camera (An toàn / Toàn Flex / Mini DPI + Watchdog 15s)
-                                            Text("Vùng hiển thị quanh camera", fontSize = 9.5.sp, color = textSub)
+                                            Text("Vùng hiển thị quanh camera", fontSize = 10.5.sp, color = textSub)
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 CoverCutoutRatioMode.entries.forEach { mode ->
                                                     val sel = settings.coverCutoutMode == mode.id
@@ -1551,6 +1490,12 @@ fun CoverWorkspaceScreen(
                                                         }
                                                     }
                                                 }
+                                            }
+                                            CoverSwitchLine("An toàn cho app ngân hàng", settings.bankingSafeModeEnabled, textMain) {
+                                                updateSettings(settings.copy(bankingSafeModeEnabled = it))
+                                            }
+                                            CoverSwitchLine("Giữ Pixdesk chạy nền", sharedState.isCoverServiceActive, textMain) {
+                                                startCoverService(if (sharedState.isCoverServiceActive) CoverWorkspaceService.ACTION_STOP else CoverWorkspaceService.ACTION_START)
                                             }
                                             CoverSwitchLine("Phím âm lượng khẩn cấp", settings.emergencyHardwareKeysEnabled, textMain) {
                                                 updateSettings(settings.copy(emergencyHardwareKeysEnabled = it))
@@ -2398,6 +2343,34 @@ private fun CoverSwitchLine(title: String, checked: Boolean, textMain: Color, on
 }
 
 @Composable
+private fun CoverStepperLine(
+    title: String,
+    value: String,
+    btnBg: Color,
+    textMain: Color,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = textMain, modifier = Modifier.weight(1f))
+        MiniStepCircle("−", btnBg, textMain, onMinus)
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textMain,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.width(48.dp)
+        )
+        MiniStepCircle("+", btnBg, textMain, onPlus)
+    }
+}
+
+@Composable
 private fun CoverPillBtn(
     label: String,
     highlight: Boolean,
@@ -2423,10 +2396,9 @@ private fun CoverPillBtn(
 private fun MiniStepCircle(text: String, bg: Color, fg: Color, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(30.dp)
+            .size(32.dp)
             .clip(CircleShape)
             .background(bg)
-            .border(1.dp, fg.copy(alpha = 0.14f), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

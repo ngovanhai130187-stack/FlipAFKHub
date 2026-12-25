@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,7 +116,7 @@ fun PixSwitchRow(
 
 @Composable
 fun PixNavRow(
-    icon: ImageVector,
+    icon: ImageVector?,
     title: String,
     value: String?,
     palette: AppllamaPalette,
@@ -131,7 +132,9 @@ fun PixNavRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = if (danger) palette.critical else palette.labelSecondary)
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(20.dp), tint = if (danger) palette.critical else palette.labelSecondary)
+        }
         Text(
             text = title,
             fontSize = 15.sp,
@@ -212,5 +215,87 @@ fun PixRoundAction(
             Icon(icon, null, Modifier.size(21.dp), tint = if (active) palette.accentInk else palette.labelPrimary)
         }
         Text(label, fontSize = 12.sp, color = palette.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Dòng chỉnh số bằng nút trừ và cộng. */
+@Composable
+fun PixStepperRow(
+    title: String,
+    value: String,
+    palette: AppllamaPalette,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.labelPrimary,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        PixStepButton("−", palette, onMinus)
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.labelPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.width(64.dp)
+        )
+        PixStepButton("+", palette, onPlus)
+    }
+}
+
+@Composable
+private fun PixStepButton(label: String, palette: AppllamaPalette, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(36.dp).clip(CircleShape).background(palette.surfaceRaised).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary)
+    }
+}
+
+/** Tiêu đề và một dãy lựa chọn, chỉ một mục được chọn. */
+@Composable
+fun <T> PixChoiceRow(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    palette: AppllamaPalette,
+    onSelect: (T) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.labelPrimary)
+        Row(
+            modifier = Modifier.fillMaxWidth().clip(CircleShape).background(palette.surfaceRaised).padding(3.dp)
+        ) {
+            options.forEach { (value, label) ->
+                val active = value == selected
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) palette.accentInk else palette.labelPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(if (active) palette.accent else Color.Transparent)
+                        .clickable { onSelect(value) }
+                        .padding(vertical = 8.dp)
+                )
+            }
+        }
     }
 }

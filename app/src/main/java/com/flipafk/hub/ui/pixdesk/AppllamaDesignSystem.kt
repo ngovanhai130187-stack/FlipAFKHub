@@ -1,43 +1,27 @@
 package com.flipafk.hub.ui.pixdesk
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
-import com.flipafk.hub.R
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.PixdeskSettings
-import com.flipafk.hub.model.PixdeskUiStyle
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -145,118 +129,22 @@ object AppllamaTheme {
 @Composable
 fun AppllamaCategoryChip(
     label: String,
-    count: Int?,
     selected: Boolean,
     palette: AppllamaPalette,
     onClick: () -> Unit
 ) {
-    val bg = when {
-        selected && palette.isDark -> Color(0xFFF7F7F7)
-        selected && !palette.isDark -> Color(0xFF111111)
-        else -> Color.Transparent
-    }
-    val fg = when {
-        selected && palette.isDark -> Color(0xFF141414)
-        selected && !palette.isDark -> Color(0xFFFFFFFF)
-        else -> palette.labelSecondary
-    }
-    val countColor = when {
-        selected && palette.isDark -> Color(0xFF525252)
-        selected && !palette.isDark -> Color(0xFFCCCCCC)
-        else -> palette.labelTertiary
-    }
-    Row(
+    Text(
+        text = label,
+        fontSize = 13.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        color = if (selected) palette.accentInk else palette.labelPrimary,
+        maxLines = 1,
         modifier = Modifier
             .clip(CircleShape)
-            .background(bg)
-            .then(
-                if (!selected) Modifier.border(1.dp, palette.hairline, CircleShape) else Modifier
-            )
+            .background(if (selected) palette.accent else palette.lensCard)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg,
-            maxLines = 1
-        )
-        if (count != null) {
-            Text(
-                text = count.toString(),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = countColor,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-/**
- * Nút chuyển chế độ xem Hàng (Lens Row) / Lưới (Grid) chuẩn mobile appllama.io với vòng sáng Champagne #F0DCC8!
- */
-@Composable
-fun AppllamaSegmentedViewToggle(
-    isGridView: Boolean,
-    palette: AppllamaPalette,
-    onSelectGrid: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.field)
-            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(14.dp))
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        val rowSelected = !isGridView
-        val gridSelected = isGridView
-
-        Box(
-            modifier = Modifier
-                .size(width = 36.dp, height = 30.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (rowSelected) palette.surfaceRaised else Color.Transparent)
-                .then(
-                    if (rowSelected) Modifier.border(1.2.dp, palette.brandChampagne, RoundedCornerShape(10.dp))
-                    else Modifier
-                )
-                .clickable { onSelectGrid(false) },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Outlined.ViewColumn,
-                contentDescription = "Dạng thẻ ngang",
-                modifier = Modifier.size(17.dp),
-                tint = if (rowSelected) palette.brandChampagne else palette.labelTertiary
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(width = 36.dp, height = 30.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (gridSelected) palette.surfaceRaised else Color.Transparent)
-                .then(
-                    if (gridSelected) Modifier.border(1.2.dp, palette.brandChampagne, RoundedCornerShape(10.dp))
-                    else Modifier
-                )
-                .clickable { onSelectGrid(true) },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Outlined.GridView,
-                contentDescription = "Dạng lưới",
-                modifier = Modifier.size(17.dp),
-                tint = if (gridSelected) palette.brandChampagne else palette.labelTertiary
-            )
-        }
-    }
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    )
 }
 
 /**

@@ -28,7 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.flipafk.hub.BuildConfig
 import com.flipafk.hub.R
 import com.flipafk.hub.data.AppUpdateInfo
 import com.flipafk.hub.data.AppUpdateUiState
@@ -38,7 +37,7 @@ import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 
 /**
- * Trang chủ Pixdesk: trạng thái, các tính năng chính, nút nhanh, rồi cài đặt màn ngoài.
+ * Trang chủ Pixdesk: trạng thái, các tính năng chính và nút nhanh, vừa trong một màn hình. Cài đặt nằm ở trang riêng.
  * Mỗi chức năng chỉ xuất hiện một lần. Mọi kiểu giao diện dùng chung bố cục này, chỉ khác bảng màu.
  */
 @Composable
@@ -51,23 +50,16 @@ fun PixdeskHomeWorkspaceScreen(
     mouseCountdownSeconds: Int?,
     connectedTargetName: String,
     onToggleMasterEnabled: (Boolean) -> Unit,
-    onShutdownPixdeskCompletely: () -> Unit,
-    onUpdateSettings: (PixdeskSettings) -> Unit,
-    onSetAutoRotate: (Boolean) -> Unit,
-    onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
     onOpenHiddenApps: () -> Unit,
     onOpenWallpaper: () -> Unit,
     onOpenPermissionWizard: () -> Unit,
-    onCycleUiStyle: () -> Unit,
-    onCheckAutoUpdate: () -> Unit,
     onInstallAutoUpdate: (AppUpdateInfo) -> Unit,
     onToggleInnerLock: (Boolean) -> Unit,
     onOpenDexbOneUi: () -> Unit,
     onOpenDrivingMode: () -> Unit,
     onOpenLilyAi: () -> Unit,
-    onDisableAccessibilityCompat: () -> Unit,
-    onRepairCoverGeometry: () -> Unit,
+    onOpenSettings: () -> Unit,
     onCancelCountdown: () -> Unit
 ) {
     val context = LocalContext.current
@@ -282,74 +274,7 @@ fun PixdeskHomeWorkspaceScreen(
                         modifier = Modifier.weight(1f),
                         onClick = onOpenHiddenApps
                     )
-                    PixRoundAction(Icons.Outlined.AspectRatio, "Khung gốc", false, palette, Modifier.weight(1f), onRepairCoverGeometry)
-                }
-            }
-        }
-
-        item(key = "cover_title") { PixSectionTitle("Màn hình ngoài", palette) }
-        item(key = "cover_settings") {
-            PixCard(palette) {
-                PixSwitchRow(
-                    title = "Dùng Pixdesk khi gập máy",
-                    subtitle = "Nút Home ở màn ngoài về Pixdesk thay cho Good Lock",
-                    checked = settings.replaceSamsungCoverHome,
-                    palette = palette
-                ) { onUpdateSettings(settings.copy(replaceSamsungCoverHome = it)) }
-                PixDivider(palette)
-                PixSwitchRow(
-                    title = "An toàn cho app ngân hàng",
-                    subtitle = "Tự ẩn lớp phủ khi mở ngân hàng hoặc game",
-                    checked = settings.bankingSafeModeEnabled,
-                    palette = palette
-                ) { onUpdateSettings(settings.copy(bankingSafeModeEnabled = it)) }
-                PixDivider(palette)
-                PixSwitchRow(
-                    title = "Tự xoay màn hình",
-                    subtitle = "Chung với nút Tự xoay của máy",
-                    checked = settings.coverAutoRotateEnabled,
-                    palette = palette
-                ) { onSetAutoRotate(it) }
-                PixDivider(palette)
-                PixSwitchRow(
-                    title = "Thanh mở app ở mép trái",
-                    subtitle = null,
-                    checked = settings.advancedCoverLauncher,
-                    palette = palette,
-                    onCheckedChange = onToggleAdvancedCoverBar
-                )
-                PixDivider(palette)
-                PixSwitchRow(
-                    title = "Chạm hai lần để tắt màn hình",
-                    subtitle = "Chạm vào đồng hồ ở góc trên bên trái",
-                    checked = settings.doubleTapToSleepEnabled,
-                    palette = palette
-                ) { onUpdateSettings(settings.copy(doubleTapToSleepEnabled = it)) }
-            }
-        }
-
-        item(key = "system_title") { PixSectionTitle("Ứng dụng", palette) }
-        item(key = "system") {
-            PixCard(palette) {
-                PixNavRow(Icons.Outlined.Palette, "Kiểu giao diện", settings.uiStyle.label, palette, onClick = onCycleUiStyle)
-                PixDivider(palette)
-                PixNavRow(
-                    icon = Icons.Outlined.SystemUpdate,
-                    title = "Kiểm tra cập nhật",
-                    value = if (updateState.checking) "Đang tìm…" else BuildConfig.VERSION_NAME.substringBefore('-'),
-                    palette = palette,
-                    onClick = onCheckAutoUpdate
-                )
-                updateState.statusMessage?.takeIf { updateState.availableUpdate == null }?.let { msg ->
-                    Text(msg, fontSize = 12.sp, color = palette.labelTertiary, modifier = Modifier.padding(start = 32.dp, bottom = 10.dp))
-                }
-                if (toggleState.accessibilityReady) {
-                    PixDivider(palette)
-                    PixNavRow(Icons.Outlined.VerifiedUser, "Tạm tắt Trợ năng", null, palette, onClick = onDisableAccessibilityCompat)
-                }
-                if (settings.pixdeskEnabled) {
-                    PixDivider(palette)
-                    PixNavRow(Icons.Outlined.PowerSettingsNew, "Tắt hẳn Pixdesk", null, palette, danger = true, onClick = onShutdownPixdeskCompletely)
+                    PixRoundAction(Icons.Outlined.Settings, "Cài đặt", false, palette, Modifier.weight(1f), onOpenSettings)
                 }
             }
         }
