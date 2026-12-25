@@ -2,10 +2,12 @@ package vn.chrelay.dexbpersonal2.feature.dex.data
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,8 +16,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopPresentationHost
@@ -28,6 +33,7 @@ import vn.chrelay.dexbpersonal2.core.model.DexSessionDiagnostics
 import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
 import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
 import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
+import vn.chrelay.dexbpersonal2.feature.automation.service.DisplayMonitorService
 import vn.chrelay.dexbpersonal2.feature.display.data.ExternalDisplayRepository
 import vn.chrelay.dexbpersonal2.feature.monitor.data.SystemMonitorRepository
 import vn.chrelay.dexbpersonal2.feature.shizuku.data.ShizukuRepository
@@ -82,6 +88,7 @@ class DexControllerRepositoryImpl(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ipcWorker = Executors.newSingleThreadExecutor()
     private val ownerToken: IBinder = Binder()
+    private val sessionMutex = Mutex()
 
     private val _state = MutableStateFlow(DexControllerSnapshot())
     override val state: StateFlow<DexControllerSnapshot> = _state.asStateFlow()
@@ -140,6 +147,11 @@ class DexControllerRepositoryImpl(
 
                 val controllerChanged = chosenService !== activeService
                 activeService = chosenService
+                if (controllerChanged) {
+                    // Màn ảo thuộc về bộ điều khiển cũ và đã mất theo nó: đóng cửa sổ cũ và cho phép tự mở lại DeX.
+                    dismissPresentationSafe()
+                    autoLaunchAttemptedDisplayId = -1
+                }
                 if (controllerChanged && chosenService != null) {
                     runCatching {
                         chosenService.attachOwner(ownerToken)
@@ -149,9 +161,13 @@ class DexControllerRepositoryImpl(
 
                 val hasDisplays = dispState.connectedDisplays.isNotEmpty()
                 val curOutput = _state.value.activeOutputDisplayId
-                val outputStillPresent = curOutput > 0 && dispState.connectedDisplays.any { it.displayId == curOutput }
+                val outputStillPresent = curOutput > 0 && !controllerChanged && chosenService != null && dispState.connectedDisplays.any { it.displayId == curOutput }
                 if (curOutput > 0 && !outputStillPresent) {
                     dismissPresentationSafe()
+                    if (!controllerChanged && chosenService != null) {
+                        // Rút cáp/ngắt TV: trả lại cài đặt hệ thống mà phiên DeX đã đổi tạm.
+                        scope.launch { sessionMutex.withLock { runCatching { chosenService.endSession() } } }
+                    }
                 }
                 if (manuallyStoppedDisplayId > 0 && dispState.connectedDisplays.none { it.displayId == manuallyStoppedDisplayId }) {
                     manuallyStoppedDisplayId = -1
@@ -239,7 +255,12 @@ class DexControllerRepositoryImpl(
             ?: -1
     }
 
+    // Chạy trong scope của repository để việc rời màn hình cài đặt hay gập máy giữa chừng không hủy phiên đang mở;
+    // sessionMutex giữ cho tự động mở, quy tắc và nút bấm không mở/đóng chồng lên nhau.
     override suspend fun startDesktop(displayId: Int?, forceVirtual: Boolean?): Result<String> =
+        scope.async { sessionMutex.withLock { startDesktopLocked(displayId, forceVirtual) } }.await()
+
+    private suspend fun startDesktopLocked(displayId: Int?, forceVirtual: Boolean?): Result<String> =
         withContext(Dispatchers.IO) {
             val targetId = resolveTargetDisplayId(displayId)
             val displayInfo = displayRepository.state.value.connectedDisplays.firstOrNull { it.displayId == targetId }
@@ -263,7 +284,15 @@ class DexControllerRepositoryImpl(
                 return@withContext Result.failure(IllegalStateException(msg))
             }
 
+            val running = _state.value
+            if (running.isDesktopRunning && running.activeOutputDisplayId == targetId &&
+                ShellDesktopProtocol.resolveVerifiedMode(targetId, queryDiagnosticsSafe(svc, targetId)).isDesktopActive
+            ) {
+                return@withContext Result.success(running.statusMessage)
+            }
+
             manuallyStoppedDisplayId = -1
+            keepProcessAliveForSession()
             _state.update {
                 it.copy(
                     isBusy = true,
@@ -330,6 +359,7 @@ class DexControllerRepositoryImpl(
             } else {
                 val errMsg = outcomeResult.exceptionOrNull()?.message ?: "Không thể khởi chạy One UI Desktop."
                 dismissPresentationSafe()
+                releaseProcessKeepAlive()
                 val diag = queryDiagnosticsSafe(svc, targetId)
                 _state.update {
                     it.copy(
@@ -369,6 +399,12 @@ class DexControllerRepositoryImpl(
                         "Đã mở One UI Desktop trực tiếp trên #${parsed.displayId} (${parsed.topComponent.ifBlank { "SecondaryLauncher" }})."
                 )
             }
+            is ShellOpenOutcome.VirtualAlreadyActive -> {
+                Result.success(
+                    VerifiedDexMode.DEX_ACTIVE_VIRTUAL to
+                        "One UI Desktop đang chạy trên màn ảo #${parsed.virtualDisplayId}."
+                )
+            }
             is ShellOpenOutcome.PresentationRequired -> {
                 if (!allowVirtualFallback) {
                     return Result.failure(IllegalStateException("Màn hình #$targetId yêu cầu VirtualDisplay (${parsed.reason})."))
@@ -395,7 +431,9 @@ class DexControllerRepositoryImpl(
         return suspendCancellableCoroutine { cont ->
             mainHandler.post {
                 val existing = activePresentation
-                if (existing != null && existing.outputDisplayId == displayId) {
+                if (existing != null && existing.outputDisplayId == displayId &&
+                    existing.controllerBinder === svc.asBinder()
+                ) {
                     existing.whenReady { out ->
                         if (cont.isActive) cont.resume(mapPresentOutcome(out))
                     }
@@ -413,11 +451,13 @@ class DexControllerRepositoryImpl(
                     onReady = { out ->
                         if (cont.isActive) cont.resume(mapPresentOutcome(out))
                     },
-                    onClosed = { closedId ->
-                        if (activePresentation?.outputDisplayId == closedId) {
+                    onClosed = { closed ->
+                        val closedId = closed.outputDisplayId
+                        val replaced = activePresentation != null && activePresentation !== closed
+                        if (activePresentation === closed) {
                             activePresentation = null
                         }
-                        if (_state.value.activeOutputDisplayId == closedId) {
+                        if (!replaced && _state.value.activeOutputDisplayId == closedId) {
                             _state.update { cur ->
                                 cur.copy(
                                     activeOutputDisplayId = -1,
@@ -463,7 +503,10 @@ class DexControllerRepositoryImpl(
         }
     }
 
-    override suspend fun stopDesktop(displayId: Int?): Result<String> = withContext(Dispatchers.IO) {
+    override suspend fun stopDesktop(displayId: Int?): Result<String> =
+        scope.async { sessionMutex.withLock { stopDesktopLocked(displayId) } }.await()
+
+    private suspend fun stopDesktopLocked(displayId: Int?): Result<String> = withContext(Dispatchers.IO) {
         val targetId = displayId
             ?: _state.value.activeOutputDisplayId.takeIf { it > 0 }
             ?: resolveTargetDisplayId(null)
@@ -493,6 +536,7 @@ class DexControllerRepositoryImpl(
                 lastError = null
             )
         }
+        releaseProcessKeepAlive()
         monitorRepository.recordEvent("DexController", DiagnosticSeverity.INFO, "Đã dừng phiên DeX", reply)
         Result.success(reply)
     }
@@ -558,12 +602,9 @@ class DexControllerRepositoryImpl(
         }
 
         val diag = queryDiagnosticsSafe(svc, targetId)
-        val modeNow = when {
-            targetId <= 0 -> VerifiedDexMode.NO_DISPLAY
-            diag.sessionKind == "VIRTUAL_0x20541" && diag.virtualDisplayId > 0 -> VerifiedDexMode.DEX_ACTIVE_VIRTUAL
-            diag.sessionKind == "DIRECT_FREEFORM" || diag.windowingMode == "freeform" -> VerifiedDexMode.DEX_ACTIVE_DIRECT
-            else -> VerifiedDexMode.MIRRORING_ONLY
-        }
+        // Đang mở/đóng phiên: để luồng đó tự cập nhật trạng thái, không ghi đè giữa chừng.
+        if (_state.value.isBusy) return@withContext diag
+        val modeNow = ShellDesktopProtocol.resolveVerifiedMode(targetId, diag)
         _state.update {
             it.copy(
                 verifiedMode = modeNow,
@@ -603,6 +644,19 @@ class DexControllerRepositoryImpl(
                 }
             )
         }
+    }
+
+    /** Giữ tiến trình ở chế độ foreground trong lúc xuất DeX, vì cửa sổ Presentation thuộc về tiến trình này. */
+    private fun keepProcessAliveForSession() {
+        runCatching {
+            ContextCompat.startForegroundService(context, Intent(context, DisplayMonitorService::class.java))
+        }
+    }
+
+    /** Khi tắt "Tự chuyển sang DeX", dịch vụ giám sát chỉ cần chạy trong lúc có phiên. */
+    private suspend fun releaseProcessKeepAlive() {
+        if (preferencesDataStore.current().autoOpenDexEnabled) return
+        runCatching { context.stopService(Intent(context, DisplayMonitorService::class.java)) }
     }
 
     private fun queryDiagnosticsSafe(svc: IDesktop, displayId: Int): DexSessionDiagnostics {

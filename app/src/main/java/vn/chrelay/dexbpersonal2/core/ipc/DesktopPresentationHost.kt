@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.provider.Settings
 import android.view.Display
 import android.view.SurfaceHolder
@@ -15,10 +16,10 @@ import java.util.concurrent.ExecutorService
 
 /**
  * Cửa sổ `Presentation` toàn màn hình chứa `SurfaceView` truyền vào Trusted `VirtualDisplay` (`0x20541`):
- * - Ưu tiên `appContext + TYPE_APPLICATION_OVERLAY` (khi đã cấp quyền Overlay) rồi tới `appContext` chuẩn DexB 1.6
- *   để KHÔNG BỊ ĐÓNG khi gập/mở Z Flip 5, chuyển app trên màn phụ hoặc tắt màn hình điện thoại!
+ * - Dùng `appContext` như DexB 1.6 để không bị đóng khi gập/mở Z Flip 5 hoặc khi Activity bị hủy.
  * - Đăng ký `whenReady` TRƯỚC khi gọi `show()` (chống race-condition mất callback).
- * - Có Surface Watchdog 10 giây tránh treo vô hạn ở trạng thái "Đang khởi chạy".
+ * - Watchdog 10 giây chỉ tính thời gian chờ Surface. Khi Surface đã có, bộ điều khiển được thêm thời gian riêng
+ *   vì việc dựng màn ảo và mở SecondaryLauncher có thể lâu hơn 10 giây.
  */
 class DesktopPresentationHost(
     hostContext: Context,
@@ -27,7 +28,7 @@ class DesktopPresentationHost(
     private val useOverlayWindowType: Boolean,
     private val worker: ExecutorService,
     private val mainHandler: Handler,
-    private val onClosed: (Int) -> Unit
+    private val onClosed: (DesktopPresentationHost) -> Unit
 ) : Presentation(hostContext, display, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen),
     SurfaceHolder.Callback {
 
@@ -37,10 +38,23 @@ class DesktopPresentationHost(
     private var closed: Boolean = false
     private var surfaceRevision: Int = 0
 
+    val controllerBinder: IBinder = controller.asBinder()
+
     private val surfaceTimeoutRunnable = Runnable {
         if (!closed && lastOutcome == null) {
             val err = ShellPresentOutcome.Error(
                 "Màn hình #$outputDisplayId không trả Surface sau 10 giây. Hãy cấp quyền Hiển thị trên ứng dụng khác và thử lại."
+            )
+            lastOutcome = err
+            notifyWaiters(err)
+            runCatching { dismiss() }
+        }
+    }
+
+    private val controllerTimeoutRunnable = Runnable {
+        if (!closed && lastOutcome == null) {
+            val err = ShellPresentOutcome.Error(
+                "Bộ điều khiển không dựng xong One UI Desktop trên màn hình #$outputDisplayId sau 60 giây. Hãy kết nối lại ADB rồi thử lại."
             )
             lastOutcome = err
             notifyWaiters(err)
@@ -69,7 +83,7 @@ class DesktopPresentationHost(
             holder.addCallback(this@DesktopPresentationHost)
         }
         setContentView(surfaceView)
-        mainHandler.postDelayed(surfaceTimeoutRunnable, 10_000L)
+        mainHandler.postDelayed(surfaceTimeoutRunnable, SURFACE_TIMEOUT_MS)
     }
 
     fun whenReady(callback: (ShellPresentOutcome) -> Unit) {
@@ -81,8 +95,20 @@ class DesktopPresentationHost(
         }
     }
 
-    private fun notifyWaiters(outcome: ShellPresentOutcome) {
+    private fun cancelTimeouts() {
         mainHandler.removeCallbacks(surfaceTimeoutRunnable)
+        mainHandler.removeCallbacks(controllerTimeoutRunnable)
+    }
+
+    /** Hủy một lần thử `show()` thất bại để watchdog của nó không báo lỗi nhầm cho lần thử sau. */
+    private fun abandon() {
+        closed = true
+        cancelTimeouts()
+        pendingCallbacks.clear()
+    }
+
+    private fun notifyWaiters(outcome: ShellPresentOutcome) {
+        cancelTimeouts()
         val snapshot = ArrayList(pendingCallbacks)
         pendingCallbacks.clear()
         for (cb in snapshot) {
@@ -95,6 +121,11 @@ class DesktopPresentationHost(
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         if (closed || width <= 0 || height <= 0) return
         val rev = ++surfaceRevision
+        mainHandler.removeCallbacks(surfaceTimeoutRunnable)
+        if (lastOutcome == null) {
+            mainHandler.removeCallbacks(controllerTimeoutRunnable)
+            mainHandler.postDelayed(controllerTimeoutRunnable, CONTROLLER_TIMEOUT_MS)
+        }
         val surface = holder.surface
         val rawDpi = context.resources.displayMetrics.densityDpi
         val dpi = when {
@@ -131,21 +162,24 @@ class DesktopPresentationHost(
     fun shut() {
         if (closed) return
         closed = true
-        mainHandler.removeCallbacks(surfaceTimeoutRunnable)
+        cancelTimeouts()
         worker.execute {
             runCatching { controller.closePresentation(outputDisplayId) }
         }
         val err = ShellPresentOutcome.Error("Phiên màn hình ngoài #$outputDisplayId đã đóng.")
         if (lastOutcome == null) lastOutcome = err
         notifyWaiters(err)
-        onClosed(outputDisplayId)
+        onClosed(this)
     }
 
     companion object {
+        private const val SURFACE_TIMEOUT_MS = 10_000L
+        private const val CONTROLLER_TIMEOUT_MS = 60_000L
+
         /**
-         * Thứ tự ưu tiên chuẩn giúp Presentation sống bền vững trên Z Flip 5 kể cả khi gập màn hình ngoài:
-         * 1. `appContext` + `TYPE_APPLICATION_OVERLAY` (nếu đã cấp quyền Overlay — sống độc lập với Activity/Cover!)
-         * 2. `appContext` Presentation thuần (cơ chế nguyên bản của DexB 1.6)
+         * Thứ tự thử mở Presentation:
+         * 1. `appContext` Presentation thuần (cơ chế nguyên bản của DexB 1.6)
+         * 2. `appContext` + `TYPE_APPLICATION_OVERLAY` (Android 12+ thường từ chối vì khác loại cửa sổ của window context)
          * 3. `foregroundActivity` (chỉ dự phòng cuối cùng)
          */
         fun showWithFallback(
@@ -156,20 +190,21 @@ class DesktopPresentationHost(
             worker: ExecutorService,
             mainHandler: Handler,
             onReady: (ShellPresentOutcome) -> Unit,
-            onClosed: (Int) -> Unit
+            onClosed: (DesktopPresentationHost) -> Unit
         ): Result<DesktopPresentationHost> {
             val attempts = ArrayList<Pair<Context, Boolean>>()
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(appContext)
+            attempts.add(appContext to false)
             if (canOverlay) {
                 attempts.add(appContext to true)
             }
-            attempts.add(appContext to false)
             if (foregroundActivity != null && !foregroundActivity.isFinishing && !foregroundActivity.isDestroyed) {
                 attempts.add(foregroundActivity to false)
             }
 
             var lastError: Throwable? = null
             for ((ctx, useOverlay) in attempts) {
+                var pending: DesktopPresentationHost? = null
                 val host = runCatching {
                     val created = DesktopPresentationHost(
                         hostContext = ctx,
@@ -180,12 +215,14 @@ class DesktopPresentationHost(
                         mainHandler = mainHandler,
                         onClosed = onClosed
                     )
+                    pending = created
                     // Đăng ký callback TRƯỚC show() để không bao giờ bỏ lỡ surfaceChanged!
                     created.whenReady(onReady)
                     created.show()
                     created
                 }
                 if (host.isSuccess) return host
+                pending?.abandon()
                 lastError = host.exceptionOrNull()
             }
             return Result.failure(

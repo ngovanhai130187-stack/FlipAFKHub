@@ -113,7 +113,9 @@ class LocalAdbClient : AbsAdbConnectionManager() {
                     error = "Không kết nối được tới 127.0.0.1:$port (chưa bật Gỡ lỗi không dây hoặc chưa ghép đôi khóa RSA này)."
                 )
             }
-            val cmd = "shell:export CLASSPATH='$sourceDir' && exec /system/bin/app_process /system/bin " +
+            // Bỏ qua SIGHUP: khi Wi-Fi chập chờn làm đứt luồng ADB, phiên DeX vẫn sống.
+            // Bộ điều khiển tự thoát khi Pixdesk tắt (linkToDeath) hoặc khi nhận lệnh destroy().
+            val cmd = "shell:trap '' HUP; export CLASSPATH='$sourceDir' && exec /system/bin/app_process /system/bin " +
                 "--nice-name=dexb2-shell-desktop ${WirelessShellBootstrap::class.java.name} $token $authority 2>&1"
             val stream = openStream(cmd)
             activeStream.set(stream)

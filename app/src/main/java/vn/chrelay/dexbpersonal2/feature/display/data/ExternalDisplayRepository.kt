@@ -53,6 +53,8 @@ interface ExternalDisplayRepository {
     fun getPhysicalDisplay(displayId: Int): Display?
 }
 
+private const val DISPLAY_TYPE_INTERNAL = 1
+
 class ExternalDisplayRepositoryImpl(
     private val context: Context,
     private val displayProfileDao: DisplayProfileDao,
@@ -148,6 +150,9 @@ class ExternalDisplayRepositoryImpl(
             )
         }
 
+        // Z Flip 5 đổi 24↔120 Hz liên tục: bỏ qua khi danh sách màn rời không đổi để khỏi ghi Room và chạy lại luồng DeX.
+        if (_state.value.lastUpdatedMs > 0L && _state.value.connectedDisplays == infos) return
+
         val now = System.currentTimeMillis()
         _state.update { cur ->
             val nextSelected = when {
@@ -192,16 +197,20 @@ class ExternalDisplayRepositoryImpl(
 
     private fun isIgnoredDisplay(display: Display): Boolean {
         if (display.displayId == Display.DEFAULT_DISPLAY) return true
+        // Màn trong/Flex Window của Z Flip 5 cũng có thể nằm trong nhóm PRESENTATION: không bao giờ coi là màn rời.
+        if (physicalType(display) == DISPLAY_TYPE_INTERNAL || DisplayProfile.isBuiltInCoverDisplay(display)) return true
         val n = display.name.orEmpty()
         return n == ShellDesktopProtocol.VIRTUAL_DISPLAY_NAME ||
             n == "Pixdesk One UI" ||
             n.startsWith("DexB Personal")
     }
 
+    private fun physicalType(display: Display): Int? = runCatching {
+        Display::class.java.getMethod("getType").invoke(display) as? Int
+    }.getOrNull()
+
     private fun classifyConnectionType(display: Display, name: String): DisplayConnectionType {
-        val rawType = runCatching {
-            Display::class.java.getMethod("getType").invoke(display) as? Int
-        }.getOrNull()
+        val rawType = physicalType(display)
         val lower = name.lowercase()
         return when {
             rawType == 3 -> DisplayConnectionType.WIRELESS_SMART_VIEW

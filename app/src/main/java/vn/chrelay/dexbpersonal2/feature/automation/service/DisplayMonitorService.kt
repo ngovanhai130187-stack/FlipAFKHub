@@ -111,6 +111,7 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
 
         attemptedDisplayId = target.displayId
         serviceScope.launch {
+            if (!container.preferencesDataStore.current().autoOpenDexEnabled) return@launch
             container.automationRepository.evaluateOnDisplayConnected(target)
         }
     }
@@ -121,7 +122,10 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
 
     override fun onDisplayRemoved(displayId: Int) {
         if (attemptedDisplayId == displayId) attemptedDisplayId = -1
+        // Gập/mở Z Flip 5 cũng báo gỡ màn trong/màn ngoài, và đóng màn ảo cũng báo gỡ màn:
+        // chỉ dọn phiên khi đúng màn rời đang xuất DeX bị ngắt.
         val container = Dexb2Container.get(applicationContext)
+        if (container.dexControllerRepository.state.value.activeOutputDisplayId != displayId) return
         serviceScope.launch {
             container.automationRepository.evaluateOnDisplayDisconnected(displayId)
         }

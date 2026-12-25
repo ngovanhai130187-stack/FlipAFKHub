@@ -3,9 +3,11 @@ package vn.chrelay.dexbpersonal2.core.ipc
 import androidx.annotation.Keep
 import org.json.JSONObject
 import vn.chrelay.dexbpersonal2.core.model.DexSessionDiagnostics
+import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 
 sealed interface ShellOpenOutcome {
     data class DirectActive(val displayId: Int, val topComponent: String) : ShellOpenOutcome
+    data class VirtualAlreadyActive(val virtualDisplayId: Int, val topComponent: String) : ShellOpenOutcome
     data class PresentationRequired(val reason: String) : ShellOpenOutcome
     data class Error(val message: String) : ShellOpenOutcome
 }
@@ -92,11 +94,36 @@ object ShellDesktopProtocol {
             lower.contains("untrusted")
     }
 
+    private val DESKTOP_HOME_PACKAGES = setOf("com.sec.android.app.launcher", "com.sec.android.app.desktoplauncher")
+    private val COMPONENT_REGEX = Regex("^[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+$")
+
+    /**
+     * Chọn launcher desktop từ kết quả `cmd package query-activities --brief`, tốt nhất đứng trước.
+     * Khi máy có nhiều ứng dụng nhận `SECONDARY_HOME`, Android trả về hộp chọn `android/…ResolverActivity`;
+     * mở nó sẽ để màn ảo trống và màn rời chỉ phản chiếu điện thoại, nên chỉ nhận launcher của Samsung.
+     */
+    fun desktopLauncherCandidates(queryOutput: String?): List<String> {
+        val found = queryOutput.orEmpty().lines()
+            .map { it.trim() }
+            .filter { COMPONENT_REGEX.matches(it) && it.substringBefore('/') in DESKTOP_HOME_PACKAGES }
+            .sortedByDescending { it.contains("SecondaryLauncher") }
+        return (listOf(DEFAULT_SECONDARY_LAUNCHER) + found).distinct()
+    }
+
+    /** `true` khi [component] thật sự là màn chính desktop, không phải hộp chọn ứng dụng hay chính Pixdesk. */
+    fun isDesktopHome(component: String?): Boolean =
+        component?.substringBefore('/').orEmpty() in DESKTOP_HOME_PACKAGES
+
     fun parseOpenResult(raw: String?): ShellOpenOutcome {
         val text = raw?.trim().orEmpty()
         if (text.startsWith(PRESENTATION_REQUIRED_PREFIX)) {
             val reason = text.substringAfter(':', "canHostTasks_false").ifBlank { "canHostTasks_false" }
             return ShellOpenOutcome.PresentationRequired(reason)
+        }
+        if (text.startsWith(VIRTUAL_OK_PREFIX)) {
+            val parts = text.split(':', limit = 3)
+            val vdId = parts.getOrNull(1)?.toIntOrNull() ?: -1
+            if (vdId > 0) return ShellOpenOutcome.VirtualAlreadyActive(vdId, parts.getOrNull(2).orEmpty())
         }
         if (text.startsWith(DIRECT_OK_PREFIX)) {
             val parts = text.split(':', limit = 3)
@@ -105,6 +132,18 @@ object ShellDesktopProtocol {
             return ShellOpenOutcome.DirectActive(dispId, topComp)
         }
         return ShellOpenOutcome.Error(text.ifBlank { "Không nhận được phản hồi từ bộ điều khiển." })
+    }
+
+    /**
+     * Chế độ thực tế của phiên, chỉ dựa trên phiên mà bộ điều khiển đang giữ.
+     * Không suy ra từ `windowingMode`: One UI lưu lại `freeform` của phiên cũ nên màn hình đang phản chiếu
+     * vẫn có thể báo `freeform`.
+     */
+    fun resolveVerifiedMode(displayId: Int, diag: DexSessionDiagnostics): VerifiedDexMode = when {
+        displayId <= 0 -> VerifiedDexMode.NO_DISPLAY
+        diag.sessionKind == "VIRTUAL_0x20541" && diag.virtualDisplayId > 0 -> VerifiedDexMode.DEX_ACTIVE_VIRTUAL
+        diag.sessionKind == "DIRECT_FREEFORM" -> VerifiedDexMode.DEX_ACTIVE_DIRECT
+        else -> VerifiedDexMode.MIRRORING_ONLY
     }
 
     fun parsePresentResult(raw: String?): ShellPresentOutcome {

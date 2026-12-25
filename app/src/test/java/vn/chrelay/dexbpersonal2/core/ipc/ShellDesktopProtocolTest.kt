@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
+import vn.chrelay.dexbpersonal2.core.model.DexSessionDiagnostics
 
 class ShellDesktopProtocolTest {
 
@@ -77,5 +79,61 @@ class ShellDesktopProtocolTest {
         assertEquals("VIRTUAL_0x20541", diag.sessionKind)
         assertEquals(2, diag.routedInputs.size)
         assertTrue(diag.freeformFlagsApplied)
+    }
+
+    @Test
+    fun desktopLauncherCandidates_neverPicksResolverOrOtherLaunchers() {
+        // Kết quả thật khi máy có nhiều ứng dụng nhận SECONDARY_HOME
+        val out = """
+            2 activities found:
+              Activity #0:
+                priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+                android/com.android.internal.app.ResolverActivity
+              Activity #1:
+                priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+                com.example.launcher/.SecondaryLauncher
+              Activity #2:
+                com.sec.android.app.launcher/com.sec.android.app.launcher.NewSecondaryLauncher
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER,
+                "com.sec.android.app.launcher/com.sec.android.app.launcher.NewSecondaryLauncher"
+            ),
+            ShellDesktopProtocol.desktopLauncherCandidates(out)
+        )
+        assertEquals(
+            listOf(ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER),
+            ShellDesktopProtocol.desktopLauncherCandidates("android/com.android.internal.app.ResolverActivity")
+        )
+        assertEquals(
+            listOf(ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER),
+            ShellDesktopProtocol.desktopLauncherCandidates(null)
+        )
+    }
+
+    @Test
+    fun isDesktopHome_rejectsResolverActivity() {
+        assertTrue(ShellDesktopProtocol.isDesktopHome(ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER))
+        assertFalse(ShellDesktopProtocol.isDesktopHome("android/com.android.internal.app.ResolverActivity"))
+        assertFalse(ShellDesktopProtocol.isDesktopHome("com.flipafk.hub/.MainActivity"))
+        assertFalse(ShellDesktopProtocol.isDesktopHome(""))
+        assertFalse(ShellDesktopProtocol.isDesktopHome(null))
+    }
+
+    @Test
+    fun parseOpenResult_recognisesRunningVirtualSession() {
+        assertEquals(
+            ShellOpenOutcome.VirtualAlreadyActive(22, "com.sec.android.app.launcher/.X"),
+            ShellDesktopProtocol.parseOpenResult("DESKTOP_VIRTUAL_OK:22:com.sec.android.app.launcher/.X")
+        )
+    }
+
+    @Test
+    fun resolveVerifiedMode_ignoresLeftoverFreeformMode() {
+        val leftover = DexSessionDiagnostics(displayId = 5, windowingMode = "freeform", sessionKind = "MIRROR_OR_IDLE")
+        assertEquals(VerifiedDexMode.MIRRORING_ONLY, ShellDesktopProtocol.resolveVerifiedMode(5, leftover))
+        val live = leftover.copy(sessionKind = "VIRTUAL_0x20541", virtualDisplayId = 22)
+        assertEquals(VerifiedDexMode.DEX_ACTIVE_VIRTUAL, ShellDesktopProtocol.resolveVerifiedMode(5, live))
     }
 }

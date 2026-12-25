@@ -107,6 +107,13 @@ class DesktopWindowOrchestrator(
         }.getOrDefault("")
     }
 
+    /** Các Activity đang hiện trên màn hình này, trên cùng đứng trước. */
+    fun visibleComponents(): List<String> = runCatching {
+        desktopTasks()
+            .filter { taskDisplayField.getInt(it) == displayId && visibleField.getBoolean(it) }
+            .mapNotNull { it.topActivity?.flattenToShortString() }
+    }.getOrDefault(emptyList())
+
     @Throws(Exception::class)
     private fun firstVisible(): ActivityManager.RunningTaskInfo? {
         for (task in desktopTasks()) {

@@ -168,62 +168,45 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         freeformFlagsActive = false
     }
 
-    /**
-     * Tự động phát hiện đúng Component `SECONDARY_HOME` của Samsung One UI trên máy
-     * (ưu tiên `SecondaryLauncher`, tự fallback sang kết quả `cmd package resolve-activity` bỏ qua gói ứng dụng này).
-     */
-    private fun resolveSecondaryLauncher(): String {
-        resolvedLauncherCache?.let { return it }
-        val preferred = ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER
-        val resolved = runCatching {
-            val out = runShell(
+    private fun launcherCandidates(): List<String> {
+        val out = runCatching {
+            runShell(
                 arrayOf(
-                    "/system/bin/cmd", "package", "resolve-activity", "--brief",
+                    "/system/bin/cmd", "package", "query-activities", "--brief",
                     "-a", "android.intent.action.MAIN",
                     "-c", "android.intent.category.SECONDARY_HOME"
                 )
             )
-            val lines = out.lines().map { it.trim() }.filter { it.contains("/") && !it.startsWith("priority=") }
-            lines.firstOrNull { it.contains("SecondaryLauncher") }
-                ?: lines.firstOrNull { !it.startsWith("com.flipafk.hub/") && !it.startsWith("vn.chrelay.dexbpersonal2/") }
-                ?: preferred
-        }.getOrDefault(preferred)
-        resolvedLauncherCache = resolved
-        return resolved
+        }.getOrNull()
+        return ShellDesktopProtocol.desktopLauncherCandidates(out)
     }
 
+    /**
+     * Mở launcher desktop của Samsung bằng đúng tên Component.
+     * Không bao giờ gọi `am start` chỉ với category `SECONDARY_HOME`: Android sẽ hiện hộp chọn ứng dụng.
+     */
     @Throws(Exception::class)
     private fun launchSecondaryHome(displayId: Int): String {
-        val launcher = resolveSecondaryLauncher()
-        val primaryAttempt = runCatching {
-            runShell(
-                arrayOf(
-                    "/system/bin/am", "start", "-W",
-                    "--display", displayId.toString(),
-                    "-a", "android.intent.action.MAIN",
-                    "-c", "android.intent.category.SECONDARY_HOME",
-                    "-n", launcher
+        val errors = ArrayList<String>()
+        for (launcher in launcherCandidates()) {
+            val attempt = runCatching {
+                runShell(
+                    arrayOf(
+                        "/system/bin/am", "start", "-W",
+                        "--display", displayId.toString(),
+                        "-a", "android.intent.action.MAIN",
+                        "-c", "android.intent.category.SECONDARY_HOME",
+                        "-n", launcher
+                    )
                 )
-            )
+            }
+            if (attempt.getOrNull()?.contains("Status: ok") == true) {
+                resolvedLauncherCache = launcher
+                return launcher
+            }
+            errors.add("$launcher: ${(attempt.exceptionOrNull()?.message ?: attempt.getOrNull()).orEmpty().take(160)}")
         }
-        val primaryOut = primaryAttempt.getOrNull()
-        if (primaryOut != null && primaryOut.contains("Status: ok")) {
-            return launcher
-        }
-        // Fallback: thử khởi chạy theo category SECONDARY_HOME (không ép -n) nếu Samsung đổi tên class trên One UI mới
-        val fallbackOut = runShell(
-            arrayOf(
-                "/system/bin/am", "start", "-W",
-                "--display", displayId.toString(),
-                "-a", "android.intent.action.MAIN",
-                "-c", "android.intent.category.SECONDARY_HOME"
-            )
-        )
-        if (!fallbackOut.contains("Status: ok")) {
-            val detail = primaryAttempt.exceptionOrNull()?.message ?: primaryOut ?: fallbackOut
-            throw IllegalStateException("Không thể mở One UI SecondaryLauncher: $detail")
-        }
-        return launcher
+        throw IllegalStateException("Không mở được desktop One UI (${errors.joinToString("; ")})")
     }
 
     private fun releaseInputAndWindowHooks() {
@@ -298,7 +281,6 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             }
 
             val wireless = isWirelessOrOverlayDisplay(displayId)
-            val launchedComp: String
             try {
                 if (readWindowingMode(displayId) != "freeform") {
                     applyWindowingMode(displayId, "5")
@@ -308,7 +290,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                     throw IllegalStateException("One UI chưa bật cửa sổ tự do trên màn hình #$displayId.")
                 }
                 requireExternalDisplay(displayId)
-                launchedComp = launchSecondaryHome(displayId)
+                launchSecondaryHome(displayId)
             } catch (directErr: Exception) {
                 if (changedMode) {
                     runCatching { applyWindowingMode(displayId, "0") }
@@ -330,7 +312,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             attachInputAndWindowHooks(shellCtx, display)
 
             // Xác minh thực tế xem có task Desktop đang hiện trên displayId hay màn hình vẫn đang chỉ phản chiếu!
-            val verifiedTop = waitForLauncherOnDisplay(650L)
+            val verifiedTop = waitForDesktopHome(4_000L)
             if (verifiedTop.isBlank()) {
                 releaseInputAndWindowHooks()
                 if (changedMode) {
@@ -344,7 +326,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
             directOutputId = displayId
             resetDirectOnExit = changedMode
-            val top = verifiedTop.ifBlank { launchedComp }
+            val top = verifiedTop
             lastNote = "One UI Desktop trực tiếp đang chạy trên #$displayId ($top)."
             "${ShellDesktopProtocol.DIRECT_OK_PREFIX}:$displayId:$top"
         } catch (e: Exception) {
@@ -410,10 +392,15 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             windowOrchestrator = orch
             runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
 
-            var topComp = waitForLauncherOnDisplay(300L)
-            if (topComp.isBlank() || (!topComp.contains("SecondaryLauncher") && !topComp.contains("launcher"))) {
-                runCatching { launchSecondaryHome(vdId) }
-                topComp = waitForLauncherOnDisplay(700L).ifBlank { resolveSecondaryLauncher() }
+            var topComp = waitForDesktopHome(300L)
+            if (topComp.isBlank()) {
+                launchSecondaryHome(vdId)
+                topComp = waitForDesktopHome(6_000L)
+            }
+            if (topComp.isBlank()) {
+                // Màn ảo không có nội dung riêng sẽ phản chiếu điện thoại: báo lỗi thật thay vì báo "DeX đang chạy".
+                val seen = orch.visibleComponents().joinToString().ifBlank { "không có cửa sổ nào" }
+                throw IllegalStateException("Desktop One UI không hiện trên màn ảo #$vdId (đang thấy: $seen).")
             }
 
             // 3. Định tuyến chuột/bàn phím rời & khởi động bộ điều phối cửa sổ
@@ -436,14 +423,18 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
     }
 
-    private fun waitForLauncherOnDisplay(timeoutMs: Long): String {
+    private fun currentDesktopHome(): String =
+        windowOrchestrator?.visibleComponents()?.firstOrNull(ShellDesktopProtocol::isDesktopHome).orEmpty()
+
+    /** Chờ launcher desktop hiện thật trên màn hình; trả về chuỗi rỗng nếu hết giờ. */
+    private fun waitForDesktopHome(timeoutMs: Long): String {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (SystemClock.elapsedRealtime() < deadline) {
-            val top = windowOrchestrator?.currentTopComponent().orEmpty()
-            if (top.isNotBlank()) return top
+            val home = currentDesktopHome()
+            if (home.isNotBlank()) return home
             runCatching { Thread.sleep(75L) }
         }
-        return windowOrchestrator?.currentTopComponent().orEmpty()
+        return currentDesktopHome()
     }
 
     @Synchronized

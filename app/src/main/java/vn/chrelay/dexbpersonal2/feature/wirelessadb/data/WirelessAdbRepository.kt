@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
 import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
@@ -81,6 +83,7 @@ class WirelessAdbRepositoryImpl(
     private var pendingToken: String? = null
     private var tokenDeadlineElapsedMs: Long = 0L
     private var connectionGeneration: Int = 0
+    private val connectMutex = Mutex()
 
     init {
         WirelessBinderBroker.registerReceiver { token, binder ->
@@ -232,7 +235,28 @@ class WirelessAdbRepositoryImpl(
         discovered
     }
 
-    override suspend fun connect(forceRetry: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+    /**
+     * Bật lại công tắc Gỡ lỗi không dây khi Android đã tự tắt nó (đổi Wi-Fi, khởi động lại).
+     * Chỉ làm được khi Pixdesk đã có quyền WRITE_SECURE_SETTINGS; nếu không thì bỏ qua.
+     */
+    private suspend fun reenableWirelessDebugging() {
+        if (_state.value.wirelessDebuggingStatus != WirelessDebuggingStatus.DISABLED) return
+        val written = runCatching {
+            Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 1)
+        }.getOrDefault(false)
+        if (written) {
+            delay(1_200L)
+            refreshWirelessDebuggingStatus()
+        }
+    }
+
+    override suspend fun connect(forceRetry: Boolean): Result<Unit> {
+        // Bấm "Kết nối lại" thay thế lần kết nối đang chờ; các lần tự động thì xếp hàng thay vì hủy lẫn nhau.
+        if (forceRetry) synchronized(stateLock) { connectionGeneration++ }
+        return connectMutex.withLock { connectLocked(forceRetry) }
+    }
+
+    private suspend fun connectLocked(forceRetry: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         refreshWirelessDebuggingStatus()
         val currentBinder = activeBinder
         if (!forceRetry && currentBinder != null && currentBinder.pingBinder() && _verifiedController.value != null) {
@@ -243,6 +267,7 @@ class WirelessAdbRepositoryImpl(
             return@withContext recordFailure("Chưa ghép đôi Wireless ADB. Hãy ghép đôi bằng mã 6 số trước.")
         }
 
+        reenableWirelessDebugging()
         if (forceRetry) {
             disconnectInternal(updateToDisconnected = false)
         }
