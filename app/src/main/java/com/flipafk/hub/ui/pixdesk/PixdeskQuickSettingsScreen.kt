@@ -46,11 +46,12 @@ import com.flipafk.hub.model.CoverAspectPreset
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
-import com.flipafk.hub.model.PixdeskUiStyle
-import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.model.QuickToolId
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
+
+/** Số hàng nút nhanh hiện sẵn, phần còn lại nằm sau "Xem thêm". */
+private const val COLLAPSED_TILE_ROWS = 3
 
 private data class PixTile(
     val icon: ImageVector,
@@ -105,7 +106,7 @@ fun PixdeskQuickSettingsScreen(
     val columns = if (widthDp < 270) 2 else 4
     val preferredKbDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId
     var editingTools by remember { mutableStateOf(false) }
-    var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAllTiles by rememberSaveable { mutableStateOf(false) }
 
     val allTilesById: Map<String, PixTile> = mapOf(
         QuickToolId.WIFI.id to PixTile(
@@ -321,9 +322,9 @@ fun PixdeskQuickSettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 18.dp)
+            .padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 18.dp)
     ) {
         // Banner Chế độ Bật/Tắt Trực tiếp (Gỡ lỗi Wi-Fi tích hợp sẵn — thay Shizuku, làm 1 lần chạy vĩnh viễn!)
         if (!toggleState.wirelessAdbConnected) {
@@ -348,39 +349,6 @@ fun PixdeskQuickSettingsScreen(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (isAppllama) palette.brandInk else Color(0xFF1E3A8A),
-                        lineHeight = 14.sp
-                    )
-                }
-            }
-        }
-
-        // Banner 1 chạm Tạm tắt Trợ năng nếu đang bật (giúp 100% app Ngân hàng & Game yêu cầu tắt Pixdesk Quick Control chạy ngay!)
-        if (toggleState.accessibilityReady) {
-            item(key = "acc_bank_compat_pill") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(cardBg)
-                        .then(cardBorderMod)
-                        .clickable {
-                            if (FlipControlAccessibilityService.disableServiceSelf()) {
-                                onRefreshToggles()
-                                Toast.makeText(context, "Đã tạm tắt Pixdesk Quick Control — App Ngân hàng & Game hoạt động bình thường!", Toast.LENGTH_LONG).show()
-                            } else {
-                                quickActions.openAccessibilitySettings()
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Outlined.VerifiedUser, null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "App ngân hàng đòi tắt Trợ năng? Chạm để tạm tắt",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = textMain,
                         lineHeight = 14.sp
                     )
                 }
@@ -708,7 +676,9 @@ fun PixdeskQuickSettingsScreen(
 
         // 2b. Lưới Quick Settings tuỳ chỉnh
         item(key = "pixdesk_quick_grid") {
-            val rows = quickTiles.chunked(columns)
+            val collapsedCount = columns * COLLAPSED_TILE_ROWS
+            val shownTiles = if (showAllTiles) quickTiles else quickTiles.take(collapsedCount)
+            val rows = shownTiles.chunked(columns)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -772,342 +742,37 @@ fun PixdeskQuickSettingsScreen(
                         }
                     }
                 }
+                if (quickTiles.size > collapsedCount) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { showAllTiles = !showAllTiles }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (showAllTiles) "Thu gọn" else "Xem thêm ${quickTiles.size - collapsedCount} nút",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.accent
+                        )
+                        Icon(
+                            imageVector = if (showAllTiles) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = palette.accent
+                        )
+                    }
+                }
             }
         }
 
-        // 3. Cài đặt chia theo nhóm, mỗi lần mở một nhóm cho dễ tìm
-        item(key = "pixdesk_settings_title") { PixSectionTitle("Cài đặt", palette) }
-        item(key = "pixdesk_settings_groups") {
+        item(key = "pixdesk_settings_link") {
             PixCard(palette) {
-                SettingsGroup("Màn hình ngoài", Icons.Outlined.Smartphone, openGroup == "cover", palette, onToggle = { openGroup = if (openGroup == "cover") null else "cover" }) {
-                SliderStepperBlock(
-                    title = "Cỡ giao diện",
-                    valueText = "${settings.coverUiScalePercent}%",
-                    value = settings.coverUiScalePercent.toFloat(),
-                    valueRange = 75f..125f,
-                    isDark = isDark,
-                    onValueChange = { next ->
-                        val v = next.toInt().coerceIn(75, 125)
-                        onUpdateSettings(settings.copy(coverUiScalePercent = v))
-                    },
-                    onValueChangeFinished = { },
-                    onMinus = {
-                        val v = (settings.coverUiScalePercent - 5).coerceIn(75, 125)
-                        onUpdateSettings(settings.copy(coverUiScalePercent = v))
-                    },
-                    onPlus = {
-                        val v = (settings.coverUiScalePercent + 5).coerceIn(75, 125)
-                        onUpdateSettings(settings.copy(coverUiScalePercent = v))
-                    }
-                )
-
-                // 3 chế độ khung hình vuông màn hình ngoài (Vuông gọn / Tránh Camera / Chuẩn One UI)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val modes = listOf("fit_full" to "Vuông chuẩn", "safe_4_3" to "Vuông gọn", "natural" to "Chuẩn One UI")
-                    modes.forEach { (id, label) ->
-                        val sel = settings.coverLayoutMode == id
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (sel) PixdeskColors.ToggleOnAmber else btnBg)
-                                .clickable { onUpdateSettings(settings.copy(coverLayoutMode = id)) }
-                                .padding(vertical = 7.dp, horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (sel) Color(0xFF111827) else textMain,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                // Chọn số cột ứng dụng màn ngoài (3 / 4 / 5 cột) + Đặt lại cỡ gốc
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(3, 4, 5).forEach { cols ->
-                        val sel = settings.coverGridColumns == cols
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (sel) PixdeskColors.ToggleOnAmber else btnBg)
-                                .clickable { onUpdateSettings(settings.copy(coverGridColumns = cols)) }
-                                .padding(vertical = 7.dp, horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Lưới $cols cột",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (sel) Color(0xFF111827) else textMain,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                ActionPillRow(
-                    title = "Cỡ và khung hình mặc định",
-                    pillText = "Khôi phục",
-                    isDark = isDark,
-                    onClick = {
-                        onUpdateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
-                        WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                )
-                }
-                PixDivider(palette)
-                SettingsGroup("Màn hình rời DeX", Icons.Outlined.DesktopWindows, openGroup == "dex", palette, onToggle = { openGroup = if (openGroup == "dex") null else "dex" }) {
-                SliderStepperBlock(
-                    title = "Mật độ hiển thị",
-                    valueText = if (settings.autoFitDesktopScreen) "Tự động" else "${settings.desktopDpi} dpi",
-                    value = settings.desktopDpi.toFloat(),
-                    valueRange = 160f..360f,
-                    isDark = isDark,
-                    onValueChange = { next ->
-                        val dpi = next.toInt().coerceIn(160, 360)
-                        onUpdateSettings(settings.copy(desktopDpi = dpi, autoFitDesktopScreen = false))
-                    },
-                    onValueChangeFinished = {
-                        com.flipafk.hub.dexb.DexbEngineManager.get(context).reapplyDesktopScale()
-                    },
-                    onMinus = {
-                        val dpi = (settings.desktopDpi - 12).coerceIn(160, 360)
-                        onUpdateSettings(settings.copy(desktopDpi = dpi, autoFitDesktopScreen = false))
-                        com.flipafk.hub.dexb.DexbEngineManager.get(context).reapplyDesktopScale()
-                    },
-                    onPlus = {
-                        val dpi = (settings.desktopDpi + 12).coerceIn(160, 360)
-                        onUpdateSettings(settings.copy(desktopDpi = dpi, autoFitDesktopScreen = false))
-                        com.flipafk.hub.dexb.DexbEngineManager.get(context).reapplyDesktopScale()
-                    }
-                )
-
-                SliderStepperBlock(
-                    title = "Độ nhạy con trỏ",
-                    valueText = "${"%.2f".format(settings.touchSensitivity)}x",
-                    value = settings.touchSensitivity,
-                    valueRange = 0.6f..3.0f,
-                    isDark = isDark,
-                    onValueChange = { next ->
-                        onUpdateSettings(settings.copy(touchSensitivity = next.coerceIn(0.6f, 3.0f)))
-                    },
-                    onMinus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f))) },
-                    onPlus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f))) }
-                )
-                }
-                PixDivider(palette)
-                SettingsGroup("Bàn phím", Icons.Outlined.Keyboard, openGroup == "keyboard", palette, onToggle = { openGroup = if (openGroup == "keyboard") null else "keyboard" }) {
-                SliderStepperBlock(
-                    title = "Chiều cao bàn phím",
-                    valueText = "${settings.keyboardHeightPercent}%",
-                    value = settings.keyboardHeightPercent.toFloat(),
-                    valueRange = 18f..62f,
-                    isDark = isDark,
-                    onValueChange = { next ->
-                        onUpdateSettings(settings.copy(keyboardHeightPercent = next.toInt().coerceIn(18, 62)))
-                    },
-                    onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 4).coerceIn(18, 62))) },
-                    onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 4).coerceIn(18, 62))) }
-                )
-
-                ActionPillRow(
-                    title = "Ngôn ngữ gõ",
-                    pillText = if (settings.keyboardVietnameseTelex) "Tiếng Việt (Telex)" else "English",
-                    highlightAmber = settings.keyboardVietnameseTelex,
-                    isDark = isDark,
-                    onClick = {
-                        val nextVi = !settings.keyboardVietnameseTelex
-                        onUpdateSettings(settings.copy(keyboardVietnameseTelex = nextVi))
-                        Toast.makeText(
-                            context,
-                            if (nextVi) "Đã chuyển: Tiếng Việt (kiểu gõ Telex)" else "Switched to English",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                )
-
-                ActionPillRow(
-                    title = "Bàn phím ảo trên DeX",
-                    pillText = if (floatingKbActive) "Đang bật" else "Bật",
-                    highlightAmber = floatingKbActive,
-                    isDark = isDark,
-                    onClick = {
-                        if (!FlipControlAccessibilityService.toggleFloatingKeyboard(preferredKbDisplayId)) {
-                            Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để mở Bàn phím ảo EN/VI trên DeX", Toast.LENGTH_LONG).show()
-                            onOpenPermissionWizard()
-                        }
-                    }
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Bàn phím hệ thống",
-                        fontSize = 14.sp,
-                        color = textMain,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(btnBg)
-                                .clickable { quickActions.openInputMethodSettings() }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                        ) { Text("Bật IME", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textMain) }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(PixdeskColors.ToggleOnAmber)
-                                .clickable { quickActions.showInputMethodPicker() }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                        ) { Text("Chọn phím", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111827)) }
-                    }
-                }
-                }
-                PixDivider(palette)
-                SettingsGroup("Giao diện và biểu tượng", Icons.Outlined.Palette, openGroup == "look", palette, onToggle = { openGroup = if (openGroup == "look") null else "look" }) {
-                ActionPillRow(
-                    title = "Hình nền",
-                    pillText = "Đổi nền",
-                    highlightAmber = true,
-                    isDark = isDark,
-                    onClick = onOpenWallpaperDialog
-                )
-
-                SliderStepperBlock(
-                    title = "Cỡ giao diện màn trong",
-                    valueText = "${settings.uiScalePercent}%",
-                    value = settings.uiScalePercent.toFloat(),
-                    valueRange = 70f..120f,
-                    isDark = isDark,
-                    onValueChange = { next ->
-                        onUpdateSettings(settings.copy(uiScalePercent = next.toInt().coerceIn(70, 120)))
-                    },
-                    onMinus = { onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent - 5).coerceIn(70, 120))) },
-                    onPlus = { onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent + 5).coerceIn(70, 120))) }
-                )
-
-                SliderStepperBlock(
-                    title = "Cỡ biểu tượng",
-                    valueText = "${settings.iconScalePercent}%",
-                    value = settings.iconScalePercent.toFloat(),
-                    valueRange = 50f..160f,
-                    isDark = isDark,
-                    onValueChange = { next ->
-                        onUpdateSettings(settings.copy(iconScalePercent = next.toInt().coerceIn(50, 160)))
-                    },
-                    onMinus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 5).coerceIn(50, 160))) },
-                    onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 5).coerceIn(50, 160))) }
-                )
-
-                ActionPillRow(
-                    title = "Biểu tượng bỏ nền trắng",
-                    pillText = if (settings.transparentIconsEnabled) "Đang bật" else "Tắt",
-                    highlightAmber = settings.transparentIconsEnabled,
-                    isDark = isDark,
-                    onClick = { onUpdateSettings(settings.copy(transparentIconsEnabled = !settings.transparentIconsEnabled)) }
-                )
-
-                ActionPillRow(
-                    title = "Số đếm thông báo",
-                    pillText = if (settings.showNotificationBadge) "Đang bật" else "Đang tắt",
-                    highlightAmber = settings.showNotificationBadge,
-                    isDark = isDark,
-                    onClick = { onUpdateSettings(settings.copy(showNotificationBadge = !settings.showNotificationBadge)) }
-                )
-
-                ActionPillRow(
-                    title = "Ứng dụng đã ẩn",
-                    pillText = if (settings.hiddenPackages.isEmpty()) "Mở" else "Mở (${settings.hiddenPackages.size})",
-                    isDark = isDark,
-                    onClick = onOpenHiddenAppsDialog
-                )
-                }
-                PixDivider(palette)
-                SettingsGroup("Thanh Dock và điều hướng", Icons.Outlined.ViewCarousel, openGroup == "bars", palette, onToggle = { openGroup = if (openGroup == "bars") null else "bars" }) {
-                SliderStepperBlock(
-                    title = "Kích cỡ thanh",
-                    valueText = "${settings.taskScalePercent}%",
-                    value = settings.taskScalePercent.toFloat(),
-                    valueRange = 70f..140f,
-                    isDark = isDark,
-                    onValueChange = { next ->
-                        onUpdateSettings(settings.copy(taskScalePercent = next.toInt().coerceIn(70, 140)))
-                    },
-                    onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
-                    onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
-                )
-
-                ActionPillRow(
-                    title = "Ghim thanh Dock",
-                    pillText = settings.dockPinMode.label,
-                    isDark = isDark,
-                    onClick = { onUpdateSettings(settings.copy(dockPinMode = settings.dockPinMode.next())) }
-                )
-
-                ActionPillRow(
-                    title = "Thanh điều hướng ảo",
-                    pillText = if (settings.virtualNavBarCoverOnly) "Chỉ màn ngoài" else "Mọi màn hình",
-                    highlightAmber = !settings.virtualNavBarCoverOnly && settings.virtualNavBarEnabled,
-                    isDark = isDark,
-                    onClick = { onUpdateSettings(settings.copy(virtualNavBarCoverOnly = !settings.virtualNavBarCoverOnly)) }
-                )
-                }
-                PixDivider(palette)
                 PixNavRow(Icons.Outlined.Settings, "Tất cả cài đặt", null, palette, onClick = onOpenFullPixdeskSettings)
             }
-        }
-    }
-}
-
-@Composable
-private fun SettingsGroup(
-    title: String,
-    icon: ImageVector,
-    expanded: Boolean,
-    palette: AppllamaPalette,
-    onToggle: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 50.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(icon, null, Modifier.size(20.dp), tint = if (expanded) palette.accent else palette.labelSecondary)
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.labelPrimary, modifier = Modifier.weight(1f))
-            Icon(
-                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = if (expanded) "Thu gọn" else "Mở",
-                modifier = Modifier.size(20.dp),
-                tint = palette.labelTertiary
-            )
-        }
-        if (expanded) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                content = content
-            )
         }
     }
 }
@@ -1141,117 +806,4 @@ private fun CompactStepperButtons(
             contentAlignment = Alignment.Center
         ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
     }
-}
-
-@Composable
-private fun SliderStepperBlock(
-    title: String,
-    valueText: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    isDark: Boolean,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: (() -> Unit)? = null,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit
-) {
-    val textMain = PixdeskColors.primaryText(isDark)
-    // Toàn bộ thanh kéo thả đã đổi thành nút Tăng / Giảm (− / +) siêu gọn, dễ bấm chuẩn xác!
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = title,
-            fontSize = 14.sp,
-            color = textMain,
-            modifier = Modifier.weight(1f).padding(end = 8.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        CompactStepperButtons(
-            valueText = valueText,
-            isDark = isDark,
-            onMinus = onMinus,
-            onPlus = onPlus
-        )
-    }
-}
-
-@Composable
-private fun StepperRow(
-    title: String,
-    valueText: String,
-    isDark: Boolean,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit
-) {
-    val textMain = PixdeskColors.primaryText(isDark)
-    val btnBg = PixdeskColors.softButtonSurface(isDark)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = title, fontSize = 15.sp, color = textMain)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).background(btnBg).clickable(onClick = onMinus),
-                contentAlignment = Alignment.Center
-            ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
-
-            Text(
-                text = valueText,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = textMain,
-                modifier = Modifier.widthIn(min = 56.dp),
-                textAlign = TextAlign.Center
-            )
-
-            Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).background(btnBg).clickable(onClick = onPlus),
-                contentAlignment = Alignment.Center
-            ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
-        }
-    }
-}
-
-@Composable
-private fun ActionPillRow(
-    title: String,
-    pillText: String,
-    isDark: Boolean,
-    highlightAmber: Boolean = false,
-    onClick: () -> Unit
-) {
-    val textMain = PixdeskColors.primaryText(isDark)
-    val bg = if (highlightAmber) PixdeskColors.ToggleOnAmber else PixdeskColors.softButtonSurface(isDark)
-    val fg = if (highlightAmber) Color(0xFF111827) else textMain
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = title, fontSize = 14.sp, color = textMain, modifier = Modifier.weight(1f))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(18.dp))
-                .background(bg)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-            contentAlignment = Alignment.Center
-        ) { Text(text = pillText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg) }
-    }
-}
-
-private fun formatMs(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val h = totalSec / 3600
-    val m = (totalSec % 3600) / 60
-    val s = totalSec % 60
-    return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
