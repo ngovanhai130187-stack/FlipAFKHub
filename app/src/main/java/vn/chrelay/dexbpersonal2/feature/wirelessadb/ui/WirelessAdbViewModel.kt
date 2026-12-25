@@ -102,9 +102,11 @@ class WirelessAdbViewModel(
     }
 
     fun submitDirectPairing() {
-        val current = uiState.value
-        val port = current.pairingPortInput.toIntOrNull() ?: 0
-        val code = current.pairingCodeInput.trim()
+        val form = formState.value
+        val discovered = wirelessAdbRepository.state.value.discoveredPairingPort
+        val portStr = form.pairingPort.ifBlank { if (discovered > 0) discovered.toString() else "" }
+        val port = portStr.toIntOrNull() ?: 0
+        val code = form.pairingCode.trim()
         if (!ShellDesktopProtocol.isValidPort(port)) {
             formState.update { it.copy(validationError = "Nhập cổng ghép đôi hợp lệ (1–65535).") }
             return

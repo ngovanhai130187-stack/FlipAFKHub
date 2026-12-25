@@ -67,7 +67,7 @@ data class DexbUiState(
     val stateLabel: String
         get() = when {
             isBusy -> "Đang xử lý…"
-            isRunningOnSelected -> "Đang chạy (Xác minh)"
+            isRunningOnSelected -> "Đang chạy"
             isConnected && screens.isNotEmpty() -> "Chỉ đang phản chiếu"
             isConnected -> "Sẵn sàng"
             else -> "Chờ thiết lập"
