@@ -5,45 +5,37 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.flipafk.hub.BuildConfig
-import com.flipafk.hub.R
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
-import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dex.DexDisplayTuning
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.model.DisplayProfile
@@ -52,12 +44,17 @@ import com.flipafk.hub.service.FlipControlAccessibilityService
 import kotlinx.coroutines.launch
 import java.io.File
 
+private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
+    COVER("Màn hình ngoài", "Khi gập máy, cỡ và khung hình", Icons.Outlined.Smartphone),
+    DEX("DeX và màn hình rời", "Tự mở, độ phân giải, con trỏ", Icons.Outlined.DesktopWindows),
+    LOOK("Giao diện", "Màu, hình nền, biểu tượng, thanh Dock", Icons.Outlined.Palette),
+    KEYBOARD("Bàn phím", "Tiếng Việt, chiều cao, bàn phím DeX", Icons.Outlined.Keyboard),
+    ACCESS("Quyền và màn trong", "Trợ năng, gỡ lỗi Wi-Fi, khoá màn trong", Icons.Outlined.AdminPanelSettings),
+    SYSTEM("Cập nhật và hệ thống", "Phiên bản, cài từ tệp, tắt hẳn", Icons.Outlined.SystemUpdate)
+}
+
 /**
- * Trung tâm Cài đặt Pixdesk đầy đủ (khớp 5 ảnh mẫu cài đặt mới):
- * - Thanh công tắc lớn màu vàng amber "Đang bật"
- * - Khối Trạng thái (Avatar + Màn hình rời / Desktop / Phát không dây)
- * - Khối Nút nhanh (Phát qua Wi-Fi, Tắt màn điện thoại, Cửa sổ nổi, Tự bật desktop, Bàn di chuột, Khoá màn trong)
- * - Kết nối màn hình, Màn trong, Ứng dụng màn ngoài (App trên màn ngoài, Màn ngoài nâng cao mép trái, Thay màn chủ), Desktop (120Hz, Bàn di chuột 3 ngón, DPI, Kích thước con trỏ...)
+ * Nơi duy nhất chứa mọi cài đặt của Pixdesk trên màn trong: một danh sách nhóm, mỗi nhóm mở ra một trang.
  */
 @Composable
 fun PixdeskFullControlScreen(
@@ -67,30 +64,381 @@ fun PixdeskFullControlScreen(
     totalInstalledApps: Int,
     quickActions: QuickActionsController,
     onUpdateSettings: (PixdeskSettings) -> Unit,
+    onSetAutoRotate: (Boolean) -> Unit,
     onToggleInnerLock: (Boolean) -> Unit,
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
+    onToggleVirtualNavBar: (Boolean) -> Unit,
+    onCycleUiStyle: () -> Unit,
     onOpenAirMouse: () -> Unit,
-    onLaunchDexNow: () -> Unit = {},
-    onOpenTvCast: () -> Unit = { quickActions.openTvMirrorOrSmartView() },
+    onOpenTvCast: () -> Unit,
     onOpenWallpaper: () -> Unit,
+    onOpenHiddenApps: () -> Unit,
     onOpenCoverAppsPicker: () -> Unit,
     onOpenPermissionWizard: () -> Unit,
+    onOpenWirelessAdb: () -> Unit,
+    onRepairCoverGeometry: () -> Unit,
+    onDisableAccessibility: () -> Unit,
+    onShutdownPixdeskCompletely: () -> Unit,
     onBack: () -> Unit
+) {
+    val palette = AppllamaTheme.paletteFor(settings)
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    val goBack = { if (page != null) page = null else onBack() }
+    BackHandler(onBack = goBack)
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            IconButton(onClick = goBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = palette.labelPrimary)
+            }
+            Text(
+                text = page?.title ?: "Cài đặt",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.labelPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        key(page) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
+            ) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        when (page) {
+                            null -> PixCard(palette) {
+                                SettingsPage.entries.forEachIndexed { index, entry ->
+                                    if (index > 0) PixDivider(palette)
+                                    SettingsPageRow(entry, palette) { page = entry }
+                                }
+                            }
+                            SettingsPage.COVER -> CoverSettings(
+                                settings, totalInstalledApps, palette, onUpdateSettings, onSetAutoRotate,
+                                onToggleAdvancedCoverBar, onOpenCoverAppsPicker, onRepairCoverGeometry
+                            )
+                            SettingsPage.DEX -> DexSettings(settings, displayProfile, palette, onUpdateSettings, onOpenAirMouse, onOpenTvCast)
+                            SettingsPage.LOOK -> LookSettings(
+                                settings, palette, onUpdateSettings, onCycleUiStyle, onOpenWallpaper, onOpenHiddenApps, onToggleVirtualNavBar
+                            )
+                            SettingsPage.KEYBOARD -> KeyboardSettings(settings, displayProfile, palette, quickActions, onUpdateSettings, onOpenPermissionWizard)
+                            SettingsPage.ACCESS -> AccessSettings(
+                                settings, toggleState, palette, onToggleInnerLock, onOpenPermissionWizard, onOpenWirelessAdb, onDisableAccessibility
+                            )
+                            SettingsPage.SYSTEM -> SystemSettings(settings, displayProfile, palette, onShutdownPixdeskCompletely)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPageRow(page: SettingsPage, palette: AppllamaPalette, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(palette.surfaceRaised),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(page.icon, null, Modifier.size(22.dp), tint = palette.accent)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(page.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary)
+            Text(page.summary, fontSize = 12.sp, color = palette.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = palette.labelTertiary)
+    }
+}
+
+@Composable
+private fun CoverSettings(
+    settings: PixdeskSettings,
+    totalInstalledApps: Int,
+    palette: AppllamaPalette,
+    onUpdateSettings: (PixdeskSettings) -> Unit,
+    onSetAutoRotate: (Boolean) -> Unit,
+    onToggleAdvancedCoverBar: (Boolean) -> Unit,
+    onOpenCoverAppsPicker: () -> Unit,
+    onRepairCoverGeometry: () -> Unit
+) {
+    val appCount = if (settings.coverAllowedPackages.isEmpty()) totalInstalledApps else settings.coverAllowedPackages.size
+    PixCard(palette) {
+        PixSwitchRow("Dùng Pixdesk khi gập máy", "Thay cho Good Lock", settings.replaceSamsungCoverHome, palette) {
+            onUpdateSettings(settings.copy(replaceSamsungCoverHome = it))
+        }
+        PixDivider(palette)
+        PixSwitchRow("Tự chuyển app ra màn ngoài", "Khi app mở ở màn trong lúc đang gập", settings.autoMoveToCoverEnabled, palette) {
+            onUpdateSettings(settings.copy(autoMoveToCoverEnabled = it))
+        }
+        PixDivider(palette)
+        PixSwitchRow("Tự xoay màn hình", "Chung với nút Tự xoay của máy", settings.coverAutoRotateEnabled, palette, onSetAutoRotate)
+        PixDivider(palette)
+        PixSwitchRow("Chạm hai lần để tắt màn hình", null, settings.doubleTapToSleepEnabled, palette) {
+            onUpdateSettings(settings.copy(doubleTapToSleepEnabled = it))
+        }
+        PixDivider(palette)
+        PixSwitchRow("Thanh mở app ở mép trái", null, settings.advancedCoverLauncher, palette, onToggleAdvancedCoverBar)
+        PixDivider(palette)
+        PixSwitchRow("An toàn cho app ngân hàng", "Tự ẩn lớp phủ khi mở ngân hàng hoặc game", settings.bankingSafeModeEnabled, palette) {
+            onUpdateSettings(settings.copy(bankingSafeModeEnabled = it))
+        }
+    }
+    PixCard(palette) {
+        PixNavRow(null, "Ứng dụng trên màn ngoài", "$appCount", palette, onClick = onOpenCoverAppsPicker)
+        PixDivider(palette)
+        PixStepperRow(
+            title = "Cỡ giao diện",
+            value = "${settings.coverUiScalePercent}%",
+            palette = palette,
+            onMinus = { onUpdateSettings(settings.copy(coverUiScalePercent = (settings.coverUiScalePercent - 5).coerceIn(75, 125))) },
+            onPlus = { onUpdateSettings(settings.copy(coverUiScalePercent = (settings.coverUiScalePercent + 5).coerceIn(75, 125))) }
+        )
+        PixDivider(palette)
+        PixChoiceRow("Số cột ứng dụng", listOf(3 to "3", 4 to "4", 5 to "5"), settings.coverGridColumns, palette) {
+            onUpdateSettings(settings.copy(coverGridColumns = it))
+        }
+        PixDivider(palette)
+        PixChoiceRow(
+            title = "Khung hình",
+            options = listOf("fit_full" to "Chuẩn", "safe_4_3" to "Gọn", "natural" to "One UI"),
+            selected = settings.coverLayoutMode,
+            palette = palette
+        ) { onUpdateSettings(settings.copy(coverLayoutMode = it)) }
+        PixDivider(palette)
+        PixNavRow(null, "Khôi phục cỡ và khung gốc", null, palette, onClick = onRepairCoverGeometry)
+    }
+}
+
+@Composable
+private fun DexSettings(
+    settings: PixdeskSettings,
+    displayProfile: DisplayProfile,
+    palette: AppllamaPalette,
+    onUpdateSettings: (PixdeskSettings) -> Unit,
+    onOpenAirMouse: () -> Unit,
+    onOpenTvCast: () -> Unit
+) {
+    val context = LocalContext.current
+    val engine = remember(context) { DexbEngineManager.get(context) }
+    val dex by engine.uiState.collectAsState()
+    val setDpi: (Int) -> Unit = { dpi ->
+        onUpdateSettings(settings.copy(desktopDpi = dpi.coerceIn(160, 360), autoFitDesktopScreen = false))
+        engine.reapplyDesktopScale()
+    }
+    PixCard(palette) {
+        PixNavRow(Icons.Outlined.Cast, "Kết nối màn hình hoặc TV", null, palette, onClick = onOpenTvCast)
+        PixDivider(palette)
+        PixNavRow(Icons.Outlined.SettingsRemote, "Dùng điện thoại làm chuột", null, palette, onClick = onOpenAirMouse)
+    }
+    PixCard(palette) {
+        PixSwitchRow("Tự mở khi cắm màn hình", "Cần Gỡ lỗi Wi-Fi hoặc Shizuku", dex.autoOpenDexEnabled, palette) { engine.setAutoOpenDex(it) }
+        PixDivider(palette)
+        PixSwitchRow("Tắt màn điện thoại khi dùng DeX", null, dex.phoneScreenOffEnabled, palette) { engine.setPhoneScreenOff(it) }
+        PixDivider(palette)
+        PixSwitchRow("Mở app dạng cửa sổ", null, settings.floatingWindowsEnabled, palette) {
+            onUpdateSettings(settings.copy(floatingWindowsEnabled = it))
+        }
+        PixDivider(palette)
+        PixNavRow(null, "Chia màn hình", settings.splitLayout.label, palette) {
+            val next = settings.splitLayout.next()
+            onUpdateSettings(settings.copy(splitLayout = next))
+            engine.arrangeSplitLayout(next) { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+        }
+    }
+    PixCard(palette) {
+        PixSwitchRow(
+            title = "Tự vừa màn hình",
+            subtitle = if (settings.autoFitDesktopScreen) "Theo màn rời ${displayProfile.externalResolutionText}" else null,
+            checked = settings.autoFitDesktopScreen,
+            palette = palette
+        ) {
+            onUpdateSettings(settings.copy(autoFitDesktopScreen = it))
+            engine.reapplyDesktopScale()
+        }
+        PixDivider(palette)
+        PixStepperRow(
+            title = "Độ lớn chữ và nút",
+            value = if (settings.autoFitDesktopScreen) "Tự động" else "${settings.desktopDpi} dpi",
+            palette = palette,
+            onMinus = { setDpi(settings.desktopDpi - 12) },
+            onPlus = { setDpi(settings.desktopDpi + 12) }
+        )
+        PixDivider(palette)
+        PixNavRow(null, "Hướng màn rời", DexDisplayTuning.rotationLabel(settings.desktopRotationDegrees), palette) {
+            onUpdateSettings(settings.copy(desktopRotationDegrees = (settings.desktopRotationDegrees + 90) % 360))
+            engine.reapplyOutputRotation { error ->
+                if (error.isNotBlank()) Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+            }
+        }
+        PixDivider(palette)
+        PixSwitchRow("Ưu tiên tần số quét cao", "Có hiệu lực từ lần mở DeX sau", settings.boost120Hz, palette) {
+            onUpdateSettings(settings.copy(boost120Hz = it))
+        }
+    }
+    PixCard(palette) {
+        PixNavRow(null, "Cỡ con trỏ", settings.pointerSize.label, palette) {
+            onUpdateSettings(settings.copy(pointerSize = settings.pointerSize.next()))
+        }
+        PixDivider(palette)
+        PixStepperRow(
+            title = "Độ nhạy con trỏ",
+            value = "%.2fx".format(settings.touchSensitivity),
+            palette = palette,
+            onMinus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f))) },
+            onPlus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f))) }
+        )
+    }
+}
+
+@Composable
+private fun LookSettings(
+    settings: PixdeskSettings,
+    palette: AppllamaPalette,
+    onUpdateSettings: (PixdeskSettings) -> Unit,
+    onCycleUiStyle: () -> Unit,
+    onOpenWallpaper: () -> Unit,
+    onOpenHiddenApps: () -> Unit,
+    onToggleVirtualNavBar: (Boolean) -> Unit
+) {
+    PixCard(palette) {
+        PixNavRow(null, "Kiểu giao diện", settings.uiStyle.label, palette, onClick = onCycleUiStyle)
+        PixDivider(palette)
+        PixNavRow(null, "Hình nền", null, palette, onClick = onOpenWallpaper)
+        PixDivider(palette)
+        PixStepperRow(
+            title = "Cỡ giao diện màn trong",
+            value = "${settings.uiScalePercent}%",
+            palette = palette,
+            onMinus = { onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent - 5).coerceIn(70, 120))) },
+            onPlus = { onUpdateSettings(settings.copy(uiScalePercent = (settings.uiScalePercent + 5).coerceIn(70, 120))) }
+        )
+    }
+    PixCard(palette) {
+        PixStepperRow(
+            title = "Cỡ biểu tượng",
+            value = "${settings.iconScalePercent}%",
+            palette = palette,
+            onMinus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160))) },
+            onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160))) }
+        )
+        PixDivider(palette)
+        PixSwitchRow("Bỏ nền trắng của biểu tượng", null, settings.transparentIconsEnabled, palette) {
+            onUpdateSettings(settings.copy(transparentIconsEnabled = it))
+        }
+        PixDivider(palette)
+        PixSwitchRow("Số đếm thông báo", null, settings.showNotificationBadge, palette) {
+            onUpdateSettings(settings.copy(showNotificationBadge = it))
+        }
+        PixDivider(palette)
+        PixNavRow(null, "Ứng dụng đã ẩn", "${settings.hiddenPackages.size}", palette, onClick = onOpenHiddenApps)
+    }
+    PixCard(palette) {
+        PixNavRow(null, "Thanh Dock", settings.dockPinMode.label, palette) {
+            onUpdateSettings(settings.copy(dockPinMode = settings.dockPinMode.next()))
+        }
+        PixDivider(palette)
+        PixStepperRow(
+            title = "Cỡ thanh Dock và cửa sổ",
+            value = "${settings.taskScalePercent}%",
+            palette = palette,
+            onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
+            onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
+        )
+        PixDivider(palette)
+        PixSwitchRow("Thanh điều hướng ảo", null, settings.virtualNavBarEnabled, palette, onToggleVirtualNavBar)
+        if (settings.virtualNavBarEnabled) {
+            PixDivider(palette)
+            PixSwitchRow("Chỉ hiện ở màn ngoài", null, settings.virtualNavBarCoverOnly, palette) {
+                onUpdateSettings(settings.copy(virtualNavBarCoverOnly = it))
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyboardSettings(
+    settings: PixdeskSettings,
+    displayProfile: DisplayProfile,
+    palette: AppllamaPalette,
+    quickActions: QuickActionsController,
+    onUpdateSettings: (PixdeskSettings) -> Unit,
+    onOpenPermissionWizard: () -> Unit
+) {
+    val context = LocalContext.current
+    val floatingKeyboardActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
+    PixCard(palette) {
+        PixChoiceRow("Ngôn ngữ gõ", listOf(true to "Tiếng Việt (Telex)", false to "English"), settings.keyboardVietnameseTelex, palette) {
+            onUpdateSettings(settings.copy(keyboardVietnameseTelex = it))
+        }
+        PixDivider(palette)
+        PixStepperRow(
+            title = "Chiều cao bàn phím",
+            value = "${settings.keyboardHeightPercent}%",
+            palette = palette,
+            onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 4).coerceIn(18, 62))) },
+            onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 4).coerceIn(18, 62))) }
+        )
+        PixDivider(palette)
+        PixSwitchRow("Bàn phím ảo trên DeX", null, floatingKeyboardActive, palette) {
+            if (!FlipControlAccessibilityService.toggleFloatingKeyboard(displayProfile.externalDisplayId ?: displayProfile.displayId)) {
+                Toast.makeText(context, "Cần bật Trợ năng để mở bàn phím ảo", Toast.LENGTH_LONG).show()
+                onOpenPermissionWizard()
+            }
+        }
+    }
+    PixCard(palette) {
+        PixNavRow(null, "Bật bàn phím Pixdesk trong máy", null, palette) { quickActions.openInputMethodSettings() }
+        PixDivider(palette)
+        PixNavRow(null, "Đổi bàn phím đang dùng", null, palette) { quickActions.showInputMethodPicker() }
+    }
+}
+
+@Composable
+private fun AccessSettings(
+    settings: PixdeskSettings,
+    toggleState: SystemToggleState,
+    palette: AppllamaPalette,
+    onToggleInnerLock: (Boolean) -> Unit,
+    onOpenPermissionWizard: () -> Unit,
+    onOpenWirelessAdb: () -> Unit,
+    onDisableAccessibility: () -> Unit
+) {
+    PixCard(palette) {
+        PixNavRow(null, "Quyền của Pixdesk", if (toggleState.accessibilityReady) "Trợ năng đã bật" else "Còn thiếu", palette, onClick = onOpenPermissionWizard)
+        PixDivider(palette)
+        PixNavRow(null, "Gỡ lỗi Wi-Fi", if (toggleState.wirelessAdbConnected) "Đã kết nối" else "Chưa kết nối", palette, onClick = onOpenWirelessAdb)
+        if (toggleState.accessibilityReady) {
+            PixDivider(palette)
+            PixNavRow(null, "Tạm tắt Trợ năng", "Cho app ngân hàng", palette, onClick = onDisableAccessibility)
+        }
+    }
+    PixCard(palette) {
+        PixSwitchRow("Khoá cảm ứng màn trong", "Khi màn trong hỏng hoặc tự bấm", settings.innerTouchLocked, palette, onToggleInnerLock)
+    }
+}
+
+@Composable
+private fun SystemSettings(
+    settings: PixdeskSettings,
+    displayProfile: DisplayProfile,
+    palette: AppllamaPalette,
+    onShutdownPixdeskCompletely: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val dexbEngine = remember(context) { DexbEngineManager.get(context) }
-    val dexbState by dexbEngine.uiState.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
-    val isDark = settings.wallpaperPreset.isDark
-    val cardBg = PixdeskColors.cardSurface(isDark)
-    val btnBg = PixdeskColors.softButtonSurface(isDark)
-    val textMain = PixdeskColors.primaryText(isDark)
-    val textSub = PixdeskColors.secondaryText(isDark)
-    val accentBlue = Color(0xFF2563EB)
-    val accentAmber = PixdeskColors.ToggleOnAmber
-
-    var showConnectGuide by remember { mutableStateOf(false) }
 
     // Trình chọn file .apk đã tải về trên máy để cập nhật đè trực tiếp không cần gỡ bản cũ
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -120,901 +468,39 @@ fun PixdeskFullControlScreen(
         }
     }
 
-    val coverAppCount = if (settings.coverAllowedPackages.isEmpty()) totalInstalledApps else settings.coverAllowedPackages.size
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
-    ) {
-        // 1. Tiêu đề lớn "Pixdesk" + nút quay lại
-        item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = textMain)
-                }
-                Spacer(Modifier.width(4.dp))
-                Column {
-                    Text("Pixdesk", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = textMain)
-                    Text("Cắm màn hình rời là lên desktop", fontSize = 12.sp, color = textSub)
-                }
+    val update = updateState.availableUpdate
+    PixCard(palette) {
+        PixNavRow(
+            icon = null,
+            title = if (update != null) "Cập nhật ${update.tagName}" else "Kiểm tra cập nhật",
+            value = when {
+                updateState.checking -> "Đang tìm…"
+                updateState.downloading -> "${(updateState.downloadProgress * 100).toInt()}%"
+                update != null -> null
+                else -> BuildConfig.VERSION_NAME.substringBefore('-')
+            },
+            palette = palette
+        ) {
+            if (update != null) {
+                PixdeskAutoUpdater.startDownloadAndInstall(context = context, info = update, targetDisplayId = displayProfile.displayId)
+            } else {
+                scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) }
             }
         }
-
-        // 2. Thanh công tắc tổng màu vàng amber "Đang bật"
-        item(key = "master_toggle") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(if (settings.pixdeskEnabled) accentAmber else cardBg)
-                    .clickable { onUpdateSettings(settings.copy(pixdeskEnabled = !settings.pixdeskEnabled)) }
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (settings.pixdeskEnabled) "Đang bật" else "Đang tắt",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (settings.pixdeskEnabled) Color(0xFF111827) else textMain
-                )
-                Switch(
-                    checked = settings.pixdeskEnabled,
-                    onCheckedChange = { onUpdateSettings(settings.copy(pixdeskEnabled = it)) },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF0F172A),
-                        checkedTrackColor = Color(0x550F172A)
-                    )
-                )
-            }
+        if (updateState.downloading) {
+            LinearProgressIndicator(progress = { updateState.downloadProgress }, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp))
         }
-
-        // 3. Nút 1 chạm tắt Trợ năng khi đang bật (giúp app Ngân hàng & Game yêu cầu tắt Pixdesk Quick Control chạy mượt!)
-        if (toggleState.accessibilityReady) {
-            item(key = "compat_acc_banner") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(cardBg)
-                        .clickable {
-                            if (FlipControlAccessibilityService.disableServiceSelf()) {
-                                Toast.makeText(context, "Đã tạm tắt Pixdesk Quick Control cho App Ngân hàng & Game!", Toast.LENGTH_LONG).show()
-                            } else {
-                                quickActions.openAccessibilitySettings()
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF10B981)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.VerifiedUser, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Tạm tắt Pixdesk Quick Control", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textMain)
-                        Text("Chạm 1 lần nếu App Ngân hàng / Game yêu cầu tắt Trợ năng (DeX & nút nhanh vẫn hoạt động qua Wi-Fi ADB)", fontSize = 11.sp, color = textSub)
-                    }
-                }
-            }
+        updateState.statusMessage?.takeIf { update == null }?.let { msg ->
+            Text(msg, fontSize = 12.sp, color = palette.labelTertiary, modifier = Modifier.padding(bottom = 10.dp))
         }
-
-        // 4. Khối Trạng thái (Ảnh 1)
-        item(key = "status_card") {
-            SectionTitle("Trạng thái", textSub)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(cardBg)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.app_avatar),
-                    contentDescription = "Pixdesk Avatar",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(86.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    Column {
-                        Text("Màn hình rời", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                        Text(
-                            text = if (displayProfile.hasExternalDexDisplay) {
-                                "Đã kết nối • ${displayProfile.externalDisplayName ?: "DeX Display"}"
-                            } else {
-                                "Chưa cắm"
-                            },
-                            fontSize = 12.sp,
-                            color = if (displayProfile.hasExternalDexDisplay) Color(0xFF059669) else textSub
-                        )
-                    }
-                    Column {
-                        Text("One UI 9 DeX", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                        Text(
-                            text = if (displayProfile.hasExternalDexDisplay) {
-                                "Chạm để xuất One UI 9 DeX (${displayProfile.externalResolutionText}) ›"
-                            } else {
-                                "Cắm màn hình rời hoặc kết nối TV là lên One UI 9 DeX độc lập"
-                            },
-                            fontSize = 12.sp,
-                            color = if (displayProfile.hasExternalDexDisplay) accentBlue else textSub,
-                            modifier = Modifier.clickable(onClick = onLaunchDexNow)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. Khối Nút nhanh (Ảnh 1)
-        item(key = "quick_buttons_block") {
-            SectionTitle("Nút nhanh", textSub)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                BigQuickPillCard(
-                    icon = Icons.Outlined.Cast,
-                    title = "Chiếu lên TV",
-                    subtitle = "Smart View / Miracast",
-                    active = false,
-                    cardBg = cardBg,
-                    btnBg = btnBg,
-                    textMain = textMain,
-                    textSub = textSub,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenTvCast
-                )
-                BigQuickPillCard(
-                    icon = Icons.Outlined.PhonelinkOff,
-                    title = "Tắt màn điện thoại",
-                    subtitle = if (dexbState.phoneScreenOffEnabled) "Đang bật" else "Đang tắt",
-                    active = dexbState.phoneScreenOffEnabled,
-                    cardBg = cardBg,
-                    btnBg = btnBg,
-                    textMain = textMain,
-                    textSub = textSub,
-                    modifier = Modifier.weight(1f),
-                    onClick = { dexbEngine.setPhoneScreenOff(!dexbState.phoneScreenOffEnabled) }
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // 4 nút tròn: Cửa sổ nổi, Tự bật desktop, Bàn di chuột, Khoá màn trong
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(cardBg)
-                    .padding(vertical = 14.dp, horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                CircleShortcutItem(
-                    icon = Icons.Outlined.WebAsset,
-                    label = "Cửa sổ nổi",
-                    active = settings.floatingWindowsEnabled,
-                    btnBg = btnBg,
-                    textMain = textMain,
-                    onClick = { onUpdateSettings(settings.copy(floatingWindowsEnabled = !settings.floatingWindowsEnabled)) }
-                )
-                CircleShortcutItem(
-                    icon = Icons.Outlined.Bolt,
-                    label = "Tự bật\ndesktop",
-                    active = dexbState.autoOpenDexEnabled,
-                    btnBg = btnBg,
-                    textMain = textMain,
-                    onClick = { dexbEngine.setAutoOpenDex(!dexbState.autoOpenDexEnabled) }
-                )
-                CircleShortcutItem(
-                    icon = Icons.Outlined.SettingsRemote,
-                    label = "Điều khiển\nDeX",
-                    active = false,
-                    btnBg = btnBg,
-                    textMain = textMain,
-                    onClick = onOpenAirMouse
-                )
-                CircleShortcutItem(
-                    icon = Icons.Outlined.DoNotTouch,
-                    label = "Khoá màn\ntrong",
-                    active = settings.innerTouchLocked,
-                    btnBg = btnBg,
-                    textMain = textMain,
-                    onClick = { onToggleInnerLock(!settings.innerTouchLocked) }
-                )
-            }
-        }
-
-        // 6. Khối Kết nối màn hình (Ảnh 1 & Ảnh 3)
-        item(key = "connect_screen_block") {
-            SectionTitle("Kết nối màn hình", textSub)
-            Spacer(Modifier.height(6.dp))
-            SettingsGroupCard(cardBg) {
-                SettingsActionItem(
-                    icon = Icons.Outlined.Cast,
-                    iconBg = Color(0xFF3B82F6),
-                    title = "Chiếu lên TV (Miracast)",
-                    subtitle = "Quét & kết nối TV Smart View / Miracast trực tiếp ngay trên màn ngoài",
-                    textMain = textMain,
-                    textSub = textSub,
-                    onClick = onOpenTvCast
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.HelpOutline,
-                    iconBg = Color(0xFF60A5FA),
-                    title = "Cách kết nối & Cấp quyền",
-                    subtitle = if (showConnectGuide) {
-                        "1) Cắm cáp USB-C sang HDMI hoặc bật Smart View → Desktop tự lên.\n2) Bấm \"Điều khiển DeX\" ở Nút nhanh để dùng điện thoại làm bàn di chuột.\n3) Chạm vào đây để mở Trình cấp quyền Trợ năng."
-                    } else {
-                        "Từng bước, đọc nếu chưa dùng lần nào"
-                    },
-                    textMain = textMain,
-                    textSub = if (showConnectGuide) accentBlue else textSub,
-                    onClick = {
-                        if (showConnectGuide) onOpenPermissionWizard() else showConnectGuide = true
-                    }
-                )
-            }
-        }
-
-        // 7. Khối Màn trong (Ảnh 2)
-        item(key = "inner_screen_block") {
-            SectionTitle("Màn trong", textSub)
-            Spacer(Modifier.height(6.dp))
-            SettingsGroupCard(cardBg) {
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.DoNotTouch,
-                    iconBg = Color(0xFF06B6D4),
-                    title = "Khoá cảm ứng màn trong",
-                    subtitle = "Cho màn trong hư hay tự bấm: bỏ mọi chạm trên màn trong (bật/tắt độc lập)",
-                    checked = settings.innerTouchLocked,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = onToggleInnerLock
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.OpenInNew,
-                    iconBg = Color(0xFF0284C7),
-                    title = "Tự chuyển ra màn ngoài",
-                    subtitle = "App, hộp thoại mở vào màn trong lúc gập máy sẽ hiện ở màn ngoài",
-                    checked = settings.autoMoveToCoverEnabled,
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onCheckedChange = { onUpdateSettings(settings.copy(autoMoveToCoverEnabled = it)) }
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.AdminPanelSettings,
-                    iconBg = Color(0xFF0284C7),
-                    title = "Quyền Trợ năng & Gỡ lỗi không dây",
-                    subtitle = if (toggleState.accessibilityReady) "Trợ năng đã bật ✅ · Chạm để xem tất cả quyền" else "Đang bị chặn? Chạm để mở khoá Cài đặt bị hạn chế",
-                    textMain = textMain,
-                    textSub = if (toggleState.accessibilityReady) Color(0xFF059669) else Color(0xFFD97706),
-                    onClick = onOpenPermissionWizard
-                )
-            }
-        }
-
-        // 8. Khối Ứng dụng (Ảnh 3 - Chìa khoá chạy app trên màn ngoài!)
-        item(key = "apps_cover_block") {
-            SectionTitle("Ứng dụng", textSub)
-            Spacer(Modifier.height(6.dp))
-            SettingsGroupCard(cardBg) {
-                SettingsActionItem(
-                    icon = Icons.Outlined.Smartphone,
-                    iconBg = accentAmber,
-                    iconTint = Color(0xFF111827),
-                    title = "App trên màn ngoài",
-                    subtitle = "Đang cho $coverAppCount app chạy ở màn ngoài · Chạm để chọn & mở MultiStar",
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onClick = onOpenCoverAppsPicker
-                )
-                SettingsDivider(isDark)
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Khung hình màn ngoài hoàn toàn Tự động Auto theo từng App/Game (an toàn chuẩn gốc 720×748)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Khung hình màn ngoài: Tự động Auto", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF30D158))
-                            Text("Tự nhận dạng app/game phù hợp chuẩn 720×748, không gây vỡ màn hình", fontSize = 10.5.sp, color = textSub)
-                        }
-                        Text(
-                            text = "Khôi phục gốc Good Lock",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentBlue,
-                            modifier = Modifier.clickable {
-                                onUpdateSettings(
-                                    settings.copy(
-                                        coverUiScalePercent = 88,
-                                        coverAspectPreset = com.flipafk.hub.model.CoverAspectPreset.NATIVE
-                                    )
-                                )
-                                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        )
-                    }
-
-                    // Các nút tăng giảm (− / +) chỉ chỉnh tỷ lệ giao diện nội bộ Pixdesk — KHÔNG ghi đè wm density làm lỗi Good Lock!
-                    SettingsStepperRow(
-                        title = "Cỡ giao diện Pixdesk màn ngoài",
-                        valueText = "${settings.coverUiScalePercent}%",
-                        textMain = textMain,
-                        btnBg = btnBg,
-                        accent = accentBlue,
-                        onMinus = {
-                            val next = (settings.coverUiScalePercent - 5).coerceIn(75, 125)
-                            onUpdateSettings(settings.copy(coverUiScalePercent = next))
-                        },
-                        onPlus = {
-                            val next = (settings.coverUiScalePercent + 5).coerceIn(75, 125)
-                            onUpdateSettings(settings.copy(coverUiScalePercent = next))
-                        }
-                    )
-                    SettingsStepperRow(
-                        title = "Cỡ biểu tượng ứng dụng",
-                        valueText = "${settings.iconScalePercent}%",
-                        textMain = textMain,
-                        btnBg = btnBg,
-                        accent = accentBlue,
-                        onMinus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent - 10).coerceIn(50, 160))) },
-                        onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160))) }
-                    )
-                    SettingsStepperRow(
-                        title = "Kích cỡ bàn phím ảo",
-                        valueText = "${settings.keyboardHeightPercent}%",
-                        textMain = textMain,
-                        btnBg = btnBg,
-                        accent = accentBlue,
-                        onMinus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent - 4).coerceIn(18, 62))) },
-                        onPlus = { onUpdateSettings(settings.copy(keyboardHeightPercent = (settings.keyboardHeightPercent + 4).coerceIn(18, 62))) }
-                    )
-                    SettingsStepperRow(
-                        title = "Kích cỡ cửa sổ tác vụ",
-                        valueText = "${settings.taskScalePercent}%",
-                        textMain = textMain,
-                        btnBg = btnBg,
-                        accent = accentBlue,
-                        onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
-                        onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
-                    )
-                }
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.AutoAwesome,
-                    iconBg = accentAmber,
-                    iconTint = Color(0xFF111827),
-                    title = "Biểu tượng trong suốt (bỏ nền trắng)",
-                    subtitle = "Tự động lọc nền trắng icon ứng dụng, chỉ hiển thị biểu tượng trong suốt sắc nét",
-                    checked = settings.transparentIconsEnabled,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(transparentIconsEnabled = it)) }
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.Translate,
-                    iconBg = Color(0xFF2563EB),
-                    title = "Bàn phím Tiếng Việt (Telex) / English",
-                    subtitle = if (settings.keyboardVietnameseTelex) "Đang bật: Tiếng Việt kiểu gõ Telex (Nhập máy & Bàn phím ảo DeX)" else "Đang bật: English (US) · Chạm để đổi sang Tiếng Việt Telex",
-                    checked = settings.keyboardVietnameseTelex,
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onCheckedChange = { onUpdateSettings(settings.copy(keyboardVietnameseTelex = it)) }
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.Keyboard,
-                    iconBg = Color(0xFF2563EB),
-                    title = "Bàn phím hệ thống Pixdesk (EN/VI Telex)",
-                    subtitle = "Bật bàn phím Pixdesk IME để gõ tiếng Việt Telex / English trực tiếp trên máy",
-                    textMain = textMain,
-                    textSub = textSub,
-                    onClick = { quickActions.openInputMethodSettings() }
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.KeyboardAlt,
-                    iconBg = Color(0xFF0EA5E9),
-                    title = "Bật / Tắt bàn phím ảo trên DeX",
-                    subtitle = "Hiển thị bàn phím ảo One UI 9 (có nút đổi VI Telex ↔ EN) ngay trên màn hình DeX",
-                    textMain = textMain,
-                    textSub = textSub,
-                    onClick = {
-                        val targetId = displayProfile.externalDisplayId ?: displayProfile.displayId
-                        if (!FlipControlAccessibilityService.toggleFloatingKeyboard(targetId)) {
-                            Toast.makeText(context, "Bật Trợ năng 'Pixdesk Quick Control' để mở Bàn phím ảo DeX", Toast.LENGTH_LONG).show()
-                            onOpenPermissionWizard()
-                        }
-                    }
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.Home,
-                    iconBg = accentAmber,
-                    iconTint = Color(0xFF111827),
-                    title = "Thanh điều hướng ảo (◁ ○ ▢ ⌨)",
-                    subtitle = "Hiển thị thanh điều hướng mượt & nút mở bàn phím nổi (kéo lên/xuống được)",
-                    checked = settings.virtualNavBarEnabled,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(virtualNavBarEnabled = it)) }
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.Tune,
-                    iconBg = accentAmber,
-                    iconTint = Color(0xFF111827),
-                    title = "Màn ngoài nâng cao",
-                    subtitle = "Launcher Pixdesk ở màn ngoài. Thanh nhỏ mép trái: chạm mở app, vuốt ra xem gần đây, giữ để quay lại",
-                    checked = settings.advancedCoverLauncher,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = onToggleAdvancedCoverBar
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.PhoneAndroid,
-                    iconBg = accentAmber,
-                    iconTint = Color(0xFF111827),
-                    title = "Thay màn chủ Samsung bằng Pixdesk",
-                    subtitle = "Bật: ưu tiên mở Pixdesk ở màn ngoài qua Widget & MultiStar",
-                    checked = settings.replaceSamsungCoverHome,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(replaceSamsungCoverHome = it)) }
-                )
-            }
-        }
-
-        // 9. Khối Desktop chuyên sâu (Ảnh 4 & Ảnh 5)
-        item(key = "desktop_pro_block") {
-            SectionTitle("Desktop", textSub)
-            Spacer(Modifier.height(6.dp))
-            SettingsGroupCard(cardBg) {
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.Bolt,
-                    iconBg = accentBlue,
-                    title = "Tự bật khi cắm màn hình",
-                    subtitle = "Cắm màn hình rời là desktop tự lên. Cần đã kết nối Gỡ lỗi Wi-Fi hoặc Shizuku",
-                    checked = dexbState.autoOpenDexEnabled,
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onCheckedChange = { dexbEngine.setAutoOpenDex(it) }
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.WebAsset,
-                    iconBg = accentBlue,
-                    title = "Cửa sổ nổi",
-                    subtitle = "App mở thành cửa sổ trên màn rời, kéo và đổi cỡ được",
-                    checked = settings.floatingWindowsEnabled,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(floatingWindowsEnabled = it)) }
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.Dashboard,
-                    iconBg = accentBlue,
-                    title = "Chia màn hình",
-                    subtitle = "Đang chọn: ${settings.splitLayout.label}. Chạm để đổi bố cục (2, 3, 4, 6) và xếp lại các app đang mở trên desktop. Cần Gỡ lỗi Wi-Fi",
-                    textMain = textMain,
-                    textSub = textSub,
-                    onClick = {
-                        val next = settings.splitLayout.next()
-                        onUpdateSettings(settings.copy(splitLayout = next))
-                        dexbEngine.arrangeSplitLayout(next) { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
-                    }
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.Image,
-                    iconBg = accentBlue,
-                    title = "Hình nền",
-                    subtitle = "Ảnh của bạn, dùng cho launcher và desktop",
-                    textMain = textMain,
-                    textSub = textSub,
-                    onClick = onOpenWallpaper
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.PhonelinkOff,
-                    iconBg = accentBlue,
-                    title = "Tắt màn điện thoại khi dùng desktop",
-                    subtitle = "Tắt tấm nền điện thoại khi desktop đang chạy trên màn rời, tự bật lại khi đóng desktop",
-                    checked = dexbState.phoneScreenOffEnabled,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { dexbEngine.setPhoneScreenOff(it) }
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.Speed,
-                    iconBg = accentBlue,
-                    title = "Ưu tiên tần số quét cao",
-                    subtitle = "Xin mức cao nhất màn rời hỗ trợ, tối đa 120 Hz. Android quyết định; có hiệu lực từ lần mở desktop sau",
-                    checked = settings.boost120Hz,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(boost120Hz = it)) }
-                )
-                SettingsDivider(isDark)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(if (settings.autoFitDesktopScreen) "DPI màn rời DeX: tự động" else "DPI màn rời DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                        Text("Bấm − / + để chỉnh tay, bấm số ở giữa để về 240", fontSize = 11.sp, color = textSub)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape).background(btnBg).clickable {
-                                val nextDpi = (settings.desktopDpi - 16).coerceIn(160, 360)
-                                onUpdateSettings(settings.copy(desktopDpi = nextDpi, autoFitDesktopScreen = false))
-                                dexbEngine.reapplyDesktopScale()
-                            },
-                            contentAlignment = Alignment.Center
-                        ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
-                        Box(
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(btnBg).clickable {
-                                onUpdateSettings(settings.copy(desktopDpi = 240, autoFitDesktopScreen = false))
-                                dexbEngine.reapplyDesktopScale()
-                            }.padding(horizontal = 10.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) { Text("${settings.desktopDpi}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = accentBlue) }
-                        Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape).background(btnBg).clickable {
-                                val nextDpi = (settings.desktopDpi + 16).coerceIn(160, 360)
-                                onUpdateSettings(settings.copy(desktopDpi = nextDpi, autoFitDesktopScreen = false))
-                                dexbEngine.reapplyDesktopScale()
-                            },
-                            contentAlignment = Alignment.Center
-                        ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
-                    }
-                }
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.NearMe,
-                    iconBg = accentBlue,
-                    title = "Kích thước con trỏ",
-                    subtitle = settings.pointerSize.label,
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onClick = { onUpdateSettings(settings.copy(pointerSize = settings.pointerSize.next())) }
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.ScreenRotation,
-                    iconBg = accentBlue,
-                    title = "Hướng màn rời",
-                    subtitle = "${DexDisplayTuning.rotationLabel(settings.desktopRotationDegrees)}. Không ảnh hưởng điện thoại",
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onClick = {
-                        onUpdateSettings(settings.copy(desktopRotationDegrees = (settings.desktopRotationDegrees + 90) % 360))
-                        dexbEngine.reapplyOutputRotation { error ->
-                            if (error.isNotBlank()) Toast.makeText(context, error, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.AspectRatio,
-                    iconBg = accentBlue,
-                    title = "Tự động vừa màn hình",
-                    subtitle = if (settings.autoFitDesktopScreen) "Đang tính DPI theo màn rời ${displayProfile.externalResolutionText}" else "Đang dùng DPI chỉnh tay ở trên",
-                    checked = settings.autoFitDesktopScreen,
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onCheckedChange = {
-                        onUpdateSettings(settings.copy(autoFitDesktopScreen = it))
-                        dexbEngine.reapplyDesktopScale()
-                    }
-                )
-            }
-        }
-
-        // 10. Tự động cập nhật từ GitHub Releases không cần gỡ bản cũ (Cố định chữ ký + FileProvider)
-        item(key = "app_update_block") {
-            SectionTitle("Cập nhật tự động Pixdesk (Giữ nguyên dữ liệu)", textSub)
-            Spacer(Modifier.height(6.dp))
-            SettingsGroupCard(cardBg) {
-                SettingsActionItem(
-                    icon = Icons.Outlined.SystemUpdate,
-                    iconBg = Color(0xFF10B981),
-                    title = when {
-                        updateState.downloadedReadyToInstall && updateState.availableUpdate != null ->
-                            "Cài đặt ngay ${updateState.availableUpdate!!.tagName} (đã tải xong)"
-                        updateState.availableUpdate != null ->
-                            "Tải & Cập nhật ngay ${updateState.availableUpdate!!.tagName}"
-                        else ->
-                            "Kiểm tra cập nhật tự động (${BuildConfig.VERSION_NAME})"
-                    },
-                    subtitle = updateState.statusMessage
-                        ?: "Mã build ${BuildConfig.VERSION_CODE} · Chạm để kiểm tra & tải tự động từ GitHub Releases",
-                    textMain = textMain,
-                    textSub = Color(0xFF059669),
-                    onClick = {
-                        val upd = updateState.availableUpdate
-                        if (upd != null) {
-                            PixdeskAutoUpdater.startDownloadAndInstall(
-                                context = context,
-                                info = upd,
-                                targetDisplayId = displayProfile.displayId
-                            )
-                        } else {
-                            scope.launch { PixdeskAutoUpdater.checkForUpdates(force = true) }
-                        }
-                    }
-                )
-                if (updateState.downloading) {
-                    LinearProgressIndicator(
-                        progress = { updateState.downloadProgress },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
-                }
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.Upgrade,
-                    iconBg = accentBlue,
-                    title = "Cài đè từ file APK đã tải sẵn trong máy",
-                    subtitle = "Chọn file .apk thủ công nếu đã tải sẵn từ trình duyệt",
-                    textMain = textMain,
-                    textSub = textSub,
-                    onClick = {
-                        apkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*"))
-                    }
-                )
-            }
+        PixDivider(palette)
+        PixNavRow(null, "Cài từ tệp APK", null, palette) {
+            apkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*"))
         }
     }
-}
-
-@Composable
-private fun SectionTitle(title: String, color: Color) {
-    Text(
-        text = title,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = color,
-        modifier = Modifier.padding(start = 6.dp)
-    )
-}
-
-@Composable
-private fun SettingsGroupCard(bg: Color, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .background(bg)
-            .padding(vertical = 6.dp),
-        content = content
-    )
-}
-
-@Composable
-private fun SettingsDivider(isDark: Boolean) {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 16.dp),
-        color = if (isDark) Color(0xFF263044) else Color(0xFFE5EAF2),
-        thickness = 0.7.dp
-    )
-}
-
-@Composable
-private fun BigQuickPillCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    active: Boolean,
-    cardBg: Color,
-    btnBg: Color,
-    textMain: Color,
-    textSub: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(cardBg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(if (active) PixdeskColors.ToggleOnAmber else btnBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, null, Modifier.size(19.dp), tint = if (active) Color(0xFF111827) else textMain)
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain, maxLines = 2, lineHeight = 16.sp)
-            Text(subtitle, fontSize = 11.sp, color = textSub)
-        }
-    }
-}
-
-@Composable
-private fun CircleShortcutItem(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    btnBg: Color,
-    textMain: Color,
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(74.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(if (active) PixdeskColors.ToggleOnAmber else btnBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, null, Modifier.size(22.dp), tint = if (active) Color(0xFF111827) else textMain)
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(label, fontSize = 11.sp, color = textMain, textAlign = TextAlign.Center, lineHeight = 13.sp)
-    }
-}
-
-@Composable
-private fun SettingsSwitchItem(
-    icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color = Color.White,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    textMain: Color,
-    textSub: Color,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(iconBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, null, tint = iconTint, modifier = Modifier.size(20.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-            Text(subtitle, fontSize = 11.sp, color = textSub, lineHeight = 15.sp)
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun SettingsActionItem(
-    icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color = Color.White,
-    title: String,
-    subtitle: String,
-    textMain: Color,
-    textSub: Color,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(iconBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, null, tint = iconTint, modifier = Modifier.size(20.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-            Text(subtitle, fontSize = 11.sp, color = textSub, lineHeight = 15.sp)
-        }
-    }
-}
-
-@Composable
-private fun SettingsStepperRow(
-    title: String,
-    valueText: String,
-    textMain: Color,
-    btnBg: Color,
-    accent: Color,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text(
-            text = title,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = textMain,
-            modifier = Modifier.weight(1f)
-        )
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(btnBg)
-                .clickable(onClick = onMinus),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain)
-        }
-        Text(
-            text = valueText,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = accent,
-            modifier = Modifier.widthIn(min = 52.dp),
-            textAlign = TextAlign.Center
-        )
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(btnBg)
-                .clickable(onClick = onPlus),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain)
+    if (settings.pixdeskEnabled) {
+        PixCard(palette) {
+            PixNavRow(Icons.Outlined.PowerSettingsNew, "Tắt hẳn Pixdesk", null, palette, danger = true, onClick = onShutdownPixdeskCompletely)
         }
     }
 }
