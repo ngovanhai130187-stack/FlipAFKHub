@@ -1,29 +1,27 @@
 package com.flipafk.hub.dexb
 
 import android.app.Activity
-import android.app.StatusBarManager
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
-import android.content.pm.PackageManager
-import android.graphics.drawable.Icon
 import android.hardware.display.DisplayManager
-import android.os.Binder
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.util.Log
 import android.view.Display
+import android.view.Surface
 import android.widget.Toast
-import androidx.core.content.ContextCompat
-import com.flipafk.hub.BuildConfig
-import com.flipafk.hub.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import rikka.shizuku.Shizuku
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import vn.chrelay.dexbpersonal2.Dexb2Container
+import vn.chrelay.dexbpersonal2.core.model.AdbConnectionState
+import vn.chrelay.dexbpersonal2.core.model.DisplayConnectionType
+import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
+import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -69,7 +67,8 @@ data class DexbUiState(
     val stateLabel: String
         get() = when {
             isBusy -> "Đang xử lý…"
-            isRunningOnSelected -> "Đang chạy"
+            isRunningOnSelected -> "Đang chạy (Xác minh)"
+            isConnected && screens.isNotEmpty() -> "Chỉ đang phản chiếu"
             isConnected -> "Sẵn sàng"
             else -> "Chờ thiết lập"
         }
@@ -86,19 +85,19 @@ data class DexbUiState(
 }
 
 /**
- * Trung tâm điều phối toàn bộ tính năng DexB Cá Nhân 1.6 bên trong Pixdesk:
- * - Hỗ trợ song song cả **ADB không dây cục bộ** (`DexbWirelessLink` -> `app_process`) lẫn **Shizuku UserService**.
- * - Mở **Samsung One UI Desktop thật 100%** (cả trực tiếp `SecondaryLauncher` lẫn `PRESENTATION_REQUIRED` Trusted `VirtualDisplay 0x20541`).
- * - Hỗ trợ đầy đủ: Bàn phím ảo khi gắn phím/chuột, Tự mở DeX (`DexbMonitorService`), Tắt màn hình điện thoại khi dùng DeX,
- *   Ô Cài đặt nhanh `Desktop One UI` (`DexbQuickTileService`), và cập nhật `StateFlow<DexbUiState>` theo thời gian thực cho Compose!
+ * Facade tương thích ngược mỏng ủy quyền 100% về **DexB Personal 2.0** (`Dexb2Container`),
+ * loại bỏ hoàn toàn ngăn xếp ADB trùng lặp & đảm bảo mọi điểm gọi từ Home / Cover / Quick Tile / Accessibility
+ * đều dùng chung duy nhất 1 phiên UID 2000 đã xác minh!
  */
 class DexbEngineManager private constructor(val appContext: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val container: Dexb2Container = Dexb2Container.get(appContext)
 
     val mainHandler = Handler(Looper.getMainLooper())
     val worker: ExecutorService = Executors.newSingleThreadExecutor()
     val wireless: DexbWirelessLink = DexbWirelessLink(this)
 
-    private val clientToken: IBinder = Binder()
     @Volatile var service: IDexbDesktop? = null
     @Volatile var binding: Boolean = false
     @Volatile var exiting: Boolean = false
@@ -107,600 +106,193 @@ class DexbEngineManager private constructor(val appContext: Context) {
     @Volatile var presentation: DexbHdmiPresentation? = null
     @Volatile var autoReady: Runnable? = null
 
-    private var generation: Int = 0
-    private var selectedDisplayId: Int = -1
-    private var busy: Boolean = false
     @Volatile private var tileTogglePending: Boolean = false
-    private var shizukuListenersRegistered = false
-    private var displayListenerRegistered = false
 
     private val _uiState = MutableStateFlow(DexbUiState())
     val uiState: StateFlow<DexbUiState> = _uiState.asStateFlow()
 
-    private val bindTimeout = Runnable {
-        if (binding) {
-            binding = false
-            status = "Shizuku chưa kết nối được bộ điều khiển."
-            changed()
+    private val verifiedBridgeProxy = object : IDexbDesktop.Stub() {
+        override fun destroy() {
+            scope.launch { container.dexControllerRepository.endSession(exiting = true) }
         }
-    }
 
-    private val shizukuConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            if (!wireless.selected() && binder != null) {
-                connected(binder)
+        override fun mode(displayId: Int): String {
+            val snap = container.dexControllerRepository.state.value
+            return if (snap.verifiedMode.isDesktopActive && snap.activeOutputDisplayId == displayId) {
+                "freeform"
+            } else {
+                "fullscreen"
             }
         }
 
-        override fun onServiceDisconnected(name: ComponentName?) {
-            if (wireless.selected()) return
-            binding = false
-            service = null
-            changed()
+        override fun openDesktop(displayId: Int): String = "DELEGATED_TO_DEXB2"
+        override fun restoreDisplay(displayId: Int): String = "DELEGATED_TO_DEXB2"
+        override fun present(outputId: Int, surface: Surface?, width: Int, height: Int, dpi: Int): String = "DELEGATED_TO_DEXB2"
+        override fun closePresentation(outputId: Int) = Unit
+        override fun attachOwner(owner: IBinder?) = Unit
+        override fun endSession() {
+            scope.launch { container.dexControllerRepository.endSession(exiting = false) }
         }
-    }
-
-    private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = changed()
-        override fun onDisplayRemoved(displayId: Int) = changed()
-        override fun onDisplayChanged(displayId: Int) = changed()
+        override fun setSoftKeyboard(enabled: Boolean): String = ""
+        override fun setPhoneScreenOff(off: Boolean): String = ""
     }
 
     init {
-        registerShizukuListenersSafe()
-        registerDisplayListenerSafe()
-        if (autoOpenEnabled()) {
-            startMonitorService()
-        }
-        changed()
-    }
-
-    private fun userPrefs() = appContext.getSharedPreferences(PREFS_USER, Context.MODE_PRIVATE)
-    private fun wirelessPrefs() = appContext.getSharedPreferences(DexbLocalAdb.PREFS_WIRELESS, Context.MODE_PRIVATE)
-
-    private fun registerShizukuListenersSafe() {
-        if (shizukuListenersRegistered) return
-        shizukuListenersRegistered = true
-        runCatching {
-            Shizuku.addBinderReceivedListenerSticky {
-                mainHandler.post { connect() }
-            }
-            Shizuku.addBinderDeadListener {
-                mainHandler.post {
-                    if (wireless.selected()) return@post
-                    service = null
-                    binding = false
-                    changed()
+        scope.launch {
+            combine(
+                container.dexControllerRepository.state,
+                container.wirelessAdbRepository.state,
+                container.shizukuRepository.state,
+                container.displayRepository.state,
+                container.preferencesDataStore.preferencesFlow
+            ) { dex, adb, shi, disp, prefs ->
+                val summaries = disp.connectedDisplays.map { info ->
+                    DexbScreenSummary(
+                        displayId = info.displayId,
+                        name = info.name,
+                        width = info.width,
+                        height = info.height,
+                        refreshHz = info.refreshHz,
+                        isWireless = info.connectionType == DisplayConnectionType.WIRELESS_SMART_VIEW
+                    )
                 }
-            }
-            Shizuku.addRequestPermissionResultListener { _, grantResult ->
-                mainHandler.post {
-                    status = if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                        ""
-                    } else {
-                        "Bạn có thể cấp lại quyền trong Shizuku."
+                val isReady = dex.isControllerReady
+                service = if (isReady) verifiedBridgeProxy else null
+                binding = adb.connectionState == AdbConnectionState.CONNECTING ||
+                    adb.connectionState == AdbConnectionState.DISCOVERING_PORT
+                sessionOutput = if (dex.verifiedMode.isDesktopActive) dex.activeOutputDisplayId else -1
+                status = dex.statusMessage.ifBlank { adb.lastStatusMessage }
+
+                DexbUiState(
+                    isConnected = isReady,
+                    isBinding = binding,
+                    isBusy = dex.isBusy,
+                    useWirelessAdb = prefs.preferredBackend == PrivilegeBackend.WIRELESS_ADB,
+                    isWirelessPaired = adb.isPaired,
+                    isShizukuRunning = shi.isBinderAlive,
+                    isShizukuGranted = shi.isPermissionGranted,
+                    savedConnectionPort = adb.savedManualPort,
+                    sessionOutputId = sessionOutput,
+                    selectedDisplayId = disp.selectedDisplayId,
+                    screens = summaries,
+                    softKeyboardEnabled = dex.softKeyboardEnabled,
+                    autoOpenDexEnabled = prefs.autoOpenDexEnabled,
+                    phoneScreenOffEnabled = dex.phoneScreenOffEnabled,
+                    statusMessage = status
+                )
+            }.collect { next ->
+                _uiState.value = next
+                DexbQuickTileService.refresh(appContext)
+                if (tileTogglePending && next.isConnected && next.selectedDisplayId > 0 && !next.isBusy) {
+                    tileTogglePending = false
+                    toggleDesktop(next.selectedDisplayId) { msg ->
+                        if (msg.isNotBlank()) {
+                            mainHandler.post { Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show() }
+                        }
                     }
-                    connect()
                 }
             }
         }
     }
 
-    private fun registerDisplayListenerSafe() {
-        if (displayListenerRegistered) return
-        displayListenerRegistered = true
-        runCatching {
-            appContext.getSystemService(DisplayManager::class.java)
-                .registerDisplayListener(displayListener, mainHandler)
-        }
-    }
-
-    fun isShizukuRunning(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-
-    fun shizukuGranted(): Boolean = runCatching {
-        Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-    }.getOrDefault(false)
-
-    private fun shizukuArgs(): Shizuku.UserServiceArgs {
-        return Shizuku.UserServiceArgs(ComponentName(appContext, DexbDesktopService::class.java))
-            .processNameSuffix("desktop")
-            .daemon(true)
-            .version(BuildConfig.VERSION_CODE)
-    }
+    fun isShizukuRunning(): Boolean = container.shizukuRepository.state.value.isBinderAlive
+    fun shizukuGranted(): Boolean = container.shizukuRepository.state.value.isPermissionGranted
+    fun softKeyboardEnabled(): Boolean = container.dexControllerRepository.state.value.softKeyboardEnabled
+    fun autoOpenEnabled(): Boolean = _uiState.value.autoOpenDexEnabled
+    fun phoneScreenOff(): Boolean = container.dexControllerRepository.state.value.phoneScreenOffEnabled
 
     fun screens(): Array<Display> {
+        container.displayRepository.refreshDisplays()
         val dm = appContext.getSystemService(DisplayManager::class.java)
-        val byId = LinkedHashMap<Int, Display>()
-        val presDisplays = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-        val presIds = HashSet<Int>()
-        for (d in presDisplays) {
-            if (d.name == DexbDesktopService.VIRTUAL_DISPLAY_NAME) continue
-            if (d.displayId == Display.DEFAULT_DISPLAY) continue
-            presIds.add(d.displayId)
-            byId[d.displayId] = d
-        }
-        // Quét bổ sung mọi màn hình rời / TV phản chiếu (Smart View / Miracast / HDMI) đang hoạt động
-        for (d in dm.displays) {
-            if (byId.containsKey(d.displayId)) continue
-            if (d.name == DexbDesktopService.VIRTUAL_DISPLAY_NAME) continue
-            if (com.flipafk.hub.model.DisplayProfile.isRealExternalDisplay(d, presIds)) {
-                byId[d.displayId] = d
-            }
-        }
-        return byId.values.toTypedArray()
+        return container.displayRepository.state.value.connectedDisplays
+            .mapNotNull { dm.getDisplay(it.displayId) }
+            .toTypedArray()
     }
 
-    fun selectDisplay(displayId: Int) {
-        selectedDisplayId = displayId
-        changed()
-    }
-
-    fun softKeyboardEnabled(): Boolean = userPrefs().getBoolean(KEY_SOFT_KEYBOARD, false)
-    fun autoOpenEnabled(): Boolean = userPrefs().getBoolean(KEY_MONITOR, false)
-    fun phoneScreenOff(): Boolean = userPrefs().getBoolean(KEY_PHONE_SCREEN_OFF, false)
+    fun selectDisplay(displayId: Int) = container.displayRepository.selectDisplay(displayId)
 
     fun connect() {
         if (exiting) return
-        if (wireless.selected()) {
-            wireless.connect()
-            changed()
-            return
-        }
-        if (service == null && !binding && shizukuGranted()) {
-            binding = true
-            try {
-                Shizuku.bindUserService(shizukuArgs(), shizukuConnection)
-                mainHandler.removeCallbacks(bindTimeout)
-                mainHandler.postDelayed(bindTimeout, 12_000L)
-            } catch (e: RuntimeException) {
-                binding = false
-                status = e.message ?: "Không kết nối được Shizuku."
-            }
-        }
-        changed()
+        container.tryAutoConnectPreferredBackend()
     }
 
     fun connected(binder: IBinder) {
-        binding = false
-        mainHandler.removeCallbacks(bindTimeout)
-        try {
-            val svc = IDexbDesktop.Stub.asInterface(binder)
-                ?: throw IllegalStateException("Binder không hợp lệ.")
-            service = svc
-            svc.attachOwner(clientToken)
-            val prefs = userPrefs()
-            if (prefs.contains(KEY_SOFT_KEYBOARD)) {
-                svc.setSoftKeyboard(prefs.getBoolean(KEY_SOFT_KEYBOARD, false))
-            }
-            status = ""
-            changed()
-            autoReady?.run()
-        } catch (_: Exception) {
-            service = null
-            status = "Bộ điều khiển desktop đã ngắt."
-            changed()
-        }
+        // Giữ tương thích cho legacy provider nếu được gọi
+        container.tryAutoConnectPreferredBackend()
     }
 
     fun pairComplete() {
         exiting = false
-        if (!wireless.selected()) {
-            val hadShizuku = service != null || binding
-            endSession(exiting = false)
-            if (hadShizuku) {
-                worker.execute {
-                    runCatching {
-                        Shizuku.unbindUserService(shizukuArgs(), shizukuConnection, true)
-                    }.onFailure {
-                        Log.w(TAG, "Closing previous Shizuku connection", it)
-                    }
-                }
-            }
-            service = null
-            binding = false
-            mainHandler.removeCallbacks(bindTimeout)
-            wireless.select()
-        }
-        wireless.retry()
+        container.tryAutoConnectPreferredBackend()
     }
 
     fun toggleDesktop(targetDisplayId: Int? = null, onResult: ((String) -> Unit)? = null) {
         exiting = false
-        val allScreens = screens()
-        val resolvedId = targetDisplayId
-            ?: selectedDisplayId.takeIf { id -> allScreens.any { it.displayId == id } }
-            ?: allScreens.firstOrNull()?.displayId
-            ?: -1
-        if (resolvedId <= 0 || busy) {
-            onResult?.invoke("Chưa kết nối màn hình ngoài.")
-            return
-        }
-        selectedDisplayId = resolvedId
-        if (service == null) {
-            connect()
-            onResult?.invoke("Bộ điều khiển desktop chưa sẵn sàng. Hãy ghép đôi ADB không dây trong Thiết lập.")
-            return
-        }
-        val shouldOpen = sessionOutput != resolvedId
-        busy = true
-        changed()
-        execute(resolvedId, shouldOpen) { msg ->
-            busy = false
-            changed()
-            onResult?.invoke(msg)
+        scope.launch {
+            val res = container.dexControllerRepository.toggleDesktop(targetDisplayId)
+            val msg = res.getOrElse { it.message ?: "Không thể bật/tắt One UI Desktop." }
+            mainHandler.post { onResult?.invoke(msg) }
         }
     }
 
     fun execute(displayId: Int, open: Boolean, callback: (String) -> Unit) {
-        if (exiting) return
-        val gen = generation
-        val svc = service
-        if (svc == null) {
-            callback("Bộ điều khiển desktop chưa sẵn sàng.")
-            return
-        }
-        if (open && sessionOutput != displayId) {
-            sessionOutput = displayId
-            startMonitorService()
-        }
-        worker.execute {
-            val result = try {
-                if (open) svc.openDesktop(displayId) else svc.restoreDisplay(displayId)
-            } catch (e: Exception) {
-                "Lỗi kết nối desktop: ${e.message}"
+        exiting = false
+        scope.launch {
+            val res = if (open) {
+                container.dexControllerRepository.startDesktop(displayId)
+            } else {
+                container.dexControllerRepository.stopDesktop(displayId)
             }
-            mainHandler.post {
-                if (exiting || generation != gen) return@post
-                if (result == DexbDesktopService.PRESENTATION_REQUIRED) {
-                    showDesktopPresentation(displayId, svc) { presResult ->
-                        if (exiting || generation != gen) return@showDesktopPresentation
-                        if (!presResult.startsWith("Đã mở")) {
-                            sessionEnded()
-                        } else {
-                            applyPhoneScreen()
-                        }
-                        status = presResult
-                        callback(presResult)
-                        changed()
-                    }
-                    return@post
-                }
-                if (open && result.startsWith("Đã mở")) {
-                    applyPhoneScreen()
-                } else {
-                    sessionEnded()
-                }
-                if (!open) {
-                    val pres = presentation
-                    if (pres != null && pres.output == displayId && !result.startsWith("Lỗi")) {
-                        pres.dismiss()
-                    }
-                }
-                status = result
-                callback(result)
-                changed()
-            }
-        }
-    }
-
-    private fun showDesktopPresentation(displayId: Int, svc: IDexbDesktop, callback: (String) -> Unit) {
-        val current = presentation
-        if (current != null && current.output != displayId) {
-            callback("Một màn hình khác đang dùng desktop.")
-            return
-        }
-        if (current != null) {
-            current.whenReady(callback)
-            return
-        }
-        val display = appContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)
-        if (display == null) {
-            callback("Màn hình ngoài đã ngắt.")
-            return
-        }
-        try {
-            val pres = DexbHdmiPresentation(this, display, svc)
-            presentation = pres
-            pres.whenReady(callback)
-            pres.show()
-        } catch (e: RuntimeException) {
-            presentation?.shut()
-            status = "Không mở được màn hình ngoài: ${e.message}"
-            changed()
-            callback(status)
+            val msg = res.getOrElse { it.message ?: "Thao tác One UI Desktop thất bại." }
+            mainHandler.post { callback(msg) }
         }
     }
 
     fun setSoftKeyboard(enabled: Boolean, onDone: ((String) -> Unit)? = null) {
-        val svc = service
-        if (svc == null) {
-            userPrefs().edit().putBoolean(KEY_SOFT_KEYBOARD, enabled).apply()
-            changed()
-            onDone?.invoke("")
-            return
-        }
-        worker.execute {
-            val err = try {
-                svc.setSoftKeyboard(enabled)
-            } catch (e: Exception) {
-                "Lỗi bàn phím: ${e.message}"
-            }
-            mainHandler.post {
-                if (err.isEmpty()) {
-                    userPrefs().edit().putBoolean(KEY_SOFT_KEYBOARD, enabled).apply()
-                } else {
-                    status = err
-                }
-                changed()
-                onDone?.invoke(err)
-            }
+        scope.launch {
+            val res = container.dexControllerRepository.setSoftKeyboard(enabled)
+            mainHandler.post { onDone?.invoke(res.exceptionOrNull()?.message.orEmpty()) }
         }
     }
 
     fun setAutoOpenDex(enabled: Boolean) {
-        userPrefs().edit().putBoolean(KEY_MONITOR, enabled).apply()
-        if (enabled) {
-            startMonitorService()
-        } else if (sessionOutput < 0) {
-            stopMonitorService()
+        scope.launch {
+            container.preferencesDataStore.setAutoOpenDexEnabled(enabled)
+            container.automationRepository.syncMonitorServiceState(enabled)
         }
-        changed()
     }
 
     fun setPhoneScreenOff(off: Boolean) {
-        userPrefs().edit().putBoolean(KEY_PHONE_SCREEN_OFF, off).apply()
-        applyPhoneScreen()
-        changed()
-    }
-
-    fun applyPhoneScreen() {
-        val svc = service ?: return
-        if (sessionOutput < 0) return
-        val wantOff = phoneScreenOff()
-        val gen = generation
-        worker.execute {
-            val err = try {
-                svc.setPhoneScreenOff(wantOff)
-            } catch (_: Exception) {
-                "Bộ điều khiển màn hình đã ngắt."
-            }
-            if (err.isNotEmpty()) {
-                mainHandler.post {
-                    if (generation == gen && phoneScreenOff() == wantOff && sessionOutput >= 0) {
-                        status = err
-                        Toast.makeText(appContext, err, Toast.LENGTH_LONG).show()
-                        changed()
-                    }
-                }
-            }
-        }
-    }
-
-    fun saveFallbackPortAndReconnect(portRaw: String): String? {
-        val trimmed = portRaw.trim()
-        val parsedPort = if (trimmed.isEmpty()) {
-            0
-        } else {
-            val p = trimmed.toIntOrNull()
-            if (p == null || p !in 1..65535) {
-                return "Nhập cổng từ 1 đến 65535."
-            }
-            p
-        }
-        wirelessPrefs().edit().putInt(DexbLocalAdb.KEY_CONNECTION_PORT, parsedPort).apply()
-        if (!wireless.isPaired()) {
-            status = "Hãy ghép đôi trước khi kết nối."
-            changed()
-            return status
-        }
-        pairComplete()
-        return null
-    }
-
-    fun startPairingServiceAndOpenWirelessSettings(context: Context) {
-        exiting = false
-        val pairIntent = Intent(context, DexbPairingService::class.java).setAction(DexbPairingService.ACTION_BEGIN)
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(context, pairIntent)
-            } else {
-                context.startService(pairIntent)
-            }
-        }
-        val devIntent = Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS").apply {
-            putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(devIntent) }.onFailure {
-            runCatching {
-                context.startActivity(Intent("android.settings.SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-        }
-    }
-
-    fun switchToShizuku() {
-        endSession(exiting = false)
-        wireless.useShizuku()
-        changed()
-    }
-
-    fun connectOrRequestShizuku(context: Context) {
-        if (!isShizukuRunning()) {
-            val launch = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(launch) }
-            } else {
-                Toast.makeText(context, "Chưa cài Shizuku.", Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-        if (!shizukuGranted()) {
-            runCatching { Shizuku.requestPermission(119) }
-        } else {
-            wireless.useShizuku()
-        }
+        scope.launch { container.dexControllerRepository.setPhoneScreenOff(off) }
     }
 
     fun requestAddQuickTile(activity: Activity) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val sbm = activity.getSystemService(StatusBarManager::class.java)
-            sbm.requestAddTileService(
-                ComponentName(activity, DexbQuickTileService::class.java),
-                "Desktop One UI",
-                Icon.createWithResource(activity, R.drawable.ic_dexb_desktop),
-                activity.mainExecutor
-            ) { resultCode ->
-                if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
-                    resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
-                ) {
-                    Toast.makeText(activity, "Đã thêm ô Desktop One UI vào Cài đặt nhanh.", Toast.LENGTH_SHORT).show()
-                }
-            }
-        } else {
-            Toast.makeText(
-                activity,
-                "Kéo Cài đặt nhanh xuống → bấm biểu tượng Sửa (bút chì) để thêm ô 'Desktop One UI'.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    fun sessionEnded() {
-        sessionOutput = -1
-        if (!autoOpenEnabled()) {
-            stopMonitorService()
+        container.settingsRepository.requestAddQuickSettingsTile { msg ->
+            mainHandler.post { Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
         }
     }
 
     fun endSession(exiting: Boolean) {
-        generation++
-        if (exiting) {
-            this.exiting = true
-        }
-        sessionEnded()
-        if (exiting) {
-            stopMonitorService()
-            runCatching { appContext.stopService(Intent(appContext, DexbPairingService::class.java)) }
-        }
-        presentation?.let {
-            runCatching { it.dismiss() }
-            presentation = null
-        }
-        val svc = service
-        if (svc != null) {
-            worker.execute {
-                runCatching { svc.endSession() }
+        if (exiting) this.exiting = true
+        scope.launch {
+            container.dexControllerRepository.endSession(exiting = exiting)
+            if (exiting) {
+                container.wirelessAdbRepository.disconnect()
             }
         }
-        if (exiting && wireless.selected()) {
-            wireless.cancel()
-        }
-        status = ""
-        changed()
-    }
-
-    private fun startMonitorService() {
-        val intent = Intent(appContext, DexbMonitorService::class.java)
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(appContext, intent)
-            } else {
-                appContext.startService(intent)
-            }
-        }
-    }
-
-    private fun stopMonitorService() {
-        runCatching { appContext.stopService(Intent(appContext, DexbMonitorService::class.java)) }
     }
 
     fun requestTileToggleWhenReady() {
         exiting = false
         tileTogglePending = true
         connect()
-        tryConsumeTileToggle()
-    }
-
-    private fun tryConsumeTileToggle() {
-        if (!tileTogglePending) return
-        val allScreens = screens()
-        if (allScreens.isEmpty()) {
-            tileTogglePending = false
-            return
-        }
-        val targetId = selectedDisplayId.takeIf { id -> allScreens.any { it.displayId == id } }
-            ?: allScreens.first().displayId
-        if (service != null && targetId > 0 && !busy) {
-            tileTogglePending = false
-            mainHandler.post {
-                toggleDesktop(targetId) { msg ->
-                    if (msg.isNotBlank()) {
-                        Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        }
     }
 
     fun changed() {
-        val dispList = screens()
-        var chosen: Display? = null
-        for (d in dispList) {
-            if (d.displayId == selectedDisplayId || d.displayId == sessionOutput) {
-                chosen = d
-                if (d.displayId == selectedDisplayId) break
-            }
-        }
-        if (chosen == null && dispList.size == 1) {
-            chosen = dispList[0]
-        }
-        selectedDisplayId = chosen?.displayId ?: -1
-
-        val summaries = dispList.map { d ->
-            val m = d.mode
-            val isWireless = com.flipafk.hub.data.CoverAppLauncher.isWirelessOrMirrorDisplay(d)
-            DexbScreenSummary(
-                displayId = d.displayId,
-                name = d.name ?: "Màn hình #${d.displayId}",
-                width = m.physicalWidth,
-                height = m.physicalHeight,
-                refreshHz = Math.round(d.refreshRate),
-                isWireless = isWireless
-            )
-        }
-
-        _uiState.value = DexbUiState(
-            isConnected = service != null,
-            isBinding = binding,
-            isBusy = busy,
-            useWirelessAdb = wireless.selected(),
-            isWirelessPaired = wireless.isPaired(),
-            isShizukuRunning = isShizukuRunning(),
-            isShizukuGranted = shizukuGranted(),
-            savedConnectionPort = wirelessPrefs().getInt(DexbLocalAdb.KEY_CONNECTION_PORT, 0),
-            sessionOutputId = sessionOutput,
-            selectedDisplayId = selectedDisplayId,
-            screens = summaries,
-            softKeyboardEnabled = softKeyboardEnabled(),
-            autoOpenDexEnabled = autoOpenEnabled(),
-            phoneScreenOffEnabled = phoneScreenOff(),
-            statusMessage = status
-        )
-
-        DexbQuickTileService.refresh(appContext)
-        if (tileTogglePending) {
-            tryConsumeTileToggle()
-        }
+        container.displayRepository.refreshDisplays()
     }
 
     companion object {
-        private const val TAG = "PixdeskDexbEngine"
-        private const val PREFS_USER = "dexb_user"
-        private const val KEY_SOFT_KEYBOARD = "softKeyboard"
-        private const val KEY_MONITOR = "monitor"
-        private const val KEY_PHONE_SCREEN_OFF = "phoneScreenOff"
-
         @Volatile
         private var instance: DexbEngineManager? = null
 

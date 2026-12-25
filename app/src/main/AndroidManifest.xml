@@ -104,22 +104,43 @@
             android:turnScreenOn="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|keyboardHidden" />
 
-        <!-- Activity Desktop PC chuẩn Samsung DeX chạy làm lớp đáy (SECONDARY_HOME) trên Màn hình rời (HDMI / USB-C / TV) -->
+        <!-- Activity Desktop dự phòng (đã bỏ SECONDARY_HOME để không tranh chấp với Samsung One UI SecondaryLauncher trên Trusted VirtualDisplay 0x20541) -->
         <activity
             android:name=".dex.DexDesktopActivity"
-            android:exported="true"
+            android:exported="false"
             android:label="Pixdesk DeX Desktop"
             android:launchMode="singleTask"
             android:taskAffinity=".dex_desktop"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.SECONDARY_HOME" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode" />
+
+        <!-- ContentProvider nhận Binder đặc quyền UID 2000 từ DexB Personal 2.0 (WirelessShellBootstrap) -->
+        <provider
+            android:name="vn.chrelay.dexbpersonal2.core.ipc.WirelessBinderProvider"
+            android:authorities="${applicationId}.dexb2.wireless"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
+        <!-- Dịch vụ ghép đôi Wireless ADB qua Notification RemoteInput (DexB Personal 2.0) -->
+        <service
+            android:name="vn.chrelay.dexbpersonal2.feature.wirelessadb.service.WirelessPairingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Wireless debugging local ADB pairing via notification RemoteInput for DexB Personal 2.0" />
+        </service>
+
+        <!-- Dịch vụ giám sát màn hình ngoài & thực thi quy tắc Tự động hóa (DexB Personal 2.0) -->
+        <service
+            android:name="vn.chrelay.dexbpersonal2.feature.automation.service.DisplayMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Monitor external displays and execute DexB Personal 2.0 automation rules" />
+        </service>
 
         <!-- ContentProvider nhận Binder đặc quyền UID 2000 từ DexbWirelessController (Local Wireless ADB app_process) -->
         <provider

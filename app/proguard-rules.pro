@@ -1,6 +1,10 @@
-# Giữ nguyên toàn bộ lớp của Pixdesk (bao gồm DexB One UI Engine chạy qua app_process, DTO Gemini REST, CoverTaskGuard, QuickPanel, Keystore)
+# Giữ nguyên toàn bộ lớp của Pixdesk & DexB Personal 2.0 (bao gồm IPC app_process UID 2000, Room, DataStore, DTO Gemini REST, CoverTaskGuard, QuickPanel, Keystore)
 -keep class com.flipafk.hub.** { *; }
 -keep class com.flipafk.hub.dexb.** { *; }
+-keep class vn.chrelay.dexbpersonal2.** { *; }
+-keep class vn.chrelay.dexbpersonal2.core.ipc.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-dontwarn androidx.room.**
 -keep class rikka.shizuku.** { *; }
 -dontwarn rikka.**
 -keep class moe.shizuku.** { *; }

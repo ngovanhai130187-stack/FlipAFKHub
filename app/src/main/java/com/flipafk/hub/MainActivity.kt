@@ -206,11 +206,11 @@ class MainActivity : ComponentActivity() {
                 runCatching { foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this) }
                 runCatching { DexPeripheralManager.start(applicationContext) }
                 runCatching { ExternalDisplayManager.start(applicationContext) }
-                runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+                // DexB Personal 2.0: dùng duy nhất 1 ngăn xếp Wireless ADB thống nhất (không cho WirelessAdbEngine tranh chấp 127.0.0.1!)
                 runCatching {
-                    val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
-                    dexb.exiting = false
-                    dexb.connect()
+                    val dexb2 = vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext)
+                    dexb2.registerForegroundActivity(this)
+                    dexb2.tryAutoConnectPreferredBackend()
                 }
             }
             runCatching { refreshDisplayAndRouting(force = true) }
@@ -472,6 +472,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Không gọi lại configureCoverWindowEdgeToEdge trên mỗi onResume -> loại bỏ hoàn toàn hiện tượng giật/chớp khung khi mở & thoát app!
         CoverAppLauncher.registerForegroundActivity(this)
+        runCatching { vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext).registerForegroundActivity(this) }
         runCatching { DeviceFoldStateMachine.evaluateNow("main_resume") }
         if (displayProfileState.value?.isCompactCover != true &&
             DeviceFoldStateMachine.state.value.mode == DeviceFoldMode.UNFOLDED_NORMAL
@@ -495,11 +496,10 @@ class MainActivity : ComponentActivity() {
         runCatching { displayManager.registerDisplayListener(displayListener, mainHandler) }
         val isEnabled = AppRepository.settingsFlow.value.pixdeskEnabled
         if (isEnabled) {
-            runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
             runCatching {
-                val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
-                dexb.exiting = false
-                dexb.connect()
+                val dexb2 = vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext)
+                dexb2.registerForegroundActivity(this)
+                dexb2.tryAutoConnectPreferredBackend()
             }
         }
         runCatching { refreshDisplayAndRouting(force = true) }

@@ -1,0 +1,567 @@
+package vn.chrelay.dexbpersonal2.feature.dex.data
+
+import android.app.Activity
+import android.content.Context
+import android.os.Binder
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopPresentationHost
+import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
+import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
+import vn.chrelay.dexbpersonal2.core.ipc.ShellOpenOutcome
+import vn.chrelay.dexbpersonal2.core.ipc.ShellPresentOutcome
+import vn.chrelay.dexbpersonal2.core.model.ControllerSessionInfo
+import vn.chrelay.dexbpersonal2.core.model.DexSessionDiagnostics
+import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
+import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
+import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
+import vn.chrelay.dexbpersonal2.feature.display.data.ExternalDisplayRepository
+import vn.chrelay.dexbpersonal2.feature.monitor.data.SystemMonitorRepository
+import vn.chrelay.dexbpersonal2.feature.shizuku.data.ShizukuRepository
+import vn.chrelay.dexbpersonal2.feature.wirelessadb.data.WirelessAdbRepository
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
+
+data class DexControllerSnapshot(
+    val verifiedMode: VerifiedDexMode = VerifiedDexMode.NO_DISPLAY,
+    val activeOutputDisplayId: Int = -1,
+    val activeVirtualDisplayId: Int = -1,
+    val controllerInfo: ControllerSessionInfo = ControllerSessionInfo(PrivilegeBackend.WIRELESS_ADB),
+    val softKeyboardEnabled: Boolean = false,
+    val phoneScreenOffEnabled: Boolean = false,
+    val preferVirtualPresentation: Boolean = false,
+    val isBusy: Boolean = false,
+    val diagnostics: DexSessionDiagnostics = DexSessionDiagnostics(),
+    val statusMessage: String = "",
+    val lastError: String? = null
+) {
+    val isControllerReady: Boolean
+        get() = controllerInfo.verifiedAlive
+
+    val isDesktopRunning: Boolean
+        get() = verifiedMode.isDesktopActive && activeOutputDisplayId > 0
+}
+
+interface DexControllerRepository {
+    val state: StateFlow<DexControllerSnapshot>
+    fun registerForegroundActivity(activity: Activity?)
+    suspend fun startDesktop(displayId: Int? = null, forceVirtual: Boolean? = null): Result<String>
+    suspend fun stopDesktop(displayId: Int? = null): Result<String>
+    suspend fun toggleDesktop(displayId: Int? = null): Result<String>
+    suspend fun setSoftKeyboard(enabled: Boolean): Result<Unit>
+    suspend fun setPhoneScreenOff(off: Boolean): Result<Unit>
+    suspend fun setPreferVirtualPresentation(prefer: Boolean)
+    suspend fun refreshVerifiedState(): DexSessionDiagnostics
+    suspend fun endSession(exiting: Boolean)
+}
+
+class DexControllerRepositoryImpl(
+    private val context: Context,
+    private val preferencesDataStore: DexbPreferencesDataStore,
+    private val wirelessAdbRepository: WirelessAdbRepository,
+    private val shizukuRepository: ShizukuRepository,
+    private val displayRepository: ExternalDisplayRepository,
+    private val monitorRepository: SystemMonitorRepository
+) : DexControllerRepository {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ipcWorker = Executors.newSingleThreadExecutor()
+    private val ownerToken: IBinder = Binder()
+
+    private val _state = MutableStateFlow(DexControllerSnapshot())
+    override val state: StateFlow<DexControllerSnapshot> = _state.asStateFlow()
+
+    @Volatile
+    private var activeService: IDesktop? = null
+    @Volatile
+    private var activePresentation: DesktopPresentationHost? = null
+    @Volatile
+    private var foregroundActivityRef: WeakReference<Activity>? = null
+
+    init {
+        scope.launch {
+            combine(
+                preferencesDataStore.preferencesFlow,
+                wirelessAdbRepository.verifiedController,
+                shizukuRepository.verifiedController,
+                displayRepository.state
+            ) { prefs, adbSvc, shiSvc, dispState ->
+                QuadState(prefs, adbSvc, shiSvc, dispState)
+            }.collect { (prefs, adbSvc, shiSvc, dispState) ->
+                val adbAlive = adbSvc != null && runCatching { adbSvc.asBinder().pingBinder() }.getOrDefault(false)
+                val shiAlive = shiSvc != null && runCatching { shiSvc.asBinder().pingBinder() }.getOrDefault(false)
+
+                val chosenBackend: PrivilegeBackend
+                val chosenService: IDesktop?
+                if (prefs.preferredBackend == PrivilegeBackend.WIRELESS_ADB) {
+                    if (adbAlive) {
+                        chosenBackend = PrivilegeBackend.WIRELESS_ADB
+                        chosenService = adbSvc
+                    } else if (shiAlive) {
+                        chosenBackend = PrivilegeBackend.SHIZUKU
+                        chosenService = shiSvc
+                    } else {
+                        chosenBackend = PrivilegeBackend.WIRELESS_ADB
+                        chosenService = null
+                    }
+                } else {
+                    if (shiAlive) {
+                        chosenBackend = PrivilegeBackend.SHIZUKU
+                        chosenService = shiSvc
+                    } else if (adbAlive) {
+                        chosenBackend = PrivilegeBackend.WIRELESS_ADB
+                        chosenService = adbSvc
+                    } else {
+                        chosenBackend = PrivilegeBackend.SHIZUKU
+                        chosenService = null
+                    }
+                }
+
+                val controllerChanged = chosenService !== activeService
+                activeService = chosenService
+                if (controllerChanged && chosenService != null) {
+                    runCatching {
+                        chosenService.attachOwner(ownerToken)
+                        chosenService.setSoftKeyboard(prefs.softKeyboardEnabled)
+                    }
+                }
+
+                val hasDisplays = dispState.connectedDisplays.isNotEmpty()
+                val curOutput = _state.value.activeOutputDisplayId
+                val outputStillPresent = curOutput > 0 && dispState.connectedDisplays.any { it.displayId == curOutput }
+                if (curOutput > 0 && !outputStillPresent) {
+                    dismissPresentationSafe()
+                }
+
+                val adbSnap = wirelessAdbRepository.state.value
+                val shiSnap = shizukuRepository.state.value
+                val controllerInfo = ControllerSessionInfo(
+                    backend = chosenBackend,
+                    verifiedAlive = chosenService != null,
+                    uid = if (chosenBackend == PrivilegeBackend.SHIZUKU) shiSnap.shizukuUid else if (chosenService != null) 2000 else -1,
+                    pid = _state.value.diagnostics.controllerPid,
+                    port = if (chosenBackend == PrivilegeBackend.WIRELESS_ADB) adbSnap.activePort else 0,
+                    connectedSinceMs = if (chosenBackend == PrivilegeBackend.WIRELESS_ADB) adbSnap.connectedSinceMs else shiSnap.connectedSinceMs,
+                    lastError = if (chosenBackend == PrivilegeBackend.WIRELESS_ADB) adbSnap.lastError else shiSnap.lastError
+                )
+
+                _state.update { cur ->
+                    val nextMode = when {
+                        cur.isBusy -> cur.verifiedMode
+                        !hasDisplays -> VerifiedDexMode.NO_DISPLAY
+                        chosenService == null -> VerifiedDexMode.MIRRORING_ONLY
+                        !outputStillPresent && cur.verifiedMode.isDesktopActive -> VerifiedDexMode.MIRRORING_ONLY
+                        cur.verifiedMode == VerifiedDexMode.NO_DISPLAY -> VerifiedDexMode.MIRRORING_ONLY
+                        else -> cur.verifiedMode
+                    }
+                    cur.copy(
+                        verifiedMode = nextMode,
+                        activeOutputDisplayId = if (outputStillPresent) cur.activeOutputDisplayId else -1,
+                        activeVirtualDisplayId = if (outputStillPresent) cur.activeVirtualDisplayId else -1,
+                        controllerInfo = controllerInfo,
+                        softKeyboardEnabled = prefs.softKeyboardEnabled,
+                        phoneScreenOffEnabled = prefs.phoneScreenOffEnabled,
+                        preferVirtualPresentation = prefs.preferVirtualPresentation
+                    )
+                }
+
+                if (controllerChanged && chosenService != null && hasDisplays) {
+                    refreshVerifiedState()
+                }
+            }
+        }
+    }
+
+    private data class QuadState(
+        val prefs: vn.chrelay.dexbpersonal2.core.datastore.DexbPreferences,
+        val adbSvc: IDesktop?,
+        val shiSvc: IDesktop?,
+        val dispState: vn.chrelay.dexbpersonal2.feature.display.data.ExternalDisplaySnapshot
+    )
+
+    override fun registerForegroundActivity(activity: Activity?) {
+        foregroundActivityRef = activity?.let { WeakReference(it) }
+    }
+
+    private fun resolveTargetDisplayId(explicitId: Int?): Int {
+        val snap = displayRepository.state.value
+        return explicitId?.takeIf { id -> snap.connectedDisplays.any { it.displayId == id } }
+            ?: snap.selectedDisplay?.displayId
+            ?: -1
+    }
+
+    override suspend fun startDesktop(displayId: Int?, forceVirtual: Boolean?): Result<String> =
+        withContext(Dispatchers.IO) {
+            val targetId = resolveTargetDisplayId(displayId)
+            val displayInfo = displayRepository.state.value.connectedDisplays.firstOrNull { it.displayId == targetId }
+            if (targetId <= 0 || displayInfo == null) {
+                val msg = "Chưa có màn hình ngoài (HDMI / USB-C / TV Smart View) đang kết nối."
+                _state.update { it.copy(verifiedMode = VerifiedDexMode.NO_DISPLAY, statusMessage = msg, lastError = msg) }
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
+
+            val svc = activeService
+            if (svc == null || !runCatching { svc.asBinder().pingBinder() }.getOrDefault(false)) {
+                val msg = "Bộ điều khiển UID 2000 chưa kết nối — màn hình đang ở chế độ phản chiếu. Hãy kết nối Wireless ADB hoặc Shizuku trước."
+                _state.update {
+                    it.copy(
+                        verifiedMode = VerifiedDexMode.MIRRORING_ONLY,
+                        statusMessage = msg,
+                        lastError = msg
+                    )
+                }
+                monitorRepository.recordEvent("DexController", DiagnosticSeverity.WARN, "Chưa có quyền UID 2000", msg)
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
+
+            _state.update {
+                it.copy(
+                    isBusy = true,
+                    verifiedMode = VerifiedDexMode.STARTING,
+                    statusMessage = "Đang khởi chạy One UI Desktop trên ${displayInfo.name} (#$targetId)…",
+                    lastError = null
+                )
+            }
+
+            val savedProfile = displayRepository.getSavedProfile(displayInfo.uniqueKey)
+            val useVirtualFirst = forceVirtual
+                ?: (savedProfile?.preferVirtualPresentation == true || _state.value.preferVirtualPresentation)
+
+            val outcomeResult: Result<Pair<VerifiedDexMode, String>> = try {
+                if (useVirtualFirst) {
+                    launchViaVirtualPresentation(targetId, svc)
+                } else {
+                    val rawOpen = svc.openDesktop(targetId)
+                    when (val parsed = ShellDesktopProtocol.parseOpenResult(rawOpen)) {
+                        is ShellOpenOutcome.DirectActive -> {
+                            Result.success(
+                                VerifiedDexMode.DEX_ACTIVE_DIRECT to
+                                    "Đã mở One UI Desktop trực tiếp trên #${parsed.displayId} (${parsed.topComponent.ifBlank { "SecondaryLauncher" }})."
+                            )
+                        }
+                        is ShellOpenOutcome.PresentationRequired -> {
+                            monitorRepository.recordEvent(
+                                "DexController",
+                                DiagnosticSeverity.INFO,
+                                "Tự chuyển sang Trusted VirtualDisplay 0x20541",
+                                "Màn hình #$targetId không host task trực tiếp (${parsed.reason}) → mở Presentation."
+                            )
+                            launchViaVirtualPresentation(targetId, svc)
+                        }
+                        is ShellOpenOutcome.Error -> {
+                            Result.failure(IllegalStateException(parsed.message))
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+
+            if (outcomeResult.isSuccess) {
+                val (verifiedMode, successMsg) = outcomeResult.getOrThrow()
+                val diag = queryDiagnosticsSafe(svc, targetId)
+                if (_state.value.phoneScreenOffEnabled) {
+                    runCatching { svc.setPhoneScreenOff(true) }
+                }
+                runCatching { svc.setSoftKeyboard(_state.value.softKeyboardEnabled) }
+
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        verifiedMode = verifiedMode,
+                        activeOutputDisplayId = targetId,
+                        activeVirtualDisplayId = diag.virtualDisplayId,
+                        diagnostics = diag,
+                        statusMessage = successMsg,
+                        lastError = null
+                    )
+                }
+                displayRepository.updateDisplayCapabilities(targetId, diag.canHostTasks, diag.windowingMode)
+                monitorRepository.refreshHealth(diag.routedInputs, diag.controllerUid, diag.controllerPid)
+                monitorRepository.recordSessionLog(
+                    displayId = targetId,
+                    displayName = displayInfo.name,
+                    connectionType = displayInfo.connectionType.labelVi,
+                    sessionMode = verifiedMode.labelVi,
+                    controllerBackend = _state.value.controllerInfo.backend.labelVi,
+                    success = true,
+                    detail = successMsg
+                )
+                monitorRepository.recordEvent("DexController", DiagnosticSeverity.INFO, "One UI Desktop đã xác minh", successMsg)
+                Result.success(successMsg)
+            } else {
+                val errMsg = outcomeResult.exceptionOrNull()?.message ?: "Không thể khởi chạy One UI Desktop."
+                dismissPresentationSafe()
+                val diag = queryDiagnosticsSafe(svc, targetId)
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        verifiedMode = VerifiedDexMode.MIRRORING_ONLY,
+                        activeOutputDisplayId = -1,
+                        activeVirtualDisplayId = -1,
+                        diagnostics = diag,
+                        statusMessage = errMsg,
+                        lastError = errMsg
+                    )
+                }
+                monitorRepository.recordSessionLog(
+                    displayId = targetId,
+                    displayName = displayInfo.name,
+                    connectionType = displayInfo.connectionType.labelVi,
+                    sessionMode = VerifiedDexMode.MIRRORING_ONLY.labelVi,
+                    controllerBackend = _state.value.controllerInfo.backend.labelVi,
+                    success = false,
+                    detail = errMsg
+                )
+                monitorRepository.recordEvent("DexController", DiagnosticSeverity.ERROR, "Khởi chạy DeX thất bại", errMsg)
+                Result.failure(IllegalStateException(errMsg))
+            }
+        }
+
+    private suspend fun launchViaVirtualPresentation(
+        displayId: Int,
+        svc: IDesktop
+    ): Result<Pair<VerifiedDexMode, String>> {
+        val physicalDisplay = displayRepository.getPhysicalDisplay(displayId)
+            ?: return Result.failure(IllegalStateException("Màn hình ngoài #$displayId đã ngắt."))
+
+        return suspendCancellableCoroutine { cont ->
+            mainHandler.post {
+                val existing = activePresentation
+                if (existing != null && existing.outputDisplayId == displayId) {
+                    existing.whenReady { out ->
+                        if (cont.isActive) cont.resume(mapPresentOutcome(out))
+                    }
+                    return@post
+                }
+                dismissPresentationSafe()
+
+                val created = DesktopPresentationHost.showWithFallback(
+                    appContext = context,
+                    foregroundActivity = foregroundActivityRef?.get(),
+                    display = physicalDisplay,
+                    controller = svc,
+                    worker = ipcWorker,
+                    mainHandler = mainHandler,
+                    onClosed = { closedId ->
+                        if (activePresentation?.outputDisplayId == closedId) {
+                            activePresentation = null
+                        }
+                        if (_state.value.activeOutputDisplayId == closedId) {
+                            _state.update { cur ->
+                                cur.copy(
+                                    activeOutputDisplayId = -1,
+                                    activeVirtualDisplayId = -1,
+                                    verifiedMode = if (displayRepository.state.value.connectedDisplays.isNotEmpty()) {
+                                        VerifiedDexMode.MIRRORING_ONLY
+                                    } else {
+                                        VerifiedDexMode.NO_DISPLAY
+                                    }
+                                )
+                            }
+                        }
+                    }
+                )
+                if (created.isFailure) {
+                    val ex = created.exceptionOrNull()
+                    if (cont.isActive) {
+                        cont.resume(
+                            Result.failure(
+                                IllegalStateException(
+                                    "Không thể mở cửa sổ Presentation trên #$displayId: ${ex?.message ?: ex?.javaClass?.simpleName}"
+                                )
+                            )
+                        )
+                    }
+                    return@post
+                }
+                val host = created.getOrThrow()
+                activePresentation = host
+                host.whenReady { out ->
+                    if (cont.isActive) cont.resume(mapPresentOutcome(out))
+                }
+            }
+        }
+    }
+
+    private fun mapPresentOutcome(outcome: ShellPresentOutcome): Result<Pair<VerifiedDexMode, String>> {
+        return when (outcome) {
+            is ShellPresentOutcome.VirtualActive -> {
+                val comp = outcome.topComponent.ifBlank { "SecondaryLauncher" }
+                Result.success(
+                    VerifiedDexMode.DEX_ACTIVE_VIRTUAL to
+                        "Đã xác minh One UI Desktop trên Trusted VirtualDisplay #${outcome.virtualDisplayId} ($comp)."
+                )
+            }
+            is ShellPresentOutcome.Error -> Result.failure(IllegalStateException(outcome.message))
+        }
+    }
+
+    override suspend fun stopDesktop(displayId: Int?): Result<String> = withContext(Dispatchers.IO) {
+        val targetId = displayId
+            ?: _state.value.activeOutputDisplayId.takeIf { it > 0 }
+            ?: resolveTargetDisplayId(null)
+        _state.update { it.copy(isBusy = true, verifiedMode = VerifiedDexMode.STOPPING) }
+
+        dismissPresentationSafe()
+        val svc = activeService
+        val reply = if (svc != null && targetId > 0) {
+            runCatching { svc.restoreDisplay(targetId) }.getOrElse { "Lỗi khôi phục: ${it.message}" }
+        } else {
+            "Đã đóng phiên One UI Desktop."
+        }
+        val hasDisplays = displayRepository.state.value.connectedDisplays.isNotEmpty()
+        val diag = if (svc != null && targetId > 0) queryDiagnosticsSafe(svc, targetId) else DexSessionDiagnostics()
+
+        _state.update {
+            it.copy(
+                isBusy = false,
+                verifiedMode = if (hasDisplays) VerifiedDexMode.MIRRORING_ONLY else VerifiedDexMode.NO_DISPLAY,
+                activeOutputDisplayId = -1,
+                activeVirtualDisplayId = -1,
+                diagnostics = diag,
+                statusMessage = reply,
+                lastError = null
+            )
+        }
+        monitorRepository.recordEvent("DexController", DiagnosticSeverity.INFO, "Đã dừng phiên DeX", reply)
+        Result.success(reply)
+    }
+
+    override suspend fun toggleDesktop(displayId: Int?): Result<String> {
+        val targetId = resolveTargetDisplayId(displayId)
+        val currentlyActiveOnTarget = _state.value.isDesktopRunning && _state.value.activeOutputDisplayId == targetId
+        return if (currentlyActiveOnTarget) {
+            stopDesktop(targetId)
+        } else {
+            startDesktop(targetId)
+        }
+    }
+
+    override suspend fun setSoftKeyboard(enabled: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        preferencesDataStore.setSoftKeyboardEnabled(enabled)
+        val svc = activeService ?: return@withContext Result.success(Unit)
+        val err = runCatching { svc.setSoftKeyboard(enabled) }.getOrElse { it.message.orEmpty() }
+        if (err.isBlank()) {
+            _state.update { it.copy(softKeyboardEnabled = enabled, statusMessage = if (enabled) "Đã bật bàn phím ảo trên DeX" else "Đã tắt bàn phím ảo khi gắn phím cứng") }
+            Result.success(Unit)
+        } else {
+            _state.update { it.copy(lastError = err, statusMessage = err) }
+            Result.failure(IllegalStateException(err))
+        }
+    }
+
+    override suspend fun setPhoneScreenOff(off: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        preferencesDataStore.setPhoneScreenOffEnabled(off)
+        val svc = activeService ?: return@withContext Result.success(Unit)
+        if (!_state.value.isDesktopRunning && off) {
+            _state.update { it.copy(phoneScreenOffEnabled = true, statusMessage = "Đã lưu: sẽ tự tắt màn hình điện thoại ngay khi One UI Desktop chạy.") }
+            return@withContext Result.success(Unit)
+        }
+        val err = runCatching { svc.setPhoneScreenOff(off) }.getOrElse { it.message.orEmpty() }
+        if (err.isBlank()) {
+            _state.update { it.copy(phoneScreenOffEnabled = off, statusMessage = if (off) "Đã tắt tấm nền điện thoại" else "Đã bật lại màn hình điện thoại") }
+            Result.success(Unit)
+        } else {
+            _state.update { it.copy(lastError = err, statusMessage = err) }
+            Result.failure(IllegalStateException(err))
+        }
+    }
+
+    override suspend fun setPreferVirtualPresentation(prefer: Boolean) {
+        preferencesDataStore.setPreferVirtualPresentation(prefer)
+        _state.update { it.copy(preferVirtualPresentation = prefer) }
+    }
+
+    override suspend fun refreshVerifiedState(): DexSessionDiagnostics = withContext(Dispatchers.IO) {
+        displayRepository.refreshDisplays()
+        val targetId = resolveTargetDisplayId(null)
+        val svc = activeService
+        if (svc == null || !runCatching { svc.asBinder().pingBinder() }.getOrDefault(false)) {
+            val empty = DexSessionDiagnostics(note = "Chưa có kết nối UID 2000 được xác minh.")
+            _state.update {
+                it.copy(
+                    verifiedMode = if (targetId > 0) VerifiedDexMode.MIRRORING_ONLY else VerifiedDexMode.NO_DISPLAY,
+                    diagnostics = empty
+                )
+            }
+            return@withContext empty
+        }
+
+        val diag = queryDiagnosticsSafe(svc, targetId)
+        val modeNow = when {
+            targetId <= 0 -> VerifiedDexMode.NO_DISPLAY
+            diag.sessionKind == "VIRTUAL_0x20541" && diag.virtualDisplayId > 0 -> VerifiedDexMode.DEX_ACTIVE_VIRTUAL
+            diag.sessionKind == "DIRECT_FREEFORM" || diag.windowingMode == "freeform" -> VerifiedDexMode.DEX_ACTIVE_DIRECT
+            else -> VerifiedDexMode.MIRRORING_ONLY
+        }
+        _state.update {
+            it.copy(
+                verifiedMode = modeNow,
+                activeOutputDisplayId = if (modeNow.isDesktopActive) targetId else -1,
+                activeVirtualDisplayId = diag.virtualDisplayId,
+                diagnostics = diag,
+                controllerInfo = it.controllerInfo.copy(
+                    uid = diag.controllerUid.takeIf { u -> u >= 0 } ?: it.controllerInfo.uid,
+                    pid = diag.controllerPid.takeIf { p -> p > 0 } ?: it.controllerInfo.pid
+                )
+            )
+        }
+        if (targetId > 0) {
+            displayRepository.updateDisplayCapabilities(targetId, diag.canHostTasks, diag.windowingMode)
+        }
+        monitorRepository.refreshHealth(diag.routedInputs, diag.controllerUid, diag.controllerPid)
+        diag
+    }
+
+    override suspend fun endSession(exiting: Boolean) = withContext(Dispatchers.IO) {
+        dismissPresentationSafe()
+        val svc = activeService
+        if (svc != null) {
+            runCatching {
+                if (exiting) svc.destroy() else svc.endSession()
+            }
+        }
+        _state.update {
+            it.copy(
+                isBusy = false,
+                activeOutputDisplayId = -1,
+                activeVirtualDisplayId = -1,
+                verifiedMode = if (displayRepository.state.value.connectedDisplays.isNotEmpty()) {
+                    VerifiedDexMode.MIRRORING_ONLY
+                } else {
+                    VerifiedDexMode.NO_DISPLAY
+                }
+            )
+        }
+    }
+
+    private fun queryDiagnosticsSafe(svc: IDesktop, displayId: Int): DexSessionDiagnostics {
+        return runCatching {
+            ShellDesktopProtocol.parseDiagnosticsJson(svc.getDiagnostics(displayId))
+        }.getOrDefault(DexSessionDiagnostics(displayId = displayId))
+    }
+
+    private fun dismissPresentationSafe() {
+        val current = activePresentation ?: return
+        activePresentation = null
+        mainHandler.post {
+            runCatching { current.dismiss() }
+        }
+    }
+}

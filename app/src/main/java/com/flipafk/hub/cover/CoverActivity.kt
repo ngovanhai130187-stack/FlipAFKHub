@@ -156,11 +156,11 @@ class CoverActivity : ComponentActivity() {
             runCatching { foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this) }
             runCatching { DexPeripheralManager.start(applicationContext) }
             runCatching { WirelessAdbEngine.init(applicationContext) }
-            runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+            // DexB Personal 2.0: không chạy song song WirelessAdbEngine.tryAutoReconnectAsync tránh tranh chấp cổng 127.0.0.1!
             runCatching {
-                val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
-                dexb.exiting = false
-                dexb.connect()
+                val dexb2 = vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext)
+                dexb2.registerForegroundActivity(this)
+                dexb2.tryAutoConnectPreferredBackend()
             }
             runCatching { refreshProfile(force = true) }
             runCatching { applyCoverOrientationPolicy(initialSettings.coverAutoRotateEnabled, initialSettings.coverRotationDegrees) }
@@ -285,6 +285,7 @@ class CoverActivity : ComponentActivity() {
         super.onResume()
         // KHÔNG gọi lại configureFullFrameSquareCoverWindow() trong onResume -> chống giựt khung SurfaceFlinger khi mở/đóng app!
         CoverAppLauncher.registerForegroundActivity(this)
+        runCatching { vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext).registerForegroundActivity(this) }
         PixdeskAutoUpdater.resumePendingInstallIfPermitted(this)
         PixdeskAutoUpdater.checkForUpdatesAsync(force = false)
         CoverSessionStore.markPixdeskCoverActive()
@@ -305,7 +306,11 @@ class CoverActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         runCatching { displayManager.registerDisplayListener(displayListener, mainHandler) }
-        runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+        runCatching {
+            val dexb2 = vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext)
+            dexb2.registerForegroundActivity(this)
+            dexb2.tryAutoConnectPreferredBackend()
+        }
         runCatching { refreshProfile(force = true) }
         val latest = runCatching { appRepository.loadPixdeskSettings() }.getOrDefault(com.flipafk.hub.model.PixdeskSettings())
         runCatching { applyCoverOrientationPolicy(latest.coverAutoRotateEnabled, latest.coverRotationDegrees) }

@@ -1,0 +1,278 @@
+package vn.chrelay.dexbpersonal2.core.ipc
+
+import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.content.ComponentName
+import android.graphics.Point
+import android.graphics.Rect
+import android.os.IBinder
+import android.os.SystemClock
+import android.util.Log
+import android.view.Display
+import androidx.annotation.Keep
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
+/**
+ * Điều phối cửa sổ trên màn hình One UI Desktop (`UID 2000`):
+ * - Chuẩn hóa màn hình đa nhiệm (`RecentsActivity`) sang fullscreen tránh vỡ bố cục.
+ * - Quản lý `immersive.navigation` khi cửa sổ freeform phóng toàn màn hình.
+ * - Ép bàn phím ảo hiển thị đúng trên màn hình Desktop (`DISPLAY_IME_POLICY_LOCAL = 0`)
+ *   và khôi phục toàn bộ cài đặt nguyên tử khi kết thúc phiên.
+ */
+@Keep
+@SuppressLint("PrivateApi")
+class DesktopWindowOrchestrator(
+    private val runCommand: (Array<String>) -> String,
+    private val display: Display
+) {
+    private val displayId: Int = display.displayId
+    private val worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private val overviewComponent = ComponentName(
+        "com.sec.android.app.launcher",
+        "com.android.quickstep.RecentsActivity"
+    )
+
+    private val atmService: Any
+    private val getTasksMethod: Method
+    private val getWindowingModeMethod: Method
+    private val focusedField: Field
+    private val visibleField: Field
+    private val tokenField: Field
+    private val taskDisplayField: Field
+    private val wctClass: Class<*>
+    private val windowTokenClass: Class<*>
+    private val organizer: Any
+    private val applyTransactionMethod: Method
+    private val wmApi: Class<*>
+    private val wmService: Any
+
+    private val navigationSetting: AtomicSessionSetting
+    private val keyboardSetting: AtomicSessionSetting
+
+    private var previousImePolicy: Int? = null
+    private var wantsSoftKeyboard = false
+    private var hasHardwareKeyboard = false
+    private var closed = false
+    private var reportedUpdateError = false
+
+    init {
+        val atmClass = Class.forName("android.app.ActivityTaskManager")
+        atmService = atmClass.getMethod("getService").invoke(null)!!
+        val iAtmClass = Class.forName("android.app.IActivityTaskManager")
+        getTasksMethod = iAtmClass.getMethod(
+            "getTasks",
+            Int::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType
+        )
+        val taskInfoClass = Class.forName("android.app.TaskInfo")
+        getWindowingModeMethod = taskInfoClass.getMethod("getWindowingMode")
+        focusedField = taskInfoClass.getField("isFocused")
+        visibleField = taskInfoClass.getField("isVisible")
+        tokenField = taskInfoClass.getField("token")
+        taskDisplayField = taskInfoClass.getField("displayId")
+
+        wctClass = Class.forName("android.window.WindowContainerTransaction")
+        windowTokenClass = Class.forName("android.window.WindowContainerToken")
+        organizer = iAtmClass.getMethod("getWindowOrganizerController").invoke(atmService)!!
+        val organizerClass = Class.forName("android.window.IWindowOrganizerController")
+        applyTransactionMethod = organizerClass.getMethod("applyTransaction", wctClass)
+
+        wmApi = Class.forName("android.view.IWindowManager")
+        val smClass = Class.forName("android.os.ServiceManager")
+        val windowBinder = smClass.getMethod("getService", String::class.java).invoke(null, "window") as IBinder
+        val wmStub = Class.forName("android.view.IWindowManager\$Stub")
+        wmService = wmStub.getMethod("asInterface", IBinder::class.java).invoke(null, windowBinder)!!
+
+        navigationSetting = AtomicSessionSetting(runCommand, "global", "policy_control")
+        keyboardSetting = AtomicSessionSetting(runCommand, "secure", "show_ime_with_hard_keyboard")
+        runCatching { navigationSetting.recover() }
+        runCatching { keyboardSetting.recover() }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    @Throws(Exception::class)
+    fun desktopTasks(): List<ActivityManager.RunningTaskInfo> {
+        return getTasksMethod.invoke(atmService, 64, false, false, displayId) as List<ActivityManager.RunningTaskInfo>
+    }
+
+    fun currentTopComponent(): String {
+        return runCatching {
+            firstVisible()?.topActivity?.flattenToShortString().orEmpty()
+        }.getOrDefault("")
+    }
+
+    @Throws(Exception::class)
+    private fun firstVisible(): ActivityManager.RunningTaskInfo? {
+        for (task in desktopTasks()) {
+            if (taskDisplayField.getInt(task) != displayId) continue
+            if (!visibleField.getBoolean(task)) continue
+            if (task.topActivity == null) continue
+            return task
+        }
+        return null
+    }
+
+    @Throws(Exception::class)
+    private fun expandOverviewTask(task: ActivityManager.RunningTaskInfo) {
+        val wct = wctClass.getConstructor().newInstance()
+        val taskToken = tokenField.get(task)
+        wctClass
+            .getMethod("setWindowingMode", windowTokenClass, Int::class.javaPrimitiveType)
+            .invoke(wct, taskToken, 1)
+        wctClass
+            .getMethod("setBounds", windowTokenClass, Rect::class.java)
+            .invoke(wct, taskToken, Rect())
+        applyTransactionMethod.invoke(organizer, wct)
+    }
+
+    @Throws(Exception::class)
+    private fun warmUpOverview() {
+        val waitDeadline = SystemClock.elapsedRealtime() + 2_500L
+        var visible = firstVisible()
+        while (visible == null && SystemClock.elapsedRealtime() < waitDeadline) {
+            Thread.sleep(80L)
+            visible = firstVisible()
+        }
+        if (visible == null) return
+        if (visible.topActivity?.className != "com.honeyspace.dexservice.SecondaryLauncher") return
+
+        val dispArg = displayId.toString()
+        runCommand(arrayOf("/system/bin/input", "-d", dispArg, "keyevent", "KEYCODE_APP_SWITCH"))
+
+        val overviewDeadline = SystemClock.elapsedRealtime() + 2_000L
+        var expandedAt = 0L
+        while (SystemClock.elapsedRealtime() < overviewDeadline) {
+            val top = firstVisible()
+            if (top != null && overviewComponent == top.topActivity) {
+                val winMode = getWindowingModeMethod.invoke(top) as Int
+                if (winMode != 1) expandOverviewTask(top)
+                if (expandedAt == 0L) {
+                    expandedAt = SystemClock.elapsedRealtime()
+                } else if (SystemClock.elapsedRealtime() - expandedAt >= 450L) {
+                    break
+                }
+            } else if (top != null && top.topActivity?.packageName != "com.sec.android.app.launcher") {
+                return
+            }
+            Thread.sleep(70L)
+        }
+
+        val currentTop = firstVisible()
+        if (currentTop == null || overviewComponent != currentTop.topActivity) return
+        runCommand(arrayOf("/system/bin/input", "-d", dispArg, "keyevent", "KEYCODE_HOME"))
+    }
+
+    @Suppress("DEPRECATION")
+    @Synchronized
+    private fun pollWindows() {
+        if (closed) return
+        try {
+            val tasks = desktopTasks()
+            val size = Point()
+            display.getRealSize(size)
+            val fullBounds = Rect(0, 0, size.x, size.y)
+            var immersivePkg: String? = null
+
+            for (task in tasks) {
+                if (taskDisplayField.getInt(task) != displayId) continue
+                val top = task.topActivity ?: continue
+                val winMode = getWindowingModeMethod.invoke(task) as Int
+                if (overviewComponent == top) {
+                    if (winMode != 1) expandOverviewTask(task)
+                    continue
+                }
+                if (focusedField.getBoolean(task) &&
+                    visibleField.getBoolean(task) &&
+                    winMode == 5
+                ) {
+                    val config = task.javaClass.getField("configuration").get(task)!!
+                    val winConfig = config.javaClass.getField("windowConfiguration").get(config)!!
+                    val bounds = winConfig.javaClass.getMethod("getBounds").invoke(winConfig) as Rect
+                    if (fullBounds == bounds) {
+                        immersivePkg = top.packageName
+                    }
+                }
+            }
+
+            val policyValue = immersivePkg?.let { "immersive.navigation=$it" }
+            navigationSetting.apply(policyValue, true)
+            reportedUpdateError = false
+        } catch (e: Exception) {
+            if (!reportedUpdateError) {
+                Log.w(TAG, "Window poll warning on display $displayId", e)
+                reportedUpdateError = true
+            }
+        }
+    }
+
+    @Throws(Exception::class)
+    private fun applyKeyboardSetting() {
+        val value = when {
+            wantsSoftKeyboard -> "1"
+            hasHardwareKeyboard -> "0"
+            else -> null
+        }
+        keyboardSetting.apply(value, false)
+    }
+
+    @Synchronized
+    fun onHardwareKeyboardChanged(present: Boolean) {
+        if (closed) return
+        runCatching {
+            hasHardwareKeyboard = present
+            applyKeyboardSetting()
+        }
+    }
+
+    @Synchronized
+    @Throws(Exception::class)
+    fun setSoftKeyboard(enable: Boolean) {
+        if (closed) return
+        if (previousImePolicy == null) {
+            val getPolicy = wmApi.getMethod("getDisplayImePolicy", Int::class.javaPrimitiveType)
+            previousImePolicy = getPolicy.invoke(wmService, displayId) as Int
+        }
+        val setPolicy = wmApi.getMethod(
+            "setDisplayImePolicy",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType
+        )
+        setPolicy.invoke(wmService, displayId, 0) // DISPLAY_IME_POLICY_LOCAL
+        wantsSoftKeyboard = enable
+        applyKeyboardSetting()
+    }
+
+    fun start() {
+        runCatching { warmUpOverview() }
+        worker.scheduleWithFixedDelay({ pollWindows() }, 0L, 400L, TimeUnit.MILLISECONDS)
+    }
+
+    @Synchronized
+    fun close() {
+        closed = true
+        worker.shutdownNow()
+        runCatching { navigationSetting.recover() }
+        runCatching { keyboardSetting.recover() }
+        val prev = previousImePolicy
+        if (prev != null && display.isValid) {
+            runCatching {
+                val setPolicy = wmApi.getMethod(
+                    "setDisplayImePolicy",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType
+                )
+                setPolicy.invoke(wmService, displayId, prev)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "Dexb2WindowOrch"
+    }
+}

@@ -8,49 +8,35 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.flipafk.hub.MainActivity
+import vn.chrelay.dexbpersonal2.Dexb2Container
+import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 
 /**
- * Ô Cài đặt nhanh "Desktop One UI" giúp bật/tắt Samsung One UI Desktop trực tiếp từ thanh Quick Settings —
- * sao chép nguyên bản `DeskTile.java` trong DexB Cá Nhân 1.6!
+ * Ô Cài đặt nhanh "Desktop One UI" đọc trạng thái xác minh thật từ **DexB Personal 2.0** (`Dexb2Container`):
+ * Không bao giờ báo đang bật nếu chưa xác minh thật `DEX_ACTIVE_DIRECT` / `DEX_ACTIVE_VIRTUAL`.
  */
 class DexbQuickTileService : TileService() {
-
-    private var revision: Int = 0
 
     override fun onStartListening() {
         super.onStartListening()
         val tile = qsTile ?: return
-        val rev = ++revision
-        val engine = DexbEngineManager.get(this)
-        val screens = engine.screens()
+        val container = Dexb2Container.get(applicationContext)
+        container.displayRepository.refreshDisplays()
+        val dexSnap = container.dexControllerRepository.state.value
+        val displays = container.displayRepository.state.value.connectedDisplays
 
-        tile.state = Tile.STATE_INACTIVE
+        val isActive = dexSnap.verifiedMode.isDesktopActive
+        tile.state = if (isActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (screens.isEmpty()) "Chờ màn hình ngoài" else "Điều khiển màn hình ngoài"
-        }
-        tile.updateTile()
-
-        val svc = engine.service
-        if (screens.size == 1 && svc != null) {
-            val dispId = screens[0].displayId
-            engine.worker.execute {
-                val isFreeform = runCatching { svc.mode(dispId) == "freeform" }.getOrDefault(false)
-                engine.mainHandler.post {
-                    if (rev != revision) return@post
-                    val currentTile = qsTile ?: return@post
-                    currentTile.state = if (isFreeform) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        currentTile.subtitle = if (isFreeform) "Cửa sổ tự do" else "Mở desktop One UI"
-                    }
-                    currentTile.updateTile()
-                }
+            tile.subtitle = when {
+                dexSnap.verifiedMode == VerifiedDexMode.DEX_ACTIVE_VIRTUAL -> "Virtual 0x20541"
+                dexSnap.verifiedMode == VerifiedDexMode.DEX_ACTIVE_DIRECT -> "Cửa sổ tự do"
+                displays.isEmpty() -> "Chờ màn hình ngoài"
+                dexSnap.isControllerReady -> "Sẵn sàng mở DeX"
+                else -> "Chờ kết nối ADB"
             }
         }
-    }
-
-    override fun onStopListening() {
-        revision++
-        super.onStopListening()
+        tile.updateTile()
     }
 
     @Suppress("DEPRECATION")
