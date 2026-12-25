@@ -108,6 +108,7 @@ import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import com.flipafk.hub.ui.TouchpadModeOverlay
+import com.flipafk.hub.ui.rememberCloseAllButton
 import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.HighContrastIconLabel
@@ -199,6 +200,7 @@ fun CoverWorkspaceScreen(
     var coverHiddenFilter by remember { mutableStateOf("ALL") }
 
     val sharedState by CoverSessionStore.state.collectAsState()
+    val wirelessAdbState by WirelessAdbEngine.state.collectAsState()
     val mediaSnapshot by PixdeskNotificationListenerService.mediaSnapshot.collectAsState()
     val isNotifListenerConnected by PixdeskNotificationListenerService.isConnected.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
@@ -1158,23 +1160,25 @@ fun CoverWorkspaceScreen(
                                     }
 
                                     Spacer(Modifier.height(10.dp))
+                                    val closeAll = rememberCloseAllButton(wirelessAdbState.isConnected) {
+                                        CoverTaskGuard.closeAllCoverAppsAsync(
+                                            context = context,
+                                            coverDisplayId = targetCoverDisplayId,
+                                            adbConnected = wirelessAdbState.isConnected,
+                                            onDone = { msg ->
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(20.dp))
                                             .background(Color(0x28EF4444))
                                             .border(0.8.dp, Color(0x66EF4444), RoundedCornerShape(20.dp))
-                                            .clickable {
-                                                CoverTaskGuard.closeAllCoverAppsAsync(
-                                                    context = context,
-                                                    coverDisplayId = targetCoverDisplayId,
-                                                    onDone = { msg ->
-                                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                    }
-                                                )
-                                            }
+                                            .clickable(onClick = closeAll.onClick)
                                             .padding(horizontal = 20.dp, vertical = 7.dp)
                                     ) {
-                                        Text("✕ Đóng tất cả", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                                        Text("✕ ${closeAll.label}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
                                     }
                                 }
                             }

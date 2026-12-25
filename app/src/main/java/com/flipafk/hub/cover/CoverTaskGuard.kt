@@ -13,8 +13,10 @@ import android.view.Display
 import androidx.annotation.Keep
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
+import com.flipafk.hub.data.SessionCloser
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.WindowSessionCard
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -174,7 +176,7 @@ object CoverTaskGuard {
             val resultMsg = transitionMutex.withLock {
                 if (!WirelessAdbEngine.isConnected()) {
                     return@withLock if (!resolvedInstantPkg.isNullOrBlank()) {
-                        "Đã đóng & thoát $resolvedInstantPkg về màn hình chính!"
+                        "Đã thoát $resolvedInstantPkg về màn hình chính. Kết nối Gỡ lỗi Wi-Fi để đóng hẳn."
                     } else {
                         "Đã trở về màn hình chính Cover OS!"
                     }
@@ -210,45 +212,44 @@ object CoverTaskGuard {
         }
     }
 
-    /** Đóng sạch TOÀN BỘ ứng dụng đang mở trên màn hình ngoài (nút "Đóng tất cả") */
+    /**
+     * Nút "Đóng tất cả" / "Xóa danh sách" ở màn ngoài.
+     * Chỉ buộc dừng được ứng dụng khi có ADB Wi-Fi; nếu không thì chỉ xóa danh sách và về trang chính.
+     */
     fun closeAllCoverAppsAsync(
         context: Context,
         coverDisplayId: Int,
+        adbConnected: Boolean,
         onDone: (String) -> Unit = {}
     ) {
         val appCtx = context.applicationContext
-        val pkgs = LinkedHashSet<String>()
-        resolveCurrentCoverForegroundPackage(appCtx, coverDisplayId)?.let { pkgs.add(it) }
-        CoverSessionStore.state.value.sessions.forEach { card ->
-            if (card.packageName.isNotBlank() && card.packageName != appCtx.packageName) {
-                pkgs.add(card.packageName)
-            }
-        }
-        CoverSessionStore.closeAllSessions()
+        val cards = CoverSessionStore.state.value.sessions
+        val foregroundPkg = resolveCurrentCoverForegroundPackage(appCtx, coverDisplayId)
+        if (!adbConnected) CoverSessionStore.closeAllSessions()
         CoverSessionStore.clearCoverUserAppLaunch()
         FlipControlAccessibilityService.performHome()
         mainHandler.postDelayed({ bringCoverLauncherToFront(appCtx, coverDisplayId) }, 120L)
 
-        val am = runCatching { appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager }.getOrNull()
-        pkgs.forEach { pkg -> runCatching { am?.killBackgroundProcesses(pkg) } }
-
         activeTransitionJob?.cancel()
         activeTransitionJob = ioScope.launch {
-            transitionMutex.withLock {
-                if (WirelessAdbEngine.isConnected()) {
-                    detectTopUserPackageOnCoverAdbSync(coverDisplayId, appCtx.packageName)?.let { pkgs.add(it) }
-                    if (pkgs.isNotEmpty()) {
-                        val stopCmd = pkgs.joinToString("; ") { "am force-stop $it" }
-                        withTimeoutOrNull(SHELL_TIMEOUT_MS) {
-                            WirelessAdbEngine.execShell("input -d $coverDisplayId keyevent 3; $stopCmd")
-                        }
-                    }
-                    resetGeometryIfNeededLocked(coverDisplayId)
+            val message = transitionMutex.withLock {
+                if (!adbConnected) {
+                    return@withLock "Đã xóa danh sách. Kết nối Gỡ lỗi Wi-Fi để đóng hẳn ứng dụng."
                 }
+                val listed = cards.map { it.packageName }.toSet()
+                val unlisted = listOfNotNull(
+                    foregroundPkg,
+                    detectTopUserPackageOnCoverAdbSync(coverDisplayId, appCtx.packageName)
+                ).distinct().filter { it !in listed }
+                    .map { WindowSessionCard(packageName = it, label = it, locationLabel = "") }
+                WirelessAdbEngine.execShell("input -d $coverDisplayId keyevent 3")
+                val summary = SessionCloser.forceStopCards(appCtx, cards + unlisted)
+                resetGeometryIfNeededLocked(coverDisplayId)
+                summary.ifEmpty { "Đã dọn sạch đa nhiệm màn ngoài!" }
             }
             mainHandler.post {
                 bringCoverLauncherToFront(appCtx, coverDisplayId)
-                onDone(if (pkgs.isEmpty()) "Đã dọn sạch đa nhiệm màn ngoài!" else "Đã đóng sạch ${pkgs.size} ứng dụng trên màn ngoài!")
+                onDone(message)
             }
         }
     }

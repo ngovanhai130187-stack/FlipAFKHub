@@ -52,6 +52,7 @@ import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.SessionCloser
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
@@ -916,6 +917,7 @@ fun PixdeskApp(
                                         appsByPackage = appsByPackage,
                                         isDark = effectiveIsDark,
                                         taskScalePercent = settings.taskScalePercent,
+                                        adbConnected = wirelessAdbState.isConnected,
                                         onResumeSession = { card ->
                                             if (card.packageName == "com.flipafk.hub") {
                                                 navigateToTab(PixdeskTab.HOME)
@@ -923,8 +925,8 @@ fun PixdeskApp(
                                                 appsByPackage[card.packageName]?.let(launchTargetApp)
                                             }
                                         },
-                                        onCloseSession = { pkg -> CoverSessionStore.closeSession(pkg) },
-                                        onCloseAll = { CoverSessionStore.closeAllSessions() }
+                                        onCloseSession = { pkg -> SessionCloser.closeOne(context, pkg, wirelessAdbState.isConnected) },
+                                        onCloseAll = { SessionCloser.closeAll(context, wirelessAdbState.isConnected) }
                                     )
 
                                     PixdeskTab.SETTINGS -> {

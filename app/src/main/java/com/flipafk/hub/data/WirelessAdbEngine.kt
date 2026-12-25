@@ -98,6 +98,8 @@ object WirelessAdbEngine {
     private const val PRIV_KEY_FILE = "pixdesk_adb_key.pk8"
     private const val CERT_FILE = "pixdesk_adb_cert.der"
 
+    private val PACKAGE_NAME_REGEX = Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")
+
     private const val NSD_TYPE_PAIRING = "_adb-tls-pairing._tcp."
     private const val NSD_TYPE_CONNECT = "_adb-tls-connect._tcp."
 
@@ -979,6 +981,21 @@ object WirelessAdbEngine {
 
     fun setNfcEnabledDirect(enabled: Boolean): Boolean =
         execShellOk("svc nfc ${if (enabled) "enable" else "disable"}")
+
+    /**
+     * Buộc dừng một ứng dụng và chỉ trả về true khi tiến trình chính của nó không còn chạy.
+     * `am force-stop` không báo lỗi khi thất bại nên phải kiểm tra lại bằng `pidof`.
+     */
+    fun forceStopPackage(packageName: String): Boolean {
+        if (!PACKAGE_NAME_REGEX.matches(packageName)) return false
+        val stopped = execShellOk(
+            "am force-stop --user current $packageName && sleep 0.3 && ! pidof $packageName"
+        )
+        if (!stopped && !isConnected()) {
+            _state.update { it.copy(isConnected = false) }
+        }
+        return stopped
+    }
 
     fun setDndEnabledDirect(enabled: Boolean): Boolean =
         execShellOk("cmd notification set_dnd ${if (enabled) "priority" else "off"}") ||
