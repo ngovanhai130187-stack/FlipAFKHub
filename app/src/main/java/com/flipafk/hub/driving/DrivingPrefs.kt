@@ -15,6 +15,9 @@ data class DrivingPrefsState(
     val theme: DrivingThemeMode = DrivingThemeMode.AUTO,
     val readMessages: Boolean = false,
     val showTraffic: Boolean = false,
+    val roadView3d: Boolean = true,
+    /** Giá xăng dầu theo Vùng 2 thay vì Vùng 1. */
+    val fuelZone2: Boolean = false,
     val contacts: List<DrivingContact> = emptyList(),
     val parkedCar: ParkedCar? = null
 )
@@ -35,6 +38,8 @@ class DrivingPrefs private constructor(context: Context) {
             .putString("theme", next.theme.name)
             .putBoolean("read_messages", next.readMessages)
             .putBoolean("traffic", next.showTraffic)
+            .putBoolean("view_3d", next.roadView3d)
+            .putBoolean("fuel_zone_2", next.fuelZone2)
             .putString("contacts", contacts.toString())
             .putString("parked", next.parkedCar?.let { "${it.lat},${it.lon},${it.savedAtMs}" })
             .apply()
@@ -44,6 +49,8 @@ class DrivingPrefs private constructor(context: Context) {
         theme = DrivingThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: DrivingThemeMode.AUTO,
         readMessages = prefs.getBoolean("read_messages", false),
         showTraffic = prefs.getBoolean("traffic", false),
+        roadView3d = prefs.getBoolean("view_3d", true),
+        fuelZone2 = prefs.getBoolean("fuel_zone_2", false),
         contacts = runCatching {
             val arr = JSONArray(prefs.getString("contacts", "[]"))
             (0 until arr.length()).map { arr.getJSONObject(it) }
