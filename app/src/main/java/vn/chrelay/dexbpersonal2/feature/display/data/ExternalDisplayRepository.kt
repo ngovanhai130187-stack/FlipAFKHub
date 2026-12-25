@@ -251,7 +251,7 @@ class ExternalDisplayRepositoryImpl(
         displayProfileDao.getByKey(displayKey)
 
     override fun scanWirelessTvRoutes() {
-        runCatching { CoverTvCastManager.startScan(context) }
+        runCatching { CoverTvCastManager.startScanning(context) }
         refreshDisplays()
     }
 
