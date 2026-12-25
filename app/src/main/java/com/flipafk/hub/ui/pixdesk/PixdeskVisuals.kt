@@ -60,15 +60,9 @@ enum class PixdeskTab {
 }
 
 object PixdeskColors {
-    val ActiveGlowBrush = Brush.linearGradient(
-        colors = listOf(
-            Color(0xFF7DD3FC),
-            Color(0xFF67E8F9),
-            Color(0xFF6EE7B7)
-        )
-    )
+    val ActiveGlowBrush = Brush.linearGradient(listOf(Color(0xFFCFE1FF), Color(0xFFB9D3FF)))
 
-    val ToggleOnAmber = Color(0xFF5AC8FA)
+    val ToggleOnAmber = Color(0xFFBFD7FF)
     val BadgeRed = Color(0xFFFF453A)
 
     fun cardSurface(isDark: Boolean): Color =
