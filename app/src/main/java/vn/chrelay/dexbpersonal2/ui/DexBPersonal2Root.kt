@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
@@ -196,6 +197,8 @@ fun DexBPersonal2Root(
                 .background(sem.pageBackground)
         ) {
             val isExpandedScreen = maxWidth >= 680.dp
+            // Màn ngoài Z Flip 5 thấp: thanh dưới chỉ còn biểu tượng để nhường chỗ cho nội dung
+            val isShortScreen = maxHeight < 480.dp
 
             if (isExpandedScreen) {
                 Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -216,7 +219,7 @@ fun DexBPersonal2Root(
                     }
                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         CompactTopBar(
-                            title = if (isSubPage) currentRoute.shortTitleVi else "DexB Personal 2.0",
+                            title = if (isSubPage) currentRoute.shortTitleVi else "DeX và TV",
                             badgeLabel = topBadgeLabel,
                             badgeTone = topBadgeTone,
                             onBack = if (isSubPage) handleBack else null
@@ -248,7 +251,7 @@ fun DexBPersonal2Root(
                                 .statusBarsPadding()
                         ) {
                             CompactTopBar(
-                                title = if (isSubPage) currentRoute.shortTitleVi else "DexB Personal 2.0",
+                                title = if (isSubPage) currentRoute.shortTitleVi else "DeX và TV",
                                 badgeLabel = topBadgeLabel,
                                 badgeTone = topBadgeTone,
                                 onBack = handleBack
@@ -257,14 +260,19 @@ fun DexBPersonal2Root(
                         }
                     },
                     bottomBar = {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = if (isShortScreen) Modifier.height(52.dp) else Modifier
+                        ) {
                             val selectedPrimary = activePrimaryRoute(currentRoute)
                             primaryTabs.forEach { tab ->
                                 NavigationBarItem(
                                     selected = selectedPrimary == tab.route,
                                     onClick = { currentRoute = tab.route },
                                     icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    label = if (isShortScreen) null else {
+                                        { Text(tab.label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    }
                                 )
                             }
                         }

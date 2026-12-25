@@ -81,6 +81,8 @@ fun PixdeskAppDrawerScreen(
     val textSub = PixdeskColors.secondaryText(isDark)
     val labelShadow = if (isDark) Shadow(Color(0xD8000000), Offset(0f, 1.5f), 4f) else Shadow(Color(0x99FFFFFF), Offset(0f, 1f), 3f)
 
+    val plainLabelColor = if (settings.customWallpaperUri == null) textMain else null
+
     var selectedCategory by remember { mutableStateOf("ALL") }
     var isGridView by remember { mutableStateOf(true) }
     var isManageHiddenMode by remember { mutableStateOf(false) }
@@ -166,74 +168,69 @@ fun PixdeskAppDrawerScreen(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = palette.hairline, thickness = 1.dp)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // 2. Thanh nút Bật / Tắt Ẩn Ứng Dụng nổi bật, rộng thoáng không bao giờ bị ép chữ (V1.3.1)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            // 2. Khi đang ẩn / hiện app: nút Xong và Hiện tất cả
+            if (isManageHiddenMode) {
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (isManageHiddenMode) palette.accent else palette.lensCard)
-                        .border(
-                            1.dp,
-                            if (isManageHiddenMode) palette.accent else palette.hairlineStrong,
-                            RoundedCornerShape(18.dp)
-                        )
-                        .clickable {
-                            isManageHiddenMode = !isManageHiddenMode
-                            if (!isManageHiddenMode) manageQuery = ""
-                        }
-                        .padding(horizontal = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isManageHiddenMode) Icons.Outlined.Check else Icons.Outlined.VisibilityOff,
-                        contentDescription = "Bật / Tắt ẩn ứng dụng",
-                        modifier = Modifier.size(16.dp),
-                        tint = if (isManageHiddenMode) palette.accentInk else palette.accent
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = when {
-                            isManageHiddenMode -> "Xong · Quay lại danh sách app"
-                            hiddenCount > 0 -> "Tắt / Mở ẩn ứng dụng (Đã ẩn $hiddenCount)"
-                            else -> "Tắt / Mở ẩn ứng dụng"
-                        },
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isManageHiddenMode) palette.accentInk else palette.labelPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (isManageHiddenMode && hiddenCount > 0) {
-                    Box(
+                    Row(
                         modifier = Modifier
+                            .weight(1f)
                             .height(36.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(palette.field)
-                            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(18.dp))
-                            .clickable(onClick = onUnhideAllApps)
+                            .background(palette.accent)
+                            .border(
+                                1.dp,
+                                palette.accent,
+                                RoundedCornerShape(18.dp)
+                            )
+                            .clickable {
+                                isManageHiddenMode = false
+                                manageQuery = ""
+                            }
                             .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Text("Hiện tất cả", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.accent, maxLines = 1)
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = palette.accentInk
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Xong",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accentInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (hiddenCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.field)
+                                .border(1.dp, palette.hairlineStrong, RoundedCornerShape(18.dp))
+                                .clickable(onClick = onUnhideAllApps)
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Hiện tất cả", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.accent, maxLines = 1)
+                        }
                     }
                 }
             }
 
             // 3. Thanh công cụ cỡ icon + tạo thư mục + Row/Grid (chỉ hiện khi đang xem lưới/danh sách app)
             if (!isManageHiddenMode) {
-                Spacer(Modifier.height(7.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -250,6 +247,17 @@ fun PixdeskAppDrawerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(palette.field)
+                                .border(1.dp, palette.hairlineStrong, CircleShape)
+                                .clickable { isManageHiddenMode = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.VisibilityOff, "Ẩn hoặc hiện ứng dụng", Modifier.size(16.dp), tint = palette.labelPrimary)
+                        }
                         // Tăng/giảm kích thước icon trực tiếp (50%–160%)
                         Row(
                             modifier = Modifier
@@ -437,7 +445,7 @@ fun PixdeskAppDrawerScreen(
                                             )
                                         }
                                         Spacer(Modifier.height(5.dp))
-                                        HighContrastIconLabel(text = app.label, fontSize = labelSp)
+                                        HighContrastIconLabel(text = app.label, fontSize = labelSp, plainColor = plainLabelColor)
                                     }
                                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                         DropdownMenuItem(text = { Text("Mở ứng dụng") }, onClick = { menuExpanded = false; onLaunchApp(app) })
@@ -646,7 +654,7 @@ fun PixdeskAppDrawerScreen(
                                     )
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                HighContrastIconLabel(text = app.label, fontSize = labelSp)
+                                HighContrastIconLabel(text = app.label, fontSize = labelSp, plainColor = plainLabelColor)
                             }
 
                             DropdownMenu(
@@ -912,8 +920,23 @@ private fun ManageHiddenAppsPanel(
 fun HighContrastIconLabel(
     text: String,
     fontSize: TextUnit = 10.5.sp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    plainColor: Color? = null
 ) {
+    if (plainColor != null) {
+        // Nền gradient có sẵn đủ tương phản nên không cần viên nền tối
+        Text(
+            text = text,
+            fontSize = fontSize * 1.08f,
+            fontWeight = FontWeight.Medium,
+            color = plainColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = modifier
+        )
+        return
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
