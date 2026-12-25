@@ -3966,36 +3966,6 @@ internal fun DrivingMapCanvas(
     }
 }
 
-private fun DrawScope.drawGoogleBlueLocationDot(
-    center: Offset,
-    headingDeg: Float
-) {
-    // Vòng độ chính xác xanh nhạt đặc trưng Google Maps
-    drawCircle(color = Color(0x2E4285F4), radius = 34f, center = center)
-    drawCircle(color = Color(0x4D4285F4), radius = 34f, center = center, style = Stroke(width = 1.4f))
-    // Chùm định hướng phía trước
-    rotate(degrees = headingDeg, pivot = center) {
-        val beam = Path().apply {
-            moveTo(center.x, center.y)
-            lineTo(center.x - 18f, center.y - 36f)
-            lineTo(center.x + 18f, center.y - 36f)
-            close()
-        }
-        drawPath(
-            path = beam,
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0x004285F4), Color(0x664285F4)),
-                startY = center.y - 36f,
-                endY = center.y
-            )
-        )
-    }
-    // Chấm xanh dương Google Maps viền trắng sắc nét
-    drawCircle(color = Color(0x33000000), radius = 12f, center = Offset(center.x, center.y + 1.5f))
-    drawCircle(color = Color.White, radius = 11f, center = center)
-    drawCircle(color = Color(0xFF4285F4), radius = 8f, center = center)
-}
-
 private fun DrawScope.drawGoogleMapsRedPin(
     tip: Offset,
     scale: Float = 1f

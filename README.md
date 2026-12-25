@@ -1,15 +1,124 @@
-# Pixdesk v5.0 — Desktop / DeX-like Workspace cho Samsung Galaxy Z Flip 5
+# Pixdesk: không gian làm việc cho Samsung Galaxy Z Flip 5
 
-Ứng dụng Android (Kotlin + Jetpack Compose + Material 3) mang phong cách **Pastel Glass tiếng Việt** tối ưu cho màn hình ngoài **Flex Window (720×748)** của Samsung Galaxy Z Flip 5, tích hợp đầy đủ:
-- **Thanh Header 2 cụm viên thuốc nổi** (Giờ/Ngày tiếng Việt, trạng thái Wi-Fi/BT/Data/Âm thanh/Pin/Nhiệt độ + 5 nút chuyển tab & badge đỏ thông báo).
-- **Trung tâm Thông báo thực (`PixdeskNotificationListenerService`)** + nút `Xoá tất cả` và `✕` từng thẻ.
-- **Màn hình Cài đặt nhanh & Tuỳ chỉnh**:
-  - Thẻ **Media / Audio** với thanh tiến trình gợn sóng, nguồn phát `Điện thoại` & điều khiển MediaSession.
-  - Lưới **12 ô Quick Settings** bật/tắt trực tiếp (`Wi-Fi`, `Bluetooth`, `Dữ liệu`, `Điểm truy cập`, `Đèn pin` + 5 mức sáng, `Tự xoay`, `Không làm phiền`, `Vị trí`, `Máy bay`, `Khoá màn trong`, `Màn trong ảo`, `Thanh điều hướng`).
-  - Khu vực **Tuỳ chỉnh** (`Cỡ giao diện` real-time scale, `Cỡ biểu tượng`, `Bàn phím cao`, `Chấm đếm thông báo`, `Hình nền`, `Ứng dụng đã ẩn`, `Ghim thanh Dock`, `Cài đặt Pixdesk đầy đủ`).
-- **Màn hình Đa nhiệm / Cửa sổ đang mở** dạng thẻ ngang kèm nút `X` & `Đóng tất cả`.
-- **Ngăn kéo ứng dụng** (`Tìm app`, gợi ý ngang, mục `Khác`, lưới icon, tạo `+ Thư mục`, ẩn app).
-- **DeX-like Workspace + Chuột Bay (Air Mouse Gyro + Multi-Touch Trackpad) + Treo máy AFK**.
+Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với giao diện tiếng Việt. Ứng dụng làm ba việc chính:
 
-## Build APK tự động bằng GitHub Actions
-Workflow `.github/workflows/build-apk.yml` tự động build cả **Release APK** và **Debug APK** mỗi khi push code lên nhánh `main` và tải lên mục **Artifacts**.
+- thay màn chủ trên màn hình ngoài Flex Window (720×748) khi gập máy;
+- mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
+- gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
+
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.5.0**.
+
+## Tính năng
+
+### Màn hình ngoài
+
+- Ba trang: Ứng dụng, Đa nhiệm và Trạng thái. Lưới ứng dụng có 3, 4 hoặc 5 cột.
+- Tự mở Pixdesk khi gập máy, tự xoay 4 chiều, chạm đúp để tắt màn hình.
+- Kéo từ cạnh trên xuống để mở bảng điều khiển nhanh, kể cả khi đang ở ứng dụng khác.
+- Chế độ an toàn cho ứng dụng ngân hàng: tự ẩn các lớp phủ của Pixdesk khi mở ứng dụng ngân hàng.
+- Widget màn hình ngoài, widget lối tắt và widget bật tắt DeX.
+- Theme chọn được, mặc định là Vườn sớm.
+
+### Desktop trên màn hình rời (DexB Personal 2.0)
+
+- Mở Samsung One UI Desktop qua cáp USB-C/HDMI hoặc TV Smart View/Miracast.
+- Lần lượt thử chạy thẳng trên màn rời, rồi qua màn ảo, cuối cùng là desktop của Pixdesk.
+- Có thể tự mở DeX khi cắm màn rời, và tắt màn hình điện thoại trong lúc dùng.
+- Dùng điện thoại làm bàn di chuột và bàn phím cho desktop, xoay riêng màn rời, xếp 2, 3, 4 hoặc 6 cửa sổ.
+- Xem các ứng dụng đang mở trên DeX để đưa lên trước, thu nhỏ, phóng to hoặc đóng.
+- Màn lái xe riêng cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi và lệnh nói.
+- Khi có lỗi, sao chép hoặc chia sẻ nhật ký DeX ngay trong ứng dụng.
+- Ba thẻ chính: DeX, Kết nối và Cài đặt. Các trang phụ gồm Shizuku, Màn hình ngoài, Tự động hóa và Giám sát hệ thống.
+- Ô cài đặt nhanh `Desktop One UI` để bật/tắt DeX.
+
+### Màn hình trong
+
+- Năm thẻ: trang chính, ứng dụng, cài đặt nhanh, đa nhiệm và thông báo.
+- Bật/tắt nhanh Wi-Fi, Bluetooth, dữ liệu di động, điểm truy cập, đèn pin, không làm phiền, vị trí, máy bay, NFC, chế độ tối, tiết kiệm pin...
+- Thư mục ứng dụng, ẩn ứng dụng, đổi hình nền và kiểu giao diện.
+- Khoá cảm ứng màn trong, dành cho máy hỏng màn trong.
+
+### Khác
+
+- **Bàn phím Pixdesk**: bàn phím hệ thống, gõ tiếng Việt Telex và tiếng Anh.
+- **Hỗ trợ lái xe**: tốc độ GPS, chỉ đường, biển báo và camera, có giọng đọc tiếng Việt. Dữ liệu lấy từ OpenStreetMap và các dịch vụ bản đồ công khai, nên có thể thiếu hoặc cũ.
+- **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
+- **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
+
+Chế độ treo máy AFK của các bản cũ không còn trong V2.5.0.
+
+## Yêu cầu
+
+- Android 9 (API 28) trở lên. Giao diện được thiết kế cho Galaxy Z Flip 5.
+- Để dùng One UI Desktop và bật/tắt trực tiếp nhiều mục hệ thống: bật Gỡ lỗi không dây trong Tuỳ chọn nhà phát triển. Shizuku là lựa chọn thay thế cho phần Desktop.
+
+## Cài đặt lần đầu
+
+1. Tải tệp `Pixdesk-<phiên bản>-Build<số>-release.apk` ở trang [Releases](https://github.com/ngovanhai130187-stack/FlipAFKHub/releases/latest) và cài vào máy.
+2. Mở Pixdesk và làm theo bảng **Mở khoá quyền Pixdesk**:
+
+| Bước | Quyền | Dùng để |
+|---|---|---|
+| Đầu tiên | Gỡ lỗi Wi-Fi, ghép nối mã 6 số một lần | Bật/tắt trực tiếp mục hệ thống, mở Desktop |
+| 1 | Cho phép cài đặt bị hạn chế | Cho phép bật Trợ năng với APK cài ngoài |
+| 2 | Trợ năng `Pixdesk Quick Control` | Nút nhanh, thanh điều hướng, bàn phím nổi |
+| 3 | Hiển thị trên ứng dụng khác | Giữ giao diện khi gập máy hoặc đổi ứng dụng |
+| 4 | Sửa cài đặt hệ thống | Độ sáng, tự xoay |
+| 5 | Đọc thông báo | Danh sách thông báo, điều khiển nhạc |
+| 6 | Không làm phiền | Bật/tắt chế độ Không làm phiền |
+
+Hỗ trợ lái xe cần thêm quyền vị trí. Gọi thoại với Lily cần quyền micro.
+
+## Cập nhật
+
+Pixdesk tự kiểm tra bản mới nhất trên GitHub Releases khi mở ứng dụng. Bấm **Cập nhật** để tải và cài đè, dữ liệu được giữ nguyên. Cũng có thể chọn một tệp APK đã tải sẵn trong phần cài đặt đầy đủ.
+
+## Build
+
+### Bằng GitHub Actions
+
+Workflow `.github/workflows/build-apk.yml` chạy khi đẩy mã lên `main` hoặc `master`, khi có pull request, hoặc khi bấm chạy tay. Các bước:
+
+1. Chạy unit test, build bản Release và Debug với JDK 17 và Gradle 8.9.
+2. Tải hai APK lên mục Artifacts.
+3. Nếu không phải pull request: đăng GitHub Release theo `versionName`, kèm `update-manifest.json`.
+
+Khi `versionName` không đổi, lần chạy sau **xoá APK cũ và dời tag** của chính phiên bản đó. Mỗi lần đẩy lên `main` vì vậy đều phát hành bản cập nhật tới người dùng.
+
+### Trên máy tính
+
+Cần JDK 17, Android SDK 35 và Gradle 8.9. Kho mã không có Gradle wrapper, nên dùng lệnh `gradle` đã cài:
+
+```bash
+gradle testDebugUnitTest
+KEY_ALIAS=1 gradle assembleDebug assembleRelease
+```
+
+`KEY_ALIAS=1` là cần thiết vì khoá trong `app/pixdesk-signing.p12` có tên `1`, còn `app/build.gradle.kts` mặc định tìm tên `pixdesk`. GitHub Actions không gặp chuyện này vì workflow tự đổi tên khoá sang `app/release.jks`.
+
+APK nằm trong `app/build/outputs/apk/`. Bản build trên máy có `versionCode` là 11, thấp hơn bản phát hành, nên không cài đè lên bản đã tải từ Releases được. Đặt biến `GITHUB_RUN_NUMBER` lớn hơn số build hiện tại nếu cần cài đè.
+
+### Đánh số phiên bản
+
+- `versionName` đặt tay trong `app/build.gradle.kts`.
+- `versionCode` = 10 + số lần chạy của GitHub Actions.
+
+## Cấu trúc mã nguồn
+
+Trong `app/src/main/java/`:
+
+| Thư mục | Nội dung |
+|---|---|
+| `com/flipafk/hub/cover` | Màn hình ngoài |
+| `com/flipafk/hub/dexb` | Cầu nối giữa Pixdesk và DexB Personal 2.0 |
+| `com/flipafk/hub/dex` | Quản lý màn hình rời, cửa sổ và giao diện desktop đời trước |
+| `com/flipafk/hub/service` | Dịch vụ nền, Trợ năng, đọc thông báo |
+| `com/flipafk/hub/data` | Cài đặt, mở ứng dụng, ADB không dây, tự cập nhật |
+| `com/flipafk/hub/quickpanel` | Bảng kéo từ cạnh trên |
+| `com/flipafk/hub/keyboard` | Bàn phím Telex |
+| `com/flipafk/hub/driving` | Chỉ đường, cảnh báo giao thông |
+| `com/flipafk/hub/ai` | Lily AI |
+| `com/flipafk/hub/ui` | Các màn hình Compose |
+| `vn/chrelay/dexbpersonal2` | DexB Personal 2.0: One UI Desktop, ghép đôi, tự động hóa |
+
+Unit test nằm trong `app/src/test/java/`.

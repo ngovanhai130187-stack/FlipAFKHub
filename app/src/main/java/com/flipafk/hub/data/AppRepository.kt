@@ -22,6 +22,7 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.flipafk.hub.model.*
+import com.flipafk.hub.widget.PixdeskWidgets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,6 +130,14 @@ class AppRepository(private val context: Context) {
             }
             ed.apply()
         }
+        // Giao diện "Vườn sớm": chuyển mọi máy sang một lần, giữ ảnh nền riêng. Sau đó người dùng đổi theme thì giữ nguyên.
+        if (!prefs.getBoolean(KEY_MEADOW_THEME_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_MEADOW_THEME_MIGRATED, true)
+                .putString(KEY_UI_STYLE, PixdeskUiStyle.MEADOW.id)
+                .putString(KEY_PIXDESK_WP, PixdeskUiStyle.MEADOW.wallpaper.id)
+                .apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -210,6 +219,7 @@ class AppRepository(private val context: Context) {
             coverPanelToolIds = QuickToolId.sanitizeList(s.coverPanelToolIds, QuickToolId.defaultCoverIds),
             dexPanelToolIds = QuickToolId.sanitizeList(s.dexPanelToolIds, QuickToolId.defaultDexIds)
         )
+        val previous = _settingsFlow.value
         _settingsFlow.value = clamped
         prefs.edit()
             .putBoolean(KEY_ENABLED, clamped.pixdeskEnabled)
@@ -274,6 +284,9 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_COVER_SUNLIGHT_HC, clamped.coverSunlightHighContrast)
             .putString(KEY_COVER_CUTOUT_MODE, clamped.coverCutoutMode)
             .apply()
+        if (previous.uiStyle != clamped.uiStyle || previous.wallpaperPreset != clamped.wallpaperPreset) {
+            PixdeskWidgets.refresh(context)
+        }
     }
 
     private fun parseToolIds(raw: String?, fallback: List<String>): List<String> {
@@ -667,6 +680,8 @@ class AppRepository(private val context: Context) {
         private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
         private const val KEY_V114_UNLOCK_INNER_MIGRATED = "pix_v114_unlock_inner_migrated"
         private const val KEY_V115_SAFE_RESET_MIGRATED = "pix_v115_safe_reset_migrated"
+        private const val KEY_MEADOW_THEME_MIGRATED = "pix_meadow_theme_migrated"
+
         private const val KEY_V130_FRESH_THEME_MIGRATED = "pix_v130_fresh_theme_migrated"
         private const val KEY_DEX_AUTO_HIDE_TASKBAR = "pix_dex_auto_hide_taskbar"
         private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"

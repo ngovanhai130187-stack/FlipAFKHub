@@ -129,7 +129,7 @@ fun PixdeskNotificationsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(26.dp))
-                        .background(cardBg)
+                        .background(LocalPixPalette.current?.cardFill ?: cardBg)
                         .clickable {
                             when (item.key) {
                                 "sys_grant_notif" -> onOpenNotificationAccess()
