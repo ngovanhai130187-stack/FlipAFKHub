@@ -41,7 +41,11 @@ class WirelessShellBootstrap {
                 val shellContext = systemContext.createPackageContext("com.android.shell", 0)
 
                 val service = ShellDesktopService(shellContext)
-                if (!attachToProvider(authority, args[0], service)) {
+                val resumeServer = args.getOrNull(2)?.takeIf(ShellDesktopProtocol::isValidToken)?.let { secret ->
+                    openResumeServer(secret, authority, service)
+                }
+                service.outlivesOwner = resumeServer != null
+                if (!attachToProvider(authority, args[0], service, resumeServer?.port ?: 0)) {
                     System.err.println("DEXB2_ERR:ATTACH_REJECTED:$authority")
                     System.exit(2)
                     return
@@ -57,9 +61,39 @@ class WirelessShellBootstrap {
             }
         }
 
+        private fun openResumeServer(
+            secret: String,
+            authority: String,
+            service: ShellDesktopService
+        ): ControllerResumeServer? = runCatching {
+            val ownApk = System.getenv("CLASSPATH").orEmpty()
+            lateinit var server: ControllerResumeServer
+            server = ControllerResumeServer(secret) { request ->
+                if (request.apkPath == ownApk) {
+                    attachToProvider(authority, request.token, service, server.port)
+                } else {
+                    // Pixdesk vừa được cập nhật: thay mình bằng bộ điều khiển của bản mới.
+                    server.close()
+                    val command = ControllerLaunch.command(request.apkPath, request.token, authority, secret)
+                    ProcessBuilder("/system/bin/sh", "-c", "($command) </dev/null >/dev/null 2>&1 &").start().waitFor()
+                    Thread {
+                        Thread.sleep(300L)
+                        service.destroy()
+                    }.start()
+                    true
+                }
+            }
+            server.also { it.start() }
+        }.onFailure { Log.w(TAG, "Cannot open resume port", it) }.getOrNull()
+
         @SuppressLint("PrivateApi")
         @Throws(Exception::class)
-        private fun attachToProvider(authority: String, token: String, service: ShellDesktopService): Boolean {
+        private fun attachToProvider(
+            authority: String,
+            token: String,
+            service: ShellDesktopService,
+            resumePort: Int
+        ): Boolean {
             val uid = Process.myUid()
             if (uid != 2000) {
                 System.err.println("DEXB2_ERR:WRONG_UID:$uid")
@@ -86,6 +120,7 @@ class WirelessShellBootstrap {
                 val provider = holder.javaClass.getField("provider").get(holder)!!
                 val extras = Bundle().apply {
                     putBinder("desktop", service)
+                    putInt(WirelessBinderProvider.EXTRA_RESUME_PORT, resumePort)
                 }
                 val icpClass = Class.forName("android.content.IContentProvider")
                 val result: Bundle? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

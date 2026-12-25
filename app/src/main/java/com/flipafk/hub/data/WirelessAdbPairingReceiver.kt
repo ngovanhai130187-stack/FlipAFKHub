@@ -107,7 +107,6 @@ class WirelessAdbPairingReceiver : BroadcastReceiver() {
 
                         val connected = WirelessAdbEngine.pairAndConnect(
                             context = ctx,
-                            hostRaw = host,
                             pairingPortRaw = resolvedPort,
                             pairingCodeRaw = parsedCode,
                             fromNotification = true

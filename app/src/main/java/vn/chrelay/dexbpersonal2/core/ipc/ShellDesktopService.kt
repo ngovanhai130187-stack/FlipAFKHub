@@ -76,7 +76,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private var inputRouter: DesktopInputRouter? = null
     private var windowOrchestrator: DesktopWindowOrchestrator? = null
     private var softKeyboardPref: Boolean? = null
-    private var ownerBinder: IBinder? = null
+    @Volatile private var ownerBinder: IBinder? = null
     private var freeformFlagsActive: Boolean = false
     private var resolvedLauncherCache: String? = null
     private var lastNote: String = ""
@@ -90,8 +90,27 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.rotation
     })
 
+    /** `true` khi ứng dụng có thể nối lại sau: lúc đó Pixdesk bị đóng chỉ kết thúc phiên DeX, không tắt bộ điều khiển. */
+    @Volatile var outlivesOwner: Boolean = false
+
     private val ownerDeathRecipient = IBinder.DeathRecipient {
-        destroy()
+        if (outlivesOwner) {
+            synchronized(this) { ownerBinder = null }
+            endSession()
+            exitWhenUninstalled()
+        } else {
+            destroy()
+        }
+    }
+
+    /** Không có ứng dụng nào nối lại mà Pixdesk cũng đã bị gỡ khỏi máy thì không còn lý do để chạy. */
+    private fun exitWhenUninstalled() {
+        commandTimer.schedule({
+            if (ownerBinder == null) {
+                val installed = runCatching { shellContext.packageManager.getPackageInfo(PIXDESK_PACKAGE, 0) }.isSuccess
+                if (installed) exitWhenUninstalled() else destroy()
+            }
+        }, 30L, TimeUnit.MINUTES)
     }
 
     init {
@@ -876,6 +895,27 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
     }
 
+    override fun exec(command: String): String {
+        val process = ProcessBuilder("/system/bin/sh", "-c", command).redirectErrorStream(true).start()
+        val timeout = commandTimer.schedule({ process.destroyForcibly() }, 30L, TimeUnit.SECONDS)
+        return try {
+            process.outputStream.close()
+            val buffer = CharArray(EXEC_OUTPUT_LIMIT)
+            var length = 0
+            process.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (length < buffer.size) {
+                    val count = reader.read(buffer, length, buffer.size - length)
+                    if (count < 0) break
+                    length += count
+                }
+            }
+            String(buffer, 0, length).trim()
+        } finally {
+            timeout.cancel(false)
+            process.destroy()
+        }
+    }
+
     override fun sendText(text: String): String = remoteCommand {
         inputInjector.text(requireDesktopDisplay().displayId, text)
     }
@@ -913,6 +953,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     companion object {
         private const val TAG = "Dexb2ShellService"
+        /** Binder chỉ chở được dưới 1 MB; các nơi gọi vốn cũng chỉ đọc 32 KB đầu. */
+        private const val EXEC_OUTPUT_LIMIT = 32 * 1024
         private const val ACTION_MAIN = "android.intent.action.MAIN"
         private const val CATEGORY_SECONDARY_HOME = "android.intent.category.SECONDARY_HOME"
         private const val PIXDESK_PACKAGE = "com.flipafk.hub"

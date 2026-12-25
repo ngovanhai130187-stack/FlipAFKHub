@@ -346,7 +346,6 @@ fun PixdeskWirelessAdbDialog(
     val scope = rememberCoroutineScope()
     val adbState by WirelessAdbEngine.state.collectAsState()
 
-    var hostInput by remember { mutableStateOf(adbState.discoveredHost.ifBlank { "127.0.0.1" }) }
     var pairPortInput by remember { mutableStateOf(adbState.discoveredPairPort) }
     var pairCodeInput by remember { mutableStateOf("") }
     var connectPortInput by remember { mutableStateOf(adbState.discoveredConnectPort) }
@@ -367,10 +366,7 @@ fun PixdeskWirelessAdbDialog(
         onDispose { WirelessAdbEngine.stopPortDiscoveryIfIdle() }
     }
 
-    LaunchedEffect(adbState.discoveredHost, adbState.discoveredPairPort, adbState.discoveredConnectPort) {
-        if (adbState.discoveredHost.isNotBlank() && (hostInput.isBlank() || hostInput == "127.0.0.1")) {
-            hostInput = adbState.discoveredHost
-        }
+    LaunchedEffect(adbState.discoveredPairPort, adbState.discoveredConnectPort) {
         if (adbState.discoveredPairPort.isNotBlank()) {
             pairPortInput = adbState.discoveredPairPort
         }
@@ -553,14 +549,6 @@ fun PixdeskWirelessAdbDialog(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = hostInput,
-                        onValueChange = { hostInput = it },
-                        label = { Text("IP máy", fontSize = 12.sp) },
-                        singleLine = true,
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1.2f)
-                    )
-                    OutlinedTextField(
                         value = connectPortInput,
                         onValueChange = { connectPortInput = it.filter { ch -> ch.isDigit() }.take(5) },
                         label = { Text("Cổng kết nối", fontSize = 12.sp) },
@@ -576,7 +564,6 @@ fun PixdeskWirelessAdbDialog(
                         scope.launch {
                             val ok = WirelessAdbEngine.pairAndConnect(
                                 context = context,
-                                hostRaw = hostInput,
                                 pairingPortRaw = pairPortInput,
                                 pairingCodeRaw = pairCodeInput,
                                 connectPortRaw = connectPortInput
@@ -601,7 +588,7 @@ fun PixdeskWirelessAdbDialog(
                     FilledTonalButton(
                         onClick = {
                             scope.launch {
-                                val ok = WirelessAdbEngine.reconnect(context, hostInput, connectPortInput)
+                                val ok = WirelessAdbEngine.reconnect(context, connectPortInput)
                                 if (ok) onConnected()
                             }
                         },

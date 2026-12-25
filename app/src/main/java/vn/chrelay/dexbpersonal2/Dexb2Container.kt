@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import vn.chrelay.dexbpersonal2.core.database.DexbDatabase
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
+import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
 import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
 import vn.chrelay.dexbpersonal2.feature.automation.data.AutomationRepository
 import vn.chrelay.dexbpersonal2.feature.automation.data.AutomationRepositoryImpl
@@ -123,21 +124,24 @@ class Dexb2Container private constructor(val appContext: Context) {
     }
 
     fun tryAutoConnectPreferredBackend() {
-        appScope.launch {
-            preferencesDataStore.migrateFromLegacyIfNeeded()
-            val prefs = preferencesDataStore.current()
-            if (prefs.preferredBackend == PrivilegeBackend.WIRELESS_ADB) {
-                if (prefs.wirelessPaired) {
-                    wirelessAdbRepository.connect(forceRetry = false)
-                }
-            } else {
-                shizukuRepository.refreshStatus()
-                if (shizukuRepository.state.value.isPermissionGranted) {
-                    shizukuRepository.bindService()
-                }
-            }
-        }
+        appScope.launch { connectPreferredBackend() }
     }
+
+    /** `false` khi đã ghép đôi mà chưa nối được, tức là nên thử lại sau. */
+    suspend fun connectPreferredBackend(): Boolean {
+        preferencesDataStore.migrateFromLegacyIfNeeded()
+        val prefs = preferencesDataStore.current()
+        if (prefs.preferredBackend == PrivilegeBackend.WIRELESS_ADB) {
+            return !prefs.wirelessPaired || wirelessAdbRepository.connect(forceRetry = false).isSuccess
+        }
+        shizukuRepository.refreshStatus()
+        if (shizukuRepository.state.value.isPermissionGranted) shizukuRepository.bindService()
+        return true
+    }
+
+    /** Bộ điều khiển UID 2000 đang sống, bất kể nối qua ADB hay Shizuku. */
+    val shellController: IDesktop?
+        get() = wirelessAdbRepository.verifiedController.value ?: shizukuRepository.verifiedController.value
 
     companion object {
         private val CONNECT_RETRY_DELAYS_MS = longArrayOf(0L, 6_000L, 15_000L)

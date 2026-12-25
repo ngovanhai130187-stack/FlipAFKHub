@@ -2,6 +2,10 @@ package vn.chrelay.dexbpersonal2.feature.wirelessadb.data
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -11,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +26,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
+import vn.chrelay.dexbpersonal2.core.ipc.ControllerResumeServer
 import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
+import vn.chrelay.dexbpersonal2.core.ipc.ResumeRequest
 import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
 import vn.chrelay.dexbpersonal2.core.ipc.WirelessBinderBroker
 import vn.chrelay.dexbpersonal2.core.model.AdbConnectionState
@@ -30,6 +37,7 @@ import vn.chrelay.dexbpersonal2.core.model.WirelessDebuggingStatus
 import vn.chrelay.dexbpersonal2.feature.monitor.data.SystemMonitorRepository
 import vn.chrelay.dexbpersonal2.feature.wirelessadb.service.WirelessPairingService
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 data class WirelessAdbSnapshot(
     val wirelessDebuggingStatus: WirelessDebuggingStatus = WirelessDebuggingStatus.UNKNOWN,
@@ -84,10 +92,25 @@ class WirelessAdbRepositoryImpl(
     private var tokenDeadlineElapsedMs: Long = 0L
     private var connectionGeneration: Int = 0
     private val connectMutex = Mutex()
+    private val linkPrefs = context.getSharedPreferences("pixdesk_controller_link", Context.MODE_PRIVATE)
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private var reconnectJob: Job? = null
+    /** Người dùng tự bấm ngắt: không tự nối lại cho tới khi họ bấm kết nối. */
+    @Volatile private var stoppedByUser = false
 
     init {
-        WirelessBinderBroker.registerReceiver { token, binder ->
-            acceptIncomingBinder(token, binder)
+        WirelessBinderBroker.registerReceiver { token, binder, resumePort ->
+            acceptIncomingBinder(token, binder).also { accepted ->
+                if (accepted) linkPrefs.edit().putInt(KEY_RESUME_PORT, resumePort).apply()
+            }
+        }
+        runCatching {
+            connectivity.registerNetworkCallback(
+                NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) = reconnectSoon()
+                }
+            )
         }
         scope.launch {
             preferencesDataStore.migrateFromLegacyIfNeeded()
@@ -110,6 +133,105 @@ class WirelessAdbRepositoryImpl(
             }
         }
         refreshWirelessDebuggingStatus()
+    }
+
+    /** Nối lại trong nền sau khi mất bộ điều khiển hoặc vừa có Wi-Fi. */
+    private fun reconnectSoon() {
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch {
+            for (waitMs in RECONNECT_DELAYS_MS) {
+                delay(waitMs)
+                if (stoppedByUser || activeBinder?.pingBinder() == true || !preferencesDataStore.current().wirelessPaired) return@launch
+                if (connect(forceRetry = false).isSuccess) return@launch
+            }
+        }
+    }
+
+    private fun isWifiConnected(): Boolean = runCatching {
+        @Suppress("DEPRECATION")
+        connectivity.allNetworks.any {
+            connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+    }.getOrDefault(true)
+
+    /** Khi Gỡ lỗi USB tắt, Android dừng hẳn dịch vụ gỡ lỗi lúc mất Wi-Fi và có thể dừng luôn bộ điều khiển. */
+    private fun connectedMessage(): String {
+        val usbDebugging = Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        return if (usbDebugging) {
+            "Đã kết nối. Những lần sau Pixdesk tự nối lại, không cần ghép đôi."
+        } else {
+            "Đã kết nối. Hãy bật thêm Gỡ lỗi USB trong Tùy chọn nhà phát triển để không mất kết nối khi rời Wi-Fi."
+        }
+    }
+
+    /** Mã bí mật để nối lại với bộ điều khiển đang chạy; tạo một lần và chỉ lưu trong vùng riêng của ứng dụng. */
+    private fun resumeSecret(): String = linkPrefs.getString(KEY_RESUME_SECRET, null) ?: newToken().also {
+        linkPrefs.edit().putString(KEY_RESUME_SECRET, it).apply()
+    }
+
+    private fun newToken(): String = UUID.randomUUID().toString().replace("-", "")
+
+    private fun expectBinder(): String = newToken().also { token ->
+        synchronized(stateLock) {
+            pendingToken = token
+            tokenDeadlineElapsedMs = SystemClock.elapsedRealtime() + 25_000L
+        }
+    }
+
+    /** Bộ điều khiển còn chạy từ lần trước thì gắn lại ngay, không cần Wi-Fi hay Gỡ lỗi không dây. */
+    private suspend fun resumeRunningController(): Boolean {
+        val port = linkPrefs.getInt(KEY_RESUME_PORT, 0)
+        val apkPath = context.applicationInfo.sourceDir
+        if (port <= 0 || !ShellDesktopProtocol.isValidApkPath(apkPath)) return false
+        val token = expectBinder()
+        if (!ControllerResumeServer.request(port, ResumeRequest(resumeSecret(), token, apkPath))) return false
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (activeBinder?.pingBinder() == true) return true
+            delay(100L)
+        }
+        return false
+    }
+
+    /** Cổng dùng gần đây trước, rồi mDNS và quét cổng nội bộ chạy song song, lấy kết quả tới trước. */
+    private suspend fun findConnectPort(manualPort: Int): Int {
+        listOf(linkPrefs.getInt(KEY_LAST_PORT, 0), manualPort)
+            .firstOrNull { AdbPortFinder.isWirelessAdb(it) }
+            ?.let { return it }
+        val found = AtomicInteger(0)
+        coroutineScope {
+            launch(Dispatchers.IO) {
+                val port = LocalAdbClient.discoverPort(context, LocalAdbClient.SERVICE_TLS_CONNECT, 4L) { found.get() != 0 }
+                if (port > 0) found.compareAndSet(0, port)
+            }
+            launch(Dispatchers.IO) {
+                val port = AdbPortFinder.scan { found.get() != 0 }
+                if (port > 0) found.compareAndSet(0, port)
+            }
+        }
+        return found.get()
+    }
+
+    /** Công tắc bật mà không có cổng nào mở: tắt rồi bật lại để Android dựng lại cổng. Cần quyền đã cấp ở lần nối đầu. */
+    private suspend fun restartWirelessDebugging(): Boolean {
+        val restarted = runCatching {
+            Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 0)
+            delay(700L)
+            Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 1)
+        }.getOrDefault(false)
+        if (restarted) delay(1_800L)
+        refreshWirelessDebuggingStatus()
+        return restarted
+    }
+
+    /** Để lần sau không phải ghép lại: Pixdesk tự bật được Gỡ lỗi không dây, và khóa không hết hạn sau 7 ngày. */
+    private fun makePairingLast(desktop: IDesktop) {
+        runCatching {
+            desktop.exec(
+                "pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS; " +
+                    "settings put global adb_allowed_connection_time 0"
+            )
+        }
     }
 
     override fun refreshWirelessDebuggingStatus() {
@@ -194,13 +316,13 @@ class WirelessAdbRepositoryImpl(
 
     override suspend fun saveManualPort(port: Int): Result<Unit> = withContext(Dispatchers.IO) {
         if (port != 0 && !ShellDesktopProtocol.isValidPort(port)) {
-            return@withContext Result.failure(IllegalArgumentException("Cổng phải từ 1 đến 65535 (hoặc 0 để tự dò mDNS)."))
+            return@withContext Result.failure(IllegalArgumentException("Cổng phải từ 1 đến 65535 (hoặc 0 để tự dò)."))
         }
         preferencesDataStore.setManualAdbPort(port)
         _state.update {
             it.copy(
                 savedManualPort = port,
-                lastStatusMessage = if (port > 0) "Đã lưu cổng kết nối thủ công: $port" else "Đã chuyển về chế độ tự dò cổng mDNS"
+                lastStatusMessage = if (port > 0) "Đã lưu cổng kết nối thủ công: $port" else "Đã chuyển về chế độ tự dò cổng"
             )
         }
         Result.success(Unit)
@@ -211,10 +333,10 @@ class WirelessAdbRepositoryImpl(
         _state.update {
             it.copy(
                 connectionState = if (it.isVerifiedConnected) it.connectionState else AdbConnectionState.DISCOVERING_PORT,
-                lastStatusMessage = "Đang quét mDNS adb-tls-connect (giữ MulticastLock)…"
+                lastStatusMessage = "Đang tìm cổng Gỡ lỗi không dây trên điện thoại…"
             )
         }
-        val discovered = LocalAdbClient.discoverPort(context, LocalAdbClient.SERVICE_TLS_CONNECT, 4L)
+        val discovered = findConnectPort(_state.value.savedManualPort)
         _state.update { cur ->
             val fallback = if (discovered > 0) discovered else cur.savedManualPort
             cur.copy(
@@ -227,8 +349,9 @@ class WirelessAdbRepositoryImpl(
                 },
                 lastStatusMessage = when {
                     discovered > 0 -> "Đã phát hiện cổng Gỡ lỗi không dây: $discovered"
-                    fallback > 0 -> "Chưa thấy mDNS — sẽ dùng cổng thủ công đã lưu: $fallback"
-                    else -> "Không tìm thấy cổng adb-tls-connect. Hãy bật Gỡ lỗi không dây trong Tùy chọn nhà phát triển."
+                    !isWifiConnected() -> NO_WIFI_MESSAGE
+                    fallback > 0 -> "Cổng đã lưu $fallback không trả lời. Hãy tắt rồi bật lại Gỡ lỗi không dây."
+                    else -> "Không có cổng nào đang mở. Hãy tắt rồi bật lại Gỡ lỗi không dây trong Tùy chọn nhà phát triển."
                 }
             )
         }
@@ -252,48 +375,60 @@ class WirelessAdbRepositoryImpl(
 
     override suspend fun connect(forceRetry: Boolean): Result<Unit> {
         // Bấm "Kết nối lại" thay thế lần kết nối đang chờ; các lần tự động thì xếp hàng thay vì hủy lẫn nhau.
-        if (forceRetry) synchronized(stateLock) { connectionGeneration++ }
+        if (forceRetry) {
+            stoppedByUser = false
+            synchronized(stateLock) { connectionGeneration++ }
+        }
         return connectMutex.withLock { connectLocked(forceRetry) }
     }
 
     private suspend fun connectLocked(forceRetry: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         refreshWirelessDebuggingStatus()
         val currentBinder = activeBinder
-        if (!forceRetry && currentBinder != null && currentBinder.pingBinder() && _verifiedController.value != null) {
+        // Bộ điều khiển còn khỏe thì giữ nguyên, kể cả khi người dùng bấm "Kết nối lại": tắt nó đi mà không có Wi-Fi là mất luôn.
+        val healthy = currentBinder != null && currentBinder.pingBinder() &&
+            runCatching { _verifiedController.value?.exec("echo ok") == "ok" }.getOrDefault(false)
+        if (healthy) {
+            _state.update { it.copy(connectionState = AdbConnectionState.VERIFIED_CONNECTED, lastError = null) }
             return@withContext Result.success(Unit)
         }
+        preferencesDataStore.migrateFromLegacyIfNeeded()
         val prefs = preferencesDataStore.current()
         if (!prefs.wirelessPaired) {
             return@withContext recordFailure("Chưa ghép đôi Wireless ADB. Hãy ghép đôi bằng mã 6 số trước.")
         }
 
-        reenableWirelessDebugging()
         if (forceRetry) {
             disconnectInternal(updateToDisconnected = false)
         }
 
         val gen = synchronized(stateLock) { ++connectionGeneration }
-        val token = UUID.randomUUID().toString().replace("-", "")
-        synchronized(stateLock) {
-            pendingToken = token
-            tokenDeadlineElapsedMs = SystemClock.elapsedRealtime() + 25_000L
-        }
 
         _state.update {
             it.copy(
                 connectionState = AdbConnectionState.DISCOVERING_PORT,
-                lastStatusMessage = "Đang dò cổng adb-tls-connect trên điện thoại…",
+                lastStatusMessage = "Đang kết nối…",
                 lastError = null
             )
         }
 
-        val discovered = LocalAdbClient.discoverPort(context, LocalAdbClient.SERVICE_TLS_CONNECT, 4L)
-        val targetPort = if (discovered > 0) discovered else prefs.manualAdbPort
+        if (resumeRunningController()) return@withContext Result.success(Unit)
+        if (!isWifiConnected()) return@withContext recordFailure(NO_WIFI_MESSAGE)
+
+        reenableWirelessDebugging()
+        var discovered = findConnectPort(prefs.manualAdbPort)
+        if (discovered == 0 && restartWirelessDebugging()) discovered = findConnectPort(prefs.manualAdbPort)
+        val targetPort = discovered
         if (!ShellDesktopProtocol.isValidPort(targetPort)) {
             return@withContext recordFailure(
-                "Không tìm thấy cổng Gỡ lỗi không dây (mDNS = 0). Hãy kiểm tra công tắc Gỡ lỗi không dây đã BẬT chưa hoặc nhập cổng thủ công."
+                if (_state.value.wirelessDebuggingStatus == WirelessDebuggingStatus.DISABLED) {
+                    "Gỡ lỗi không dây đang tắt. Hãy bật nó một lần; sau khi nối được, Pixdesk sẽ tự bật giúp ở các lần sau."
+                } else {
+                    "Gỡ lỗi không dây đang bật nhưng Android chưa mở cổng. Hãy tắt rồi bật lại công tắc đó, sau đó bấm Kết nối ngay."
+                }
             )
         }
+        val token = expectBinder()
 
         _state.update {
             it.copy(
@@ -312,7 +447,13 @@ class WirelessAdbRepositoryImpl(
         // Chạy app_process trên luồng nền riêng (không khóa coroutine caller & hủy sạch khi ngắt!)
         connectJob?.cancel()
         connectJob = scope.launch {
-            val outcome = client.launchShellController(context, targetPort, token, authority)
+            var outcome = client.launchShellController(context, targetPort, token, authority, resumeSecret())
+            val legacyKey = if (outcome.keyRejected) LegacyAdbKey.load(context) else null
+            if (legacyKey != null) {
+                val legacyClient = LocalAdbClient(legacyKey)
+                activeClient = legacyClient
+                outcome = legacyClient.launchShellController(context, targetPort, token, authority, resumeSecret())
+            }
             if (!outcome.launched && synchronized(stateLock) { gen == connectionGeneration && activeBinder == null }) {
                 recordFailure(outcome.error ?: "app_process thoát trước khi gắn bộ điều khiển UID 2000.")
             }
@@ -326,6 +467,7 @@ class WirelessAdbRepositoryImpl(
             }
             val b = activeBinder
             if (b != null && b.pingBinder() && _verifiedController.value != null) {
+                linkPrefs.edit().putInt(KEY_LAST_PORT, targetPort).apply()
                 return@withContext Result.success(Unit)
             }
             if (_state.value.connectionState == AdbConnectionState.ERROR) {
@@ -339,7 +481,7 @@ class WirelessAdbRepositoryImpl(
                 pendingToken = null
             }
         }
-        client.closeActiveStream()
+        activeClient?.closeActiveStream()
         recordFailure("Hết thời gian chờ (18s) nhận Binder UID 2000. Kiểm tra Gỡ lỗi không dây và thử kết nối lại.")
     }
 
@@ -366,7 +508,7 @@ class WirelessAdbRepositoryImpl(
                         cur.copy(
                             connectionState = if (cur.isPaired) AdbConnectionState.PAIRED_DISCONNECTED else AdbConnectionState.UNPAIRED,
                             connectedSinceMs = 0L,
-                            lastStatusMessage = "Phiên UID 2000 đã đóng. Nhấn Kết nối lại khi cần."
+                            lastStatusMessage = "Mất kết nối, đang tự nối lại…"
                         )
                     }
                     monitorRepository.recordEvent(
@@ -375,6 +517,7 @@ class WirelessAdbRepositoryImpl(
                         title = "Mất kết nối phiên UID 2000",
                         message = "Tiến trình app_process đã dừng hoặc Gỡ lỗi không dây bị tắt."
                     )
+                    reconnectSoon()
                 }
             }, 0)
         }
@@ -391,7 +534,7 @@ class WirelessAdbRepositoryImpl(
             it.copy(
                 connectionState = AdbConnectionState.VERIFIED_CONNECTED,
                 connectedSinceMs = now,
-                lastStatusMessage = "Đã xác minh bộ điều khiển UID 2000 (cổng ${it.activePort}).",
+                lastStatusMessage = connectedMessage(),
                 lastError = null
             )
         }
@@ -401,10 +544,12 @@ class WirelessAdbRepositoryImpl(
             title = "Đã kết nối & xác minh UID 2000",
             message = "Binder IDesktop hoạt động qua Wireless ADB cổng ${_state.value.activePort}."
         )
+        scope.launch { makePairingLast(desktop) }
         return true
     }
 
     override suspend fun disconnect(): Result<Unit> = withContext(Dispatchers.IO) {
+        stoppedByUser = true
         disconnectInternal(updateToDisconnected = true)
         Result.success(Unit)
     }
@@ -440,6 +585,8 @@ class WirelessAdbRepositoryImpl(
     }
 
     override suspend fun resetPairing(): Result<Unit> = withContext(Dispatchers.IO) {
+        linkPrefs.edit().clear().apply()
+        LegacyAdbKey.forget(context)
         disconnectInternal(updateToDisconnected = false)
         preferencesDataStore.setWirelessPaired(false)
         preferencesDataStore.setManualAdbPort(0)
@@ -476,5 +623,14 @@ class WirelessAdbRepositoryImpl(
             message = message
         )
         return Result.failure(IllegalStateException(message))
+    }
+
+    private companion object {
+        const val KEY_RESUME_PORT = "resumePort"
+        const val KEY_RESUME_SECRET = "resumeSecret"
+        const val KEY_LAST_PORT = "lastConnectPort"
+        const val NO_WIFI_MESSAGE =
+            "Điện thoại chưa nối Wi-Fi. Android chỉ cho Gỡ lỗi không dây chạy khi có Wi-Fi: hãy nối Wi-Fi một lần, Pixdesk sẽ tự kết nối."
+        val RECONNECT_DELAYS_MS = longArrayOf(1_500L, 8_000L, 30_000L)
     }
 }

@@ -160,7 +160,6 @@ class CoverActivity : ComponentActivity() {
             runCatching { foldingFeatureJob = DeviceFoldStateMachine.observeActivityFoldingFeature(this) }
             runCatching { DexPeripheralManager.start(applicationContext) }
             runCatching { WirelessAdbEngine.init(applicationContext) }
-            // DexB Personal 2.0: không chạy song song WirelessAdbEngine.tryAutoReconnectAsync tránh tranh chấp cổng 127.0.0.1!
             runCatching {
                 val dexb2 = vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext)
                 dexb2.registerForegroundActivity(this)
