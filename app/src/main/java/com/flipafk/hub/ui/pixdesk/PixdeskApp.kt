@@ -17,12 +17,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -392,6 +390,7 @@ fun PixdeskApp(
     }
 
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        PixdeskMaterialTheme(appllamaPalette) {
         PixdeskBackdrop(
             preset = settings.wallpaperPreset,
             customWallpaperUri = settings.customWallpaperUri,
@@ -764,14 +763,11 @@ fun PixdeskApp(
                                     settings = settings,
                                     palette = appllamaPalette,
                                     onSelectTab = ::navigateToTab,
-                                    onSearchBarClick = { navigateToTab(PixdeskTab.SETTINGS) },
-                                    onQuickStyleCycle = ::cycleUiStyleQuick,
-                                    onOpenWallpaper = { showWallpaperDialog = true },
                                     onOpenCoverWorkspace = {
                                         CoverSessionStore.selectTab(CoverTab.APPS)
                                         onOpenCoverWorkspace()
                                     },
-                                    onDoubleTapAvatar = {
+                                    onDoubleTapClock = {
                                         if (settings.doubleTapToSleepEnabled) {
                                             FlipControlAccessibilityService.performLockScreen()
                                         }
@@ -812,7 +808,6 @@ fun PixdeskApp(
                                             totalInstalledApps = allApps.size,
                                             mouseCountdownSeconds = mouseCountdownSeconds,
                                             connectedTargetName = connectedTargetName,
-                                            isCoverServiceActive = coverSharedState.isCoverServiceActive,
                                             onToggleMasterEnabled = { enabled ->
                                                 onToggleCoverService(enabled)
                                                 refreshTogglesAsync()
@@ -824,7 +819,6 @@ fun PixdeskApp(
                                                 CoverSessionStore.selectTab(CoverTab.APPS)
                                                 onOpenCoverWorkspace()
                                             },
-                                            onOpenCoverAppsPicker = { showCoverAppsDialog = true },
                                             onOpenHiddenApps = { showHiddenAppsDialog = true },
                                             onOpenWallpaper = { showWallpaperDialog = true },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
@@ -838,21 +832,7 @@ fun PixdeskApp(
                                                 )
                                             },
                                             onToggleInnerLock = ::setInnerTouchLocked,
-                                            onLaunchDexDesktop = {
-                                                val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(context)
-                                                val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
-                                                    ?: displayProfile.externalDisplayId
-                                                if (dexb.service != null && extId != null && extId > 0) {
-                                                    dexb.toggleDesktop(extId) { msg ->
-                                                        if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                    }
-                                                } else {
-                                                    showDexbOneUiScreen = true
-                                                }
-                                            },
                                             onOpenDexbOneUi = { showDexbOneUiScreen = true },
-                                            onConnectTvMirror = { showDexbOneUiScreen = true },
-                                            onOpenAirMouse = { showDexbOneUiScreen = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
                                             onDisableAccessibilityCompat = {
@@ -993,7 +973,6 @@ fun PixdeskApp(
                                     taskScalePercent = settings.taskScalePercent,
                                     iconScalePercent = settings.iconScalePercent,
                                     onHomeClick = { navigateToTab(PixdeskTab.HOME) },
-                                    onDrawerClick = { navigateToTab(PixdeskTab.APPS) },
                                     onAirMouseClick = { showDexbOneUiScreen = true },
                                     onLaunchApp = launchTargetApp
                                 )
@@ -1138,6 +1117,7 @@ fun PixdeskApp(
                 }
             }
         }
+        }
     }
 }
 
@@ -1201,7 +1181,6 @@ private fun PixdeskFloatingDock(
     taskScalePercent: Int = 100,
     iconScalePercent: Int = 100,
     onHomeClick: () -> Unit,
-    onDrawerClick: () -> Unit,
     onAirMouseClick: () -> Unit,
     onLaunchApp: (AppItem) -> Unit
 ) {
@@ -1234,10 +1213,6 @@ private fun PixdeskFloatingDock(
                 .clip(if (useAppllama) RoundedCornerShape(10.dp) else CircleShape)
                 .clickable(onClick = onHomeClick)
         )
-
-        IconButton(onClick = onDrawerClick, modifier = Modifier.size((34f * scale).dp)) {
-            Icon(Icons.Outlined.GridView, "Ngăn kéo ứng dụng", tint = textMain, modifier = Modifier.size((20f * scale).dp))
-        }
 
         LazyRow(
             modifier = Modifier.weight(1f),

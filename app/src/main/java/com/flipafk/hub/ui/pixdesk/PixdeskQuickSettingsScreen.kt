@@ -22,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,11 +100,12 @@ fun PixdeskQuickSettingsScreen(
     val btnBg = if (isAppllama) palette.surfaceRaised else PixdeskColors.softButtonSurface(isDark)
     val textMain = if (isAppllama) palette.labelPrimary else PixdeskColors.primaryText(isDark)
     val textSub = if (isAppllama) palette.labelSecondary else PixdeskColors.secondaryText(isDark)
-    val cardBorderMod = if (isAppllama) Modifier.border(1.dp, palette.hairlineStrong, RoundedCornerShape(28.dp)) else Modifier
+    val cardBorderMod = Modifier
 
     val columns = if (widthDp < 270) 2 else 4
     val preferredKbDisplayId = displayProfile.externalDisplayId ?: displayProfile.displayId
     var editingTools by remember { mutableStateOf(false) }
+    var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
 
     val allTilesById: Map<String, PixTile> = mapOf(
         QuickToolId.WIFI.id to PixTile(
@@ -142,7 +144,7 @@ fun PixdeskQuickSettingsScreen(
         ),
         QuickToolId.AUTO_ROTATE.id to PixTile(
             icon = if (settings.coverAutoRotateEnabled) Icons.Outlined.ScreenRotation else Icons.Outlined.ScreenLockRotation,
-            label = if (settings.coverAutoRotateEnabled) "Tự xoay: BẬT" else "Tự xoay: TẮT",
+            label = "Tự xoay",
             active = settings.coverAutoRotateEnabled,
             onClick = {
                 val nextAuto = !settings.coverAutoRotateEnabled
@@ -158,20 +160,20 @@ fun PixdeskQuickSettingsScreen(
         ),
         QuickToolId.DND.id to PixTile(
             icon = Icons.Outlined.DoNotDisturbOn,
-            label = "Không làm phiền",
+            label = "Không phiền",
             active = toggleState.dndEnabled,
             onClick = { quickActions.toggleDnd(onOpenPermissionWizard); onRefreshToggles() },
             onLongClick = { quickActions.openDndPolicySettings() }
         ),
         QuickToolId.DRIVING_MODE.id to PixTile(
             icon = Icons.Outlined.DirectionsCar,
-            label = "Hỗ trợ Lái xe",
+            label = "Lái xe",
             active = false,
             onClick = onOpenDrivingMode
         ),
         QuickToolId.LILY_AI.id to PixTile(
             icon = Icons.Outlined.AutoAwesome,
-            label = "Lily AI Box",
+            label = "Lily AI",
             active = false,
             onClick = onOpenLilyAi
         ),
@@ -238,7 +240,7 @@ fun PixdeskQuickSettingsScreen(
         ),
         QuickToolId.INNER_LOCK.id to PixTile(
             icon = Icons.Outlined.DoNotTouch,
-            label = "Khoá màn trong",
+            label = "Khoá trong",
             active = settings.innerTouchLocked,
             onClick = { onToggleInnerLock(!settings.innerTouchLocked) }
         ),
@@ -256,7 +258,7 @@ fun PixdeskQuickSettingsScreen(
         ),
         QuickToolId.VIRTUAL_NAV.id to PixTile(
             icon = Icons.Outlined.Home,
-            label = "Thanh điều hướng",
+            label = "Điều hướng",
             active = virtualNavActive || toggleState.virtualNavBarOn || settings.virtualNavBarEnabled,
             onClick = onToggleNavBarOverlay,
             onLongClick = {
@@ -287,7 +289,7 @@ fun PixdeskQuickSettingsScreen(
         ),
         QuickToolId.FLOATING_KB.id to PixTile(
             icon = Icons.Outlined.Keyboard,
-            label = if (floatingKbActive) "Phím ảo: BẬT" else "Phím ảo DeX",
+            label = "Phím ảo",
             active = floatingKbActive,
             onClick = {
                 if (!FlipControlAccessibilityService.toggleFloatingKeyboard(preferredKbDisplayId)) {
@@ -340,9 +342,9 @@ fun PixdeskQuickSettingsScreen(
                     Icon(Icons.Outlined.WifiLock, null, tint = if (isAppllama) palette.brandInk else Color(0xFF1D4ED8), modifier = Modifier.size(18.dp))
                     Text(
                         text = if (toggleState.wirelessAdbPaired) {
-                            "Đã ghép nối Gỡ lỗi Wi-Fi · Chạm để kết nối lại & bật/tắt nhanh ngầm + mở DeX thực thụ ›"
+                            "Gỡ lỗi Wi-Fi đã ngắt. Chạm để kết nối lại"
                         } else {
-                            "Ghép nối Gỡ lỗi Wi-Fi (1 lần, thay Shizuku) để tự bật/tắt ngầm Wi-Fi, BT, 4G, Điểm phát & xuất DeX thực thụ ›"
+                            "Ghép nối Gỡ lỗi Wi-Fi một lần để bật tắt nhanh và mở DeX"
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -376,7 +378,7 @@ fun PixdeskQuickSettingsScreen(
                 ) {
                     Icon(Icons.Outlined.VerifiedUser, null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
                     Text(
-                        text = "App Ngân hàng / Game yêu cầu tắt Trợ năng? Chạm để tắt nhanh Pixdesk Quick Control (DeX & nút nhanh vẫn chạy qua Wi-Fi ADB)",
+                        text = "App ngân hàng đòi tắt Trợ năng? Chạm để tạm tắt",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = textMain,
@@ -611,7 +613,7 @@ fun PixdeskQuickSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Công cụ thanh tác vụ (${quickTiles.size})",
+                        text = "Nút nhanh",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textSub
@@ -638,7 +640,7 @@ fun PixdeskQuickSettingsScreen(
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = if (editingTools) "Xong ✓" else "+ / − Thêm bớt công cụ",
+                                text = if (editingTools) "Xong" else "Sửa",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (editingTools) Color(0xFF111827) else textMain
@@ -708,27 +710,27 @@ fun PixdeskQuickSettingsScreen(
         // 2b. Lưới Quick Settings tuỳ chỉnh
         item(key = "pixdesk_quick_grid") {
             val rows = quickTiles.chunked(columns)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(cardBg)
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+            ) {
                 rows.forEach { rowTiles ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowTiles.forEach { tile ->
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .background(cardBg)
-                                    .then(
-                                        if (isAppllama) Modifier.border(1.dp, if (tile.active) palette.brandChampagne.copy(alpha = 0.55f) else palette.hairline, RoundedCornerShape(24.dp))
-                                        else Modifier
-                                    )
+                                    .clip(RoundedCornerShape(18.dp))
                                     .combinedClickable(
                                         onClick = tile.onClick,
                                         onLongClick = tile.onLongClick
                                     )
-                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                    .padding(vertical = 9.dp, horizontal = 2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Box(
@@ -774,22 +776,13 @@ fun PixdeskQuickSettingsScreen(
             }
         }
 
-        // 3. Thẻ Tuỳ chỉnh ĐẦY ĐỦ: Thanh kéo Giao diện màn ngoài, DPI màn rời DeX, Bàn phím, Tác vụ & Độ nhạy chạm!
-        item(key = "pixdesk_customize_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(cardBg)
-                    .then(cardBorderMod)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Tuỳ chỉnh giao diện, bàn phím & tác vụ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textSub)
-
-                // 1. Chỉnh cỡ giao diện nội bộ Pixdesk trên màn ngoài (KHÔNG ghi đè wm density để giữ Good Lock mặc định chuẩn!)
+        // 3. Cài đặt chia theo nhóm, mỗi lần mở một nhóm cho dễ tìm
+        item(key = "pixdesk_settings_title") { PixSectionTitle("Cài đặt", palette) }
+        item(key = "pixdesk_settings_groups") {
+            PixCard(palette) {
+                SettingsGroup("Màn hình ngoài", Icons.Outlined.Smartphone, openGroup == "cover", palette, onToggle = { openGroup = if (openGroup == "cover") null else "cover" }) {
                 SliderStepperBlock(
-                    title = "Cỡ giao diện Pixdesk (Màn ngoài)",
+                    title = "Cỡ giao diện",
                     valueText = "${settings.coverUiScalePercent}%",
                     value = settings.coverUiScalePercent.toFloat(),
                     valueRange = 75f..125f,
@@ -808,36 +801,6 @@ fun PixdeskQuickSettingsScreen(
                         onUpdateSettings(settings.copy(coverUiScalePercent = v))
                     }
                 )
-
-                // Khôi phục chuẩn mặc định gốc Good Lock & Màn hình ngoài 720×748
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isDark) Color(0x1F30D158) else Color(0x1F34C759))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Màn ngoài & Good Lock: Chuẩn mặc định", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF30D158))
-                        Text("Giữ đúng khoảng cách icon & hình nền gốc One UI, không bị lệch như màn trong", fontSize = 10.sp, color = textSub)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(btnBg)
-                            .clickable {
-                                onUpdateSettings(settings.copy(coverUiScalePercent = 88, coverAspectPreset = CoverAspectPreset.NATIVE))
-                                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text("Khôi phục gốc", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A84FF))
-                    }
-                }
 
                 // 3 chế độ khung hình vuông màn hình ngoài (Vuông gọn / Tránh Camera / Chuẩn One UI)
                 Row(
@@ -893,26 +856,24 @@ fun PixdeskQuickSettingsScreen(
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(btnBg)
-                            .clickable {
-                                onUpdateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
-                                WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                            .padding(vertical = 7.dp, horizontal = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Gốc", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2563EB))
-                    }
                 }
 
-                // 2. Thanh kéo Thay đổi giao diện / DPI màn hình rời One UI 9 DeX (160 - 360 dpi)
+                ActionPillRow(
+                    title = "Cỡ và khung hình mặc định",
+                    pillText = "Khôi phục",
+                    isDark = isDark,
+                    onClick = {
+                        onUpdateSettings(settings.copy(coverUiScalePercent = 88, iconScalePercent = 100, coverGridColumns = 4, coverAspectPreset = CoverAspectPreset.NATIVE))
+                        WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                )
+                }
+                PixDivider(palette)
+                SettingsGroup("Màn hình rời DeX", Icons.Outlined.DesktopWindows, openGroup == "dex", palette, onToggle = { openGroup = if (openGroup == "dex") null else "dex" }) {
                 SliderStepperBlock(
-                    title = "Giao diện / DPI One UI 9 DeX",
+                    title = "Mật độ hiển thị",
                     valueText = if (settings.autoFitDesktopScreen) "Tự động" else "${settings.desktopDpi} dpi",
                     value = settings.desktopDpi.toFloat(),
                     valueRange = 160f..360f,
@@ -936,9 +897,23 @@ fun PixdeskQuickSettingsScreen(
                     }
                 )
 
-                // 3. Thanh kéo Tăng/Giảm Kích cỡ bàn phím (18% - 62%) + cập nhật TẠI CHỖ tức thì!
                 SliderStepperBlock(
-                    title = "Kích cỡ bàn phím",
+                    title = "Độ nhạy con trỏ",
+                    valueText = "${"%.2f".format(settings.touchSensitivity)}x",
+                    value = settings.touchSensitivity,
+                    valueRange = 0.6f..3.0f,
+                    isDark = isDark,
+                    onValueChange = { next ->
+                        onUpdateSettings(settings.copy(touchSensitivity = next.coerceIn(0.6f, 3.0f)))
+                    },
+                    onMinus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f))) },
+                    onPlus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f))) }
+                )
+                }
+                PixDivider(palette)
+                SettingsGroup("Bàn phím", Icons.Outlined.Keyboard, openGroup == "keyboard", palette, onToggle = { openGroup = if (openGroup == "keyboard") null else "keyboard" }) {
+                SliderStepperBlock(
+                    title = "Chiều cao bàn phím",
                     valueText = "${settings.keyboardHeightPercent}%",
                     value = settings.keyboardHeightPercent.toFloat(),
                     valueRange = 18f..62f,
@@ -951,7 +926,7 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 ActionPillRow(
-                    title = "Ngôn ngữ gõ (Nhập máy & DeX)",
+                    title = "Ngôn ngữ gõ",
                     pillText = if (settings.keyboardVietnameseTelex) "Tiếng Việt (Telex)" else "English",
                     highlightAmber = settings.keyboardVietnameseTelex,
                     isDark = isDark,
@@ -967,8 +942,8 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 ActionPillRow(
-                    title = "Bàn phím ảo EN/VI trên DeX",
-                    pillText = if (floatingKbActive) "Đang bật ⌨" else "Bật phím ảo ⌨",
+                    title = "Bàn phím ảo trên DeX",
+                    pillText = if (floatingKbActive) "Đang bật" else "Bật",
                     highlightAmber = floatingKbActive,
                     isDark = isDark,
                     onClick = {
@@ -985,7 +960,7 @@ fun PixdeskQuickSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Bàn phím hệ thống (EN/VI Telex)",
+                        text = "Bàn phím hệ thống",
                         fontSize = 14.sp,
                         color = textMain,
                         modifier = Modifier.weight(1f)
@@ -1007,36 +982,17 @@ fun PixdeskQuickSettingsScreen(
                         ) { Text("Chọn phím", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111827)) }
                     }
                 }
-
-                // 4. Thanh kéo Tăng/Giảm Kích cỡ các tác vụ, thanh điều hướng & Taskbar (70% - 140%)
-                SliderStepperBlock(
-                    title = "Kích cỡ tác vụ & điều hướng",
-                    valueText = "${settings.taskScalePercent}%",
-                    value = settings.taskScalePercent.toFloat(),
-                    valueRange = 70f..140f,
+                }
+                PixDivider(palette)
+                SettingsGroup("Giao diện và biểu tượng", Icons.Outlined.Palette, openGroup == "look", palette, onToggle = { openGroup = if (openGroup == "look") null else "look" }) {
+                ActionPillRow(
+                    title = "Hình nền",
+                    pillText = "Đổi nền",
+                    highlightAmber = true,
                     isDark = isDark,
-                    onValueChange = { next ->
-                        onUpdateSettings(settings.copy(taskScalePercent = next.toInt().coerceIn(70, 140)))
-                    },
-                    onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
-                    onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
+                    onClick = onOpenWallpaperDialog
                 )
 
-                // 5. Thanh kéo Tăng/Giảm Độ nhạy Chế độ Điều khiển DeX (0.6x - 3.0x)
-                SliderStepperBlock(
-                    title = "Độ nhạy Điều khiển DeX",
-                    valueText = "${"%.2f".format(settings.touchSensitivity)}x",
-                    value = settings.touchSensitivity,
-                    valueRange = 0.6f..3.0f,
-                    isDark = isDark,
-                    onValueChange = { next ->
-                        onUpdateSettings(settings.copy(touchSensitivity = next.coerceIn(0.6f, 3.0f)))
-                    },
-                    onMinus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f))) },
-                    onPlus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f))) }
-                )
-
-                // 6. Cỡ giao diện màn trong & Cỡ biểu tượng
                 SliderStepperBlock(
                     title = "Cỡ giao diện màn trong",
                     valueText = "${settings.uiScalePercent}%",
@@ -1051,7 +1007,7 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 SliderStepperBlock(
-                    title = "Cỡ biểu tượng trong suốt",
+                    title = "Cỡ biểu tượng",
                     valueText = "${settings.iconScalePercent}%",
                     value = settings.iconScalePercent.toFloat(),
                     valueRange = 50f..160f,
@@ -1064,7 +1020,7 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 ActionPillRow(
-                    title = "Biểu tượng trong suốt (bỏ nền trắng)",
+                    title = "Biểu tượng bỏ nền trắng",
                     pillText = if (settings.transparentIconsEnabled) "Đang bật" else "Tắt",
                     highlightAmber = settings.transparentIconsEnabled,
                     isDark = isDark,
@@ -1072,15 +1028,7 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 ActionPillRow(
-                    title = "Phạm vi thanh điều hướng ảo",
-                    pillText = if (settings.virtualNavBarCoverOnly) "Chỉ màn ngoài" else "Mọi màn hình",
-                    highlightAmber = !settings.virtualNavBarCoverOnly && settings.virtualNavBarEnabled,
-                    isDark = isDark,
-                    onClick = { onUpdateSettings(settings.copy(virtualNavBarCoverOnly = !settings.virtualNavBarCoverOnly)) }
-                )
-
-                ActionPillRow(
-                    title = "Chấm đếm thông báo",
+                    title = "Số đếm thông báo",
                     pillText = if (settings.showNotificationBadge) "Đang bật" else "Đang tắt",
                     highlightAmber = settings.showNotificationBadge,
                     isDark = isDark,
@@ -1088,18 +1036,25 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 ActionPillRow(
-                    title = "Hình nền & Giao diện (${settings.uiStyle.label})",
-                    pillText = "Đổi nền",
-                    highlightAmber = true,
-                    isDark = isDark,
-                    onClick = onOpenWallpaperDialog
-                )
-
-                ActionPillRow(
                     title = "Ứng dụng đã ẩn",
                     pillText = if (settings.hiddenPackages.isEmpty()) "Mở" else "Mở (${settings.hiddenPackages.size})",
                     isDark = isDark,
                     onClick = onOpenHiddenAppsDialog
+                )
+                }
+                PixDivider(palette)
+                SettingsGroup("Thanh Dock và điều hướng", Icons.Outlined.ViewCarousel, openGroup == "bars", palette, onToggle = { openGroup = if (openGroup == "bars") null else "bars" }) {
+                SliderStepperBlock(
+                    title = "Kích cỡ thanh",
+                    valueText = "${settings.taskScalePercent}%",
+                    value = settings.taskScalePercent.toFloat(),
+                    valueRange = 70f..140f,
+                    isDark = isDark,
+                    onValueChange = { next ->
+                        onUpdateSettings(settings.copy(taskScalePercent = next.toInt().coerceIn(70, 140)))
+                    },
+                    onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
+                    onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
                 )
 
                 ActionPillRow(
@@ -1110,12 +1065,50 @@ fun PixdeskQuickSettingsScreen(
                 )
 
                 ActionPillRow(
-                    title = "Cài đặt Pixdesk đầy đủ",
-                    pillText = "Mở",
+                    title = "Thanh điều hướng ảo",
+                    pillText = if (settings.virtualNavBarCoverOnly) "Chỉ màn ngoài" else "Mọi màn hình",
+                    highlightAmber = !settings.virtualNavBarCoverOnly && settings.virtualNavBarEnabled,
                     isDark = isDark,
-                    onClick = onOpenFullPixdeskSettings
+                    onClick = { onUpdateSettings(settings.copy(virtualNavBarCoverOnly = !settings.virtualNavBarCoverOnly)) }
                 )
+                }
+                PixDivider(palette)
+                PixNavRow(Icons.Outlined.Settings, "Tất cả cài đặt", null, palette, onClick = onOpenFullPixdeskSettings)
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroup(
+    title: String,
+    icon: ImageVector,
+    expanded: Boolean,
+    palette: AppllamaPalette,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 50.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, null, Modifier.size(20.dp), tint = if (expanded) palette.accent else palette.labelSecondary)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.labelPrimary, modifier = Modifier.weight(1f))
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "Thu gọn" else "Mở",
+                modifier = Modifier.size(20.dp),
+                tint = palette.labelTertiary
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content
+            )
         }
     }
 }
@@ -1174,8 +1167,7 @@ private fun SliderStepperBlock(
     ) {
         Text(
             text = title,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
             color = textMain,
             modifier = Modifier.weight(1f).padding(end = 8.dp),
             maxLines = 1,
@@ -1206,7 +1198,7 @@ private fun ActionPillRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = title, fontSize = 15.sp, color = textMain, modifier = Modifier.weight(1f))
+        Text(text = title, fontSize = 14.sp, color = textMain, modifier = Modifier.weight(1f))
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(18.dp))
