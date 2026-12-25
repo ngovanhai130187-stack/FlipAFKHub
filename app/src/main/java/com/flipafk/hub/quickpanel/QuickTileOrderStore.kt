@@ -10,7 +10,7 @@ import org.json.JSONObject
 
 enum class TopPullMode(val id: String, val label: String) {
     UNIFIED("unified", "Gộp chung"),
-    SPLIT_PULL("split_pull", "Tách đôi (Trái/Phải)");
+    SPLIT_PULL("split_pull", "Trái và phải");
 
     companion object {
         fun fromId(id: String?): TopPullMode =
@@ -19,9 +19,9 @@ enum class TopPullMode(val id: String, val label: String) {
 }
 
 enum class TopTriggerSpanMode(val id: String, val label: String, val widthFraction: Float) {
-    CENTER_60("center_60", "60% giữa (Nhường One UI)", 0.60f),
-    CENTER_80("center_80", "80% rộng", 0.80f),
-    FULL_100("full_100", "100% toàn mép", 1.00f);
+    CENTER_60("center_60", "Ở giữa", 0.60f),
+    CENTER_80("center_80", "Rộng", 0.80f),
+    FULL_100("full_100", "Cả cạnh", 1.00f);
 
     companion object {
         fun fromId(id: String?): TopTriggerSpanMode =

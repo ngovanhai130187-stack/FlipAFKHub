@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.PixdeskUiStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -54,8 +55,18 @@ data class AppllamaPalette(
     val footerWatermark: Color,
     val success: Color = Color(0xFF4AB384),
     val warning: Color = Color(0xFFE1A656),
-    val critical: Color = Color(0xFFEF7759)
-)
+    val critical: Color = Color(0xFFEF7759),
+    /** Nền nhấn nhạt, luôn đi với chữ tối [softAccentInk]. */
+    val softAccent: Color = Color(0xFFC5DAFF),
+    /** Màu nền và màu biểu tượng của bốn ô tính năng. Rỗng: ô dùng màu thẻ và màu nhấn. */
+    val tileFills: List<Color> = emptyList(),
+    val tileTints: List<Color> = emptyList()
+) {
+    val softAccentInk: Color get() = Color(0xFF111827)
+}
+
+/** Bảng màu của theme đang dùng, để các phần nhỏ không phải nhận qua từng tham số. */
+val LocalPixPalette = staticCompositionLocalOf<AppllamaPalette?> { null }
 
 object AppllamaTheme {
     // V1.3.0: Xanh Sapphire Đêm Kính Lỏng (KHÔNG để nền đen thui!)
@@ -112,14 +123,94 @@ object AppllamaTheme {
         critical = Color(0xFFEF4444)
     )
 
+    private val tileTints = listOf(Color(0xFF2F6BFF), Color(0xFF0B8A5E), Color(0xFFD2601A), Color(0xFF7C4DEB))
+
+    val White = Light.copy(
+        lensCard = Color(0xFFFFFFFF),
+        surface = Color(0xFFF7F8FA),
+        surfaceRaised = Color(0xFFEEF0F4),
+        field = Color(0xFFF1F3F6),
+        accent = Color(0xFF1F6FEB),
+        brandChampagne = Color(0xFFDCE8FF),
+        brandInk = Color(0xFF12335F),
+        hairline = Color(0xFFEBEDF1),
+        hairlineStrong = Color(0xFFE1E4EA),
+        softAccent = Color(0xFFD3E3FF),
+        tileTints = tileTints
+    )
+
+    val Night = Dark.copy(
+        ink = Color(0xFF151C2A),
+        lensCard = Color(0xFF263044),
+        surface = Color(0xFF2B364C),
+        surfaceRaised = Color(0xFF36425B),
+        field = Color(0xFF2D3850),
+        labelSecondary = Color(0xFFD5DBE7),
+        labelTertiary = Color(0xFFA9B4C7),
+        accent = Color(0xFFF0D6B0),
+        accentInk = Color(0xFF241A0C),
+        brandChampagne = Color(0xFFF0D6B0),
+        brandInk = Color(0xFF241A0C),
+        hairline = Color(0x1FFFFFFF),
+        hairlineStrong = Color(0x2EFFFFFF),
+        softAccent = Color(0xFFF0D6B0)
+    )
+
+    /** Dùng ngoài nắng: nền đen, thẻ xám đậm và chữ trắng, cùng một tông trên mọi màn. */
+    val HighContrast = Dark.copy(
+        ink = Color(0xFF000000),
+        lensCard = Color(0xFF17191F),
+        surface = Color(0xFF000000),
+        surfaceRaised = Color(0xFF2B2E37),
+        field = Color(0xFF22252D),
+        labelSecondary = Color(0xFFF1F3F6),
+        labelTertiary = Color(0xFFD3D7DE),
+        accent = Color(0xFF8AB8FF),
+        accentInk = Color(0xFF00132E),
+        hairline = Color(0x33FFFFFF),
+        hairlineStrong = Color(0x66FFFFFF),
+        softAccent = Color(0xFF8AB8FF)
+    )
+
+    val Colorful = Light.copy(
+        lensCard = Color(0xFFF1F3FA),
+        surface = Color(0xFFF7F8FC),
+        surfaceRaised = Color(0xFFFFFFFF),
+        field = Color(0xFFFFFFFF),
+        accent = Color(0xFF4F5BFF),
+        brandChampagne = Color(0xFFE4E6FF),
+        brandInk = Color(0xFF262C8C),
+        hairline = Color(0xFFE2E6F0),
+        hairlineStrong = Color(0xFFD8DDEA),
+        softAccent = Color(0xFFDADDFF),
+        tileFills = listOf(Color(0xFFDCE9FF), Color(0xFFD9F5E8), Color(0xFFFFE6D3), Color(0xFFEBE1FF)),
+        tileTints = tileTints
+    )
+
+    private val Pastel = Light.copy(accent = Color(0xFF3B74D6), softAccent = Color(0xFFFFE9B8))
+
+    fun paletteOf(style: PixdeskUiStyle): AppllamaPalette = when (style) {
+        PixdeskUiStyle.WHITE -> White
+        PixdeskUiStyle.NIGHT -> Night
+        PixdeskUiStyle.COLORFUL -> Colorful
+        PixdeskUiStyle.APPLLAMA_LIGHT -> Light
+        PixdeskUiStyle.APPLLAMA_DARK -> Dark
+        PixdeskUiStyle.PASTEL_CLASSIC -> Pastel
+    }
+
+    /** Bảng màu của màn ngoài, có tính công tắc Tương phản cao. */
+    fun coverPaletteFor(settings: PixdeskSettings): AppllamaPalette =
+        if (settings.coverSunlightHighContrast) HighContrast else paletteFor(settings)
+
+    /** Bảng màu theo cài đặt: đúng theme, trừ khi nền đang chọn ngược độ sáng tối (ví dụ cài đặt cũ khôi phục lại). */
     fun paletteFor(settings: PixdeskSettings): AppllamaPalette {
-        // Tự động thích nghi độ tương phản sáng/tối theo đúng hình nền người dùng chọn!
-        val darkBackground = if (settings.customWallpaperUri != null) {
-            settings.uiStyle.isDarkStyle || settings.wallpaperPreset.isDark
-        } else {
-            settings.wallpaperPreset.isDark
+        val style = settings.uiStyle
+        val darkBackground = settings.wallpaperPreset.isDark
+        return when {
+            settings.customWallpaperUri != null || style.isDarkStyle == darkBackground -> paletteOf(style)
+            darkBackground -> Dark
+            else -> Light
         }
-        return if (darkBackground) Dark else Light
     }
 }
 

@@ -539,7 +539,7 @@ class CoverWorkspaceService : Service() {
         val cover = findActiveCoverDisplay()
         if (cover == null) {
             CoverSessionStore.setSystemBlockMessage(
-                "Màn hình ngoài Flex Window đang tắt (máy đang mở màn trong). Hãy gập Z Flip 5 rồi mở Pixdesk từ Widget 'Pixdesk Flex Launcher' hoặc Good Lock → MultiStar."
+                "Màn hình ngoài Flex Window đang tắt (máy đang mở màn trong). Hãy gập Z Flip 5 rồi mở Pixdesk từ widget Pixdesk màn ngoài hoặc Good Lock → MultiStar."
             )
             CoverSessionStore.setServiceStatus(running = true, coverDisplayId = null, presentationShowing = false)
             return
@@ -610,7 +610,7 @@ class CoverWorkspaceService : Service() {
             true
         }.getOrElse { ex ->
             CoverSessionStore.setSystemBlockMessage(
-                "One UI hạn chế Presentation nền trên màn ngoài (${ex.javaClass.simpleName}). Hãy thêm Widget 'Pixdesk Flex Launcher' hoặc bật Good Lock → MultiStar → Launcher Widget."
+                "One UI hạn chế Presentation nền trên màn ngoài (${ex.javaClass.simpleName}). Hãy thêm widget Pixdesk màn ngoài hoặc bật Good Lock → MultiStar → Launcher Widget."
             )
             false
         }

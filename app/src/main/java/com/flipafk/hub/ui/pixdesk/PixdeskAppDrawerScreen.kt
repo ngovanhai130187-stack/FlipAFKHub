@@ -347,7 +347,7 @@ fun PixdeskAppDrawerScreen(
                                         imageVector = if (app.isPinned) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                                         contentDescription = "Ghim",
                                         modifier = Modifier.size(18.dp),
-                                        tint = if (app.isPinned) palette.brandChampagne else palette.labelTertiary
+                                        tint = if (app.isPinned) palette.accent else palette.labelTertiary
                                     )
                                 }
                                 Box(

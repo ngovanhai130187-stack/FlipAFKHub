@@ -94,13 +94,12 @@ fun PixdeskQuickSettingsScreen(
     val context = LocalContext.current
     val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
     val virtualNavActive by FlipControlAccessibilityService.virtualNavBarActiveFlow.collectAsState()
-    val isAppllama = settings.uiStyle.isAppllama
     val palette = AppllamaTheme.paletteFor(settings)
-    val isDark = if (isAppllama) palette.isDark else settings.wallpaperPreset.isDark
-    val cardBg = if (isAppllama) palette.lensCard else PixdeskColors.cardSurface(isDark)
-    val btnBg = if (isAppllama) palette.surfaceRaised else PixdeskColors.softButtonSurface(isDark)
-    val textMain = if (isAppllama) palette.labelPrimary else PixdeskColors.primaryText(isDark)
-    val textSub = if (isAppllama) palette.labelSecondary else PixdeskColors.secondaryText(isDark)
+    val isDark = palette.isDark
+    val cardBg = palette.lensCard
+    val btnBg = palette.surfaceRaised
+    val textMain = palette.labelPrimary
+    val textSub = palette.labelSecondary
     val cardBorderMod = Modifier
 
     val columns = if (widthDp < 270) 2 else 4
@@ -333,13 +332,13 @@ fun PixdeskQuickSettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .background(if (isAppllama) palette.brandChampagne else Color(0xFFDBEAFE))
+                        .background(palette.brandChampagne)
                         .clickable { onOpenWirelessAdbDialog() }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.WifiLock, null, tint = if (isAppllama) palette.brandInk else Color(0xFF1D4ED8), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.WifiLock, null, tint = palette.brandInk, modifier = Modifier.size(18.dp))
                     Text(
                         text = if (toggleState.wirelessAdbPaired) {
                             "Gỡ lỗi Wi-Fi đã ngắt. Chạm để kết nối lại"
@@ -348,7 +347,7 @@ fun PixdeskQuickSettingsScreen(
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isAppllama) palette.brandInk else Color(0xFF1E3A8A),
+                        color = palette.brandInk,
                         lineHeight = 14.sp
                     )
                 }
@@ -432,7 +431,7 @@ fun PixdeskQuickSettingsScreen(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(if (isAppllama) palette.accent else PixdeskColors.ToggleOnAmber)
+                                .background(palette.accent)
                                 .clickable {
                                     PixdeskNotificationListenerService.sendMediaAction(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                                 },
@@ -442,7 +441,7 @@ fun PixdeskQuickSettingsScreen(
                                 if (mediaSnapshot.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                 contentDescription = "Phát / Tạm dừng",
                                 modifier = Modifier.size(20.dp),
-                                tint = if (isAppllama) palette.accentInk else Color(0xFF111827)
+                                tint = palette.accentInk
                             )
                         }
 
@@ -466,7 +465,7 @@ fun PixdeskQuickSettingsScreen(
                                 .fillMaxWidth(progress)
                                 .fillMaxHeight()
                                 .clip(CircleShape)
-                                .background(if (isAppllama) palette.brandChampagne else Color(0xFF2563EB))
+                                .background(palette.accent)
                         )
                     }
                 }
@@ -495,7 +494,7 @@ fun PixdeskQuickSettingsScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (toggleState.autoBrightnessEnabled) PixdeskColors.ToggleOnAmber else btnBg)
+                                .background(if (toggleState.autoBrightnessEnabled) PixdeskColors.softAccent else btnBg)
                                 .clickable { quickActions.toggleAutoBrightness() }
                                 .padding(horizontal = 7.dp, vertical = 3.dp)
                         ) {
@@ -602,7 +601,7 @@ fun PixdeskQuickSettingsScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (editingTools) PixdeskColors.ToggleOnAmber else cardBg)
+                                .background(if (editingTools) PixdeskColors.softAccent else cardBg)
                                 .clickable { editingTools = !editingTools }
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
                         ) {
@@ -642,7 +641,7 @@ fun PixdeskQuickSettingsScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(if (enabled) PixdeskColors.ToggleOnAmber else btnBg)
+                                            .background(if (enabled) PixdeskColors.softAccent else btnBg)
                                             .clickable {
                                                 val cur = settings.quickPanelToolIds.toMutableList()
                                                 if (enabled) {
@@ -708,8 +707,7 @@ fun PixdeskQuickSettingsScreen(
                                         .clip(CircleShape)
                                         .then(
                                             when {
-                                                tile.active && isAppllama -> Modifier.background(palette.accent)
-                                                tile.active -> Modifier.background(PixdeskColors.ActiveGlowBrush)
+                                                tile.active -> Modifier.background(palette.accent)
                                                 else -> Modifier.background(btnBg)
                                             }
                                         ),
@@ -720,8 +718,7 @@ fun PixdeskQuickSettingsScreen(
                                         contentDescription = tile.label,
                                         modifier = Modifier.size(21.dp),
                                         tint = when {
-                                            tile.active && isAppllama -> palette.accentInk
-                                            tile.active -> Color(0xFF111827)
+                                            tile.active -> palette.accentInk
                                             else -> textMain
                                         }
                                     )

@@ -26,9 +26,9 @@ import org.json.JSONObject
 import java.io.File
 
 enum class CoverCutoutRatioMode(val id: String, val label: String) {
-    SAFE_AREA("safe_area", "An toàn"),
-    FULL_FLEX("full_flex", "Toàn Flex"),
-    MINI_DESKTOP("mini_desktop", "Mini DPI");
+    SAFE_AREA("safe_area", "Né camera"),
+    FULL_FLEX("full_flex", "Tràn màn"),
+    MINI_DESKTOP("mini_desktop", "Thu nhỏ");
 
     companion object {
         fun fromId(id: String?): CoverCutoutRatioMode =
