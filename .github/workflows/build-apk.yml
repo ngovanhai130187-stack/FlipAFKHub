@@ -158,12 +158,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — DexB Personal 2.0 (8 Module Clean Architecture, Sửa Triệt Để Lỗi Chỉ Phản Chiếu & One UI Desktop)" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Tự Chuyển Từ Phản Chiếu Sang Samsung DeX, Giao Diện Gọn 2 Bước & Virtual 0x20541" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — DexB Personal 2.0 (8 Module Clean Architecture, Sửa Triệt Để Lỗi Chỉ Phản Chiếu & One UI Desktop)" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Tự Chuyển Từ Phản Chiếu Sang Samsung DeX, Giao Diện Gọn 2 Bước & Virtual 0x20541" \
               --notes-file release-notes.md \
               --latest
           fi

@@ -97,4 +97,28 @@ class DashboardViewModelTest {
         assertNull(vm.uiState.value.errorMessage)
         job.cancel()
     }
+
+    @Test
+    fun autoSwitchFromMirroringToDexIsEnabledByDefaultAndToggleable() = runTest {
+        val defaults = vn.chrelay.dexbpersonal2.core.datastore.DexbPreferences()
+        assertTrue(defaults.autoOpenDexEnabled)
+        assertTrue(defaults.preferVirtualPresentation)
+
+        val dashRepo = FakeDashboardRepository(DashboardAggregate(autoOpenDexEnabled = true))
+        val dexRepo = FakeDexControllerRepository()
+        val adbRepo = FakeWirelessAdbRepository()
+        val dispRepo = FakeExternalDisplayRepository()
+        val monRepo = FakeSystemMonitorRepository()
+        val settingsRepo = vn.chrelay.dexbpersonal2.FakeSettingsRepository()
+        val autoRepo = vn.chrelay.dexbpersonal2.FakeAutomationRepository()
+
+        val vm = DashboardViewModel(dashRepo, dexRepo, adbRepo, dispRepo, monRepo, settingsRepo, autoRepo)
+        val job = backgroundScope.launch { vm.uiState.collect() }
+        advanceUntilIdle()
+
+        vm.toggleAutoOpenDex(false)
+        advanceUntilIdle()
+        assertEquals(false, settingsRepo.mutablePrefs.value.autoOpenDexEnabled)
+        job.cancel()
+    }
 }

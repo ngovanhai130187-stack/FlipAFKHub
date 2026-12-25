@@ -328,9 +328,23 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             val display = dm.getDisplay(displayId)
                 ?: throw IllegalStateException("Màn hình ngoài (#$displayId) đã ngắt.")
             attachInputAndWindowHooks(shellCtx, display)
+
+            // Xác minh thực tế xem có task Desktop đang hiện trên displayId hay màn hình vẫn đang chỉ phản chiếu!
+            val verifiedTop = waitForLauncherOnDisplay(650L)
+            if (verifiedTop.isBlank()) {
+                releaseInputAndWindowHooks()
+                if (changedMode) {
+                    runCatching { applyWindowingMode(displayId, "0") }
+                    changedMode = false
+                }
+                lastNote = "Màn hình #$displayId không hiện task trực tiếp (đang phản chiếu) → tự chuyển Trusted VirtualDisplay 0x20541."
+                Log.i(TAG, "Direct desktop produced no visible task on $displayId, falling back to Presentation 0x20541")
+                return "${ShellDesktopProtocol.PRESENTATION_REQUIRED_PREFIX}:direct_no_visible_task"
+            }
+
             directOutputId = displayId
             resetDirectOnExit = changedMode
-            val top = windowOrchestrator?.currentTopComponent()?.ifBlank { launchedComp } ?: launchedComp
+            val top = verifiedTop.ifBlank { launchedComp }
             lastNote = "One UI Desktop trực tiếp đang chạy trên #$displayId ($top)."
             "${ShellDesktopProtocol.DIRECT_OK_PREFIX}:$displayId:$top"
         } catch (e: Exception) {
@@ -389,16 +403,27 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                 }
             }
 
-            // 2. Gắn bộ điều phối cửa sổ & định tuyến chuột/bàn phím ngoài sang VirtualDisplay.
-            attachInputAndWindowHooks(shellCtx, vd)
+            // 2. Tạo bộ điều phối & kiểm tra ngay xem One UI có tự dựng SecondaryLauncher nhờ cờ 0x20541 không;
+            //    nếu chưa thấy sau 300ms thì chủ động khởi chạy SecondaryLauncher TRƯỚC khi warm-up Overview!
+            releaseInputAndWindowHooks()
+            val orch = DesktopWindowOrchestrator(::runShell, vd)
+            windowOrchestrator = orch
+            runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
 
-            // 3. Đợi tối đa 450ms xem One UI có tự dựng SecondaryLauncher nhờ cờ 0x20541 không;
-            //    nếu chưa thấy SecondaryLauncher thì chủ động khởi chạy ngay lên vdId!
-            var topComp = waitForLauncherOnDisplay(450L)
+            var topComp = waitForLauncherOnDisplay(300L)
             if (topComp.isBlank() || (!topComp.contains("SecondaryLauncher") && !topComp.contains("launcher"))) {
                 runCatching { launchSecondaryHome(vdId) }
-                topComp = waitForLauncherOnDisplay(650L).ifBlank { resolveSecondaryLauncher() }
+                topComp = waitForLauncherOnDisplay(700L).ifBlank { resolveSecondaryLauncher() }
             }
+
+            // 3. Định tuyến chuột/bàn phím rời & khởi động bộ điều phối cửa sổ
+            val inputManager = shellCtx.getSystemService(InputManager::class.java)
+            val router = DesktopInputRouter(inputManager, vd) { hasHwKeyboard ->
+                orch.onHardwareKeyboardChanged(hasHwKeyboard)
+            }
+            inputRouter = router
+            router.start()
+            orch.start()
 
             lastNote = "Trusted VirtualDisplay #$vdId (${width}x$height @ ${dpi}dpi) -> $topComp"
             Log.i(TAG, "Verified virtual desktop #$vdId on output #$outputId ($topComp)")

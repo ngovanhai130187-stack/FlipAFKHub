@@ -4,34 +4,20 @@ import android.app.Activity
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.DisplaySettings
-import androidx.compose.material.icons.outlined.MonitorHeart
-import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Wifi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,7 +49,10 @@ import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferences
 import vn.chrelay.dexbpersonal2.core.designsystem.DexbPersonal2Theme
 import vn.chrelay.dexbpersonal2.core.designsystem.LocalDexbSemantics
+import vn.chrelay.dexbpersonal2.core.designsystem.StatusPill
+import vn.chrelay.dexbpersonal2.core.designsystem.StatusTone
 import vn.chrelay.dexbpersonal2.core.model.DexbModuleRoute
+import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 import vn.chrelay.dexbpersonal2.feature.automation.ui.AutomationScreen
 import vn.chrelay.dexbpersonal2.feature.automation.ui.AutomationViewModel
 import vn.chrelay.dexbpersonal2.feature.dashboard.ui.DashboardScreen
@@ -81,13 +70,17 @@ import vn.chrelay.dexbpersonal2.feature.shizuku.ui.ShizukuViewModel
 import vn.chrelay.dexbpersonal2.feature.wirelessadb.ui.WirelessAdbScreen
 import vn.chrelay.dexbpersonal2.feature.wirelessadb.ui.WirelessAdbViewModel
 
+private data class PrimaryNavItem(
+    val route: DexbModuleRoute,
+    val label: String,
+    val icon: ImageVector
+)
+
 /**
- * Giao diện chính **DexB Personal 2.0** chuẩn Android One UI:
- * - Hỗ trợ đầy đủ **8 module độc lập (A–H)**, mỗi module có ViewModel + Repository + StateFlow riêng.
- * - Hỗ trợ **Dark Mode / Light Mode / Theo hệ thống**.
- * - **Responsive**: Dùng Bottom Navigation + thanh chọn nhanh module trên điện thoại, tự động chuyển sang
- *   **NavigationRail 8 mục** trên màn hình ngang / màn hình lớn / DeX (`>= 680dp`).
- * - Hiệu ứng chuyển trang `Crossfade` mượt nhẹ.
+ * Giao diện **DexB Personal 2.0** gọn đẹp chuẩn One UI:
+ * - Chỉ gồm **3 tab chính siêu gọn** (`DeX`, `Kết nối`, `Cài đặt`) — loại bỏ hoàn toàn thanh chip trùng lặp & nội dung rườm rà.
+ * - Các phân hệ nâng cao (`Shizuku`, `Màn hình`, `Tự động`, `Nhật ký`, `DeX nâng cao`) vẫn hoạt động đầy đủ theo kiến trúc 8 module
+ *   và chỉ mở khi người dùng chạm vào trong mục Nâng cao.
  */
 @Composable
 fun DexBPersonal2Root(
@@ -111,6 +104,7 @@ fun DexBPersonal2Root(
     }
 
     val prefs by container.preferencesDataStore.preferencesFlow.collectAsState(initial = DexbPreferences())
+    val dexSnap by container.dexControllerRepository.state.collectAsState()
 
     val dashboardVm = remember(container) {
         DashboardViewModel(
@@ -118,7 +112,9 @@ fun DexBPersonal2Root(
             dexControllerRepository = container.dexControllerRepository,
             wirelessAdbRepository = container.wirelessAdbRepository,
             displayRepository = container.displayRepository,
-            monitorRepository = container.monitorRepository
+            monitorRepository = container.monitorRepository,
+            settingsRepository = container.settingsRepository,
+            automationRepository = container.automationRepository
         )
     }
     val wirelessAdbVm = remember(container) {
@@ -157,6 +153,41 @@ fun DexBPersonal2Root(
 
     var currentRoute by rememberSaveable { mutableStateOf(initialRoute) }
 
+    val primaryTabs = remember {
+        listOf(
+            PrimaryNavItem(DexbModuleRoute.DASHBOARD, "DeX", Icons.Outlined.DesktopWindows),
+            PrimaryNavItem(DexbModuleRoute.WIRELESS_ADB, "Kết nối", Icons.Outlined.Wifi),
+            PrimaryNavItem(DexbModuleRoute.SETTINGS, "Cài đặt", Icons.Outlined.Settings)
+        )
+    }
+
+    val isSubPage = currentRoute !in setOf(
+        DexbModuleRoute.DASHBOARD,
+        DexbModuleRoute.WIRELESS_ADB,
+        DexbModuleRoute.SETTINGS
+    )
+
+    val handleBack: (() -> Unit)? = when {
+        isSubPage -> {
+            {
+                currentRoute = when (currentRoute) {
+                    DexbModuleRoute.SHIZUKU -> DexbModuleRoute.WIRELESS_ADB
+                    DexbModuleRoute.DEX_CONTROLLER -> DexbModuleRoute.DASHBOARD
+                    else -> DexbModuleRoute.SETTINGS
+                }
+            }
+        }
+        onBack != null -> onBack
+        else -> null
+    }
+
+    val (topBadgeLabel, topBadgeTone) = when {
+        dexSnap.verifiedMode.isDesktopActive -> "DeX ✓" to StatusTone.VERIFIED
+        dexSnap.verifiedMode == VerifiedDexMode.STARTING -> "Đang mở…" to StatusTone.PENDING
+        dexSnap.isControllerReady -> "Sẵn sàng" to StatusTone.INFO
+        else -> "Chưa nối" to StatusTone.NEUTRAL
+    }
+
     DexbPersonal2Theme(themeMode = prefs.themeMode) {
         val sem = LocalDexbSemantics.current
         BoxWithConstraints(
@@ -168,31 +199,29 @@ fun DexBPersonal2Root(
 
             if (isExpandedScreen) {
                 Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                    NavigationRail(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        if (onBack != null) {
-                            IconButton(onClick = onBack, modifier = Modifier.padding(vertical = 8.dp)) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        if (handleBack != null) {
+                            IconButton(onClick = handleBack, modifier = Modifier.padding(vertical = 6.dp)) {
                                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Quay lại")
                             }
                         }
-                        DexbModuleRoute.entries.forEach { route ->
+                        primaryTabs.forEach { tab ->
                             NavigationRailItem(
-                                selected = currentRoute == route,
-                                onClick = { currentRoute = route },
-                                icon = { Icon(iconForRoute(route), contentDescription = route.shortTitleVi) },
-                                label = { Text(route.shortTitleVi, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                selected = activePrimaryRoute(currentRoute) == tab.route,
+                                onClick = { currentRoute = tab.route },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label, fontSize = 11.sp) }
                             )
                         }
                     }
                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        OneUiModuleHeader(
-                            route = currentRoute,
-                            onBack = null
+                        CompactTopBar(
+                            title = if (isSubPage) currentRoute.shortTitleVi else "DexB Personal 2.0",
+                            badgeLabel = topBadgeLabel,
+                            badgeTone = topBadgeTone,
+                            onBack = if (isSubPage) handleBack else null
                         )
+                        HorizontalDivider(color = sem.cardBorder)
                         ModuleContentHost(
                             route = currentRoute,
                             dashboardVm = dashboardVm,
@@ -218,50 +247,24 @@ fun DexBPersonal2Root(
                                 .background(MaterialTheme.colorScheme.surface)
                                 .statusBarsPadding()
                         ) {
-                            OneUiModuleHeader(route = currentRoute, onBack = onBack)
-                            // Thanh chọn nhanh toàn bộ 8 module (A–H) 1 chạm
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(DexbModuleRoute.entries, key = { it.routeId }) { route ->
-                                    FilterChip(
-                                        selected = currentRoute == route,
-                                        onClick = { currentRoute = route },
-                                        leadingIcon = {
-                                            Icon(iconForRoute(route), null, modifier = Modifier.size(16.dp))
-                                        },
-                                        label = { Text(route.shortTitleVi, fontSize = 12.sp) }
-                                    )
-                                }
-                            }
+                            CompactTopBar(
+                                title = if (isSubPage) currentRoute.shortTitleVi else "DexB Personal 2.0",
+                                badgeLabel = topBadgeLabel,
+                                badgeTone = topBadgeTone,
+                                onBack = handleBack
+                            )
                             HorizontalDivider(color = sem.cardBorder)
                         }
                     },
                     bottomBar = {
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            val bottomItems = listOf(
-                                DexbModuleRoute.DASHBOARD,
-                                DexbModuleRoute.WIRELESS_ADB,
-                                DexbModuleRoute.DEX_CONTROLLER,
-                                DexbModuleRoute.EXTERNAL_DISPLAY,
-                                DexbModuleRoute.SETTINGS
-                            )
-                            bottomItems.forEach { itemRoute ->
-                                val isSelected = when (itemRoute) {
-                                    DexbModuleRoute.WIRELESS_ADB ->
-                                        currentRoute == DexbModuleRoute.WIRELESS_ADB || currentRoute == DexbModuleRoute.SHIZUKU
-                                    DexbModuleRoute.EXTERNAL_DISPLAY ->
-                                        currentRoute == DexbModuleRoute.EXTERNAL_DISPLAY || currentRoute == DexbModuleRoute.AUTOMATION
-                                    DexbModuleRoute.SETTINGS ->
-                                        currentRoute == DexbModuleRoute.SETTINGS || currentRoute == DexbModuleRoute.SYSTEM_MONITOR
-                                    else -> currentRoute == itemRoute
-                                }
+                            val selectedPrimary = activePrimaryRoute(currentRoute)
+                            primaryTabs.forEach { tab ->
                                 NavigationBarItem(
-                                    selected = isSelected,
-                                    onClick = { currentRoute = itemRoute },
-                                    icon = { Icon(iconForRoute(itemRoute), contentDescription = itemRoute.shortTitleVi) },
-                                    label = { Text(itemRoute.shortTitleVi, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    selected = selectedPrimary == tab.route,
+                                    onClick = { currentRoute = tab.route },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 )
                             }
                         }
@@ -288,15 +291,23 @@ fun DexBPersonal2Root(
     }
 }
 
+private fun activePrimaryRoute(route: DexbModuleRoute): DexbModuleRoute = when (route) {
+    DexbModuleRoute.DASHBOARD, DexbModuleRoute.DEX_CONTROLLER -> DexbModuleRoute.DASHBOARD
+    DexbModuleRoute.WIRELESS_ADB, DexbModuleRoute.SHIZUKU -> DexbModuleRoute.WIRELESS_ADB
+    else -> DexbModuleRoute.SETTINGS
+}
+
 @Composable
-private fun OneUiModuleHeader(
-    route: DexbModuleRoute,
+private fun CompactTopBar(
+    title: String,
+    badgeLabel: String,
+    badgeTone: StatusTone,
     onBack: (() -> Unit)?
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
@@ -304,22 +315,18 @@ private fun OneUiModuleHeader(
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Quay lại")
             }
         }
-        Column(modifier = Modifier.weight(1f).padding(start = if (onBack == null) 8.dp else 0.dp)) {
-            Text(
-                text = "DexB Personal 2.0",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "${route.moduleCode}. ${route.fullTitleVi}",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = if (onBack == null) 8.dp else 0.dp)
+        )
+        StatusPill(label = badgeLabel, tone = badgeTone)
     }
 }
 
@@ -340,30 +347,25 @@ private fun ModuleContentHost(
     Box(modifier = modifier) {
         Crossfade(
             targetState = route,
-            animationSpec = tween(durationMillis = 180),
-            label = "dexb2_module_transition"
+            animationSpec = tween(durationMillis = 160),
+            label = "dexb2_compact_nav"
         ) { target ->
             when (target) {
                 DexbModuleRoute.DASHBOARD -> DashboardScreen(dashboardVm, onNavigateModule = onNavigate)
-                DexbModuleRoute.WIRELESS_ADB -> WirelessAdbScreen(wirelessAdbVm)
+                DexbModuleRoute.WIRELESS_ADB -> WirelessAdbScreen(
+                    viewModel = wirelessAdbVm,
+                    onOpenShizuku = { onNavigate(DexbModuleRoute.SHIZUKU) }
+                )
                 DexbModuleRoute.SHIZUKU -> ShizukuScreen(shizukuVm)
                 DexbModuleRoute.DEX_CONTROLLER -> DexControllerScreen(dexVm)
                 DexbModuleRoute.EXTERNAL_DISPLAY -> ExternalDisplayScreen(displayVm)
                 DexbModuleRoute.AUTOMATION -> AutomationScreen(automationVm)
                 DexbModuleRoute.SYSTEM_MONITOR -> SystemMonitorScreen(monitorVm)
-                DexbModuleRoute.SETTINGS -> SettingsScreen(settingsVm)
+                DexbModuleRoute.SETTINGS -> SettingsScreen(
+                    viewModel = settingsVm,
+                    onOpenSubModule = onNavigate
+                )
             }
         }
     }
-}
-
-private fun iconForRoute(route: DexbModuleRoute): ImageVector = when (route) {
-    DexbModuleRoute.DASHBOARD -> Icons.Outlined.Dashboard
-    DexbModuleRoute.WIRELESS_ADB -> Icons.Outlined.Wifi
-    DexbModuleRoute.SHIZUKU -> Icons.Outlined.Security
-    DexbModuleRoute.DEX_CONTROLLER -> Icons.Outlined.DesktopWindows
-    DexbModuleRoute.EXTERNAL_DISPLAY -> Icons.Outlined.DisplaySettings
-    DexbModuleRoute.AUTOMATION -> Icons.Outlined.AutoAwesome
-    DexbModuleRoute.SYSTEM_MONITOR -> Icons.Outlined.MonitorHeart
-    DexbModuleRoute.SETTINGS -> Icons.Outlined.Settings
 }

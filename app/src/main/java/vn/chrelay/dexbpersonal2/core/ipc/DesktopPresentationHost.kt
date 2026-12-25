@@ -14,10 +14,11 @@ import android.view.WindowManager
 import java.util.concurrent.ExecutorService
 
 /**
- * Cửa sổ `Presentation` nâng cấp giữ `SurfaceView` truyền vào Trusted `VirtualDisplay` (`0x20541`):
- * - Ưu tiên ngữ cảnh `Activity` đang hiển thị (tránh lỗi token trên One UI / Smart View).
- * - Dự phòng `TYPE_APPLICATION_OVERLAY` khi khởi chạy từ `DisplayMonitorService` / Quick Tile ở nền.
- * - Kèm bộ giám sát 10 giây (Surface Watchdog) để không bao giờ treo vô hạn ở trạng thái "Đang xử lý".
+ * Cửa sổ `Presentation` toàn màn hình chứa `SurfaceView` truyền vào Trusted `VirtualDisplay` (`0x20541`):
+ * - Ưu tiên `appContext + TYPE_APPLICATION_OVERLAY` (khi đã cấp quyền Overlay) rồi tới `appContext` chuẩn DexB 1.6
+ *   để KHÔNG BỊ ĐÓNG khi gập/mở Z Flip 5, chuyển app trên màn phụ hoặc tắt màn hình điện thoại!
+ * - Đăng ký `whenReady` TRƯỚC khi gọi `show()` (chống race-condition mất callback).
+ * - Có Surface Watchdog 10 giây tránh treo vô hạn ở trạng thái "Đang khởi chạy".
  */
 class DesktopPresentationHost(
     hostContext: Context,
@@ -39,8 +40,9 @@ class DesktopPresentationHost(
     private val surfaceTimeoutRunnable = Runnable {
         if (!closed && lastOutcome == null) {
             val err = ShellPresentOutcome.Error(
-                "One UI không cấp được Surface trên màn hình #$outputDisplayId sau 10 giây (kiểm tra quyền Hiển thị trên ứng dụng khác hoặc mở màn hình ngoài)."
+                "Màn hình #$outputDisplayId không trả Surface sau 10 giây. Hãy cấp quyền Hiển thị trên ứng dụng khác và thử lại."
             )
+            lastOutcome = err
             notifyWaiters(err)
             runCatching { dismiss() }
         }
@@ -72,7 +74,7 @@ class DesktopPresentationHost(
 
     fun whenReady(callback: (ShellPresentOutcome) -> Unit) {
         val current = lastOutcome
-        if (current is ShellPresentOutcome.VirtualActive) {
+        if (current != null) {
             callback(current)
         } else {
             pendingCallbacks.add(callback)
@@ -94,7 +96,13 @@ class DesktopPresentationHost(
         if (closed || width <= 0 || height <= 0) return
         val rev = ++surfaceRevision
         val surface = holder.surface
-        val dpi = context.resources.displayMetrics.densityDpi.coerceAtLeast(120)
+        val rawDpi = context.resources.displayMetrics.densityDpi
+        val dpi = when {
+            rawDpi in 120..360 -> rawDpi
+            width >= 3200 || height >= 2000 -> 320
+            width >= 2400 || height >= 1400 -> 240
+            else -> 180
+        }
 
         worker.execute {
             val raw = try {
@@ -127,11 +135,19 @@ class DesktopPresentationHost(
         worker.execute {
             runCatching { controller.closePresentation(outputDisplayId) }
         }
-        notifyWaiters(ShellPresentOutcome.Error("Phiên màn hình ngoài #$outputDisplayId đã đóng."))
+        val err = ShellPresentOutcome.Error("Phiên màn hình ngoài #$outputDisplayId đã đóng.")
+        if (lastOutcome == null) lastOutcome = err
+        notifyWaiters(err)
         onClosed(outputDisplayId)
     }
 
     companion object {
+        /**
+         * Thứ tự ưu tiên chuẩn giúp Presentation sống bền vững trên Z Flip 5 kể cả khi gập màn hình ngoài:
+         * 1. `appContext` + `TYPE_APPLICATION_OVERLAY` (nếu đã cấp quyền Overlay — sống độc lập với Activity/Cover!)
+         * 2. `appContext` Presentation thuần (cơ chế nguyên bản của DexB 1.6)
+         * 3. `foregroundActivity` (chỉ dự phòng cuối cùng)
+         */
         fun showWithFallback(
             appContext: Context,
             foregroundActivity: Activity?,
@@ -139,17 +155,18 @@ class DesktopPresentationHost(
             controller: IDesktop,
             worker: ExecutorService,
             mainHandler: Handler,
+            onReady: (ShellPresentOutcome) -> Unit,
             onClosed: (Int) -> Unit
         ): Result<DesktopPresentationHost> {
             val attempts = ArrayList<Pair<Context, Boolean>>()
-            if (foregroundActivity != null && !foregroundActivity.isFinishing && !foregroundActivity.isDestroyed) {
-                attempts.add(foregroundActivity to false)
-            }
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(appContext)
             if (canOverlay) {
                 attempts.add(appContext to true)
             }
             attempts.add(appContext to false)
+            if (foregroundActivity != null && !foregroundActivity.isFinishing && !foregroundActivity.isDestroyed) {
+                attempts.add(foregroundActivity to false)
+            }
 
             var lastError: Throwable? = null
             for ((ctx, useOverlay) in attempts) {
@@ -163,6 +180,8 @@ class DesktopPresentationHost(
                         mainHandler = mainHandler,
                         onClosed = onClosed
                     )
+                    // Đăng ký callback TRƯỚC show() để không bao giờ bỏ lỡ surfaceChanged!
+                    created.whenReady(onReady)
                     created.show()
                     created
                 }

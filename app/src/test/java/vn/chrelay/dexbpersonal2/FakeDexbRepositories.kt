@@ -380,6 +380,10 @@ class FakeSettingsRepository(
         mutablePrefs.update { it.copy(preferredBackend = backend) }
     }
 
+    override suspend fun setAutoOpenDexEnabled(enabled: Boolean) {
+        mutablePrefs.update { it.copy(autoOpenDexEnabled = enabled) }
+    }
+
     override suspend fun setAutoRestoreOnDisconnect(enabled: Boolean) {
         mutablePrefs.update { it.copy(autoRestoreOnDisconnect = enabled) }
     }

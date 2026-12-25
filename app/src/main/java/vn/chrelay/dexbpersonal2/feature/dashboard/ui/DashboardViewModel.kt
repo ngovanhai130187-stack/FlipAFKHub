@@ -8,11 +8,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import vn.chrelay.dexbpersonal2.feature.automation.data.AutomationRepository
 import vn.chrelay.dexbpersonal2.feature.dashboard.data.DashboardAggregate
 import vn.chrelay.dexbpersonal2.feature.dashboard.data.DashboardRepository
 import vn.chrelay.dexbpersonal2.feature.dex.data.DexControllerRepository
 import vn.chrelay.dexbpersonal2.feature.display.data.ExternalDisplayRepository
 import vn.chrelay.dexbpersonal2.feature.monitor.data.SystemMonitorRepository
+import vn.chrelay.dexbpersonal2.feature.settings.data.SettingsRepository
 import vn.chrelay.dexbpersonal2.feature.wirelessadb.data.WirelessAdbRepository
 
 data class DashboardUiState(
@@ -26,7 +28,9 @@ class DashboardViewModel(
     private val dexControllerRepository: DexControllerRepository,
     private val wirelessAdbRepository: WirelessAdbRepository,
     private val displayRepository: ExternalDisplayRepository,
-    private val monitorRepository: SystemMonitorRepository
+    private val monitorRepository: SystemMonitorRepository,
+    private val settingsRepository: SettingsRepository? = null,
+    private val automationRepository: AutomationRepository? = null
 ) : ViewModel() {
 
     private val feedbackFlow = MutableStateFlow<Pair<String?, String?>>(null to null)
@@ -88,6 +92,14 @@ class DashboardViewModel(
             if (res.isFailure) {
                 feedbackFlow.value = null to res.exceptionOrNull()?.message
             }
+        }
+    }
+
+    fun toggleAutoOpenDex(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository?.setAutoOpenDexEnabled(enabled)
+            automationRepository?.syncMonitorServiceState(enabled)
+            feedbackFlow.value = (if (enabled) "Đã bật: Tự chuyển sang Samsung DeX khi kết nối màn rời/TV." else "Đã tắt tự chuyển DeX.") to null
         }
     }
 

@@ -92,6 +92,12 @@ class DexControllerRepositoryImpl(
     private var activePresentation: DesktopPresentationHost? = null
     @Volatile
     private var foregroundActivityRef: WeakReference<Activity>? = null
+    @Volatile
+    private var manuallyStoppedDisplayId: Int = -1
+    @Volatile
+    private var autoLaunchAttemptedDisplayId: Int = -1
+    @Volatile
+    private var autoLaunchInFlight: Boolean = false
 
     init {
         scope.launch {
@@ -147,6 +153,12 @@ class DexControllerRepositoryImpl(
                 if (curOutput > 0 && !outputStillPresent) {
                     dismissPresentationSafe()
                 }
+                if (manuallyStoppedDisplayId > 0 && dispState.connectedDisplays.none { it.displayId == manuallyStoppedDisplayId }) {
+                    manuallyStoppedDisplayId = -1
+                }
+                if (autoLaunchAttemptedDisplayId > 0 && dispState.connectedDisplays.none { it.displayId == autoLaunchAttemptedDisplayId }) {
+                    autoLaunchAttemptedDisplayId = -1
+                }
 
                 val adbSnap = wirelessAdbRepository.state.value
                 val shiSnap = shizukuRepository.state.value
@@ -182,6 +194,28 @@ class DexControllerRepositoryImpl(
 
                 if (controllerChanged && chosenService != null && hasDisplays) {
                     refreshVerifiedState()
+                }
+
+                // TỰ ĐỘNG CHUYỂN TỪ CHẾ ĐỘ PHẢN CHIẾU SANG SAMSUNG ONE UI DEX NGAY KHI CẮM MÀN RỜI / TV!
+                val candidateDisplayId = dispState.selectedDisplay?.displayId ?: -1
+                val shouldAutoEnterDex = prefs.autoOpenDexEnabled &&
+                    chosenService != null &&
+                    candidateDisplayId > 0 &&
+                    !_state.value.isBusy &&
+                    !_state.value.isDesktopRunning &&
+                    !autoLaunchInFlight &&
+                    candidateDisplayId != manuallyStoppedDisplayId &&
+                    candidateDisplayId != autoLaunchAttemptedDisplayId
+                if (shouldAutoEnterDex) {
+                    autoLaunchAttemptedDisplayId = candidateDisplayId
+                    autoLaunchInFlight = true
+                    scope.launch {
+                        try {
+                            startDesktop(candidateDisplayId)
+                        } finally {
+                            autoLaunchInFlight = false
+                        }
+                    }
                 }
             }
         }
@@ -229,11 +263,12 @@ class DexControllerRepositoryImpl(
                 return@withContext Result.failure(IllegalStateException(msg))
             }
 
+            manuallyStoppedDisplayId = -1
             _state.update {
                 it.copy(
                     isBusy = true,
                     verifiedMode = VerifiedDexMode.STARTING,
-                    statusMessage = "Đang khởi chạy One UI Desktop trên ${displayInfo.name} (#$targetId)…",
+                    statusMessage = "Đang chuyển ${displayInfo.name} (#$targetId) từ phản chiếu sang One UI Desktop…",
                     lastError = null
                 )
             }
@@ -244,29 +279,17 @@ class DexControllerRepositoryImpl(
 
             val outcomeResult: Result<Pair<VerifiedDexMode, String>> = try {
                 if (useVirtualFirst) {
-                    launchViaVirtualPresentation(targetId, svc)
-                } else {
-                    val rawOpen = svc.openDesktop(targetId)
-                    when (val parsed = ShellDesktopProtocol.parseOpenResult(rawOpen)) {
-                        is ShellOpenOutcome.DirectActive -> {
-                            Result.success(
-                                VerifiedDexMode.DEX_ACTIVE_DIRECT to
-                                    "Đã mở One UI Desktop trực tiếp trên #${parsed.displayId} (${parsed.topComponent.ifBlank { "SecondaryLauncher" }})."
-                            )
-                        }
-                        is ShellOpenOutcome.PresentationRequired -> {
-                            monitorRepository.recordEvent(
-                                "DexController",
-                                DiagnosticSeverity.INFO,
-                                "Tự chuyển sang Trusted VirtualDisplay 0x20541",
-                                "Màn hình #$targetId không host task trực tiếp (${parsed.reason}) → mở Presentation."
-                            )
-                            launchViaVirtualPresentation(targetId, svc)
-                        }
-                        is ShellOpenOutcome.Error -> {
-                            Result.failure(IllegalStateException(parsed.message))
-                        }
+                    // Ưu tiên Trusted VirtualDisplay 0x20541 (thay thế hoàn toàn hình phản chiếu trên Z Flip 5 HDMI & Smart View TV);
+                    // nếu Presentation bị ROM chặn thì tự dự phòng sang Direct Freeform!
+                    val virtualRes = launchViaVirtualPresentation(targetId, svc)
+                    if (virtualRes.isSuccess) {
+                        virtualRes
+                    } else {
+                        val directFallback = launchDirectOrVirtual(targetId, svc, allowVirtualFallback = false)
+                        if (directFallback.isSuccess) directFallback else virtualRes
                     }
+                } else {
+                    launchDirectOrVirtual(targetId, svc, allowVirtualFallback = true)
                 }
             } catch (e: Exception) {
                 Result.failure(e)
@@ -333,6 +356,35 @@ class DexControllerRepositoryImpl(
             }
         }
 
+    private suspend fun launchDirectOrVirtual(
+        targetId: Int,
+        svc: IDesktop,
+        allowVirtualFallback: Boolean
+    ): Result<Pair<VerifiedDexMode, String>> {
+        val rawOpen = svc.openDesktop(targetId)
+        return when (val parsed = ShellDesktopProtocol.parseOpenResult(rawOpen)) {
+            is ShellOpenOutcome.DirectActive -> {
+                Result.success(
+                    VerifiedDexMode.DEX_ACTIVE_DIRECT to
+                        "Đã mở One UI Desktop trực tiếp trên #${parsed.displayId} (${parsed.topComponent.ifBlank { "SecondaryLauncher" }})."
+                )
+            }
+            is ShellOpenOutcome.PresentationRequired -> {
+                if (!allowVirtualFallback) {
+                    return Result.failure(IllegalStateException("Màn hình #$targetId yêu cầu VirtualDisplay (${parsed.reason})."))
+                }
+                monitorRepository.recordEvent(
+                    "DexController",
+                    DiagnosticSeverity.INFO,
+                    "Tự chuyển sang Trusted VirtualDisplay 0x20541",
+                    "Màn hình #$targetId báo ${parsed.reason} → mở Presentation 0x20541."
+                )
+                launchViaVirtualPresentation(targetId, svc)
+            }
+            is ShellOpenOutcome.Error -> Result.failure(IllegalStateException(parsed.message))
+        }
+    }
+
     private suspend fun launchViaVirtualPresentation(
         displayId: Int,
         svc: IDesktop
@@ -358,6 +410,9 @@ class DexControllerRepositoryImpl(
                     controller = svc,
                     worker = ipcWorker,
                     mainHandler = mainHandler,
+                    onReady = { out ->
+                        if (cont.isActive) cont.resume(mapPresentOutcome(out))
+                    },
                     onClosed = { closedId ->
                         if (activePresentation?.outputDisplayId == closedId) {
                             activePresentation = null
@@ -390,11 +445,7 @@ class DexControllerRepositoryImpl(
                     }
                     return@post
                 }
-                val host = created.getOrThrow()
-                activePresentation = host
-                host.whenReady { out ->
-                    if (cont.isActive) cont.resume(mapPresentOutcome(out))
-                }
+                activePresentation = created.getOrThrow()
             }
         }
     }
@@ -416,6 +467,9 @@ class DexControllerRepositoryImpl(
         val targetId = displayId
             ?: _state.value.activeOutputDisplayId.takeIf { it > 0 }
             ?: resolveTargetDisplayId(null)
+        if (targetId > 0) {
+            manuallyStoppedDisplayId = targetId
+        }
         _state.update { it.copy(isBusy = true, verifiedMode = VerifiedDexMode.STOPPING) }
 
         dismissPresentationSafe()

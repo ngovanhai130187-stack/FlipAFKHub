@@ -27,9 +27,9 @@ data class DexbPreferences(
     val manualAdbPort: Int = 0,
     val softKeyboardEnabled: Boolean = false,
     val phoneScreenOffEnabled: Boolean = false,
-    val autoOpenDexEnabled: Boolean = false,
+    val autoOpenDexEnabled: Boolean = true,
     val autoRestoreOnDisconnect: Boolean = true,
-    val preferVirtualPresentation: Boolean = false,
+    val preferVirtualPresentation: Boolean = true,
     val legacyMigrated: Boolean = false
 )
 
@@ -49,9 +49,9 @@ class DexbPreferencesDataStore(private val context: Context) {
                 manualAdbPort = prefs[KEY_MANUAL_ADB_PORT] ?: 0,
                 softKeyboardEnabled = prefs[KEY_SOFT_KEYBOARD] ?: false,
                 phoneScreenOffEnabled = prefs[KEY_PHONE_SCREEN_OFF] ?: false,
-                autoOpenDexEnabled = prefs[KEY_AUTO_OPEN_DEX] ?: false,
+                autoOpenDexEnabled = prefs[KEY_AUTO_OPEN_DEX] ?: true,
                 autoRestoreOnDisconnect = prefs[KEY_AUTO_RESTORE] ?: true,
-                preferVirtualPresentation = prefs[KEY_PREFER_VIRTUAL] ?: false,
+                preferVirtualPresentation = prefs[KEY_PREFER_VIRTUAL] ?: true,
                 legacyMigrated = prefs[KEY_LEGACY_MIGRATED] ?: false
             )
         }
@@ -64,28 +64,41 @@ class DexbPreferencesDataStore(private val context: Context) {
      */
     suspend fun migrateFromLegacyIfNeeded() {
         val snap = current()
-        if (snap.legacyMigrated) return
-        val legacyWireless = context.getSharedPreferences("dexb_wireless", Context.MODE_PRIVATE)
-        val legacyUser = context.getSharedPreferences("dexb_user", Context.MODE_PRIVATE)
-        val legacyPaired = legacyWireless.getBoolean("paired", false)
-        val legacyPreferredWireless = legacyWireless.getBoolean("preferred", true)
-        val legacyPort = legacyWireless.getInt("connectionPort", 0)
-        val legacySoftKb = legacyUser.getBoolean("softKeyboard", false)
-        val legacyAutoOpen = legacyUser.getBoolean("monitor", false)
-        val legacyPhoneOff = legacyUser.getBoolean("phoneScreenOff", false)
+        if (!snap.legacyMigrated) {
+            val legacyWireless = context.getSharedPreferences("dexb_wireless", Context.MODE_PRIVATE)
+            val legacyUser = context.getSharedPreferences("dexb_user", Context.MODE_PRIVATE)
+            val legacyPaired = legacyWireless.getBoolean("paired", false)
+            val legacyPreferredWireless = legacyWireless.getBoolean("preferred", true)
+            val legacyPort = legacyWireless.getInt("connectionPort", 0)
+            val legacySoftKb = legacyUser.getBoolean("softKeyboard", false)
+            val legacyPhoneOff = legacyUser.getBoolean("phoneScreenOff", false)
 
-        dataStore.edit { p ->
-            if (legacyPaired) p[KEY_WIRELESS_PAIRED] = true
-            if (legacyPort in 1..65535) p[KEY_MANUAL_ADB_PORT] = legacyPort
-            p[KEY_PREFERRED_BACKEND] = if (legacyPreferredWireless) {
-                PrivilegeBackend.WIRELESS_ADB.storageKey
-            } else {
-                PrivilegeBackend.SHIZUKU.storageKey
+            dataStore.edit { p ->
+                if (legacyPaired) p[KEY_WIRELESS_PAIRED] = true
+                if (legacyPort in 1..65535) p[KEY_MANUAL_ADB_PORT] = legacyPort
+                p[KEY_PREFERRED_BACKEND] = if (legacyPreferredWireless) {
+                    PrivilegeBackend.WIRELESS_ADB.storageKey
+                } else {
+                    PrivilegeBackend.SHIZUKU.storageKey
+                }
+                p[KEY_SOFT_KEYBOARD] = legacySoftKb
+                // Mặc định BẬT tự chuyển sang DeX + Virtual 0x20541 khi cắm màn hình rời/TV
+                p[KEY_AUTO_OPEN_DEX] = true
+                p[KEY_PREFER_VIRTUAL] = true
+                p[KEY_PHONE_SCREEN_OFF] = legacyPhoneOff
+                p[KEY_LEGACY_MIGRATED] = true
+                p[KEY_AUTO_DEX_V21_APPLIED] = true
             }
-            p[KEY_SOFT_KEYBOARD] = legacySoftKb
-            p[KEY_AUTO_OPEN_DEX] = legacyAutoOpen
-            p[KEY_PHONE_SCREEN_OFF] = legacyPhoneOff
-            p[KEY_LEGACY_MIGRATED] = true
+            return
+        }
+        // Nâng cấp 1 lần từ V2.0.0 -> V2.1.0: bật tự chuyển từ phản chiếu sang DeX & ưu tiên Virtual 0x20541
+        val rawPrefs = dataStore.data.catch { emit(emptyPreferences()) }.first()
+        if (rawPrefs[KEY_AUTO_DEX_V21_APPLIED] != true) {
+            dataStore.edit { p ->
+                p[KEY_AUTO_OPEN_DEX] = true
+                p[KEY_PREFER_VIRTUAL] = true
+                p[KEY_AUTO_DEX_V21_APPLIED] = true
+            }
         }
     }
 
@@ -177,5 +190,6 @@ class DexbPreferencesDataStore(private val context: Context) {
         private val KEY_AUTO_RESTORE = booleanPreferencesKey("auto_restore")
         private val KEY_PREFER_VIRTUAL = booleanPreferencesKey("prefer_virtual")
         private val KEY_LEGACY_MIGRATED = booleanPreferencesKey("legacy_migrated")
+        private val KEY_AUTO_DEX_V21_APPLIED = booleanPreferencesKey("auto_dex_v21_applied")
     }
 }

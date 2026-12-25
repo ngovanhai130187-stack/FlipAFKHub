@@ -2,6 +2,7 @@ package vn.chrelay.dexbpersonal2.feature.dashboard.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
 import vn.chrelay.dexbpersonal2.core.database.SessionLogEntity
 import vn.chrelay.dexbpersonal2.core.model.ExternalDisplayInfo
 import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
@@ -26,6 +27,7 @@ data class DashboardAggregate(
     val selectedDisplay: ExternalDisplayInfo? = null,
     val softKeyboardEnabled: Boolean = false,
     val phoneScreenOffEnabled: Boolean = false,
+    val autoOpenDexEnabled: Boolean = true,
     val enabledAutomationCount: Int = 0,
     val health: SystemHealthSnapshot = SystemHealthSnapshot(),
     val recentSessions: List<SessionLogEntity> = emptyList(),
@@ -44,7 +46,8 @@ class DashboardRepositoryImpl(
     private val dexControllerRepository: DexControllerRepository,
     private val displayRepository: ExternalDisplayRepository,
     private val automationRepository: AutomationRepository,
-    private val monitorRepository: SystemMonitorRepository
+    private val monitorRepository: SystemMonitorRepository,
+    private val preferencesDataStore: DexbPreferencesDataStore
 ) : DashboardRepository {
 
     override fun observeDashboard(): Flow<DashboardAggregate> {
@@ -59,9 +62,10 @@ class DashboardRepositoryImpl(
         val auxFlow = combine(
             automationRepository.observeRules(),
             monitorRepository.healthSnapshot,
-            monitorRepository.observeSessionLogs()
-        ) { rules, health, sessions ->
-            AuxTriple(rules.count { it.enabled }, health, sessions.take(5))
+            monitorRepository.observeSessionLogs(),
+            preferencesDataStore.preferencesFlow
+        ) { rules, health, sessions, prefs ->
+            AuxQuad(rules.count { it.enabled }, health, sessions.take(5), prefs.autoOpenDexEnabled)
         }
         return combine(coreFlow, auxFlow) { core, aux ->
             val diagnosis = buildMirroringDiagnosis(
@@ -83,6 +87,7 @@ class DashboardRepositoryImpl(
                 selectedDisplay = core.disp.selectedDisplay,
                 softKeyboardEnabled = core.dex.softKeyboardEnabled,
                 phoneScreenOffEnabled = core.dex.phoneScreenOffEnabled,
+                autoOpenDexEnabled = aux.autoOpenDexEnabled,
                 enabledAutomationCount = aux.enabledRuleCount,
                 health = aux.health,
                 recentSessions = aux.recentSessions,
@@ -100,10 +105,11 @@ class DashboardRepositoryImpl(
         val disp: vn.chrelay.dexbpersonal2.feature.display.data.ExternalDisplaySnapshot
     )
 
-    private data class AuxTriple(
+    private data class AuxQuad(
         val enabledRuleCount: Int,
         val health: SystemHealthSnapshot,
-        val recentSessions: List<SessionLogEntity>
+        val recentSessions: List<SessionLogEntity>,
+        val autoOpenDexEnabled: Boolean
     )
 
     companion object {

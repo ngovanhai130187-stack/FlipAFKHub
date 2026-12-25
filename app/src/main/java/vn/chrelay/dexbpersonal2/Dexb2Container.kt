@@ -88,8 +88,23 @@ class Dexb2Container private constructor(val appContext: Context) {
         dexControllerRepository = dexControllerRepository,
         displayRepository = displayRepository,
         automationRepository = automationRepository,
-        monitorRepository = monitorRepository
+        monitorRepository = monitorRepository,
+        preferencesDataStore = preferencesDataStore
     )
+
+    init {
+        // Khi phát hiện cắm màn hình ngoài mới (HDMI / Smart View TV) mà UID 2000 chưa nối -> tự kết nối lại ngay để tự chuyển sang DeX!
+        appScope.launch {
+            var previousCount = 0
+            displayRepository.state.collect { snap ->
+                val count = snap.connectedDisplays.size
+                if (count > previousCount && !dexControllerRepository.state.value.isControllerReady) {
+                    tryAutoConnectPreferredBackend()
+                }
+                previousCount = count
+            }
+        }
+    }
 
     fun registerForegroundActivity(activity: Activity?) {
         dexControllerRepository.registerForegroundActivity(activity)

@@ -99,11 +99,15 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
         val container = Dexb2Container.get(applicationContext)
         container.displayRepository.refreshDisplays()
         val displays = container.displayRepository.state.value.connectedDisplays
-        if (displays.size != 1) return
+        if (displays.isEmpty()) return
         val target = displays.first()
-        if (target.displayId == attemptedDisplayId) return
         if (container.dexControllerRepository.state.value.activeOutputDisplayId == target.displayId) return
-        if (!container.dexControllerRepository.state.value.isControllerReady) return
+        if (!container.dexControllerRepository.state.value.isControllerReady) {
+            // Tự kết nối lại Wireless ADB / Shizuku ngay khi cắm cáp để tự động thoát chế độ phản chiếu!
+            container.tryAutoConnectPreferredBackend()
+            return
+        }
+        if (target.displayId == attemptedDisplayId) return
 
         attemptedDisplayId = target.displayId
         serviceScope.launch {

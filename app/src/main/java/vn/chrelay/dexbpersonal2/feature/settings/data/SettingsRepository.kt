@@ -20,6 +20,7 @@ interface SettingsRepository {
     val preferencesFlow: Flow<DexbPreferences>
     suspend fun setThemeMode(mode: ThemeMode)
     suspend fun setPreferredBackend(backend: PrivilegeBackend)
+    suspend fun setAutoOpenDexEnabled(enabled: Boolean)
     suspend fun setAutoRestoreOnDisconnect(enabled: Boolean)
     suspend fun setPreferVirtualPresentation(prefer: Boolean)
     suspend fun exportConfigJson(): String
@@ -42,6 +43,9 @@ class SettingsRepositoryImpl(
 
     override suspend fun setPreferredBackend(backend: PrivilegeBackend) =
         preferencesDataStore.setPreferredBackend(backend)
+
+    override suspend fun setAutoOpenDexEnabled(enabled: Boolean) =
+        preferencesDataStore.setAutoOpenDexEnabled(enabled)
 
     override suspend fun setAutoRestoreOnDisconnect(enabled: Boolean) =
         preferencesDataStore.setAutoRestoreOnDisconnect(enabled)
