@@ -22,8 +22,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -58,7 +56,9 @@ import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.pixdesk.AppllamaPalette
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.PixChoiceRow
+import com.flipafk.hub.ui.pixdesk.PixBarSlider
 import com.flipafk.hub.ui.pixdesk.PixDivider
+import com.flipafk.hub.ui.pixdesk.cardFill
 import com.flipafk.hub.ui.pixdesk.PixStepperRow
 import com.flipafk.hub.ui.pixdesk.PixSwitchRow
 import com.flipafk.hub.ui.pixdesk.fadeUnderHeader
@@ -399,7 +399,7 @@ fun OneUi9QuickPanelSheet(
                         PanelTile(tile, palette, Modifier.weight(1f))
                     }
                 }
-                BrightnessSlider(toggleState, quickActions, palette)
+                BrightnessSlider(toggleState, quickActions, palette, Modifier.fillMaxWidth())
                 notifications.firstOrNull()?.let { latest ->
                     PanelCard(palette, Modifier.clickable { controller.snapTo(PanelStage.EXPANDED) }) { NotificationLine(latest, palette) }
                 }
@@ -469,16 +469,16 @@ fun OneUi9QuickPanelSheet(
                             }
                         }
                         item(key = "sliders") {
-                            PanelCard(palette) {
-                                BrightnessSlider(toggleState, quickActions, palette)
-                                PanelSlider(
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BrightnessSlider(toggleState, quickActions, palette, Modifier.weight(1f))
+                                PixBarSlider(
                                     icon = Icons.Outlined.VolumeUp,
                                     label = "Âm lượng",
                                     value = toggleState.mediaVolumeFraction,
-                                    trailing = "${(toggleState.mediaVolumeFraction * 100).toInt()}%",
-                                    trailingActive = false,
                                     palette = palette,
-                                    onTrailingClick = { quickActions.openSoundOutputSettings() },
+                                    modifier = Modifier.weight(1f),
+                                    iconDescription = "Chọn loa phát",
+                                    onIconClick = { quickActions.openSoundOutputSettings() },
                                     onValueChange = { quickActions.setMediaVolumeFraction(it) }
                                 )
                             }
@@ -601,9 +601,9 @@ private fun PanelCard(palette: AppllamaPalette, modifier: Modifier = Modifier, c
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(palette.lensCard)
+            .background(palette.cardFill)
             .then(modifier)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(horizontal = if (palette.isMinimal) 4.dp else 10.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
         content = content
     )
@@ -697,63 +697,25 @@ private fun NotificationLine(notification: PixdeskNotificationItem, palette: App
 }
 
 @Composable
-private fun BrightnessSlider(toggleState: SystemToggleState, quickActions: QuickActionsController, palette: AppllamaPalette) {
-    PanelSlider(
-        icon = Icons.Outlined.Brightness6,
+private fun BrightnessSlider(
+    toggleState: SystemToggleState,
+    quickActions: QuickActionsController,
+    palette: AppllamaPalette,
+    modifier: Modifier
+) {
+    PixBarSlider(
+        icon = if (toggleState.autoBrightnessEnabled) Icons.Outlined.BrightnessAuto else Icons.Outlined.Brightness6,
         label = "Độ sáng",
         value = toggleState.systemBrightnessFraction,
-        trailing = "Tự động",
-        trailingActive = toggleState.autoBrightnessEnabled,
         palette = palette,
-        onTrailingClick = {
+        modifier = modifier,
+        iconDescription = if (toggleState.autoBrightnessEnabled) "Tắt độ sáng tự động" else "Bật độ sáng tự động",
+        onIconClick = {
             quickActions.toggleAutoBrightness()
             quickActions.refreshNowAsync()
         },
         onValueChange = { quickActions.setSystemBrightnessFraction(it) }
     )
-}
-
-@Composable
-private fun PanelSlider(
-    icon: ImageVector,
-    label: String,
-    value: Float,
-    trailing: String,
-    trailingActive: Boolean,
-    palette: AppllamaPalette,
-    onTrailingClick: () -> Unit,
-    onValueChange: (Float) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(38.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(icon, label, Modifier.size(20.dp), tint = palette.labelSecondary)
-        Slider(
-            value = value.coerceIn(0f, 1f),
-            onValueChange = onValueChange,
-            modifier = Modifier.weight(1f),
-            colors = SliderDefaults.colors(
-                thumbColor = palette.accent,
-                activeTrackColor = palette.accent,
-                inactiveTrackColor = palette.surfaceRaised
-            )
-        )
-        Text(
-            text = trailing,
-            color = if (trailingActive) palette.accentInk else palette.labelPrimary,
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier
-                .width(66.dp)
-                .clip(CircleShape)
-                .background(if (trailingActive) palette.accent else palette.surfaceRaised)
-                .clickable(onClick = onTrailingClick)
-                .padding(vertical = 6.dp)
-        )
-    }
 }
 
 @Composable

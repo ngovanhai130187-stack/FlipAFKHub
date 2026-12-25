@@ -3,6 +3,8 @@ package com.flipafk.hub.ui.pixdesk
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -19,10 +21,13 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
@@ -31,8 +36,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.model.PixdeskUiStyle
+import com.flipafk.hub.model.PixdeskWallpaperPreset
 
 private val PixTypography = Typography(bodyLarge = TextStyle.Default)
 
@@ -96,6 +106,9 @@ fun PixSectionTitle(text: String, palette: AppllamaPalette) {
     )
 }
 
+/** Nền của một nhóm. Hai bố cục gọn không vẽ khung quanh nhóm. */
+val AppllamaPalette.cardFill: Color get() = if (isMinimal) Color.Transparent else lensCard
+
 @Composable
 fun PixCard(
     palette: AppllamaPalette,
@@ -107,7 +120,7 @@ fun PixCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .background(palette.lensCard)
+            .background(palette.cardFill)
             .padding(contentPadding),
         content = content
     )
@@ -115,6 +128,7 @@ fun PixCard(
 
 @Composable
 fun PixDivider(palette: AppllamaPalette) {
+    if (palette.isMinimal) return
     HorizontalDivider(color = palette.hairline, thickness = 0.7.dp)
 }
 
@@ -370,6 +384,7 @@ fun PixThemePicker(selected: PixdeskUiStyle, palette: AppllamaPalette, onSelect:
                 styles.forEach { style ->
                     PixThemeCard(style, style == selected, palette, Modifier.weight(1f)) { onSelect(style) }
                 }
+                repeat(3 - styles.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -386,6 +401,15 @@ private fun PixThemeCard(
     val colors = AppllamaTheme.paletteOf(style)
     val wallpaper = style.wallpaper
     val shape = RoundedCornerShape(18.dp)
+    val background = if (wallpaper == PixdeskWallpaperPreset.DUSK_HILLS) {
+        Modifier.drawBehind { drawDuskHills() }
+    } else {
+        Modifier.background(
+            Brush.linearGradient(
+                listOf(Color(wallpaper.topLeftHex), Color(wallpaper.topRightHex), Color(wallpaper.bottomLeftHex), Color(wallpaper.bottomRightHex))
+            )
+        )
+    }
     Column(
         modifier = modifier.clip(shape).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -395,36 +419,16 @@ private fun PixThemeCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(wallpaper.topLeftHex), Color(wallpaper.topRightHex), Color(wallpaper.bottomLeftHex), Color(wallpaper.bottomRightHex))
-                    )
-                )
+                .then(background)
                 .border(if (selected) 2.5.dp else 1.dp, if (selected) palette.accent else palette.hairlineStrong, shape)
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(5.dp)).background(colors.lensCard))
-            for (row in 0..1) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    for (column in 0..1) {
-                        val slot = row * 2 + column
-                        val tint = colors.tileTints.getOrNull(slot)
-                        val primary = slot == 0 && tint == null
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(colors.tileFills.getOrNull(slot) ?: if (primary) colors.accent else colors.lensCard)
-                                .padding(5.dp)
-                        ) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(if (primary) colors.accentInk else tint ?: colors.accent))
-                        }
-                    }
-                }
+            when (colors.layout) {
+                PixLayout.LIST -> ListPreview(colors)
+                PixLayout.SCENE -> ScenePreview(colors)
+                PixLayout.CARDS -> CardsPreview(colors)
             }
-            Box(Modifier.fillMaxWidth(0.5f).height(8.dp).clip(CircleShape).background(colors.accent))
         }
         Text(
             text = style.label,
@@ -434,5 +438,92 @@ private fun PixThemeCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun CardsPreview(colors: AppllamaPalette) {
+    Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(5.dp)).background(colors.lensCard))
+    for (row in 0..1) {
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for (column in 0..1) {
+                val slot = row * 2 + column
+                val tint = colors.tileTints.getOrNull(slot)
+                val primary = slot == 0 && tint == null
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.tileFills.getOrNull(slot) ?: if (primary) colors.accent else colors.lensCard)
+                        .padding(5.dp)
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (primary) colors.accentInk else tint ?: colors.accent))
+                }
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth(0.5f).height(8.dp).clip(CircleShape).background(colors.accent))
+}
+
+@Composable
+private fun ListPreview(colors: AppllamaPalette) {
+    Box(Modifier.width(44.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(colors.labelPrimary))
+    Column(Modifier.height(61.dp).padding(top = 6.dp), verticalArrangement = Arrangement.SpaceEvenly) {
+        repeat(4) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(colors.accent))
+                Box(Modifier.width(34.dp).height(4.dp).clip(CircleShape).background(colors.labelTertiary))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScenePreview(colors: AppllamaPalette) {
+    Column(Modifier.fillMaxWidth().height(80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.padding(top = 6.dp).width(44.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(Color.White))
+        Spacer(Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            repeat(4) { Box(Modifier.size(13.dp).clip(CircleShape).background(if (it == 0) colors.accent else Color(0x55FFFFFF))) }
+        }
+    }
+}
+
+/** Thanh kéo to, biểu tượng nằm trong thanh. Chạm biểu tượng để gọi [onIconClick]. */
+@Composable
+fun PixBarSlider(
+    icon: ImageVector,
+    label: String,
+    value: Float,
+    palette: AppllamaPalette,
+    modifier: Modifier = Modifier,
+    iconDescription: String = label,
+    onIconClick: () -> Unit,
+    onValueChange: (Float) -> Unit
+) {
+    val fraction = value.coerceIn(0f, 1f)
+    val change by rememberUpdatedState(onValueChange)
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .drawBehind {
+                drawRect(palette.surfaceRaised)
+                drawRect(palette.accent, size = Size(size.width * fraction, size.height))
+            }
+            .semantics {
+                contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress { change(it.coerceIn(0f, 1f)); true }
+            }
+            .pointerInput(Unit) { detectTapGestures { change((it.x / size.width).coerceIn(0f, 1f)) } }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { pointer, _ -> change((pointer.position.x / size.width).coerceIn(0f, 1f)) }
+            }
+    ) {
+        Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onIconClick), contentAlignment = Alignment.Center) {
+            Icon(icon, iconDescription, Modifier.size(21.dp), tint = if (fraction > 0.1f) palette.accentInk else palette.labelPrimary)
+        }
     }
 }

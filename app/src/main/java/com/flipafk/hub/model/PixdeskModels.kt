@@ -167,6 +167,8 @@ enum class PixdeskUiStyle(
     val label: String,
     val wallpaper: PixdeskWallpaperPreset
 ) {
+    MEADOW("meadow", "Vườn sớm", PixdeskWallpaperPreset.PLAIN_MEADOW),
+    DUSK("dusk_hills", "Hoàng hôn", PixdeskWallpaperPreset.DUSK_HILLS),
     WHITE("white_minimal", "Trắng tối giản", PixdeskWallpaperPreset.PLAIN_WHITE),
     NIGHT("night_champagne", "Đêm champagne", PixdeskWallpaperPreset.PLAIN_NIGHT),
     COLORFUL("colorful", "Ô màu tươi", PixdeskWallpaperPreset.PLAIN_PAPER),
@@ -191,6 +193,8 @@ enum class PixdeskWallpaperPreset(
     val bottomRightHex: Long,
     val isDark: Boolean = false
 ) {
+    PLAIN_MEADOW("plain_meadow", "Xanh sương", 0xFFF4F8F5, 0xFFF4F8F5, 0xFFF1F6F2, 0xFFEFF5F1, false),
+    DUSK_HILLS("dusk_hills", "Đồi hoàng hôn", 0xFF20265A, 0xFF6A4687, 0xFFD9787B, 0xFF2A1B45, true),
     PLAIN_WHITE("plain_white", "Trắng phẳng", 0xFFF4F5F8, 0xFFF2F4F8, 0xFFEFF2F7, 0xFFEDF0F6, false),
     PLAIN_NIGHT("plain_night", "Đêm phẳng", 0xFF1D2536, 0xFF19202F, 0xFF151C2A, 0xFF121826, true),
     PLAIN_PAPER("plain_paper", "Trắng giấy", 0xFFFFFFFF, 0xFFFCFCFE, 0xFFFAFAFD, 0xFFF7F8FC, false),
@@ -207,7 +211,7 @@ enum class PixdeskWallpaperPreset(
     MIDNIGHT_OCEAN("midnight_ocean", "Xanh thẳm", 0xFF103766, 0xFF1A5699, 0xFF144272, 0xFF2C74B3, true),
     ONE_UI_9_AURORA("aurora_dark", "Xanh tím", 0xFF1B2B65, 0xFF3546A6, 0xFF175B7A, 0xFF4F46E5, true),
     FOREST_EMERALD("forest_emerald", "Lục bảo", 0xFF114B42, 0xFF1B6B5C, 0xFF145349, 0xFF258570, true),
-    CHAMPAGNE_DUSK("champagne_dusk", "Hoàng hôn", 0xFF3C281E, 0xFF6B442A, 0xFF4A2E35, 0xFF8C5A34, true),
+    CHAMPAGNE_DUSK("champagne_dusk", "Nâu ấm", 0xFF3C281E, 0xFF6B442A, 0xFF4A2E35, 0xFF8C5A34, true),
     APPLLAMA_OBSIDIAN("appllama_obsidian", "Xanh than", 0xFF1B2840, 0xFF263B5E, 0xFF1A2942, 0xFF2F4870, true),
     AMOLED_PURE("amoled_black", "Đêm sâu", 0xFF111E36, 0xFF1A2F52, 0xFF12223D, 0xFF203860, true);
 

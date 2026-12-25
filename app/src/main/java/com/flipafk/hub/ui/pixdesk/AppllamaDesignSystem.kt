@@ -31,6 +31,9 @@ import java.util.Locale
  * Hệ thống thiết kế lấy cảm hứng trực tiếp từ https://appllama.io/
  * (Tactile Obsidian Gallery + Champagne #F0DCC8 Accent + Crisp Hairline Rim Borders + Editorial Light Theme).
  */
+/** Bố cục đi theo theme: thẻ, danh sách phẳng không thẻ, hoặc cảnh nền với các nút tròn. */
+enum class PixLayout { CARDS, LIST, SCENE }
+
 @Immutable
 data class AppllamaPalette(
     val isDark: Boolean,
@@ -60,8 +63,10 @@ data class AppllamaPalette(
     val softAccent: Color = Color(0xFFC5DAFF),
     /** Màu nền và màu biểu tượng của bốn ô tính năng. Rỗng: ô dùng màu thẻ và màu nhấn. */
     val tileFills: List<Color> = emptyList(),
-    val tileTints: List<Color> = emptyList()
+    val tileTints: List<Color> = emptyList(),
+    val layout: PixLayout = PixLayout.CARDS
 ) {
+    val isMinimal: Boolean get() = layout != PixLayout.CARDS
     val softAccentInk: Color get() = Color(0xFF111827)
 }
 
@@ -187,9 +192,48 @@ object AppllamaTheme {
         tileTints = tileTints
     )
 
+    val Meadow = Light.copy(
+        ink = Color(0xFFF4F8F5),
+        lensCard = Color(0xFFFFFFFF),
+        surface = Color(0xFFF4F8F5),
+        surfaceRaised = Color(0xFFE2ECE6),
+        field = Color(0xFFE9F1EC),
+        labelPrimary = Color(0xFF10261D),
+        labelSecondary = Color(0xFF41574D),
+        labelTertiary = Color(0xFF5C7067),
+        accent = Color(0xFF14785A),
+        brandChampagne = Color(0xFFCDE9DC),
+        brandInk = Color(0xFF0E3B2B),
+        hairline = Color(0xFFDFE9E3),
+        hairlineStrong = Color(0xFFD3E0D8),
+        softAccent = Color(0xFFCDE9DC),
+        success = Color(0xFF14785A),
+        layout = PixLayout.LIST
+    )
+
+    val Dusk = Dark.copy(
+        ink = Color(0xFF1D1738),
+        lensCard = Color(0xFF332B57),
+        surface = Color(0xFF241D43),
+        surfaceRaised = Color(0xFF453B6D),
+        field = Color(0xFF3A3160),
+        labelSecondary = Color(0xFFE6DFF3),
+        labelTertiary = Color(0xFFC3B9DB),
+        accent = Color(0xFFFFB78F),
+        accentInk = Color(0xFF3B1A10),
+        brandChampagne = Color(0xFFFFD0B3),
+        brandInk = Color(0xFF3B1A10),
+        hairline = Color(0x1FFFFFFF),
+        hairlineStrong = Color(0x33FFFFFF),
+        softAccent = Color(0xFFFFD0B3),
+        layout = PixLayout.SCENE
+    )
+
     private val Pastel = Light.copy(accent = Color(0xFF3B74D6), softAccent = Color(0xFFFFE9B8))
 
     fun paletteOf(style: PixdeskUiStyle): AppllamaPalette = when (style) {
+        PixdeskUiStyle.MEADOW -> Meadow
+        PixdeskUiStyle.DUSK -> Dusk
         PixdeskUiStyle.WHITE -> White
         PixdeskUiStyle.NIGHT -> Night
         PixdeskUiStyle.COLORFUL -> Colorful
@@ -200,7 +244,7 @@ object AppllamaTheme {
 
     /** Bảng màu của màn ngoài, có tính công tắc Tương phản cao. */
     fun coverPaletteFor(settings: PixdeskSettings): AppllamaPalette =
-        if (settings.coverSunlightHighContrast) HighContrast else paletteFor(settings)
+        if (settings.coverSunlightHighContrast) HighContrast.copy(layout = paletteFor(settings).layout) else paletteFor(settings)
 
     /** Bảng màu theo cài đặt: đúng theme, trừ khi nền đang chọn ngược độ sáng tối (ví dụ cài đặt cũ khôi phục lại). */
     fun paletteFor(settings: PixdeskSettings): AppllamaPalette {
@@ -208,8 +252,8 @@ object AppllamaTheme {
         val darkBackground = settings.wallpaperPreset.isDark
         return when {
             settings.customWallpaperUri != null || style.isDarkStyle == darkBackground -> paletteOf(style)
-            darkBackground -> Dark
-            else -> Light
+            darkBackground -> Dark.copy(layout = paletteOf(style).layout)
+            else -> Light.copy(layout = paletteOf(style).layout)
         }
     }
 }

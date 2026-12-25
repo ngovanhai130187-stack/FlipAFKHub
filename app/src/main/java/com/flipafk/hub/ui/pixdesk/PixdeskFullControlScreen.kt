@@ -158,6 +158,10 @@ fun PixdeskFullControlScreen(
 
 @Composable
 private fun SettingsPageRow(page: SettingsPage, palette: AppllamaPalette, onClick: () -> Unit) {
+    if (palette.isMinimal) {
+        PixNavRow(page.icon, page.title, null, palette, onClick = onClick)
+        return
+    }
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,

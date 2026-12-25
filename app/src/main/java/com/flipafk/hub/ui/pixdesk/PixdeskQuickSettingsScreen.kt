@@ -51,7 +51,7 @@ import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 
 /** Số hàng nút nhanh hiện sẵn, phần còn lại nằm sau "Xem thêm". */
-private const val COLLAPSED_TILE_ROWS = 3
+private const val COLLAPSED_TILE_ROWS = 2
 
 private data class PixTile(
     val icon: ImageVector,
@@ -355,7 +355,7 @@ fun PixdeskQuickSettingsScreen(
         }
 
         // 1. Thẻ Phát nhạc nền SIÊU GỌN ĐẸP (chỉ nằm trong Điều khiển, thiết kế 1 hàng tinh gọn chuẩn One UI 9!)
-        item(key = "pixdesk_media_card") {
+        if (mediaSnapshot.hasActiveSession || mediaSnapshot.isPlaying) item(key = "pixdesk_media_card") {
             val hasMediaDuration = mediaSnapshot.durationMs > 0L
             val progress = if (hasMediaDuration) {
                 (mediaSnapshot.positionMs.toFloat() / mediaSnapshot.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -472,71 +472,32 @@ fun PixdeskQuickSettingsScreen(
             }
         }
 
-        // 1b. Bộ chỉnh Độ sáng & Âm lượng bằng nút Tăng/Giảm (− / +) siêu gọn, bấm cực chuẩn!
+        // 1b. Độ sáng và âm lượng
         item(key = "pixdesk_brightness_volume_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cardBg)
-                    .then(cardBorderMod)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PixBarSlider(
+                    icon = if (toggleState.autoBrightnessEnabled) Icons.Outlined.BrightnessAuto else Icons.Outlined.Brightness6,
+                    label = "Độ sáng",
+                    value = toggleState.systemBrightnessFraction,
+                    palette = palette,
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.Brightness6, "Độ sáng", tint = textMain, modifier = Modifier.size(18.dp))
-                        Text("Độ sáng", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textMain)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (toggleState.autoBrightnessEnabled) PixdeskColors.softAccent else btnBg)
-                                .clickable { quickActions.toggleAutoBrightness() }
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = if (toggleState.autoBrightnessEnabled) "Tự động" else "Thủ công",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (toggleState.autoBrightnessEnabled) Color(0xFF111827) else textSub
-                            )
-                        }
+                    iconDescription = if (toggleState.autoBrightnessEnabled) "Tắt độ sáng tự động" else "Bật độ sáng tự động",
+                    onIconClick = { quickActions.toggleAutoBrightness() },
+                    onValueChange = {
+                        quickActions.setSystemBrightnessFraction(it)
+                        onSetWindowBrightness(it)
                     }
-                    CompactStepperButtons(
-                        valueText = "${(toggleState.systemBrightnessFraction * 100).toInt()}%",
-                        isDark = isDark,
-                        onMinus = { quickActions.stepSystemBrightness(-0.10f, onSetWindowBrightness) },
-                        onPlus = { quickActions.stepSystemBrightness(+0.10f, onSetWindowBrightness) }
-                    )
-                }
-
-                Row(
+                )
+                PixBarSlider(
+                    icon = Icons.Outlined.VolumeUp,
+                    label = "Âm lượng",
+                    value = toggleState.mediaVolumeFraction,
+                    palette = palette,
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { quickActions.openVolumePanel() }
-                            .padding(vertical = 2.dp, horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.VolumeUp, "Âm lượng", tint = textMain, modifier = Modifier.size(18.dp))
-                        Text("Âm lượng", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textMain)
-                    }
-                    CompactStepperButtons(
-                        valueText = "${(toggleState.mediaVolumeFraction * 100).toInt()}%",
-                        isDark = isDark,
-                        onMinus = { quickActions.stepMediaVolume(-1) },
-                        onPlus = { quickActions.stepMediaVolume(+1) }
-                    )
-                }
+                    iconDescription = "Mở bảng âm lượng",
+                    onIconClick = { quickActions.openVolumePanel() },
+                    onValueChange = { quickActions.setMediaVolumeFraction(it) }
+                )
 
                 if (toggleState.flashlightOn && toggleState.maxTorchStrength > 1) {
                     Row(
@@ -682,8 +643,8 @@ fun PixdeskQuickSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
-                    .background(cardBg)
-                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                    .background(palette.cardFill)
+                    .padding(horizontal = if (palette.isMinimal) 0.dp else 6.dp, vertical = 8.dp)
             ) {
                 rows.forEach { rowTiles ->
                     Row(

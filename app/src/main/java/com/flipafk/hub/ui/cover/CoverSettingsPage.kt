@@ -58,6 +58,7 @@ import com.flipafk.hub.ui.pixdesk.AppllamaPalette
 import com.flipafk.hub.ui.pixdesk.PixCard
 import com.flipafk.hub.ui.pixdesk.PixChoiceRow
 import com.flipafk.hub.ui.pixdesk.PixDivider
+import com.flipafk.hub.ui.pixdesk.PixLayout
 import com.flipafk.hub.ui.pixdesk.PixNavRow
 import com.flipafk.hub.ui.pixdesk.PixStepperRow
 import com.flipafk.hub.ui.pixdesk.PixSwitchRow
@@ -120,7 +121,7 @@ fun CoverSettingsPage(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().fadeUnderHeader(listState),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 22.dp)
+                contentPadding = PaddingValues(top = 4.dp, bottom = if (palette.layout == PixLayout.SCENE) 60.dp else 22.dp)
             ) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -146,15 +147,20 @@ private fun GroupList(
     actions: CoverSettingsActions,
     onOpen: (CoverSettingsGroup) -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val dexLabel = if (hasExternalDisplay) "DeX: đã cắm" else "DeX và TV"
+    if (!palette.isMinimal) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ShortcutButton(Icons.Outlined.OpenInFull, "Màn trong", palette, Modifier.weight(1f), actions.openInnerScreen)
         ShortcutButton(
             Icons.Outlined.DesktopWindows,
-            if (hasExternalDisplay) "DeX: đã cắm" else "DeX và TV",
+            dexLabel,
             palette, Modifier.weight(1f), actions.openDex
         )
     }
     PixCard(palette) {
+        if (palette.isMinimal) {
+            PixNavRow(Icons.Outlined.OpenInFull, "Màn trong", null, palette, onClick = actions.openInnerScreen)
+            PixNavRow(Icons.Outlined.DesktopWindows, dexLabel, null, palette, onClick = actions.openDex)
+        }
         CoverSettingsGroup.entries.forEachIndexed { index, entry ->
             if (index > 0) PixDivider(palette)
             PixNavRow(entry.icon, entry.title, null, palette) { onOpen(entry) }

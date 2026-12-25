@@ -33,6 +33,7 @@ import com.flipafk.hub.data.AppUpdateInfo
 import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 
@@ -60,7 +61,10 @@ fun PixdeskHomeWorkspaceScreen(
     onOpenDrivingMode: () -> Unit,
     onOpenLilyAi: () -> Unit,
     onOpenSettings: () -> Unit,
-    onCancelCountdown: () -> Unit
+    onCancelCountdown: () -> Unit,
+    pinnedApps: List<AppItem>,
+    onLaunchApp: (AppItem) -> Unit,
+    onDoubleTapClock: () -> Unit
 ) {
     val context = LocalContext.current
     val palette = AppllamaTheme.paletteFor(settings)
@@ -68,6 +72,54 @@ fun PixdeskHomeWorkspaceScreen(
     val dexEngine = remember(context) { DexbEngineManager.get(context) }
     val dexUi by dexEngine.uiState.collectAsState()
     val canToggleDex = dexUi.isConnected && dexUi.selectedDisplayId > 0
+    val toggleDex = {
+        val showResult: (String) -> Unit = { msg ->
+            if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+        if (dexUi.isRunningOnSelected) dexEngine.toggleDesktop(dexUi.selectedDisplayId, showResult) else dexEngine.openDesktop(showResult)
+    }
+
+    if (palette.isMinimal) {
+        val update = updateState.availableUpdate
+        val notice = when {
+            mouseCountdownSeconds != null ->
+                PixHomeNotice("Mở điều khiển DeX sau ${mouseCountdownSeconds}s", "Huỷ", onCancelCountdown)
+            !settings.pixdeskEnabled -> PixHomeNotice("Pixdesk đang tắt", "Bật") { onToggleMasterEnabled(true) }
+            canToggleDex && dexUi.isRunningOnSelected -> PixHomeNotice("DeX đang chạy trên màn rời", "Tắt", toggleDex)
+            canToggleDex -> PixHomeNotice("Đã cắm $connectedTargetName", "Mở DeX", toggleDex)
+            !toggleState.accessibilityReady || !toggleState.canDrawOverlays ->
+                PixHomeNotice("Còn thiếu quyền", "Cấp quyền", onOpenPermissionWizard)
+            updateState.downloading -> PixHomeNotice("Đang tải bản mới", "${(updateState.downloadProgress * 100).toInt()}%") {}
+            update != null -> PixHomeNotice(
+                "Có bản mới ${update.tagName.substringBefore(" ")}",
+                if (updateState.downloadedReadyToInstall) "Cài đặt" else "Cập nhật"
+            ) { onInstallAutoUpdate(update) }
+            else -> null
+        }
+        PixMinimalHome(
+            palette = palette,
+            features = listOf(
+                PixHomeFeature(Icons.Outlined.Smartphone, "Màn ngoài", "$coverAppCount ứng dụng", onOpenCoverWorkspace),
+                PixHomeFeature(
+                    Icons.Outlined.DesktopWindows,
+                    "DeX và TV",
+                    when {
+                        dexUi.isRunningOnSelected -> "Đang chạy"
+                        displayProfile.hasExternalDexDisplay -> "Đã cắm"
+                        else -> "Chưa cắm"
+                    },
+                    onOpenDexbOneUi
+                ),
+                PixHomeFeature(Icons.Outlined.DirectionsCar, "Lái xe", "", onOpenDrivingMode),
+                PixHomeFeature(Icons.Outlined.AutoAwesome, "Lily AI", "", onOpenLilyAi)
+            ),
+            notice = notice,
+            pinnedApps = pinnedApps,
+            onDoubleTapClock = onDoubleTapClock,
+            onLaunchApp = onLaunchApp
+        )
+        return
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
@@ -214,16 +266,7 @@ fun PixdeskHomeWorkspaceScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(20.dp))
                             .background(if (dexUi.isRunningOnSelected) palette.lensCard else palette.accent)
-                            .clickable {
-                                val showResult: (String) -> Unit = { msg ->
-                                    if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                                if (dexUi.isRunningOnSelected) {
-                                    dexEngine.toggleDesktop(dexUi.selectedDisplayId, showResult)
-                                } else {
-                                    dexEngine.openDesktop(showResult)
-                                }
-                            }
+                            .clickable(onClick = toggleDex)
                             .padding(vertical = 14.dp),
                         horizontalArrangement = Arrangement.Center
                     ) {

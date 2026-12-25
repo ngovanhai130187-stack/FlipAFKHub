@@ -44,6 +44,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -94,6 +95,8 @@ import com.flipafk.hub.ui.TouchpadModeOverlay
 import com.flipafk.hub.ui.rememberCloseAllButton
 import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
+import com.flipafk.hub.ui.pixdesk.LocalPixPalette
+import com.flipafk.hub.ui.pixdesk.PixLayout
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
 import com.flipafk.hub.ui.pixdesk.PixdeskColors
 import com.flipafk.hub.ui.pixdesk.PixdeskMaterialTheme
@@ -292,6 +295,8 @@ fun CoverWorkspaceScreen(
         TextStyle(shadow = Shadow(color = Color(0xE6000000), offset = Offset(0f, 1.2f), blurRadius = 4f))
     }
 
+    val listBottomPad = if (alPalette.layout == PixLayout.SCENE) 64.dp else 16.dp
+
     fun refreshTogglesAsync() {
         quickActions.refreshNowAsync()
     }
@@ -477,9 +482,15 @@ fun CoverWorkspaceScreen(
                 customWallpaperUri = settings.customWallpaperUri,
                 appRepository = appRepository
             ) {
+                val sceneDim by animateFloatAsState(
+                    targetValue = if (alPalette.layout == PixLayout.SCENE && pagerState.targetPage != 0) 0.96f else 0.45f,
+                    animationSpec = tween(200),
+                    label = "cover_scene_dim"
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .drawBehind { if (alPalette.layout == PixLayout.SCENE) drawRect(alPalette.ink, alpha = sceneDim) }
                         .then(if (highContrastSun) Modifier.background(alPalette.ink) else Modifier)
                         .padding(
                             start = coverExtraHorizPad,
@@ -576,6 +587,32 @@ fun CoverWorkspaceScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (alPalette.layout == PixLayout.SCENE) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .pointerInput(settings.doubleTapToSleepEnabled) {
+                                        detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
+                                    }
+                                    .padding(top = 6.dp, bottom = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(timeStr, fontSize = 40.sp, lineHeight = 42.sp, fontWeight = FontWeight.Light, color = textMain)
+                                Text("$dateStr · ${toggleState.batteryPercent}%", fontSize = 13.sp, color = textSub, maxLines = 1)
+                            }
+                        } else if (alPalette.layout == PixLayout.LIST) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .pointerInput(settings.doubleTapToSleepEnabled) {
+                                        detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
+                                    }
+                                    .padding(start = 10.dp, top = 2.dp)
+                            ) {
+                                Text(timeStr, fontSize = 26.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium, color = textMain)
+                                Text("$dateStr · ${toggleState.batteryPercent}%", fontSize = 12.sp, color = textSub, maxLines = 1)
+                            }
+                        } else
                         // Góc trên bên trái: Đồng hồ + Chế độ mạng (5G/4G/3G/Wi-Fi/Máy bay) + Pin + Biểu tượng nhỏ các chế độ đang bật!
                         Column(
                             modifier = Modifier
@@ -663,25 +700,25 @@ fun CoverWorkspaceScreen(
                         }
 
                         // Bảng nhanh, rồi 3 trang: ứng dụng, đa nhiệm, cài đặt
-                        Row(
+                        if (alPalette.layout != PixLayout.SCENE) Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(cardBg)
+                                .background(if (alPalette.layout == PixLayout.LIST) Color.Transparent else cardBg)
                                 .padding(horizontal = 3.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            CoverNavBtn(Icons.Outlined.KeyboardArrowDown, false, isDark) {
+                            CoverNavBtn(Icons.Outlined.KeyboardArrowDown, "Bảng nhanh", false) {
                                 topPullController.openQuick(PullChannel.QUICK_PANEL, expanded = true)
                             }
-                            CoverNavBtn(Icons.Outlined.GridView, pagerState.targetPage == 0, isDark) {
+                            CoverNavBtn(Icons.Outlined.GridView, "Ứng dụng", pagerState.targetPage == 0) {
                                 isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(0)
                             }
-                            CoverNavBtn(Icons.Outlined.ViewCarousel, pagerState.targetPage == 1, isDark) {
+                            CoverNavBtn(Icons.Outlined.ViewCarousel, "Đa nhiệm", pagerState.targetPage == 1) {
                                 isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(1)
                             }
-                            CoverNavBtn(Icons.Outlined.Tune, pagerState.targetPage == 2, isDark) {
+                            CoverNavBtn(Icons.Outlined.Tune, "Cài đặt", pagerState.targetPage == 2) {
                                 isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(2)
                             }
@@ -732,11 +769,11 @@ fun CoverWorkspaceScreen(
                                             Text(
                                                 text = when {
                                                     updateState.downloading ->
-                                                        "Đang tải cập nhật ${(updateState.downloadProgress * 100).toInt()}%..."
+                                                        "Đang tải ${(updateState.downloadProgress * 100).toInt()}%"
                                                     updateState.downloadedReadyToInstall ->
-                                                        "Đã tải xong ${topUpd?.tagName} — Bấm cài đặt ngay!"
+                                                        "Đã tải xong, chạm để cài"
                                                     else ->
-                                                        "Có bản mới ${topUpd?.tagName} — Bấm cài ngay"
+                                                        "Có bản mới ${topUpd?.tagName?.substringBefore(" ")}, chạm để cài"
                                                 },
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -879,17 +916,17 @@ fun CoverWorkspaceScreen(
                                                                 .clickable { updateSettings(settings.copy(hiddenPackages = emptySet())) }
                                                                 .padding(horizontal = 7.dp, vertical = 3.dp)
                                                         ) {
-                                                            Text("Hiện hết", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2563EB))
+                                                            Text("Hiện hết", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = alPalette.accent)
                                                         }
                                                     }
                                                     Box(
                                                         modifier = Modifier
                                                             .clip(RoundedCornerShape(10.dp))
-                                                            .background(Color(0xFF2563EB))
+                                                            .background(alPalette.accent)
                                                             .clickable { isCoverManageHiddenMode = false }
                                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                                     ) {
-                                                        Text("Xong", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                        Text("Xong", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = alPalette.accentInk)
                                                     }
                                                 }
                                             }
@@ -907,7 +944,7 @@ fun CoverWorkspaceScreen(
                                                     Box(
                                                         modifier = Modifier
                                                             .clip(RoundedCornerShape(10.dp))
-                                                            .background(if (sel) Color(0xFF2563EB) else cardBg)
+                                                            .background(if (sel) alPalette.accent else cardBg)
                                                             .clickable { coverHiddenFilter = id }
                                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                                     ) {
@@ -915,7 +952,7 @@ fun CoverWorkspaceScreen(
                                                             text = "$lbl ($cnt)",
                                                             fontSize = 9.5.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            color = if (sel) Color.White else textMain
+                                                            color = if (sel) alPalette.accentInk else textMain
                                                         )
                                                     }
                                                 }
@@ -964,7 +1001,7 @@ fun CoverWorkspaceScreen(
                                                             Text(
                                                                 text = if (isVisible) "Đang hiện" else "Đã ẩn",
                                                                 fontSize = 9.sp,
-                                                                color = if (isVisible) Color(0xFF2563EB) else textSub
+                                                                color = if (isVisible) alPalette.accent else textSub
                                                             )
                                                         }
                                                         Switch(
@@ -987,7 +1024,7 @@ fun CoverWorkspaceScreen(
                                         LazyColumn(
                                             modifier = Modifier.fillMaxSize(),
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
-                                            contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp)
+                                            contentPadding = PaddingValues(top = 2.dp, bottom = listBottomPad)
                                         ) {
                                             items(rows.size, key = { "covrow_${effectiveCols}_$it" }) { idx ->
                                                 val rowApps = rows[idx]
@@ -1130,12 +1167,11 @@ fun CoverWorkspaceScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(20.dp))
-                                            .background(Color(0x28EF4444))
-                                            .border(0.8.dp, Color(0x66EF4444), RoundedCornerShape(20.dp))
+                                            .background(cardBg)
                                             .clickable(onClick = closeAll.onClick)
                                             .padding(horizontal = 20.dp, vertical = 7.dp)
                                     ) {
-                                        Text(closeAll.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C))
+                                        Text(closeAll.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain)
                                     }
                                 }
                             }
@@ -1192,7 +1228,28 @@ fun CoverWorkspaceScreen(
                     }
 
                     // Dấu chấm báo vị trí trang nổi siêu mảnh sát mép đáy màn hình (không chiếm chiều cao, để icon tràn sát mép dưới!)
-                    Row(
+                    if (alPalette.layout == PixLayout.SCENE) Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Brush.verticalGradient(0f to alPalette.ink.copy(alpha = 0f), 0.35f to alPalette.ink))
+                            .padding(top = 22.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally)
+                    ) {
+                        CoverNavBtn(Icons.Outlined.KeyboardArrowDown, "Bảng nhanh", false) {
+                            topPullController.openQuick(PullChannel.QUICK_PANEL, expanded = true)
+                        }
+                        listOf(
+                            Icons.Outlined.GridView to "Ứng dụng",
+                            Icons.Outlined.ViewCarousel to "Đa nhiệm",
+                            Icons.Outlined.Tune to "Cài đặt"
+                        ).forEachIndexed { index, (icon, label) ->
+                            CoverNavBtn(icon, label, pagerState.targetPage == index) {
+                                isCoverManageHiddenMode = false
+                                smoothGoToCoverPage(index)
+                            }
+                        }
+                    } else Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 3.dp)
@@ -1814,21 +1871,24 @@ private fun CoverFullScreenMusicPlayer(
 }
 
 @Composable
-private fun CoverNavBtn(
-    icon: ImageVector,
-    selected: Boolean,
-    isDark: Boolean,
-    onClick: () -> Unit
-) {
+private fun CoverNavBtn(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    val palette = LocalPixPalette.current ?: AppllamaTheme.White
+    val flat = palette.layout == PixLayout.LIST
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .clip(CircleShape)
-            .then(if (selected) Modifier.background(PixdeskColors.softAccent) else Modifier)
+            .then(if (selected && !flat) Modifier.background(palette.softAccent) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, Modifier.size(19.dp), tint = if (selected) Color(0xFF111827) else PixdeskColors.primaryText(isDark))
+        val tint = when {
+            selected && !flat -> palette.softAccentInk
+            selected -> palette.accent
+            flat -> palette.labelTertiary
+            else -> palette.labelPrimary
+        }
+        Icon(icon, label, Modifier.size(20.dp), tint = tint)
     }
 }
 

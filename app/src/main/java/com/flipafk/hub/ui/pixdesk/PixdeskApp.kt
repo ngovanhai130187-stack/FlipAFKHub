@@ -2,6 +2,7 @@ package com.flipafk.hub.ui.pixdesk
 
 import android.widget.Toast
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -27,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -427,6 +429,13 @@ fun PixdeskApp(
         }
     }
 
+    fun sleepIfAllowed() {
+        if (settings.doubleTapToSleepEnabled) FlipControlAccessibilityService.performLockScreen()
+    }
+
+    val showsScene = activeTab == PixdeskTab.HOME && !showFullControlScreen
+    val sceneDim by animateFloatAsState(if (appllamaPalette.layout == PixLayout.SCENE && !showsScene) 0.96f else 0f, tween(220), label = "scene_dim")
+
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
         PixdeskMaterialTheme(appllamaPalette) {
         PixdeskBackdrop(
@@ -434,6 +443,7 @@ fun PixdeskApp(
             customWallpaperUri = settings.customWallpaperUri,
             appRepository = appRepository
         ) {
+            Box(Modifier.fillMaxSize().drawBehind { if (sceneDim > 0f) drawRect(appllamaPalette.ink, alpha = sceneDim) })
             Box(
                 modifier = if (isEmulatingInnerOnCover) {
                     Modifier.fillMaxSize()
@@ -807,7 +817,16 @@ fun PixdeskApp(
                                     }
                                 }
                             }
-                            AppllamaMobileTopBar(
+                            if (appllamaPalette.isMinimal) {
+                                PixMinimalTopBar(
+                                    activeTab = activeTab,
+                                    toggleState = toggleState,
+                                    notificationCount = if (settings.showNotificationBadge) badgeCount else 0,
+                                    palette = appllamaPalette,
+                                    onOpenNotifications = { navigateToTab(PixdeskTab.NOTIFICATIONS) },
+                                    onOpenSettings = { showFullControlScreen = true }
+                                )
+                            } else AppllamaMobileTopBar(
                                 activeTab = activeTab,
                                 toggleState = toggleState,
                                 notificationCount = badgeCount,
@@ -818,11 +837,7 @@ fun PixdeskApp(
                                     CoverSessionStore.selectTab(CoverTab.APPS)
                                     onOpenCoverWorkspace()
                                 },
-                                onDoubleTapClock = {
-                                    if (settings.doubleTapToSleepEnabled) {
-                                        FlipControlAccessibilityService.performLockScreen()
-                                    }
-                                }
+                                onDoubleTapClock = ::sleepIfAllowed
                             )
 
                             // Chuyển cảnh vuốt lướt ngang mượt 120Hz (giữ sẵn 1 trang liền kề để vuốt không bị giật/khựng!)
@@ -864,7 +879,10 @@ fun PixdeskApp(
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
                                             onOpenSettings = { showFullControlScreen = true },
-                                            onCancelCountdown = dexbEngine::cancelControlCountdown
+                                            onCancelCountdown = dexbEngine::cancelControlCountdown,
+                                            pinnedApps = if (settings.dockPinMode == DockPinMode.HIDDEN) emptyList() else pinnedApps,
+                                            onLaunchApp = launchTargetApp,
+                                            onDoubleTapClock = ::sleepIfAllowed
                                         )
                                     }
 
@@ -958,7 +976,9 @@ fun PixdeskApp(
                                 }
                             }
 
-                            val showDock = when (settings.dockPinMode) {
+                            if (appllamaPalette.isMinimal) PixBottomNav(activeTab, appllamaPalette, ::navigateToTab)
+
+                            val showDock = !appllamaPalette.isMinimal && when (settings.dockPinMode) {
                                 DockPinMode.ALWAYS -> true
                                 DockPinMode.HIDDEN -> false
                                 DockPinMode.AUTO -> activeTab == PixdeskTab.HOME || !displayProfile.isCompactCover

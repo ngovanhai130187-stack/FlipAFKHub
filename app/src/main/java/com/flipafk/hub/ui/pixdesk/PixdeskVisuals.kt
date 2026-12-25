@@ -11,10 +11,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.model.PixdeskWallpaperPreset
@@ -56,6 +60,41 @@ object PixdeskColors {
     fun secondaryText(isDark: Boolean): Color = palette(isDark).labelSecondary
 }
 
+/** Cảnh đồi lúc hoàng hôn, vẽ bằng mã nên nét ở mọi cỡ màn hình. */
+fun DrawScope.drawDuskHills() {
+    val w = size.width
+    val h = size.height
+    drawRect(
+        Brush.verticalGradient(
+            0f to Color(0xFF20265A),
+            0.28f to Color(0xFF55407F),
+            0.48f to Color(0xFFB65F84),
+            0.60f to Color(0xFFF39A7C),
+            0.70f to Color(0xFFFFC99B)
+        )
+    )
+    val sun = Offset(w * 0.70f, h * 0.55f)
+    val radius = minOf(w, h) * 0.075f
+    drawCircle(Brush.radialGradient(listOf(Color(0x80FFE3B8), Color.Transparent), sun, radius * 5f), radius * 5f, sun)
+    drawCircle(Color(0xFFFFE6C2), radius, sun)
+
+    fun hill(color: Color, left: Float, peak: Float, valley: Float, right: Float) {
+        val path = Path().apply {
+            moveTo(0f, h * left)
+            cubicTo(w * 0.25f, h * peak, w * 0.45f, h * valley, w * 0.62f, h * (valley + right) / 2)
+            cubicTo(w * 0.78f, h * right * 0.98f, w * 0.90f, h * right * 0.97f, w, h * right)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(path, color)
+    }
+    hill(Color(0xFF9A5580), 0.60f, 0.52f, 0.63f, 0.585f)
+    hill(Color(0xFF643C70), 0.645f, 0.69f, 0.60f, 0.655f)
+    hill(Color(0xFF3A2757), 0.73f, 0.65f, 0.73f, 0.70f)
+    hill(Color(0xFF21183F), 0.80f, 0.83f, 0.76f, 0.81f)
+}
+
 /**
  * Nền Pixdesk siêu nhẹ (1-pass Brush GPU + giải mã ảnh nền bất đồng bộ RGB_565 trên IO thread)
  * -> Giảm tải GPU/RAM tối đa, chống nóng máy & giữ 120fps trên Z Flip 5 Flex Window.
@@ -95,7 +134,7 @@ fun PixdeskBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bgBrush)
+            .then(if (preset == PixdeskWallpaperPreset.DUSK_HILLS) Modifier.drawBehind { drawDuskHills() } else Modifier.background(bgBrush))
     ) {
         if (customBitmap != null) {
             Image(
