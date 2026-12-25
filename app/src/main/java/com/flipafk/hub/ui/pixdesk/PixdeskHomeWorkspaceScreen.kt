@@ -17,6 +17,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -69,6 +73,7 @@ fun PixdeskHomeWorkspaceScreen(
     onInstallAutoUpdate: (AppUpdateInfo) -> Unit = {},
     onToggleInnerLock: (Boolean) -> Unit,
     onLaunchDexDesktop: () -> Unit,
+    onOpenDexbOneUi: () -> Unit = {},
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
     onOpenDrivingMode: () -> Unit = {},
@@ -109,6 +114,7 @@ fun PixdeskHomeWorkspaceScreen(
             onInstallAutoUpdate = onInstallAutoUpdate,
             onToggleInnerLock = onToggleInnerLock,
             onLaunchDexDesktop = onLaunchDexDesktop,
+            onOpenDexbOneUi = onOpenDexbOneUi,
             onConnectTvMirror = onConnectTvMirror,
             onOpenAirMouse = onOpenAirMouse,
             onOpenDrivingMode = onOpenDrivingMode,
@@ -416,6 +422,13 @@ fun PixdeskHomeWorkspaceScreen(
             }
         }
 
+        // 3.2. Thẻ Desktop One UI (DexB 1.6 Engine) — Mở Samsung DeX thật 100% (HDMI & Smart View)
+        item(key = "home_dexb_oneui_card") {
+            DexbHomeQuickCard(
+                onOpenPanel = onOpenDexbOneUi
+            )
+        }
+
         // 3.5. Thẻ Hỗ trợ Lái xe Pro & Trợ lý Chatbot Lily AI Box
         item(key = "home_driving_bar") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -718,6 +731,7 @@ private fun AppllamaHomeWorkspaceContent(
     onInstallAutoUpdate: (AppUpdateInfo) -> Unit,
     onToggleInnerLock: (Boolean) -> Unit,
     onLaunchDexDesktop: () -> Unit,
+    onOpenDexbOneUi: () -> Unit = {},
     onConnectTvMirror: () -> Unit,
     onOpenAirMouse: () -> Unit,
     onOpenDrivingMode: () -> Unit,
@@ -990,6 +1004,11 @@ private fun AppllamaHomeWorkspaceContent(
                         onClick = onOpenHiddenApps
                     )
                 }
+
+                // Thẻ Desktop One UI (DexB 1.6 Engine — Samsung DeX thật 100%)
+                DexbHomeQuickCard(
+                    onOpenPanel = onOpenDexbOneUi
+                )
 
                 // Thẻ Hỗ trợ Lái xe Pro & Trợ lý Chatbot Lily AI Box
                 Row(
@@ -1265,6 +1284,84 @@ private fun AppllamaMiniActionChip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun DexbHomeQuickCard(
+    onOpenPanel: () -> Unit
+) {
+    val context = LocalContext.current
+    val engine = remember(context) { com.flipafk.hub.dexb.DexbEngineManager.get(context) }
+    val dexbUi by engine.uiState.collectAsState()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF1D4ED8), Color(0xFF0F766E))))
+            .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenPanel)
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color(0x33FFFFFF)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Outlined.DesktopWindows, null, Modifier.size(21.dp), tint = Color.White)
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "Desktop One UI · DexB 1.6 Engine",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val screenText = dexbUi.selectedScreen?.let { "${it.name} (${it.resolutionLabel})" }
+                ?: "Chưa cắm màn ngoài · Ghép ADB 1 chạm"
+            Text(
+                text = "${dexbUi.stateLabel} · $screenText",
+                fontSize = 10.sp,
+                color = Color(0xFFE0F2FE),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (dexbUi.isRunningOnSelected) Color(0xFFDC2626) else Color.White)
+                .clickable {
+                    if (dexbUi.isConnected && dexbUi.selectedDisplayId > 0) {
+                        engine.toggleDesktop(dexbUi.selectedDisplayId) { msg ->
+                            if (msg.isNotBlank()) {
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } else {
+                        onOpenPanel()
+                    }
+                }
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = when {
+                    dexbUi.isRunningOnSelected -> "Tắt DeX"
+                    dexbUi.isConnected && dexbUi.selectedDisplayId > 0 -> "Mở DeX"
+                    else -> "Thiết lập"
+                },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (dexbUi.isRunningOnSelected) Color.White else Color(0xFF1D4ED8)
+            )
+        }
     }
 }
 

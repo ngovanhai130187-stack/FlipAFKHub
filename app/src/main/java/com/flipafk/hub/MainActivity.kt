@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var displayManager: DisplayManager
     private val displayProfileState = mutableStateOf<DisplayProfile?>(null)
     private val forceInnerUiState = mutableStateOf(false)
+    private val openDexbPanelNonce = mutableIntStateOf(0)
     private val coverFallbackRotation = mutableIntStateOf(0)
     private var coverAutoRotateOn = true
     private var coverManualRotDeg = 0
@@ -146,6 +147,14 @@ class MainActivity : ComponentActivity() {
         runCatching { enableEdgeToEdge() }
 
         forceInnerUiState.value = intent?.getBooleanExtra(EXTRA_FORCE_INNER, false) == true
+        if (savedInstanceState == null) {
+            if (intent?.action == ACTION_DEXB_TILE) {
+                openDexbPanelNonce.intValue++
+                runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).requestTileToggleWhenReady() }
+            } else if (intent?.action == ACTION_OPEN_DEXB_PANEL) {
+                openDexbPanelNonce.intValue++
+            }
+        }
 
         appRepository = AppRepository(applicationContext)
         val initSettings = runCatching { appRepository.loadPixdeskSettings() }.getOrDefault(com.flipafk.hub.model.PixdeskSettings())
@@ -198,6 +207,11 @@ class MainActivity : ComponentActivity() {
                 runCatching { DexPeripheralManager.start(applicationContext) }
                 runCatching { ExternalDisplayManager.start(applicationContext) }
                 runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+                runCatching {
+                    val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
+                    dexb.exiting = false
+                    dexb.connect()
+                }
             }
             runCatching { refreshDisplayAndRouting(force = true) }
             runCatching { applyMainCoverOrientation(initSettings.coverAutoRotateEnabled, 0) }
@@ -262,8 +276,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onShutdownPixdeskCompletely = {
                             PixdeskPowerController.powerOffCompletely(
-                                context = this,
-                                activityToClose = this,
+                                context = this@MainActivity,
+                                activityToClose = this@MainActivity,
                                 disableAccessibility = true
                             )
                         },
@@ -334,6 +348,7 @@ class MainActivity : ComponentActivity() {
                             appRepository = appRepository,
                             quickActions = quickActions,
                             isEmulatingInnerOnCover = isEmulatingInnerOnCover,
+                            openDexbPanelNonce = openDexbPanelNonce.intValue,
                             onSetWindowBrightness = { frac -> setWindowBrightness(frac) },
                             onLaunchDexDesktop = { targetId -> launchDexUnified(targetId) },
                             onOpenCoverWorkspace = {
@@ -380,10 +395,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onToggleCoverService = { enable ->
                                 if (enable) {
-                                    PixdeskPowerController.powerOn(this)
+                                    PixdeskPowerController.powerOn(this@MainActivity)
                                 } else {
                                     PixdeskPowerController.powerOffCompletely(
-                                        context = this,
+                                        context = this@MainActivity,
                                         activityToClose = null,
                                         disableAccessibility = true
                                     )
@@ -391,8 +406,8 @@ class MainActivity : ComponentActivity() {
                             },
                             onShutdownPixdeskCompletely = {
                                 PixdeskPowerController.powerOffCompletely(
-                                    context = this,
-                                    activityToClose = this,
+                                    context = this@MainActivity,
+                                    activityToClose = this@MainActivity,
                                     disableAccessibility = true
                                 )
                             },
@@ -565,6 +580,15 @@ class MainActivity : ComponentActivity() {
         if (intent.hasExtra(EXTRA_FORCE_INNER)) {
             forceInnerUiState.value = intent.getBooleanExtra(EXTRA_FORCE_INNER, false)
         }
+        when (intent.action) {
+            ACTION_DEXB_TILE -> {
+                openDexbPanelNonce.intValue++
+                runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).requestTileToggleWhenReady() }
+            }
+            ACTION_OPEN_DEXB_PANEL -> {
+                openDexbPanelNonce.intValue++
+            }
+        }
         refreshDisplayAndRouting()
     }
 
@@ -596,6 +620,11 @@ class MainActivity : ComponentActivity() {
         val isEnabled = AppRepository.settingsFlow.value.pixdeskEnabled
         if (isEnabled) {
             runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+            runCatching {
+                val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
+                dexb.exiting = false
+                dexb.connect()
+            }
         }
         runCatching { refreshDisplayAndRouting(force = true) }
         runCatching { syncOrientationSensorState() }
@@ -763,7 +792,21 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // 1. Nếu đã có quyền Overlay -> giao duy nhất cho CoverWorkspaceService (chạy DexDesktopActivity lớp đáy + Taskbar/Popup nổi không che app!)
+        // 0. Ưu tiên cao nhất (DexB Cá Nhân 1.6 Engine): Mở Samsung One UI Desktop THẬT 100%
+        //    (cả trực tiếp SecondaryLauncher lẫn Trusted VirtualDisplay 0x20541 khi canHostTasks false!)
+        val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
+        if (dexb.service != null) {
+            dismissExternalPresentation()
+            dexb.toggleDesktop(extId) { msg ->
+                if (msg.isNotBlank()) {
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+            launchedDexDisplayId = extId
+            return
+        }
+
+        // 1. Dự phòng khi chưa ghép đôi ADB không dây / Shizuku: dùng Overlay DeX Pixdesk trên màn hình rời
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
             dismissExternalPresentation()
             sendCoverServiceAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
@@ -1018,5 +1061,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_FORCE_INNER = "extra_force_inner"
+        const val ACTION_DEXB_TILE = "com.flipafk.hub.action.DEXB_TILE"
+        const val ACTION_OPEN_DEXB_PANEL = "com.flipafk.hub.action.OPEN_DEXB_PANEL"
     }
 }

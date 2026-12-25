@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // Tự động tăng versionCode mỗi lượt build GitHub Actions để Android luôn cho phép "Cập nhật" đè không cần gỡ app cũ!
         versionCode = 10 + ciRunNumber
-        versionName = "V1.3.2"
+        versionName = "V1.4.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -119,5 +119,8 @@ dependencies {
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("com.github.MuntashirAkon:sun-security-android:1.1")
     implementation("org.conscrypt:conscrypt-android:2.5.3")
+    // Hỗ trợ Shizuku UserService dự phòng song song với ADB không dây cục bộ (y hệt DexB Cá Nhân 1.6)
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
 }

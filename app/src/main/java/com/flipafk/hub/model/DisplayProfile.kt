@@ -120,7 +120,8 @@ data class DisplayProfile(
             if (isBuiltInPhoneDisplayName(disp.name)) return false
 
             val nameLower = disp.name.lowercase()
-            // Loại trừ các màn hình ảo nội bộ của Android/Samsung (ghi màn hình, chụp ảnh, lớp phủ hệ thống...)
+            // Loại trừ chính Trusted VirtualDisplay của Pixdesk One UI (DexB Engine) & màn hình ảo nội bộ hệ thống
+            if (disp.name == com.flipafk.hub.dexb.DexbDesktopService.VIRTUAL_DISPLAY_NAME) return false
             val isSystemVirtualNoise = nameLower.contains("recorder") ||
                 nameLower.contains("screenshot") ||
                 nameLower.contains("smartcapture") ||

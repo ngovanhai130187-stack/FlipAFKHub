@@ -1,5 +1,10 @@
-# Giữ nguyên toàn bộ lớp của Pixdesk (bao gồm DTO Gemini REST, CoverTaskGuard, QuickPanel, Keystore)
+# Giữ nguyên toàn bộ lớp của Pixdesk (bao gồm DexB One UI Engine chạy qua app_process, DTO Gemini REST, CoverTaskGuard, QuickPanel, Keystore)
 -keep class com.flipafk.hub.** { *; }
+-keep class com.flipafk.hub.dexb.** { *; }
+-keep class rikka.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+-keep class moe.shizuku.** { *; }
+-dontwarn moe.shizuku.**
 -keep @androidx.annotation.Keep class * { *; }
 -keepclassmembers class * {
     @androidx.annotation.Keep *;

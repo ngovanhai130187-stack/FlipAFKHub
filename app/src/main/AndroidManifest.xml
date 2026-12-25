@@ -33,8 +33,10 @@
 
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
-    <!-- Cho phép liệt kê toàn bộ ứng dụng có Launcher & bộ đọc giọng nói tiếng Việt (TTS) -->
+    <!-- Cho phép liệt kê toàn bộ ứng dụng có Launcher, One UI Launcher, Shizuku & bộ đọc giọng nói tiếng Việt (TTS) -->
     <queries>
+        <package android:name="com.sec.android.app.launcher" />
+        <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -83,6 +85,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
         </activity>
 
         <!-- Activity chuyên biệt chạy mặc định thay thế Good Lock trên Màn hình ngoài Flex Window (Z Flip 5) -->
@@ -115,6 +120,45 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- ContentProvider nhận Binder đặc quyền UID 2000 từ DexbWirelessController (Local Wireless ADB app_process) -->
+        <provider
+            android:name=".dexb.DexbWirelessProvider"
+            android:authorities="${applicationId}.dexb.wireless"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
+        <!-- Dịch vụ tự mở Samsung One UI Desktop khi cắm màn hình ngoài (DexB 1.6 Engine) -->
+        <service
+            android:name=".dexb.DexbMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Monitor external display connection and manage Samsung One UI Desktop session lifecycle" />
+        </service>
+
+        <!-- Dịch vụ ghép đôi Gỡ lỗi không dây trực tiếp từ thanh thông báo (RemoteInput) -->
+        <service
+            android:name=".dexb.DexbPairingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Wireless debugging local ADB pairing via notification RemoteInput" />
+        </service>
+
+        <!-- Ô Cài đặt nhanh Desktop One UI (bật/tắt Samsung DeX thật 1 chạm từ Quick Settings) -->
+        <service
+            android:name=".dexb.DexbQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_dexb_desktop"
+            android:label="Desktop One UI"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- FileProvider hỗ trợ cập nhật trực tiếp file APK mới ngay trong Pixdesk -->
         <provider

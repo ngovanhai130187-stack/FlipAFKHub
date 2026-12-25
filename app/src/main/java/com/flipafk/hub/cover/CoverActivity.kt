@@ -157,6 +157,11 @@ class CoverActivity : ComponentActivity() {
             runCatching { DexPeripheralManager.start(applicationContext) }
             runCatching { WirelessAdbEngine.init(applicationContext) }
             runCatching { WirelessAdbEngine.tryAutoReconnectAsync(applicationContext) }
+            runCatching {
+                val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
+                dexb.exiting = false
+                dexb.connect()
+            }
             runCatching { refreshProfile(force = true) }
             runCatching { applyCoverOrientationPolicy(initialSettings.coverAutoRotateEnabled, initialSettings.coverRotationDegrees) }
         }
@@ -214,8 +219,8 @@ class CoverActivity : ComponentActivity() {
                     },
                     onShutdownPixdeskCompletely = {
                         com.flipafk.hub.data.PixdeskPowerController.powerOffCompletely(
-                            context = this,
-                            activityToClose = this,
+                            context = this@CoverActivity,
+                            activityToClose = this@CoverActivity,
                             disableAccessibility = true
                         )
                     },
@@ -558,6 +563,19 @@ class CoverActivity : ComponentActivity() {
         val extDisplay = displayManager.getDisplay(extId)
         if (extDisplay == null || extDisplay.state != Display.STATE_ON) {
             Toast.makeText(this, "TV / Màn hình rời #$extId chưa sẵn sàng.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // Ưu tiên mở Samsung One UI Desktop THẬT 100% qua DexB Engine ngay cả khi đang gập màn hình ngoài!
+        val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
+        if (dexb.service != null) {
+            dismissExternalPresentation()
+            dexb.toggleDesktop(extId) { msg ->
+                if (msg.isNotBlank()) {
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+            launchedDexDisplayId = extId
             return
         }
 

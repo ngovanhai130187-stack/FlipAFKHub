@@ -40,7 +40,8 @@ object PixdeskPowerController {
             )
         )
 
-        // 1. Khôi phục ngay màn hình trong & tỉ lệ hiển thị gốc (tránh kẹt màn hình!)
+        // 1. Khôi phục ngay màn hình trong, đóng sạch phiên One UI DeX (DexB Engine) & tỉ lệ hiển thị gốc (tránh kẹt màn hình!)
+        runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(appCtx).endSession(exiting = true) }
         runCatching { DeviceFoldStateMachine.setManualInnerBrokenLock(false) }
         runCatching { DeviceFoldStateMachine.dispatchRestoreInnerImmediately("user_power_off") }
         runCatching { ExternalDisplayManager.revertGeometryImmediately("user_power_off") }
@@ -95,6 +96,11 @@ object PixdeskPowerController {
         runCatching { DeviceFoldStateMachine.start(appCtx) }
         runCatching { DexPeripheralManager.start(appCtx) }
         runCatching { ExternalDisplayManager.start(appCtx) }
+        runCatching {
+            val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(appCtx)
+            dexb.exiting = false
+            dexb.connect()
+        }
         runCatching { PixdeskNotificationListenerService.resumeFromPowerOn() }
         runCatching { FlipControlAccessibilityService.syncCoverConfig() }
 

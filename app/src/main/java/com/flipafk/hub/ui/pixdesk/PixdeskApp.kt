@@ -79,6 +79,7 @@ fun PixdeskApp(
     appRepository: AppRepository,
     quickActions: QuickActionsController,
     isEmulatingInnerOnCover: Boolean = false,
+    openDexbPanelNonce: Int = 0,
     onSetWindowBrightness: (Float) -> Unit,
     onLaunchDexDesktop: (Int) -> Unit,
     onOpenCoverWorkspace: () -> Unit,
@@ -133,6 +134,12 @@ fun PixdeskApp(
     var showFullControlScreen by remember { mutableStateOf(false) }
     var showDrivingMode by remember { mutableStateOf(false) }
     var showLilyAiBox by remember { mutableStateOf(false) }
+    var showDexbOneUiScreen by remember { mutableStateOf(openDexbPanelNonce > 0) }
+    LaunchedEffect(openDexbPanelNonce) {
+        if (openDexbPanelNonce > 0) {
+            showDexbOneUiScreen = true
+        }
+    }
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var showCoverAppsDialog by remember { mutableStateOf(false) }
@@ -405,13 +412,14 @@ fun PixdeskApp(
                 AnimatedContent(
                     targetState = when {
                         isMouseModeActive -> "MOUSE"
+                        showDexbOneUiScreen -> "DEXB_ONEUI"
                         showLilyAiBox -> "LILY_AI"
                         showDrivingMode -> "DRIVING"
                         showFullControlScreen -> "FULL_SETTINGS"
                         else -> "MAIN_TABS"
                     },
                     transitionSpec = {
-                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE" || targetState == "DRIVING" || targetState == "LILY_AI") {
+                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE" || targetState == "DRIVING" || targetState == "LILY_AI" || targetState == "DEXB_ONEUI") {
                             (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } +
                                 fadeIn(tween(200, easing = FastOutSlowInEasing))) togetherWith
                                 (fadeOut(tween(150, easing = FastOutSlowInEasing)))
@@ -424,6 +432,21 @@ fun PixdeskApp(
                     label = "pixdesk_root_mode"
                 ) { screenMode ->
                     when (screenMode) {
+                        "DEXB_ONEUI" -> DexbOneUiDesktopScreen(
+                            isDark = effectiveIsDark,
+                            onFallbackOverlayDex = {
+                                showDexbOneUiScreen = false
+                                val extId = displayProfile.externalDisplayId
+                                if (extId != null) {
+                                    CoverWorkspaceService.startShowDexPresentation(context)
+                                    isMouseModeActive = true
+                                } else {
+                                    showConnectDexDialog = true
+                                }
+                            },
+                            onBack = { showDexbOneUiScreen = false }
+                        )
+
                         "LILY_AI" -> LilyAiBoxScreen(
                             quickActions = quickActions,
                             isCompactCover = displayProfile.isCompactCover,
@@ -825,16 +848,18 @@ fun PixdeskApp(
                                             },
                                             onToggleInnerLock = ::setInnerTouchLocked,
                                             onLaunchDexDesktop = {
+                                                val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(context)
                                                 val extId = displayProfile.externalDisplayId
-                                                if (extId != null) {
-                                                    onLaunchDexDesktop(extId)
-                                                    // Ngay khi xuất DeX -> lập tức biến điện thoại thành Remote & Bàn di chuột điều khiển DeX!
-                                                    isMouseModeActive = true
+                                                if (dexb.service != null && extId != null) {
+                                                    dexb.toggleDesktop(extId) { msg ->
+                                                        if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                    }
                                                 } else {
-                                                    showConnectDexDialog = true
+                                                    showDexbOneUiScreen = true
                                                 }
                                             },
-                                            onConnectTvMirror = { showConnectDexDialog = true },
+                                            onOpenDexbOneUi = { showDexbOneUiScreen = true },
+                                            onConnectTvMirror = { showDexbOneUiScreen = true },
                                             onOpenAirMouse = {
                                                 if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
                                             },

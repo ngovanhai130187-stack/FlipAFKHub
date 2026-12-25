@@ -207,4 +207,40 @@ class ExternalDisplayManagerTest {
         assertEquals(2, dispId)
         assertEquals(null, DexPlayStoreManager.state.value.pendingPackageName)
     }
+
+    @Test
+    fun v140_dexbOneUiDesktopEngineConstantsAndState() {
+        // Xác minh bộ cờ Trusted VirtualDisplay 0x20541 (132417) & Launcher chính chủ Samsung One UI Desktop
+        assertEquals(0x20541, com.flipafk.hub.dexb.DexbDesktopService.VIRTUAL_DISPLAY_FLAGS)
+        assertEquals(132417, com.flipafk.hub.dexb.DexbDesktopService.VIRTUAL_DISPLAY_FLAGS)
+        assertEquals(
+            "com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher",
+            com.flipafk.hub.dexb.DexbDesktopService.LAUNCHER
+        )
+        assertEquals("PRESENTATION_REQUIRED", com.flipafk.hub.dexb.DexbDesktopService.PRESENTATION_REQUIRED)
+        assertEquals("com.flipafk.hub.dexb.wireless", com.flipafk.hub.dexb.DexbWirelessController.AUTHORITY)
+        assertEquals(0xffff9b, com.flipafk.hub.dexb.IDexbDesktop.Stub.TRANSACTION_destroy)
+
+        // Kiểm tra định dạng mã phiên 32 ký tự hex (chống chèn lệnh shell)
+        assertTrue(com.flipafk.hub.dexb.DexbLocalAdb.isValidToken("0123456789abcdef0123456789abcdef"))
+        assertFalse(com.flipafk.hub.dexb.DexbLocalAdb.isValidToken("short"))
+        assertFalse(com.flipafk.hub.dexb.DexbLocalAdb.isValidToken("0123456789abcdef0123456789abcde;rm"))
+
+        // Kiểm tra trạng thái UI tóm tắt DexB
+        val idle = com.flipafk.hub.dexb.DexbUiState()
+        assertEquals("Chờ thiết lập", idle.stateLabel)
+        assertEquals("Chưa xong", idle.setupLabel)
+        assertFalse(idle.isRunningOnSelected)
+
+        val running = com.flipafk.hub.dexb.DexbUiState(
+            isConnected = true,
+            sessionOutputId = 2,
+            selectedDisplayId = 2,
+            screens = listOf(com.flipafk.hub.dexb.DexbScreenSummary(2, "DELL E2314H", 1920, 1080, 60))
+        )
+        assertEquals("Đang chạy", running.stateLabel)
+        assertEquals("Sẵn sàng", running.setupLabel)
+        assertTrue(running.isRunningOnSelected)
+        assertEquals("1920 × 1080  ·  60 Hz", running.selectedScreen?.resolutionLabel)
+    }
 }

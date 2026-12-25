@@ -1295,7 +1295,7 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Full Cover OS · V1.3.2",
+                                                text = "Full Cover OS · V1.4.0",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = textMain
@@ -1317,6 +1317,50 @@ fun CoverWorkspaceScreen(
                                                 },
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        // Điều khiển Desktop One UI (DexB 1.6 Engine) ngay từ Màn hình ngoài Z Flip 5!
+                                        val dexbEngine = remember(context) { com.flipafk.hub.dexb.DexbEngineManager.get(context) }
+                                        val dexbUi by dexbEngine.uiState.collectAsState()
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color(0xFF1D4ED8))
+                                                .clickable {
+                                                    if (dexbUi.isConnected && dexbUi.selectedDisplayId > 0) {
+                                                        dexbEngine.toggleDesktop(dexbUi.selectedDisplayId) { msg ->
+                                                            if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    } else {
+                                                        onLaunchExternalDex()
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (dexbUi.isRunningOnSelected) {
+                                                    "Desktop One UI đang chạy · Bấm để Tắt DeX"
+                                                } else if (dexbUi.isConnected) {
+                                                    "Desktop One UI sẵn sàng · Bấm Mở DeX"
+                                                } else {
+                                                    "Desktop One UI (DexB) · Mở từ màn chính để ghép ADB"
+                                                },
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = if (dexbUi.isRunningOnSelected) "Tắt" else "Mở",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFFBFDBFE)
                                             )
                                         }
 
