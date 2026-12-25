@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -55,15 +56,22 @@ import com.flipafk.hub.driving.DrivingPrefs
 import com.flipafk.hub.driving.DrivingPrefsState
 import com.flipafk.hub.driving.DrivingRouteEngine
 import com.flipafk.hub.driving.DrivingThemeMode
+import com.flipafk.hub.driving.FuelPriceBoard
+import com.flipafk.hub.driving.FuelPrices
 import com.flipafk.hub.driving.PlaceSearchResult
+import com.flipafk.hub.driving.RoadMap
+import com.flipafk.hub.driving.RoadNetworkEngine
 import com.flipafk.hub.driving.TrafficHazardPoint
+import com.flipafk.hub.driving.TrafficHazardType
 import com.flipafk.hub.driving.TrafficRadarSnapshot
 import com.flipafk.hub.driving.VietnamTrafficRadarEngine
+import com.flipafk.hub.driving.formatDong
 import com.flipafk.hub.model.DrivingVehicleType
 import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.DrivingMapCanvas
+import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -89,22 +97,29 @@ interface DexDrivingActions {
     fun mediaKey(keyCode: Int)
     fun stepVolume(delta: Int)
     fun openNotificationAccess()
+    fun chooseVoice(id: String)
+    fun refreshFuelPrices()
     fun answerCall()
     fun endCall()
     fun call(contact: DrivingContact)
     fun pickContact()
 }
 
-private data class DrivingColors(
+private val NoticeBlue = Color(0xFF1A73E8)
+
+internal data class DrivingColors(
     val background: Color,
     val card: Color,
     val button: Color,
     val text: Color,
     val muted: Color,
     val accent: Color = Color(0xFF1A73E8),
+    val onAccent: Color = Color.White,
     val good: Color = Color(0xFF16A34A),
     val danger: Color = Color(0xFFDC2626),
-    val warning: Color = Color(0xFFB45309)
+    val warning: Color = Color(0xFFB45309),
+    /** Chữ cảnh báo trên nền thẻ, sáng hơn [warning] ở giao diện đêm. */
+    val warningText: Color = warning
 )
 
 private val NightColors = DrivingColors(
@@ -112,7 +127,8 @@ private val NightColors = DrivingColors(
     card = Color(0xFF111927),
     button = Color(0xFF1F2A3D),
     text = Color(0xFFF1F5F9),
-    muted = Color(0xFF9AA8BC)
+    muted = Color(0xFF9AA8BC),
+    warningText = Color(0xFFFBBF24)
 )
 private val DayColors = DrivingColors(
     background = Color(0xFFE6ECF4),
@@ -122,9 +138,26 @@ private val DayColors = DrivingColors(
     muted = Color(0xFF475569)
 )
 
+/** Màu của theme đang dùng khi theme hợp với ngày hay đêm; theme sáng vẫn đổi sang nền tối ban đêm để không chói mắt. */
+internal fun drivingColors(settings: PixdeskSettings, night: Boolean): DrivingColors {
+    val base = if (night) NightColors else DayColors
+    val palette = AppllamaTheme.paletteFor(settings)
+    if (palette.isDark != night) return base
+    val card = palette.lensCard.compositeOver(palette.ink)
+    return base.copy(
+        background = palette.ink,
+        card = card,
+        button = palette.field.compositeOver(card),
+        text = palette.labelPrimary,
+        muted = palette.labelSecondary,
+        accent = palette.accent,
+        onAccent = palette.accentInk
+    )
+}
+
 private val LocalDrivingColors = staticCompositionLocalOf { NightColors }
 
-private enum class DrivingPanel { SEARCH, SETTINGS }
+private enum class DrivingPanel { SEARCH, SETTINGS, FUEL }
 
 @Composable
 fun DexDrivingScreen(copilot: DrivingCopilot, prefs: DrivingPrefs, actions: DexDrivingActions) {
@@ -136,6 +169,8 @@ fun DexDrivingScreen(copilot: DrivingCopilot, prefs: DrivingPrefs, actions: DexD
     val call by DrivingInbox.call.collectAsState()
     val prefsState by prefs.state.collectAsState()
     val settings by AppRepository.settingsFlow.collectAsState()
+    val roadMap by RoadNetworkEngine.map.collectAsState()
+    val fuel by FuelPrices.board.collectAsState()
 
     DexDrivingContent(
         state = state,
@@ -146,6 +181,8 @@ fun DexDrivingScreen(copilot: DrivingCopilot, prefs: DrivingPrefs, actions: DexD
         call = call,
         prefs = prefsState,
         settings = settings,
+        roadMap = roadMap,
+        fuel = fuel,
         onUpdatePrefs = prefs::update,
         onDismissBreak = copilot::dismissBreakReminder,
         actions = actions
@@ -162,6 +199,8 @@ internal fun DexDrivingContent(
     call: DrivingCall?,
     prefs: DrivingPrefsState,
     settings: PixdeskSettings,
+    roadMap: RoadMap?,
+    fuel: FuelPriceBoard,
     onUpdatePrefs: ((DrivingPrefsState) -> DrivingPrefsState) -> Unit,
     onDismissBreak: () -> Unit,
     actions: DexDrivingActions
@@ -174,7 +213,7 @@ internal fun DexDrivingContent(
         }
     }
     val night = remember(prefs.theme, now / 60_000L) { prefs.theme.isNight() }
-    val colors = if (night) NightColors else DayColors
+    val colors = drivingColors(settings, night)
     var panel by remember { mutableStateOf<DrivingPanel?>(null) }
     // Đang gõ mà xe lăn bánh thì đóng bảng để người lái không cúi nhìn chữ.
     LaunchedEffect(state.isMoving) { if (state.isMoving) panel = null }
@@ -186,11 +225,9 @@ internal fun DexDrivingContent(
             LocalDensity provides Density(base.density * spec.scale, 1f),
             LocalDrivingColors provides colors
         ) {
-            MaterialTheme(colorScheme = if (night) darkColorScheme(primary = colors.accent, onPrimary = Color.White) else lightColorScheme(primary = colors.accent, onPrimary = Color.White)) {
+            MaterialTheme(colorScheme = if (night) darkColorScheme(primary = colors.accent, onPrimary = colors.onAccent) else lightColorScheme(primary = colors.accent, onPrimary = colors.onAccent)) {
                 val map: @Composable (Modifier) -> Unit = { modifier ->
-                    DrivingMapPanel(state, nav, radar, prefs.showTraffic, night, settings.drivingVehicleType, modifier) {
-                        onUpdatePrefs { it.copy(showTraffic = !it.showTraffic) }
-                    }
+                    DrivingMapPanel(state, nav, radar, roadMap, prefs, night, settings.drivingVehicleType, modifier, onUpdatePrefs)
                 }
                 val music: @Composable (Modifier) -> Unit = { MusicCard(media, notificationAccess, actions, it) }
                 val calls: @Composable (Modifier) -> Unit = {
@@ -211,7 +248,9 @@ internal fun DexDrivingContent(
                 } else {
                     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SpeedColumn(state, radar.activeProximityAlert, now, Modifier.width(212.dp).fillMaxHeight())
+                            SpeedColumn(state, radar.activeProximityAlert, now, Modifier.width(212.dp).fillMaxHeight()) {
+                                FuelCard(fuel, prefs, settings.drivingVehicleType, now) { panel = DrivingPanel.FUEL }
+                            }
                             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Notices(state, nav, onDismissBreak, actions)
                                 map(Modifier.weight(1f).fillMaxWidth())
@@ -227,7 +266,8 @@ internal fun DexDrivingContent(
 
                 when (panel) {
                     DrivingPanel.SEARCH -> SearchPanel(nav, actions) { panel = null }
-                    DrivingPanel.SETTINGS -> SettingsPanel(prefs, settings, onUpdatePrefs, actions) { panel = null }
+                    DrivingPanel.SETTINGS -> SettingsPanel(state, prefs, settings, onUpdatePrefs, actions) { panel = null }
+                    DrivingPanel.FUEL -> FuelPanel(fuel, prefs, now, onUpdatePrefs, actions) { panel = null }
                     null -> Unit
                 }
             }
@@ -304,12 +344,13 @@ private fun LimitSign(limitKmh: Int, size: Dp) {
 }
 
 @Composable
-private fun SpeedColumn(state: DrivingCopilotState, alert: TrafficHazardPoint?, now: Long, modifier: Modifier) {
+private fun SpeedColumn(state: DrivingCopilotState, alert: TrafficHazardPoint?, now: Long, modifier: Modifier, fuel: @Composable () -> Unit) {
     val c = LocalDrivingColors.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DrivingCard(Modifier.fillMaxWidth()) {
             Text(clockText(now), fontSize = 44.sp, fontWeight = FontWeight.Bold, color = c.text)
             Label(SimpleDateFormat("EEEE, d/M", Locale("vi", "VN")).format(Date(now)).replaceFirstChar { it.uppercase() })
+            Label("Đã lái ${durationText(state.drivenMinutes)}")
         }
         val over = state.isOverSpeed
         DrivingCard(Modifier.fillMaxWidth().weight(1f), background = if (over) c.danger else null) {
@@ -326,10 +367,7 @@ private fun SpeedColumn(state: DrivingCopilotState, alert: TrafficHazardPoint?, 
                 Label(limitCaption(state), color = if (over) Color.White else c.muted)
             }
         }
-        if (alert != null) HazardCard(alert, Modifier.fillMaxWidth()) else DrivingCard(Modifier.fillMaxWidth()) {
-            Label("Đã lái liên tục")
-            Text(durationText(state.drivenMinutes), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text)
-        }
+        if (alert != null) HazardCard(alert, Modifier.fillMaxWidth()) else fuel()
     }
 }
 
@@ -338,8 +376,8 @@ private fun SpeedStrip(state: DrivingCopilotState, alert: TrafficHazardPoint?, n
     val c = LocalDrivingColors.current
     val over = state.isOverSpeed
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        DrivingCard(Modifier.weight(1f), background = if (over) c.danger else null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        DrivingCard(Modifier.weight(1f).fillMaxHeight(), background = if (over) c.danger else null) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     if (state.hasFreshGps) "${state.speedKmh}" else "--",
                     fontSize = 52.sp, lineHeight = 54.sp, fontWeight = FontWeight.Black, color = if (over) Color.White else c.text
@@ -362,11 +400,14 @@ private fun HazardCard(alert: TrafficHazardPoint, modifier: Modifier) {
             VnRoadSignGraphic(visual, badge, 48.dp)
             Column {
                 Text("${alert.distanceMeters} m", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
-                Text(alert.type.label, fontSize = 15.sp, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(hazardTitle(alert), fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (alert.type == TrafficHazardType.TRAFFIC_LIGHT) Text("Tự nhìn màu đèn", fontSize = 13.sp, lineHeight = 16.sp, color = Color.White, maxLines = 1)
             }
         }
     }
 }
+
+private fun hazardTitle(point: TrafficHazardPoint): String = if (point.junctionLabel.isNotBlank()) point.name else point.type.label
 
 private fun limitCaption(state: DrivingCopilotState) = when {
     state.isOverSpeed -> "Quá ${state.speedKmh - state.limitKmh} km/h"
@@ -389,14 +430,14 @@ private fun Notices(
     val c = LocalDrivingColors.current
     when {
         !state.hasLocationPermission ->
-            Notice("Chưa có quyền vị trí nên chưa có tốc độ và chỉ đường.", c.accent, "Cấp quyền", actions::requestLocation)
+            Notice("Chưa có quyền vị trí nên chưa có tốc độ và chỉ đường.", NoticeBlue, "Cấp quyền", actions::requestLocation)
         state.breakDue ->
             Notice("Bạn đã lái ${durationText(state.drivenMinutes)}. Hãy nghỉ một chút.", c.warning, "Đã rõ", onDismissBreak)
         state.listening ->
-            Notice(state.heard.ifBlank { "Đang nghe… Ví dụ: \"đến chợ Bến Thành\", \"bài tiếp\"" }, c.accent, "Dừng", actions::listen)
+            Notice(state.heard.ifBlank { "Đang nghe… Ví dụ: \"đến chợ Bến Thành\", \"bài tiếp\"" }, NoticeBlue, "Dừng", actions::listen)
         state.vietnameseVoiceMissing ->
             Notice("Máy chưa có giọng đọc tiếng Việt. Hãy cài trong Cài đặt Chuyển văn bản thành giọng nói.", c.warning)
-        nav.isCalculatingRoute -> Notice(nav.statusText, c.accent)
+        nav.isCalculatingRoute -> Notice(nav.statusText, NoticeBlue)
     }
 }
 
@@ -422,12 +463,14 @@ private fun DrivingMapPanel(
     state: DrivingCopilotState,
     nav: DrivingNavigationSnapshot,
     radar: TrafficRadarSnapshot,
-    traffic: Boolean,
+    roadMap: RoadMap?,
+    prefs: DrivingPrefsState,
     night: Boolean,
     vehicle: DrivingVehicleType,
     modifier: Modifier,
-    onToggleTraffic: () -> Unit
+    onUpdatePrefs: ((DrivingPrefsState) -> DrivingPrefsState) -> Unit
 ) {
+    val traffic = prefs.showTraffic
     val c = LocalDrivingColors.current
     val tileTick by DrivingMapTileCache.tileTick.collectAsState()
     val tileScale = (LocalDensity.current.density * 0.8f).coerceAtLeast(1f)
@@ -470,6 +513,8 @@ private fun DrivingMapPanel(
         follow = true
     }
 
+    // Chưa có dữ liệu đường hoặc lộ trình thì vẫn dùng bản đồ phẳng, để không hiện khung trống.
+    val roadView = prefs.roadView3d && follow && hasFix && (roadMap != null || nav.isRouteActive)
     val headingUp = follow && nav.isRouteActive
     val heading = smoothHeading(if (nav.isRouteActive || nav.isDemoSimulating) nav.currentHeadingDeg else radar.headingDegrees)
     val rotation = if (headingUp) -heading else 0f
@@ -480,7 +525,11 @@ private fun DrivingMapPanel(
     }
 
     Box(modifier.clip(RoundedCornerShape(24.dp)).background(c.card).clipToBounds().onSizeChanged { viewport = it }) {
-        Box(
+        if (roadView) RoadScene3d(
+            nav, radar, roadMap, vehicle, night,
+            Modifier.fillMaxSize().padding(bottom = if (nav.isRouteActive) 72.dp else 0.dp),
+            topInset = if (nav.isRouteActive) 128.dp else 40.dp
+        ) else Box(
             Modifier.fillMaxSize().pointerInput(tileScale) {
                 detectTransformGestures { _, pan, pinch, _ ->
                     if (pinch > 0f && pinch != 1f) zoomBy(log2(pinch))
@@ -547,16 +596,38 @@ private fun DrivingMapPanel(
             Modifier.align(Alignment.CenterEnd).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!follow) RoundButton(Icons.Outlined.MyLocation, "Về vị trí xe", 56.dp, c.accent, Color.White) {
+            if (!follow) RoundButton(Icons.Outlined.MyLocation, "Về vị trí xe", 56.dp, c.accent, c.onAccent) {
                 zoom = FOLLOW_ZOOM
                 follow = true
             }
-            RoundButton(Icons.Outlined.Add, "Phóng to", 56.dp, c.card) { zoomBy(1f) }
-            RoundButton(Icons.Outlined.Remove, "Thu nhỏ", 56.dp, c.card) { zoomBy(-1f) }
             RoundButton(
-                Icons.Outlined.Traffic, if (traffic) "Tắt lớp giao thông" else "Bật lớp giao thông", 56.dp,
-                if (traffic) c.accent else c.card, if (traffic) Color.White else c.text, onToggleTraffic
-            )
+                if (prefs.roadView3d) Icons.Outlined.Map else Icons.Outlined.ViewInAr, if (prefs.roadView3d) "Xem bản đồ" else "Xem đường 3D", 56.dp, c.card
+            ) {
+                follow = true
+                onUpdatePrefs { it.copy(roadView3d = !it.roadView3d) }
+            }
+            if (!roadView) {
+                RoundButton(Icons.Outlined.Add, "Phóng to", 56.dp, c.card) { zoomBy(1f) }
+                RoundButton(Icons.Outlined.Remove, "Thu nhỏ", 56.dp, c.card) { zoomBy(-1f) }
+                RoundButton(
+                    Icons.Outlined.Traffic, if (traffic) "Tắt lớp giao thông" else "Bật lớp giao thông", 56.dp,
+                    if (traffic) c.accent else c.card, if (traffic) c.onAccent else c.text
+                ) { onUpdatePrefs { it.copy(showTraffic = !it.showTraffic) } }
+            }
+        }
+
+        val coming = radar.upcomingAlerts.filter { it.distanceMeters >= 10 }.take(3)
+        if (roadView && coming.isNotEmpty()) Column(
+            Modifier.align(Alignment.CenterStart).padding(10.dp).clip(RoundedCornerShape(20.dp)).background(c.card.copy(alpha = 0.92f)).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            coming.forEach { point ->
+                val (visual, badge) = mapHazardToVisual(point.type, point.speedLimitKmh)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VnRoadSignGraphic(visual, badge, 38.dp)
+                    Text("${point.distanceMeters} m", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text)
+                }
+            }
         }
 
         if (nav.isRouteActive) {
@@ -638,12 +709,12 @@ private fun MusicCard(media: MediaPlaybackSnapshot, notificationAccess: Boolean,
                 RoundButton(Icons.Outlined.SkipPrevious, "Bài trước", 60.dp) { actions.mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
                 RoundButton(
                     if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    if (media.isPlaying) "Tạm dừng" else "Phát", 76.dp, c.accent, Color.White
+                    if (media.isPlaying) "Tạm dừng" else "Phát", 76.dp, c.accent, c.onAccent
                 ) { actions.mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
                 RoundButton(Icons.Outlined.SkipNext, "Bài tiếp", 60.dp) { actions.mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT) }
             }
         } else {
-            WideButton("Cấp quyền thông báo", Modifier.fillMaxWidth(), background = c.accent, tint = Color.White, onClick = actions::openNotificationAccess)
+            WideButton("Cấp quyền thông báo", Modifier.fillMaxWidth(), background = c.accent, tint = c.onAccent, onClick = actions::openNotificationAccess)
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
@@ -670,11 +741,11 @@ private fun CompactMusicCard(media: MediaPlaybackSnapshot, notificationAccess: B
                 RoundButton(Icons.Outlined.SkipPrevious, "Bài trước", 52.dp) { actions.mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
                 RoundButton(
                     if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    if (media.isPlaying) "Tạm dừng" else "Phát", 60.dp, c.accent, Color.White
+                    if (media.isPlaying) "Tạm dừng" else "Phát", 60.dp, c.accent, c.onAccent
                 ) { actions.mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
                 RoundButton(Icons.Outlined.SkipNext, "Bài tiếp", 52.dp) { actions.mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT) }
             } else {
-                WideButton("Cấp quyền", background = c.accent, tint = Color.White, onClick = actions::openNotificationAccess)
+                WideButton("Cấp quyền", background = c.accent, tint = c.onAccent, onClick = actions::openNotificationAccess)
             }
         }
     }
@@ -765,6 +836,7 @@ private fun Dock(
         if (settings.drivingHomeAddress.isNotBlank()) add(DockItem("Về nhà", Icons.Outlined.Home) { actions.navigateTo(settings.drivingHomeAddress) })
         if (settings.drivingWorkAddress.isNotBlank()) add(DockItem("Công ty", Icons.Outlined.WorkOutline) { actions.navigateTo(settings.drivingWorkAddress) })
         add(DockItem("Trạm xăng", Icons.Outlined.LocalGasStation) { actions.navigateTo(DrivingNearbyPlace.FUEL.query) })
+        if (stacked && !moving) add(DockItem("Giá xăng", Icons.Outlined.Sell) { onOpen(DrivingPanel.FUEL) })
         add(DockItem("Bãi đỗ", Icons.Outlined.LocalParking) { actions.navigateTo(DrivingNearbyPlace.PARKING.query) })
         add(DockItem("Google Maps", Icons.Outlined.Map, onClick = actions::openGoogleMaps))
         if (!moving) {
@@ -786,7 +858,7 @@ private fun Dock(
                             .background(if (item.highlighted) c.accent else c.card).clickable(onClick = item.onClick),
                         Arrangement.Center, Alignment.CenterHorizontally
                     ) {
-                        val tint = if (item.highlighted) Color.White else c.text
+                        val tint = if (item.highlighted) c.onAccent else c.text
                         Icon(item.icon, null, Modifier.size(if (stacked) 28.dp else 34.dp), tint = tint)
                         Text(
                             item.label, fontSize = if (stacked) 12.sp else 15.sp, fontWeight = FontWeight.SemiBold, color = tint,
@@ -859,15 +931,86 @@ private fun SearchPanel(nav: DrivingNavigationSnapshot, actions: DexDrivingActio
                 WideButton(place.label, Modifier.weight(1f)) { actions.navigateTo(place.query); close() }
             }
         }
-        if (query.isNotBlank()) WideButton("Chỉ đường", Modifier.fillMaxWidth(), Icons.Outlined.Directions, c.accent, Color.White) {
+        if (query.isNotBlank()) WideButton("Chỉ đường", Modifier.fillMaxWidth(), Icons.Outlined.Directions, c.accent, c.onAccent) {
             actions.navigateTo(query)
             close()
         }
     }
 }
 
+/** Giá của loại nhiên liệu hợp với xe, luôn kèm ngày để người lái biết giá mới hay cũ. */
+@Composable
+private fun FuelCard(fuel: FuelPriceBoard, prefs: DrivingPrefsState, vehicle: DrivingVehicleType, now: Long, onClick: () -> Unit) {
+    val c = LocalDrivingColors.current
+    val main = fuel.mainFor(vehicle)
+    DrivingCard(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = onClick)) {
+        Label(main?.name ?: "Giá xăng dầu")
+        Text(
+            main?.let { "${formatDong(it.forZone(prefs.fuelZone2))} đ" } ?: if (fuel.loading) "Đang tải…" else "Chưa có",
+            fontSize = 26.sp, fontWeight = FontWeight.Bold, color = c.text
+        )
+        if (main != null) FuelDate(fuel, now, short = true)
+    }
+}
+
+@Composable
+private fun FuelDate(fuel: FuelPriceBoard, now: Long, short: Boolean = false) {
+    val date = fuel.priceDate ?: return
+    val old = fuel.isOld(now)
+    Label(
+        when {
+            old && short -> "Giá cũ, ngày ${date.dayOfMonth}/${date.monthValue}"
+            old -> "Dữ liệu cũ: nguồn cập nhật lần cuối ngày ${date.dayOfMonth}/${date.monthValue}/${date.year}"
+            short -> "Ngày ${date.dayOfMonth}/${date.monthValue}"
+            else -> "Nguồn cập nhật ngày ${date.dayOfMonth}/${date.monthValue}/${date.year}"
+        },
+        color = if (old) LocalDrivingColors.current.warningText else LocalDrivingColors.current.muted
+    )
+}
+
+@Composable
+private fun FuelPanel(
+    fuel: FuelPriceBoard,
+    prefs: DrivingPrefsState,
+    now: Long,
+    onUpdatePrefs: ((DrivingPrefsState) -> DrivingPrefsState) -> Unit,
+    actions: DexDrivingActions,
+    onClose: () -> Unit
+) {
+    val c = LocalDrivingColors.current
+    PanelFrame("Giá xăng dầu", onClose) {
+        ChoiceRow("Khu vực", listOf(false, true), prefs.fuelZone2, { if (it) "Vùng 2" else "Vùng 1" }) { zone2 -> onUpdatePrefs { it.copy(fuelZone2 = zone2) } }
+        Text(
+            "Vùng 2 là vùng xa kho xăng dầu, giá cao hơn. Giá tính theo lít.",
+            fontSize = 15.sp, color = c.muted
+        )
+        fuel.prices.forEach { price ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.button).padding(horizontal = 16.dp, vertical = 12.dp),
+                Arrangement.SpaceBetween, Alignment.CenterVertically
+            ) {
+                Text(price.name, Modifier.weight(1f), fontSize = 19.sp, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${formatDong(price.forZone(prefs.fuelZone2))} đ", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.text)
+            }
+        }
+        if (fuel.prices.isNotEmpty()) {
+            FuelDate(fuel, now)
+            Label("Nguồn: ${fuel.source}")
+        }
+        if (fuel.lastCheckFailed) Label("Lần tải vừa rồi không được. Hãy kiểm tra mạng.", color = c.warningText)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+            WideButton(if (fuel.loading) "Đang tải…" else "Cập nhật", Modifier.weight(1f), Icons.Outlined.Refresh, onClick = actions::refreshFuelPrices)
+            WideButton("Tới trạm gần nhất", Modifier.weight(1f), Icons.Outlined.LocalGasStation, c.accent, c.onAccent) {
+                actions.navigateTo(DrivingNearbyPlace.FUEL.query)
+                onClose()
+            }
+        }
+    }
+}
+
 @Composable
 private fun SettingsPanel(
+    state: DrivingCopilotState,
     prefs: DrivingPrefsState,
     settings: PixdeskSettings,
     onUpdatePrefs: ((DrivingPrefsState) -> DrivingPrefsState) -> Unit,
@@ -887,6 +1030,9 @@ private fun SettingsPanel(
     }
     PanelFrame("Cài đặt lái xe", onClose) {
         ToggleRow("Đọc cảnh báo và chỉ đường", settings.drivingVoiceEnabled) { on -> actions.updateSettings { it.copy(drivingVoiceEnabled = on) } }
+        if (state.voices.size > 1) ChoiceRow("Giọng đọc, chạm để nghe thử", state.voices, state.voices.firstOrNull { it.id == state.voiceId }, { it?.label.orEmpty() }, perRow = 3) { voice ->
+            if (voice != null) actions.chooseVoice(voice.id)
+        }
         ToggleRow("Tự đọc tin nhắn mới", prefs.readMessages) { on -> onUpdatePrefs { it.copy(readMessages = on) } }
         ChoiceRow("Giao diện", DrivingThemeMode.entries, prefs.theme, { it.label }) { value -> onUpdatePrefs { it.copy(theme = value) } }
         ChoiceRow(
@@ -929,14 +1075,17 @@ private fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Un
 }
 
 @Composable
-private fun <T> ChoiceRow(title: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+private fun <T> ChoiceRow(title: String, options: List<T>, selected: T, label: (T) -> String, perRow: Int = 4, onSelect: (T) -> Unit) {
     val c = LocalDrivingColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, fontSize = 19.sp, color = c.text)
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            options.forEach { option ->
-                val on = option == selected
-                WideButton(label(option), Modifier.weight(1f), background = if (on) c.accent else c.button, tint = if (on) Color.White else c.text) { onSelect(option) }
+        options.chunked(perRow).forEach { row ->
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                row.forEach { option ->
+                    val on = option == selected
+                    WideButton(label(option), Modifier.weight(1f), background = if (on) c.accent else c.button, tint = if (on) c.onAccent else c.text) { onSelect(option) }
+                }
+                repeat(if (options.size > perRow) perRow - row.size else 0) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
