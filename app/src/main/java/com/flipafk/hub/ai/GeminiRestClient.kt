@@ -8,8 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -42,28 +40,25 @@ class GeminiApiHttpException(
 ) : IllegalStateException("HTTP $httpCode: $apiMessage")
 
 /**
- * Gemini REST Client trực tiếp (V1.1.3 — Fix triệt để lỗi Alily AI không chạy trên `gemini-2.5-flash`!):
- * 1. Không dùng SDK `generativeai` cũ dễ crash khi parse trường `thought` / `thoughtsTokenCount` của Gemini 2.5.
- * 2. Chuẩn hóa tuyệt đối Model ID (`gemini-2.5-flash`, loại bỏ `models/`, khoảng trắng, tên sai `gemini-flash-2.5`...).
- * 3. Tách bạch rõ xác thực:
- *    - API Key / Auth Key: chỉ gửi `x-goog-api-key` + tự động gắn `X-Android-Package` & `X-Android-Cert` (SHA-1)
- *      (KHÔNG gửi nhầm `Authorization: Bearer`).
- *    - OAuth 2.0: chỉ gửi `Authorization: Bearer` + optional `x-goog-user-project`.
- * 4. Xử lý chuẩn cơ chế Thinking của Gemini 2.5 Flash:
- *    - `maxOutputTokens = 2048` (hoặc `4096` khi bật Suy luận sâu).
- *    - `thinkingConfig = { "thinkingBudget": 0 }` mặc định (trả lời cực nhanh, không bị nuốt hết token vào suy luận ẩn!).
- *    - Parse response lọc bỏ phần tử `thought == true`, kiểm tra `finishReason` & `promptFeedback`.
+ * Gọi thẳng Gemini REST API bằng khóa của người dùng:
+ * - API Key chỉ gửi qua `x-goog-api-key` kèm gói và chữ ký ứng dụng; OAuth chỉ gửi `Authorization: Bearer`.
+ * - Câu trả lời tới dần qua `streamGenerateContent` để hiện chữ và đọc ngay.
+ * - Bỏ qua phần suy luận ẩn (`thought == true`).
  */
 object GeminiRestClient {
 
     private const val BASE_V1BETA = "https://generativelanguage.googleapis.com/v1beta"
-    const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+    /** Mô hình trả lời nhanh nhất, có hạn mức miễn phí. Thay cho `gemini-2.5-flash` đã bị Google ngừng từ 1/12/2026. */
+    const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+    const val QUALITY_GEMINI_MODEL = "gemini-3.8-flash"
+    private val FALLBACK_MODELS = listOf(DEFAULT_GEMINI_MODEL, "gemini-3.1-flash-lite")
+    private val RETRY_WITH_OTHER_MODEL = setOf(404, 429, 500, 503)
 
     @Volatile
     private var cachedCertSha1: String? = null
 
     /**
-     * Chuẩn hóa Model ID về đúng chuỗi Google Gemini API chấp nhận (VD: `gemini-2.5-flash`).
+     * Chuẩn hóa Model ID về đúng chuỗi Google Gemini API chấp nhận và đổi các mô hình đã ngừng sang bản thay thế.
      */
     fun normalizeModelId(raw: String?): String {
         var cleaned = raw.orEmpty().trim().lowercase(Locale.ROOT)
@@ -72,17 +67,17 @@ object GeminiRestClient {
             cleaned = cleaned.removePrefix("models/").trim()
         }
         cleaned = cleaned.replace(Regex("[\\s_]+"), "-")
-        return when (cleaned) {
-            "gemini-flash-2.5",
-            "gemini-2.5-flash-latest",
-            "gemini-2.5",
-            "2.5-flash",
-            "flash-2.5" -> DEFAULT_GEMINI_MODEL
-            "gemini-pro-2.5",
-            "2.5-pro" -> "gemini-2.5-pro"
-            else -> cleaned.ifBlank { DEFAULT_GEMINI_MODEL }
+        return when {
+            cleaned.isBlank() -> DEFAULT_GEMINI_MODEL
+            "pro" in cleaned && RETIRED_VERSIONS.any { it in cleaned } -> QUALITY_GEMINI_MODEL
+            RETIRED_VERSIONS.any { it in cleaned } -> DEFAULT_GEMINI_MODEL
+            cleaned == "gemini-3.7-flash" || cleaned == "gemini-3.5-flash" -> QUALITY_GEMINI_MODEL
+            else -> cleaned
         }
     }
+
+    private val RETIRED_VERSIONS = listOf("1.0", "1.5", "2.0", "2.5")
+    private val NON_CHAT_MODELS = listOf("image", "tts", "live", "audio", "banana", "embedding")
 
     /** Tính SHA-1 chữ ký APK (uppercase hex không dấu `:`) cho header `X-Android-Cert` */
     @Suppress("DEPRECATION")
@@ -134,96 +129,117 @@ object GeminiRestClient {
         }
     }
 
-    private fun supportsThinkingConfig(modelId: String): Boolean {
-        return modelId.startsWith("gemini-2.5") ||
-            modelId.startsWith("gemini-3") ||
-            modelId.startsWith("gemini-4")
+    /**
+     * Gemini 3 trở lên dùng `thinkingLevel` thay cho `thinkingBudget`, và không nhận cả hai cùng lúc.
+     * `minimal` cho câu đầu tiên nhanh nhất nhưng chỉ dòng Flash-Lite hỗ trợ.
+     */
+    internal fun thinkingConfigFor(modelId: String, deepThinking: Boolean): JSONObject? = when {
+        modelId.startsWith("gemini-3") || modelId.startsWith("gemini-4") -> JSONObject().put(
+            "thinkingLevel",
+            when {
+                deepThinking -> "high"
+                modelId.contains("flash-lite") -> "minimal"
+                else -> "low"
+            }
+        )
+        else -> null
     }
 
-    fun generateContent(
+    /**
+     * Gọi Gemini ở chế độ trả lời dần. [onText] nhận toàn bộ chữ đã có mỗi khi thêm một mẩu.
+     * Khi mô hình đã chọn bị ngừng, hết lượt hoặc quá tải thì chuyển sang mô hình dự phòng, miễn là chưa hiện chữ nào.
+     */
+    internal fun streamContent(
         context: Context,
         apiKey: String,
         requestedModel: String?,
         systemPrompt: String,
         history: List<LilyChatMessage>,
-        deepThinking: Boolean = false,
-        cloudProjectId: String = "",
-        oauthBearerToken: String = ""
+        deepThinking: Boolean,
+        cloudProjectId: String,
+        oauthBearerToken: String,
+        call: LilyCall,
+        onText: (String) -> Unit
     ): GeminiReplyResult {
-        val primaryModel = normalizeModelId(requestedModel)
-        val modelsToTry = listOf(primaryModel, DEFAULT_GEMINI_MODEL).distinct()
         val headers = buildAuthHeaders(context, apiKey, oauthBearerToken, cloudProjectId)
-
-        val contents = JSONArray()
-        history.takeLast(14).forEach { msg ->
-            val cleanText = msg.text.trim()
-            if (cleanText.isNotEmpty()) {
-                contents.put(
-                    JSONObject().apply {
-                        put("role", if (msg.isUser) "user" else "model")
-                        put("parts", JSONArray().put(JSONObject().put("text", cleanText)))
-                    }
-                )
-            }
-        }
-        if (contents.length() == 0) {
-            contents.put(
-                JSONObject().apply {
-                    put("role", "user")
-                    put("parts", JSONArray().put(JSONObject().put("text", "Xin chào")))
-                }
-            )
-        }
-
-        fun buildBody(modelId: String, includeThinking: Boolean): String {
-            val genCfg = JSONObject().apply {
-                put("temperature", 0.7)
-                put("maxOutputTokens", if (deepThinking) 4096 else 2048)
-                if (includeThinking && supportsThinkingConfig(modelId)) {
-                    put(
-                        "thinkingConfig",
-                        JSONObject().put("thinkingBudget", if (deepThinking) 1024 else 0)
-                    )
-                }
-            }
-            return JSONObject().apply {
-                if (systemPrompt.isNotBlank()) {
-                    put(
-                        "systemInstruction",
-                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-                    )
-                }
-                put("contents", contents)
-                put("generationConfig", genCfg)
-            }.toString()
-        }
-
         var lastError: Throwable? = null
-        for (modelId in modelsToTry) {
-            val url = "$BASE_V1BETA/models/$modelId:generateContent"
-            val wantThinking = supportsThinkingConfig(modelId)
-            var attempt = runCatching { executeHttp("POST", url, headers, buildBody(modelId, wantThinking)) }
-
-            // Nếu model không chấp nhận thinkingConfig (HTTP 400 có chữ thinking) -> thử lại 1 lần không gắn thinkingConfig
-            if (attempt.isFailure && wantThinking) {
-                val ex = attempt.exceptionOrNull()
-                if (ex is GeminiApiHttpException && ex.httpCode == 400 &&
-                    ex.apiMessage.contains("thinking", ignoreCase = true)
-                ) {
-                    attempt = runCatching { executeHttp("POST", url, headers, buildBody(modelId, includeThinking = false)) }
+        for (modelId in (listOf(normalizeModelId(requestedModel)) + FALLBACK_MODELS).distinct()) {
+            var thinking = thinkingConfigFor(modelId, deepThinking)
+            while (true) {
+                val body = buildStreamBody(systemPrompt, history, deepThinking, thinking)
+                try {
+                    return streamOnce(modelId, headers, body, call, onText)
+                } catch (e: GeminiApiHttpException) {
+                    call.throwIfCancelled()
+                    lastError = e
+                    if (e.httpCode == 400 && thinking != null && e.apiMessage.contains("thinking", ignoreCase = true)) {
+                        thinking = null
+                        continue
+                    }
+                    if (e.httpCode !in RETRY_WITH_OTHER_MODEL) throw e
                 }
+                break
             }
-
-            if (attempt.isSuccess) {
-                return parseGenerateContentResponse(attempt.getOrThrow(), modelId)
-            }
-
-            lastError = attempt.exceptionOrNull()
-            // Chỉ thử fallback sang `gemini-2.5-flash` khi model trước đó trả 404 (model preview chưa mở cho key)
-            val isNotFound = lastError is GeminiApiHttpException && lastError.httpCode == 404
-            if (!isNotFound) break
         }
         throw lastError ?: IllegalStateException("Không thể kết nối tới Google Gemini API")
+    }
+
+    internal fun buildStreamBody(
+        systemPrompt: String,
+        history: List<LilyChatMessage>,
+        deepThinking: Boolean,
+        thinking: JSONObject?
+    ): String {
+        val contents = JSONArray()
+        history.filter { it.text.isNotBlank() }.takeLast(14).dropWhile { !it.isUser }.forEach { msg ->
+            contents.put(
+                JSONObject()
+                    .put("role", if (msg.isUser) "user" else "model")
+                    .put("parts", JSONArray().put(JSONObject().put("text", msg.text.trim())))
+            )
+        }
+        val generationConfig = JSONObject().put("maxOutputTokens", if (deepThinking) 16_384 else 8_192)
+        if (thinking != null) generationConfig.put("thinkingConfig", thinking)
+        return JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+            .put("contents", contents)
+            .put("generationConfig", generationConfig)
+            .toString()
+    }
+
+    private fun streamOnce(
+        modelId: String,
+        headers: Map<String, String>,
+        body: String,
+        call: LilyCall,
+        onText: (String) -> Unit
+    ): GeminiReplyResult {
+        val conn = openConnection("POST", "$BASE_V1BETA/models/$modelId:streamGenerateContent?alt=sse", headers, hasBody = true)
+        call.attach(conn)
+        val acc = GeminiStreamAccumulator()
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) throw httpException(code, conn.errorStream?.readAllText().orEmpty())
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                readServerSentEvents(reader) { data ->
+                    call.throwIfCancelled()
+                    if (acc.accept(data)) onText(acc.fullText)
+                }
+            }
+        } catch (t: Throwable) {
+            conn.disconnect()
+            call.throwIfCancelled()
+            // Rớt mạng giữa chừng: giữ phần đã nhận thay vì bỏ hết.
+            if (acc.fullText.isBlank()) throw t
+            return GeminiReplyResult(acc.fullText.trim(), modelId, LilyAiBoxEngine.FINISH_INTERRUPTED)
+        }
+        // Không ngắt kết nối khi thành công để câu hỏi sau dùng lại, đỡ mất thời gian bắt tay TLS.
+        if (acc.blockReason.isNotBlank()) {
+            throw IllegalStateException("Google Gemini từ chối câu hỏi này theo chính sách an toàn (${acc.blockReason}).")
+        }
+        if (acc.fullText.isBlank()) throw IllegalStateException(emptyReplyReasonVi(acc.finishReason.ifBlank { "STOP" }, modelId))
+        return GeminiReplyResult(acc.fullText.trim(), modelId, acc.finishReason.ifBlank { "STOP" })
     }
 
     /**
@@ -253,7 +269,7 @@ object GeminiRestClient {
         if (parts != null) {
             for (i in 0 until parts.length()) {
                 val p = parts.optJSONObject(i) ?: continue
-                // QUAN TRỌNG: Bỏ qua các phần tử suy luận ẩn của Gemini 2.5 Flash!
+                // QUAN TRỌNG: Bỏ qua các phần tử suy luận ẩn của Gemini!
                 if (p.optBoolean("thought", false)) continue
                 if (p.has("functionCall")) {
                     hasFnCall = true
@@ -275,20 +291,22 @@ object GeminiRestClient {
             )
         }
 
-        val reasonVi = when (finishReason.uppercase(Locale.ROOT)) {
+        throw IllegalStateException(emptyReplyReasonVi(finishReason, modelId))
+    }
+
+    private fun emptyReplyReasonVi(finishReason: String, modelId: String): String =
+        when (finishReason.uppercase(Locale.ROOT)) {
             "SAFETY" -> "Câu trả lời bị chặn bởi bộ lọc an toàn (SAFETY) của Google Gemini."
             "RECITATION" -> "Câu trả lời bị dừng do trùng lặp bản quyền trích dẫn (RECITATION)."
             "MAX_TOKENS" -> "Đã chạm giới hạn token đầu ra (MAX_TOKENS) — hãy tắt 'Suy luận sâu' hoặc rút gọn câu hỏi."
             "PROHIBITED_CONTENT", "BLOCKLIST" -> "Nội dung nằm trong danh sách hạn chế của Google Gemini ($finishReason)."
             else -> "Gemini ($modelId) trả về phản hồi rỗng (finishReason=$finishReason)."
         }
-        throw IllegalStateException(reasonVi)
-    }
 
     /**
-     * Công cụ "Kiểm tra kết nối Gemini 2.5 Flash" 1 chạm:
+     * Công cụ kiểm tra kết nối Gemini một chạm:
      * 1. Gọi GET `/v1beta/models` để lấy danh sách model THỰC TẾ mà Key này truy cập được.
-     * 2. Gửi 1 yêu cầu ping tối giản tới `gemini-2.5-flash` (với `thinkingBudget = 0`).
+     * 2. Gửi 1 yêu cầu ping tối giản tới mô hình đang chọn.
      * 3. Trả về chẩn đoán tiếng Việt chi tiết theo đúng mã HTTP (`400/401/403/404/429`).
      */
     suspend fun testApiConnection(
@@ -333,17 +351,12 @@ object GeminiRestClient {
             return@withContext buildErrorDiagnostic(ex, targetModel, emptyList(), sha1)
         }
 
-        val preferredSorted = availableModels.sortedByDescending {
-            when {
-                it == DEFAULT_GEMINI_MODEL -> 100
-                it.startsWith("gemini-2.5-flash") -> 90
-                it.startsWith("gemini-2.5") -> 80
-                it.startsWith("gemini-2.0-flash") -> 70
-                else -> 10
-            }
-        }.take(6)
+        val preferredSorted = availableModels
+            .filter { id -> id.contains("flash") && RETIRED_VERSIONS.none { it in id } && NON_CHAT_MODELS.none { it in id } }
+            .sortedByDescending { if (it == DEFAULT_GEMINI_MODEL) 2 else if (it == QUALITY_GEMINI_MODEL) 1 else 0 }
+            .take(6)
 
-        // Bước 2: Gửi 1 ping thật tới model được chọn (với thinkingBudget = 0!)
+        // Bước 2: Gửi 1 ping thật tới model được chọn
         val pingPayload = JSONObject().apply {
             put(
                 "contents",
@@ -357,10 +370,8 @@ object GeminiRestClient {
             put(
                 "generationConfig",
                 JSONObject().apply {
-                    put("maxOutputTokens", 64)
-                    if (supportsThinkingConfig(targetModel)) {
-                        put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                    }
+                    put("maxOutputTokens", 512)
+                    thinkingConfigFor(targetModel, deepThinking = false)?.let { put("thinkingConfig", it) }
                 }
             )
         }.toString()
@@ -391,12 +402,12 @@ object GeminiRestClient {
                 400 -> "Lỗi 400 (Sai yêu cầu/API Key): ${ex.apiMessage.take(140)}"
                 401 -> "Lỗi 401 (Key không hợp lệ): API Key sai hoặc đã bị thu hồi trên Google AI Studio."
                 403 -> "Lỗi 403 (Bị từ chối quyền): Hãy bật Generative Language API hoặc kiểm tra giới hạn Android app cho key (gói: com.flipafk.hub${if (sha1.isNotBlank()) ", SHA-1: ${sha1.take(12)}..." else ""}). Chi tiết: ${ex.apiMessage.take(100)}"
-                404 -> "Lỗi 404 (Không tìm thấy model '$modelId'): Hãy chuyển về 'gemini-2.5-flash' hoặc bấm Kiểm tra kết nối để chọn model khả dụng."
+                404 -> "Lỗi 404 (Không tìm thấy model '$modelId'): Hãy chọn '$DEFAULT_GEMINI_MODEL' hoặc bấm Kiểm tra kết nối để chọn model khả dụng."
                 429 -> "Lỗi 429 (Vượt hạn mức miễn phí / Quota): Key đã hết lượt gọi phút/ngày — chờ 1 phút hoặc đổi API Key khác."
                 else -> "Lỗi HTTP ${ex.httpCode}: ${ex.apiMessage.take(140)}"
             }
-            is SocketTimeoutException -> "Quá thời gian chờ phản hồi (Timeout) từ máy chủ Google — hãy kiểm tra mạng Wi-Fi/4G."
-            is UnknownHostException -> "Không có kết nối Internet hoặc DNS chặn generativelanguage.googleapis.com."
+            is SocketTimeoutException -> "Quá thời gian chờ phản hồi (Timeout) từ máy chủ AI — hãy kiểm tra mạng Wi-Fi/4G."
+            is UnknownHostException -> "Không có kết nối Internet hoặc máy chủ AI bị chặn."
             else -> ex?.message?.take(160) ?: "Lỗi kết nối không xác định (${ex?.javaClass?.simpleName})."
         }
     }
@@ -418,42 +429,40 @@ object GeminiRestClient {
         )
     }
 
+    private fun openConnection(
+        method: String,
+        urlStr: String,
+        headers: Map<String, String>,
+        hasBody: Boolean
+    ): HttpURLConnection = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        requestMethod = method
+        connectTimeout = 12_000
+        readTimeout = 30_000
+        setRequestProperty("User-Agent", "Pixdesk-LilyAI")
+        if (hasBody) {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        }
+        headers.forEach { (k, v) -> setRequestProperty(k, v) }
+    }
+
+    private fun httpException(code: Int, bodyText: String): GeminiApiHttpException {
+        val apiMsg = runCatching { JSONObject(bodyText).optJSONObject("error")?.optString("message") }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: bodyText.take(180).ifBlank { "HTTP $code" }
+        return GeminiApiHttpException(code, apiMsg)
+    }
+
     private fun executeHttp(
         method: String,
         urlStr: String,
         headers: Map<String, String>,
         jsonBody: String?
     ): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 12_000
-            readTimeout = 24_000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Pixdesk-AlilyAI/1.1.3")
-            if (jsonBody != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            }
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-        }
-        try {
-            if (jsonBody != null) {
-                conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val bodyText = stream?.let {
-                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { br -> br.readText() }
-            }.orEmpty()
-            if (code !in 200..299) {
-                val apiMsg = runCatching {
-                    JSONObject(bodyText).optJSONObject("error")?.optString("message")
-                }.getOrNull()?.takeIf { it.isNotBlank() } ?: bodyText.take(180).ifBlank { "HTTP $code" }
-                throw GeminiApiHttpException(code, apiMsg)
-            }
-            return bodyText
-        } finally {
-            conn.disconnect()
-        }
+        val conn = openConnection(method, urlStr, headers, hasBody = jsonBody != null)
+        if (jsonBody != null) conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val bodyText = (if (code in 200..299) conn.inputStream else conn.errorStream)?.readAllText().orEmpty()
+        if (code !in 200..299) throw httpException(code, bodyText)
+        return bodyText
     }
 }
