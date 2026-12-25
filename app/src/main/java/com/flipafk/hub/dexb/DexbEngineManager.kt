@@ -9,6 +9,8 @@ import android.os.Looper
 import android.view.Display
 import android.view.Surface
 import android.widget.Toast
+import com.flipafk.hub.dex.DexFreeformWindowManager
+import com.flipafk.hub.model.SplitLayoutPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -264,6 +266,22 @@ class DexbEngineManager private constructor(val appContext: Context) {
 
     fun setPhoneScreenOff(off: Boolean) {
         scope.launch { container.dexControllerRepository.setPhoneScreenOff(off) }
+    }
+
+    /** Gọi sau khi đổi "DPI màn rời" hoặc "Tự động vừa màn hình" để desktop đang chạy cập nhật ngay. */
+    fun reapplyDesktopScale() {
+        scope.launch { container.dexControllerRepository.reapplyDesktopScale() }
+    }
+
+    /** Chia các cửa sổ đang mở trên desktop theo bố cục đã chọn. */
+    fun arrangeSplitLayout(layout: SplitLayoutPreset, onDone: (String) -> Unit) {
+        val snap = container.dexControllerRepository.state.value
+        val desktopId = if (snap.activeVirtualDisplayId > 0) snap.activeVirtualDisplayId else snap.activeOutputDisplayId
+        if (!snap.isDesktopRunning || desktopId <= 0) {
+            onDone("Đã chọn ${layout.label}. Mở desktop trên màn rời rồi chạm lại để xếp cửa sổ.")
+            return
+        }
+        DexFreeformWindowManager.arrangeSplitLayoutAsync(appContext, desktopId, layout) { _, msg -> onDone(msg) }
     }
 
     fun requestAddQuickTile(activity: Activity) {

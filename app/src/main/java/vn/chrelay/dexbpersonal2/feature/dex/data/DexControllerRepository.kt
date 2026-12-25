@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.data.AppRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,6 +73,8 @@ interface DexControllerRepository {
     suspend fun setPhoneScreenOff(off: Boolean): Result<Unit>
     suspend fun setPreferVirtualPresentation(prefer: Boolean)
     suspend fun refreshVerifiedState(): DexSessionDiagnostics
+    /** Áp dụng lại DPI (tự động hoặc chỉnh tay) cho desktop đang chạy. */
+    suspend fun reapplyDesktopScale() = Unit
     suspend fun endSession(exiting: Boolean)
 }
 
@@ -326,6 +329,11 @@ class DexControllerRepositoryImpl(
 
             if (outcomeResult.isSuccess) {
                 val (verifiedMode, successMsg) = outcomeResult.getOrThrow()
+                if (verifiedMode == VerifiedDexMode.DEX_ACTIVE_DIRECT && !pixdeskSettings().autoFitDesktopScreen) {
+                    runCatching {
+                        svc.setDisplayScale(targetId, displayInfo.width, displayInfo.height, pixdeskSettings().desktopDpi)
+                    }
+                }
                 val diag = queryDiagnosticsSafe(svc, targetId)
                 if (_state.value.phoneScreenOffEnabled) {
                     runCatching { svc.setPhoneScreenOff(true) }
@@ -513,10 +521,14 @@ class DexControllerRepositoryImpl(
         if (targetId > 0) {
             manuallyStoppedDisplayId = targetId
         }
+        val wasDirect = _state.value.verifiedMode == VerifiedDexMode.DEX_ACTIVE_DIRECT
         _state.update { it.copy(isBusy = true, verifiedMode = VerifiedDexMode.STOPPING) }
 
         dismissPresentationSafe()
         val svc = activeService
+        if (wasDirect && svc != null && targetId > 0 && !pixdeskSettings().autoFitDesktopScreen) {
+            runCatching { svc.setDisplayScale(targetId, 0, 0, 0) }
+        }
         val reply = if (svc != null && targetId > 0) {
             runCatching { svc.restoreDisplay(targetId) }.getOrElse { "Lỗi khôi phục: ${it.message}" }
         } else {
@@ -657,6 +669,30 @@ class DexControllerRepositoryImpl(
     private suspend fun releaseProcessKeepAlive() {
         if (preferencesDataStore.current().autoOpenDexEnabled) return
         runCatching { context.stopService(Intent(context, DisplayMonitorService::class.java)) }
+    }
+
+    private fun pixdeskSettings() = AppRepository(context).loadPixdeskSettings()
+
+    override suspend fun reapplyDesktopScale() {
+        val snap = _state.value
+        if (!snap.isDesktopRunning) return
+        if (snap.verifiedMode == VerifiedDexMode.DEX_ACTIVE_VIRTUAL) {
+            mainHandler.post { activePresentation?.reapplyDesktopScale() }
+            return
+        }
+        withContext(Dispatchers.IO) {
+            val svc = activeService ?: return@withContext
+            val info = displayRepository.state.value.connectedDisplays
+                .firstOrNull { it.displayId == snap.activeOutputDisplayId } ?: return@withContext
+            val settings = pixdeskSettings()
+            runCatching {
+                if (settings.autoFitDesktopScreen) {
+                    svc.setDisplayScale(info.displayId, 0, 0, 0)
+                } else {
+                    svc.setDisplayScale(info.displayId, info.width, info.height, settings.desktopDpi)
+                }
+            }
+        }
     }
 
     private fun queryDiagnosticsSafe(svc: IDesktop, displayId: Int): DexSessionDiagnostics {

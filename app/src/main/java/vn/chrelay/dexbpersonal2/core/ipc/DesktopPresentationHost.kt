@@ -7,11 +7,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
+import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.dex.DexDisplayTuning
+import com.flipafk.hub.dex.DisplayModeSpec
 import java.util.concurrent.ExecutorService
 
 /**
@@ -37,6 +41,9 @@ class DesktopPresentationHost(
     private var lastOutcome: ShellPresentOutcome? = null
     private var closed: Boolean = false
     private var surfaceRevision: Int = 0
+    private var surfaceWidth: Int = 0
+    private var surfaceHeight: Int = 0
+    private var requestedRefreshRate: Float = 0f
 
     val controllerBinder: IBinder = controller.asBinder()
 
@@ -77,6 +84,7 @@ class DesktopPresentationHost(
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // 4102 = SYSTEM_UI_FLAG_IMMERSIVE_STICKY | FULLSCREEN | HIDE_NAVIGATION
         window?.decorView?.systemUiVisibility = 4102
+        requestHighRefreshIfEnabled()
 
         val surfaceView = SurfaceView(context).apply {
             setBackgroundColor(0)
@@ -84,6 +92,51 @@ class DesktopPresentationHost(
         }
         setContentView(surfaceView)
         mainHandler.postDelayed(surfaceTimeoutRunnable, SURFACE_TIMEOUT_MS)
+    }
+
+    /** Cài đặt "Ưu tiên tần số quét cao": chỉ là yêu cầu, Android và màn rời quyết định có áp dụng hay không. */
+    private fun requestHighRefreshIfEnabled() {
+        runCatching {
+            if (!AppRepository(context.applicationContext ?: context).loadPixdeskSettings().boost120Hz) return
+            val cur = display.mode
+            val best = DexDisplayTuning.pickHighRefreshMode(
+                modes = display.supportedModes.map {
+                    DisplayModeSpec(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate)
+                },
+                current = DisplayModeSpec(cur.modeId, cur.physicalWidth, cur.physicalHeight, cur.refreshRate)
+            ) ?: return
+            window?.let { w -> w.attributes = w.attributes.apply { preferredDisplayModeId = best.modeId } }
+            requestedRefreshRate = best.refreshRate
+        }
+    }
+
+    /** Chờ tối đa 0,6 giây cho màn rời đổi tần số, vì VirtualDisplay lấy tần số tại lúc được tạo. */
+    private fun awaitRefreshRateSwitch(target: Float) {
+        if (target <= 0f) return
+        val deadline = SystemClock.elapsedRealtime() + 600L
+        while (SystemClock.elapsedRealtime() < deadline && display.refreshRate < target - 1f) {
+            runCatching { Thread.sleep(50L) }
+        }
+    }
+
+    private fun currentDesktopDpi(): Int {
+        val settings = AppRepository.settingsFlow.value
+        return DexDisplayTuning.resolveDesktopDpi(
+            autoFit = settings.autoFitDesktopScreen,
+            manualDpi = settings.desktopDpi,
+            systemDpi = context.resources.displayMetrics.densityDpi,
+            width = surfaceWidth,
+            height = surfaceHeight
+        )
+    }
+
+    /** Áp dụng ngay DPI mới cho desktop đang chạy. Gọi trên main thread. */
+    fun reapplyDesktopScale() {
+        val width = surfaceWidth
+        val height = surfaceHeight
+        if (closed || width <= 0 || height <= 0) return
+        val dpi = currentDesktopDpi()
+        worker.execute { runCatching { controller.setDisplayScale(outputDisplayId, width, height, dpi) } }
     }
 
     fun whenReady(callback: (ShellPresentOutcome) -> Unit) {
@@ -127,15 +180,13 @@ class DesktopPresentationHost(
             mainHandler.postDelayed(controllerTimeoutRunnable, CONTROLLER_TIMEOUT_MS)
         }
         val surface = holder.surface
-        val rawDpi = context.resources.displayMetrics.densityDpi
-        val dpi = when {
-            rawDpi in 120..360 -> rawDpi
-            width >= 3200 || height >= 2000 -> 320
-            width >= 2400 || height >= 1400 -> 240
-            else -> 180
-        }
+        surfaceWidth = width
+        surfaceHeight = height
+        val dpi = currentDesktopDpi()
 
+        val targetRate = requestedRefreshRate
         worker.execute {
+            awaitRefreshRateSwitch(targetRate)
             val raw = try {
                 controller.present(outputDisplayId, surface, width, height, dpi)
             } catch (e: Exception) {

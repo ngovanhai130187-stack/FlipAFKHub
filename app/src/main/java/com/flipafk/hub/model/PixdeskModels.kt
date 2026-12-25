@@ -142,11 +142,11 @@ enum class PointerSizePreset(val id: String, val label: String, val scale: Float
     }
 }
 
-enum class SplitLayoutPreset(val id: String, val label: String) {
-    TWO("2", "2 cửa sổ"),
-    THREE("3", "3 cửa sổ"),
-    FOUR("4", "4 cửa sổ"),
-    SIX("6", "6 cửa sổ");
+enum class SplitLayoutPreset(val id: String, val label: String, val windowCount: Int) {
+    TWO("2", "2 cửa sổ", 2),
+    THREE("3", "3 cửa sổ", 3),
+    FOUR("4", "4 cửa sổ", 4),
+    SIX("6", "6 cửa sổ", 6);
 
     fun next(): SplitLayoutPreset = when (this) {
         TWO -> THREE

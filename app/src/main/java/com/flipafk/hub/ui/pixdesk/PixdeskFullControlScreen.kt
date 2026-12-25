@@ -44,6 +44,7 @@ import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -77,6 +78,8 @@ fun PixdeskFullControlScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val dexbEngine = remember(context) { DexbEngineManager.get(context) }
+    val dexbState by dexbEngine.uiState.collectAsState()
     val updateState by PixdeskAutoUpdater.state.collectAsState()
     val isDark = settings.wallpaperPreset.isDark
     val cardBg = PixdeskColors.cardSurface(isDark)
@@ -252,14 +255,6 @@ fun PixdeskFullControlScreen(
                             modifier = Modifier.clickable(onClick = onLaunchDexNow)
                         )
                     }
-                    Column {
-                        Text("Phát không dây", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                        Text(
-                            text = if (settings.wifiCastEnabled) "Đang bật • ${toggleState.localIpAddress}" else "Đang tắt",
-                            fontSize = 12.sp,
-                            color = if (settings.wifiCastEnabled) accentBlue else textSub
-                        )
-                    }
                 }
             }
         }
@@ -274,27 +269,27 @@ fun PixdeskFullControlScreen(
             ) {
                 BigQuickPillCard(
                     icon = Icons.Outlined.Cast,
-                    title = "Phát qua Wi-Fi",
-                    subtitle = if (settings.wifiCastEnabled) "Đang bật" else "Đang tắt",
-                    active = settings.wifiCastEnabled,
+                    title = "Chiếu lên TV",
+                    subtitle = "Smart View / Miracast",
+                    active = false,
                     cardBg = cardBg,
                     btnBg = btnBg,
                     textMain = textMain,
                     textSub = textSub,
                     modifier = Modifier.weight(1f),
-                    onClick = { onUpdateSettings(settings.copy(wifiCastEnabled = !settings.wifiCastEnabled)) }
+                    onClick = onOpenTvCast
                 )
                 BigQuickPillCard(
                     icon = Icons.Outlined.PhonelinkOff,
                     title = "Tắt màn điện thoại",
-                    subtitle = if (settings.turnOffPhoneScreenOnDex) "Đang bật" else "Đang tắt",
-                    active = settings.turnOffPhoneScreenOnDex,
+                    subtitle = if (dexbState.phoneScreenOffEnabled) "Đang bật" else "Đang tắt",
+                    active = dexbState.phoneScreenOffEnabled,
                     cardBg = cardBg,
                     btnBg = btnBg,
                     textMain = textMain,
                     textSub = textSub,
                     modifier = Modifier.weight(1f),
-                    onClick = { onUpdateSettings(settings.copy(turnOffPhoneScreenOnDex = !settings.turnOffPhoneScreenOnDex)) }
+                    onClick = { dexbEngine.setPhoneScreenOff(!dexbState.phoneScreenOffEnabled) }
                 )
             }
 
@@ -320,15 +315,15 @@ fun PixdeskFullControlScreen(
                 CircleShortcutItem(
                     icon = Icons.Outlined.Bolt,
                     label = "Tự bật\ndesktop",
-                    active = settings.autoStartDesktopOnPlug,
+                    active = dexbState.autoOpenDexEnabled,
                     btnBg = btnBg,
                     textMain = textMain,
-                    onClick = { onUpdateSettings(settings.copy(autoStartDesktopOnPlug = !settings.autoStartDesktopOnPlug)) }
+                    onClick = { dexbEngine.setAutoOpenDex(!dexbState.autoOpenDexEnabled) }
                 )
                 CircleShortcutItem(
                     icon = Icons.Outlined.SettingsRemote,
                     label = "Điều khiển\nDeX",
-                    active = settings.coverAsTouchpadOnDex,
+                    active = false,
                     btnBg = btnBg,
                     textMain = textMain,
                     onClick = onOpenAirMouse
@@ -349,31 +344,6 @@ fun PixdeskFullControlScreen(
             SectionTitle("Kết nối màn hình", textSub)
             Spacer(Modifier.height(6.dp))
             SettingsGroupCard(cardBg) {
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.Wifi,
-                    iconBg = Color(0xFF0EA5E9),
-                    title = "Phát desktop qua Wi-Fi",
-                    subtitle = "Xem desktop trên TV, máy tính cùng mạng Wi-Fi (${toggleState.localIpAddress})",
-                    checked = settings.wifiCastEnabled,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(wifiCastEnabled = it)) }
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.Link,
-                    iconBg = Color(0xFF2563EB),
-                    title = "Địa chỉ và mã",
-                    subtitle = "Mã ${settings.wirelessPinCode} · Chạm để đổi mã mới",
-                    textMain = textMain,
-                    textSub = textSub,
-                    onClick = {
-                        val p1 = (100..999).random()
-                        val p2 = (100..999).random()
-                        onUpdateSettings(settings.copy(wirelessPinCode = "$p1 $p2"))
-                    }
-                )
-                SettingsDivider(isDark)
                 SettingsActionItem(
                     icon = Icons.Outlined.Cast,
                     iconBg = Color(0xFF3B82F6),
@@ -389,7 +359,7 @@ fun PixdeskFullControlScreen(
                     iconBg = Color(0xFF60A5FA),
                     title = "Cách kết nối & Cấp quyền",
                     subtitle = if (showConnectGuide) {
-                        "1) Cắm cáp USB-C sang HDMI hoặc bật Smart View → Desktop tự lên.\n2) Sau 5s không chạm (chỉ khi đã cắm màn rời DeX), màn hình chuyển sang Bàn di chuột đa điểm.\n3) Chạm vào đây để mở Trình cấp quyền Trợ năng."
+                        "1) Cắm cáp USB-C sang HDMI hoặc bật Smart View → Desktop tự lên.\n2) Bấm \"Điều khiển DeX\" ở Nút nhanh để dùng điện thoại làm bàn di chuột.\n3) Chạm vào đây để mở Trình cấp quyền Trợ năng."
                     } else {
                         "Từng bước, đọc nếu chưa dùng lần nào"
                     },
@@ -452,17 +422,6 @@ fun PixdeskFullControlScreen(
                     iconTint = Color(0xFF111827),
                     title = "App trên màn ngoài",
                     subtitle = "Đang cho $coverAppCount app chạy ở màn ngoài · Chạm để chọn & mở MultiStar",
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onClick = onOpenCoverAppsPicker
-                )
-                SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.GridView,
-                    iconBg = accentAmber,
-                    iconTint = Color(0xFF111827),
-                    title = "App trên desktop",
-                    subtitle = "Đã bật cho mọi app ($totalInstalledApps ứng dụng)",
                     textMain = textMain,
                     textSub = accentBlue,
                     onClick = onOpenCoverAppsPicker
@@ -642,11 +601,11 @@ fun PixdeskFullControlScreen(
                     icon = Icons.Outlined.Bolt,
                     iconBg = accentBlue,
                     title = "Tự bật khi cắm màn hình",
-                    subtitle = "Cắm màn hình rời là desktop tự lên, không cần mở Pixdesk",
-                    checked = settings.autoStartDesktopOnPlug,
+                    subtitle = "Cắm màn hình rời là desktop tự lên. Cần đã kết nối Gỡ lỗi Wi-Fi hoặc Shizuku",
+                    checked = dexbState.autoOpenDexEnabled,
                     textMain = textMain,
                     textSub = accentBlue,
-                    onCheckedChange = { onUpdateSettings(settings.copy(autoStartDesktopOnPlug = it)) }
+                    onCheckedChange = { dexbEngine.setAutoOpenDex(it) }
                 )
                 SettingsDivider(isDark)
                 SettingsSwitchItem(
@@ -664,10 +623,14 @@ fun PixdeskFullControlScreen(
                     icon = Icons.Outlined.Dashboard,
                     iconBg = accentBlue,
                     title = "Chia màn hình",
-                    subtitle = "Đang chọn: ${settings.splitLayout.label} (2, 3, 4 hoặc 6 cửa sổ cạnh nhau)",
+                    subtitle = "Đang chọn: ${settings.splitLayout.label}. Chạm để đổi bố cục (2, 3, 4, 6) và xếp lại các app đang mở trên desktop. Cần Gỡ lỗi Wi-Fi",
                     textMain = textMain,
                     textSub = textSub,
-                    onClick = { onUpdateSettings(settings.copy(splitLayout = settings.splitLayout.next())) }
+                    onClick = {
+                        val next = settings.splitLayout.next()
+                        onUpdateSettings(settings.copy(splitLayout = next))
+                        dexbEngine.arrangeSplitLayout(next) { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                    }
                 )
                 SettingsDivider(isDark)
                 SettingsActionItem(
@@ -684,29 +647,18 @@ fun PixdeskFullControlScreen(
                     icon = Icons.Outlined.PhonelinkOff,
                     iconBg = accentBlue,
                     title = "Tắt màn điện thoại khi dùng desktop",
-                    subtitle = "Chỉ áp dụng khi cắm màn rời DeX: sau 5 giây tự chuyển sang Chế độ Điều khiển nền đen",
-                    checked = settings.turnOffPhoneScreenOnDex,
+                    subtitle = "Tắt tấm nền điện thoại khi desktop đang chạy trên màn rời, tự bật lại khi đóng desktop",
+                    checked = dexbState.phoneScreenOffEnabled,
                     textMain = textMain,
                     textSub = textSub,
-                    onCheckedChange = { onUpdateSettings(settings.copy(turnOffPhoneScreenOnDex = it)) }
-                )
-                SettingsDivider(isDark)
-                SettingsSwitchItem(
-                    icon = Icons.Outlined.SettingsRemote,
-                    iconBg = accentBlue,
-                    title = "Màn ngoài làm Bộ điều khiển DeX",
-                    subtitle = "Toàn màn hình không giới hạn phạm vi · Tự động ẩn con trỏ chuột ngoài trên điện thoại và đưa 100% lên DeX",
-                    checked = settings.coverAsTouchpadOnDex,
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onCheckedChange = { onUpdateSettings(settings.copy(coverAsTouchpadOnDex = it)) }
+                    onCheckedChange = { dexbEngine.setPhoneScreenOff(it) }
                 )
                 SettingsDivider(isDark)
                 SettingsSwitchItem(
                     icon = Icons.Outlined.Speed,
                     iconBg = accentBlue,
-                    title = "Ép xung 120 Hz",
-                    subtitle = "Desktop chạy tần số quét cao nhất màn rời hỗ trợ, tối đa 120 Hz",
+                    title = "Ưu tiên tần số quét cao",
+                    subtitle = "Xin mức cao nhất màn rời hỗ trợ, tối đa 120 Hz. Android quyết định; có hiệu lực từ lần mở desktop sau",
                     checked = settings.boost120Hz,
                     textMain = textMain,
                     textSub = textSub,
@@ -719,30 +671,30 @@ fun PixdeskFullControlScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("DPI màn rời DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                        Text("Bấm − / + để chỉnh kích thước hiển thị DeX", fontSize = 11.sp, color = textSub)
+                        Text(if (settings.autoFitDesktopScreen) "DPI màn rời DeX: tự động" else "DPI màn rời DeX: ${settings.desktopDpi} dpi", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        Text("Bấm − / + để chỉnh tay, bấm số ở giữa để về 240", fontSize = 11.sp, color = textSub)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier.size(36.dp).clip(CircleShape).background(btnBg).clickable {
                                 val nextDpi = (settings.desktopDpi - 16).coerceIn(160, 360)
-                                onUpdateSettings(settings.copy(desktopDpi = nextDpi))
-                                displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, nextDpi) }
+                                onUpdateSettings(settings.copy(desktopDpi = nextDpi, autoFitDesktopScreen = false))
+                                dexbEngine.reapplyDesktopScale()
                             },
                             contentAlignment = Alignment.Center
                         ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
                         Box(
                             modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(btnBg).clickable {
-                                onUpdateSettings(settings.copy(desktopDpi = 240))
-                                displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, null) }
+                                onUpdateSettings(settings.copy(desktopDpi = 240, autoFitDesktopScreen = false))
+                                dexbEngine.reapplyDesktopScale()
                             }.padding(horizontal = 10.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) { Text("${settings.desktopDpi}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = accentBlue) }
                         Box(
                             modifier = Modifier.size(36.dp).clip(CircleShape).background(btnBg).clickable {
                                 val nextDpi = (settings.desktopDpi + 16).coerceIn(160, 360)
-                                onUpdateSettings(settings.copy(desktopDpi = nextDpi))
-                                displayProfile.externalDisplayId?.let { extId -> WirelessAdbEngine.applyDisplayDensityAsync(extId, nextDpi) }
+                                onUpdateSettings(settings.copy(desktopDpi = nextDpi, autoFitDesktopScreen = false))
+                                dexbEngine.reapplyDesktopScale()
                             },
                             contentAlignment = Alignment.Center
                         ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textMain) }
@@ -759,25 +711,18 @@ fun PixdeskFullControlScreen(
                     onClick = { onUpdateSettings(settings.copy(pointerSize = settings.pointerSize.next())) }
                 )
                 SettingsDivider(isDark)
-                SettingsActionItem(
-                    icon = Icons.Outlined.ScreenRotation,
-                    iconBg = accentBlue,
-                    title = "Hướng màn hình",
-                    subtitle = if (settings.desktopLandscape) "Ngang" else "Dọc",
-                    textMain = textMain,
-                    textSub = accentBlue,
-                    onClick = { onUpdateSettings(settings.copy(desktopLandscape = !settings.desktopLandscape)) }
-                )
-                SettingsDivider(isDark)
                 SettingsSwitchItem(
                     icon = Icons.Outlined.AspectRatio,
                     iconBg = accentBlue,
                     title = "Tự động vừa màn hình",
-                    subtitle = "Bật · tỷ lệ theo màn ${displayProfile.externalResolutionText}, desktop luôn gọn trong màn",
+                    subtitle = if (settings.autoFitDesktopScreen) "Đang tính DPI theo màn rời ${displayProfile.externalResolutionText}" else "Đang dùng DPI chỉnh tay ở trên",
                     checked = settings.autoFitDesktopScreen,
                     textMain = textMain,
                     textSub = accentBlue,
-                    onCheckedChange = { onUpdateSettings(settings.copy(autoFitDesktopScreen = it)) }
+                    onCheckedChange = {
+                        onUpdateSettings(settings.copy(autoFitDesktopScreen = it))
+                        dexbEngine.reapplyDesktopScale()
+                    }
                 )
             }
         }

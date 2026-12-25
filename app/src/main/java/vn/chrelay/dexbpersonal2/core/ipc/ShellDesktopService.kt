@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
@@ -12,6 +14,7 @@ import android.util.Log
 import android.view.Display
 import android.view.Surface
 import androidx.annotation.Keep
+import com.flipafk.hub.dex.DexDisplayTuning
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -341,6 +344,31 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
     }
 
+    /**
+     * VirtualDisplay mặc định chỉ báo 60 Hz. Khi màn rời đang chạy cao hơn 60 Hz thì xin đúng tần số đó (Android 14+).
+     * Trả về null khi không cần hoặc không được, để dùng cách tạo thường.
+     */
+    private fun createHighRefreshVirtualDisplay(
+        dm: DisplayManager,
+        outputId: Int,
+        surface: Surface,
+        width: Int,
+        height: Int,
+        dpi: Int
+    ): VirtualDisplay? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        val rate = dm.getDisplay(outputId)?.refreshRate ?: return null
+        if (!DexDisplayTuning.isHighRefresh(rate)) return null
+        return runCatching {
+            val config = VirtualDisplayConfig.Builder(ShellDesktopProtocol.VIRTUAL_DISPLAY_NAME, width, height, dpi)
+                .setFlags(ShellDesktopProtocol.VIRTUAL_DISPLAY_FLAGS)
+                .setSurface(surface)
+                .setRequestedRefreshRate(rate)
+                .build()
+            dm.createVirtualDisplay(config)
+        }.onFailure { Log.w(TAG, "High refresh VirtualDisplay unavailable, using default", it) }.getOrNull()
+    }
+
     @Synchronized
     override fun present(outputId: Int, surface: Surface?, width: Int, height: Int, dpi: Int): String {
         return try {
@@ -363,7 +391,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
             val shellCtx = context.createPackageContext("com.android.shell", 0)
             val dm = shellCtx.getSystemService(DisplayManager::class.java)
-            val created = dm.createVirtualDisplay(
+            val created = createHighRefreshVirtualDisplay(dm, outputId, surface, width, height, dpi) ?: dm.createVirtualDisplay(
                 ShellDesktopProtocol.VIRTUAL_DISPLAY_NAME,
                 width,
                 height,
