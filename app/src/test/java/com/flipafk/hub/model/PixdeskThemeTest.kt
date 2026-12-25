@@ -43,4 +43,14 @@ class PixdeskThemeTest {
         assertEquals(PixdeskUiStyle.MEADOW.wallpaper, defaults.wallpaperPreset)
         assertEquals(PixLayout.LIST, AppllamaTheme.paletteFor(defaults).layout)
     }
+
+    @Test
+    fun `chon hinh nen hay theme thi tat tuong phan cao de thay doi hien ra`() {
+        val sunny = PixdeskSettings(coverSunlightHighContrast = true)
+        listOf(
+            sunny.withTheme(PixdeskUiStyle.DUSK),
+            sunny.withWallpaper(PixdeskWallpaperPreset.PLAIN_WHITE),
+            sunny.withWallpaperPhoto("file:///anh.jpg")
+        ).forEach { assertEquals(false, it.coverSunlightHighContrast) }
+    }
 }

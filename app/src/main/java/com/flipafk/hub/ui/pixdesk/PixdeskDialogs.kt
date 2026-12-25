@@ -48,6 +48,7 @@ import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.withWallpaper
+import com.flipafk.hub.model.withWallpaperPhoto
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.ui.cover.followCoverRotation
 import kotlinx.coroutines.launch
@@ -652,7 +653,7 @@ fun PixdeskWallpaperDialog(
         if (uri != null) {
             scope.launch {
                 val persisted = appRepository.persistPickedWallpaper(uri) ?: uri.toString()
-                onUpdate(settings.copy(customWallpaperUri = persisted))
+                onUpdate(settings.withWallpaperPhoto(persisted))
             }
         }
     }
