@@ -44,18 +44,22 @@ jobs:
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
           echo "Resolved Pixdesk $VER_NAME (Build #$RUN_NUM, versionCode=$VER_CODE, commit=$SHORT_SHA)"
 
-      - name: Prepare Deterministic Fixed Keystore (Cho phép cập nhật đè không cần gỡ app cũ)
+      - name: Chuẩn bị khóa ký từ GitHub Secrets (không lưu khóa trong mã nguồn)
+        id: signing
         env:
           SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          if [ -n "$SIGNING_KEYSTORE_B64" ]; then
-            echo "$SIGNING_KEYSTORE_B64" | base64 -d > app/release.jks
+          if [ -n "$SIGNING_KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            (umask 077; printf '%s' "$SIGNING_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/pixdesk.p12")
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/pixdesk.p12" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Không có khóa ký, chỉ build thử và không phát hành."
           else
-            ALIAS=$(keytool -list -keystore app/pixdesk-signing.p12 -storetype PKCS12 -storepass pixdesk2026 | grep "PrivateKeyEntry" | head -n 1 | cut -d',' -f1)
-            echo "Using fixed Pixdesk certificate alias: $ALIAS"
-            keytool -importkeystore \
-              -srckeystore app/pixdesk-signing.p12 -srcstoretype PKCS12 -srcstorepass pixdesk2026 -srcalias "$ALIAS" \
-              -destkeystore app/release.jks -deststoretype PKCS12 -deststorepass pixdesk2026 -destalias pixdesk -destkeypass pixdesk2026
+            echo "::error::Thiếu secret SIGNING_KEYSTORE_B64 hoặc KEYSTORE_PASS, dừng để không phát hành APK sai chữ ký."
+            exit 1
           fi
 
       - name: Run Unit Tests & Build Signed Release + Debug APKs (Cùng 1 chữ ký cố định + tự tăng versionCode)
@@ -71,7 +75,41 @@ jobs:
             exit 1
           fi
 
+      - name: Ký lại bằng khóa mới kèm bằng chứng đổi khóa (chỉ chạy khi đã khai báo khóa mới)
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          NEW_KEYSTORE_B64: ${{ secrets.NEW_KEYSTORE_B64 }}
+          SIGNING_LINEAGE_B64: ${{ secrets.SIGNING_LINEAGE_B64 }}
+          OLD_PASS: ${{ secrets.KEYSTORE_PASS }}
+          OLD_ALIAS: ${{ secrets.KEY_ALIAS }}
+          NEW_PASS: ${{ secrets.NEW_KEYSTORE_PASS }}
+          NEW_ALIAS: ${{ secrets.NEW_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$NEW_KEYSTORE_B64" ]; then
+            echo "Chưa khai báo khóa mới, giữ chữ ký hiện tại."
+            exit 0
+          fi
+          if [ -z "$SIGNING_LINEAGE_B64" ] || [ -z "$NEW_PASS" ]; then
+            echo "::error::Có NEW_KEYSTORE_B64 nhưng thiếu SIGNING_LINEAGE_B64 hoặc NEW_KEYSTORE_PASS."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$NEW_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/pixdesk-new.p12"
+          printf '%s' "$SIGNING_LINEAGE_B64" | base64 -d > "$RUNNER_TEMP/pixdesk.lineage"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
+          for apk in app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/debug/app-debug.apk; do
+            "$APKSIGNER" sign \
+              --ks "$KEYSTORE_FILE" --ks-type PKCS12 --ks-pass env:OLD_PASS --ks-key-alias "${OLD_ALIAS:-pixdesk}" \
+              --next-signer \
+              --ks "$RUNNER_TEMP/pixdesk-new.p12" --ks-type PKCS12 --ks-pass env:NEW_PASS --ks-key-alias "${NEW_ALIAS:-pixdesk}" \
+              --lineage "$RUNNER_TEMP/pixdesk.lineage" \
+              "$apk"
+            "$APKSIGNER" verify --verbose --print-certs "$apk"
+          done
+
       - name: Rename Direct APK Files & Generate Auto-Update Manifest
+        if: steps.signing.outputs.signed == 'true'
         run: |
           mkdir -p release-apks
           VER="${{ steps.meta.outputs.version_name }}"
@@ -100,12 +138,14 @@ jobs:
           cat release-apks/update-manifest.json
 
       - name: Upload Pixdesk Release APK Artifact
+        if: steps.signing.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Pixdesk-${{ steps.meta.outputs.version_name }}-Build${{ steps.meta.outputs.run_number }}-release-apk
           path: release-apks/Pixdesk-${{ steps.meta.outputs.version_name }}-Build${{ steps.meta.outputs.run_number }}-release.apk
 
       - name: Upload Pixdesk Debug APK Artifact
+        if: steps.signing.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Pixdesk-${{ steps.meta.outputs.version_name }}-Build${{ steps.meta.outputs.run_number }}-debug-apk

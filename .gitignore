@@ -9,3 +9,7 @@
 /captures
 .externalNativeBuild
 .cxx
+*.p12
+*.keystore
+*.lineage
+keystore.properties

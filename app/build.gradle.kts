@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,6 +8,30 @@ plugins {
 }
 
 val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
+// Khóa ký nằm NGOÀI mã nguồn. Thứ tự đọc: biến môi trường (GitHub Actions) -> keystore.properties (máy cá nhân, không commit).
+class ReleaseSigning(val storeFile: File, val storePassword: String, val keyAlias: String, val keyPassword: String)
+
+val releaseSigning: ReleaseSigning? = run {
+    val props = Properties().apply {
+        val f = rootProject.file("keystore.properties")
+        if (f.isFile) f.inputStream().use { load(it) }
+    }
+    fun read(env: String, prop: String): String? =
+        System.getenv(env)?.takeIf { it.isNotBlank() } ?: props.getProperty(prop)?.takeIf { it.isNotBlank() }
+
+    val path = read("KEYSTORE_FILE", "storeFile") ?: return@run null
+    val store = rootProject.file(path)
+    if (!store.isFile) throw GradleException("Không tìm thấy tệp khóa ký: $path")
+    val storePass = read("KEYSTORE_PASS", "storePassword")
+        ?: throw GradleException("Thiếu mật khẩu khóa ký (KEYSTORE_PASS hoặc storePassword)")
+    ReleaseSigning(
+        storeFile = store,
+        storePassword = storePass,
+        keyAlias = read("KEY_ALIAS", "keyAlias") ?: "pixdesk",
+        keyPassword = read("KEY_PASS", "keyPassword") ?: storePass
+    )
+}
 
 android {
     namespace = "com.flipafk.hub"
@@ -25,20 +51,12 @@ android {
     }
 
     signingConfigs {
-        create("pixdeskFixed") {
-            val jks = file("release.jks")
-            val p12 = file("pixdesk-signing.p12")
-            if (jks.exists()) {
-                storeFile = jks
-                storePassword = System.getenv("KEYSTORE_PASS")?.takeIf { it.isNotBlank() } ?: "pixdesk2026"
-                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "pixdesk"
-                keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: "pixdesk2026"
-            } else if (p12.exists()) {
-                storeFile = p12
-                storeType = "PKCS12"
-                storePassword = System.getenv("KEYSTORE_PASS")?.takeIf { it.isNotBlank() } ?: "pixdesk2026"
-                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "pixdesk"
-                keyPassword = System.getenv("KEY_PASS")?.takeIf { it.isNotBlank() } ?: "pixdesk2026"
+        if (releaseSigning != null) {
+            create("pixdesk") {
+                storeFile = releaseSigning.storeFile
+                storePassword = releaseSigning.storePassword
+                keyAlias = releaseSigning.keyAlias
+                keyPassword = releaseSigning.keyPassword
             }
         }
     }
@@ -47,10 +65,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            val fixed = signingConfigs.getByName("pixdeskFixed")
-            if (fixed.storeFile != null) {
-                signingConfig = fixed
-            }
+            // Không có khóa -> tạo APK chưa ký (không cài được), không bao giờ âm thầm dùng khóa khác.
+            signingConfig = signingConfigs.findByName("pixdesk")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -58,11 +74,8 @@ android {
         }
         debug {
             isMinifyEnabled = false
-            // Ký cả bản Debug bằng CÙNG chữ ký cố định để cập nhật qua lại giữa Debug & Release mà không phải xóa app cũ!
-            val fixed = signingConfigs.getByName("pixdeskFixed")
-            if (fixed.storeFile != null) {
-                signingConfig = fixed
-            }
+            // Có khóa thì bản Debug dùng cùng chữ ký với Release; không có thì dùng khóa debug mặc định của máy.
+            signingConfigs.findByName("pixdesk")?.let { signingConfig = it }
         }
     }
 
