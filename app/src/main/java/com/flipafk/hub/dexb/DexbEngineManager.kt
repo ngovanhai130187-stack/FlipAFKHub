@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.Surface
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
+import com.flipafk.hub.widget.PixdeskWidgets
 import com.flipafk.hub.dex.DexFreeformWindowManager
 import com.flipafk.hub.model.SplitLayoutPreset
 import kotlinx.coroutines.CoroutineScope
@@ -224,6 +225,7 @@ class DexbEngineManager private constructor(val appContext: Context) {
             uiState.map { it.desktopDisplayId > 0 }.distinctUntilChanged().collect { running ->
                 cancelControlCountdown()
                 _controlRequested.value = false
+                PixdeskWidgets.onDexRunningChanged(appContext, running)
                 if (running) startControlCountdown()
             }
         }

@@ -22,6 +22,7 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.flipafk.hub.model.*
+import com.flipafk.hub.widget.PixdeskWidgets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,6 +130,20 @@ class AppRepository(private val context: Context) {
             }
             ed.apply()
         }
+        // Theme mặc định mới "Trắng tối giản": chỉ áp cho máy còn dùng theme mặc định cũ, giữ nguyên lựa chọn riêng.
+        if (!prefs.getBoolean(KEY_WHITE_THEME_MIGRATED, false)) {
+            val ed = prefs.edit().putBoolean(KEY_WHITE_THEME_MIGRATED, true)
+            if (usesOldDefaultTheme(
+                    style = prefs.getString(KEY_UI_STYLE, null),
+                    wallpaper = prefs.getString(KEY_PIXDESK_WP, null),
+                    customWallpaper = prefs.getString(KEY_PIXDESK_CUSTOM_WP, null)
+                )
+            ) {
+                ed.putString(KEY_UI_STYLE, PixdeskUiStyle.WHITE.id)
+                    .putString(KEY_PIXDESK_WP, PixdeskUiStyle.WHITE.wallpaper.id)
+            }
+            ed.apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -210,6 +225,7 @@ class AppRepository(private val context: Context) {
             coverPanelToolIds = QuickToolId.sanitizeList(s.coverPanelToolIds, QuickToolId.defaultCoverIds),
             dexPanelToolIds = QuickToolId.sanitizeList(s.dexPanelToolIds, QuickToolId.defaultDexIds)
         )
+        val previous = _settingsFlow.value
         _settingsFlow.value = clamped
         prefs.edit()
             .putBoolean(KEY_ENABLED, clamped.pixdeskEnabled)
@@ -274,6 +290,9 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_COVER_SUNLIGHT_HC, clamped.coverSunlightHighContrast)
             .putString(KEY_COVER_CUTOUT_MODE, clamped.coverCutoutMode)
             .apply()
+        if (previous.uiStyle != clamped.uiStyle || previous.wallpaperPreset != clamped.wallpaperPreset) {
+            PixdeskWidgets.refresh(context)
+        }
     }
 
     private fun parseToolIds(raw: String?, fallback: List<String>): List<String> {
@@ -667,6 +686,13 @@ class AppRepository(private val context: Context) {
         private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
         private const val KEY_V114_UNLOCK_INNER_MIGRATED = "pix_v114_unlock_inner_migrated"
         private const val KEY_V115_SAFE_RESET_MIGRATED = "pix_v115_safe_reset_migrated"
+        private const val KEY_WHITE_THEME_MIGRATED = "pix_white_theme_migrated"
+
+        internal fun usesOldDefaultTheme(style: String?, wallpaper: String?, customWallpaper: String?): Boolean =
+            customWallpaper.isNullOrBlank() &&
+                (style == null || style == PixdeskUiStyle.APPLLAMA_LIGHT.id) &&
+                (wallpaper == null || wallpaper == PixdeskWallpaperPreset.S24_AURORA_SKY.id)
+
         private const val KEY_V130_FRESH_THEME_MIGRATED = "pix_v130_fresh_theme_migrated"
         private const val KEY_DEX_AUTO_HIDE_TASKBAR = "pix_dex_auto_hide_taskbar"
         private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"

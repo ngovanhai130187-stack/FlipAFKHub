@@ -188,15 +188,16 @@ fun PixdeskHomeWorkspaceScreen(
                     PixFeatureTile(
                         icon = Icons.Outlined.Smartphone,
                         title = "Màn ngoài",
+                        slot = 0,
                         subtitle = "$coverAppCount ứng dụng",
                         palette = palette,
-                        primary = true,
                         modifier = Modifier.weight(1f),
                         onClick = onOpenCoverWorkspace
                     )
                     PixFeatureTile(
                         icon = Icons.Outlined.DesktopWindows,
                         title = "DeX và TV",
+                        slot = 1,
                         subtitle = when {
                             dexUi.isRunningOnSelected -> "Đang chạy"
                             displayProfile.hasExternalDexDisplay -> "Đã cắm $connectedTargetName"
@@ -238,6 +239,7 @@ fun PixdeskHomeWorkspaceScreen(
                     PixFeatureTile(
                         icon = Icons.Outlined.DirectionsCar,
                         title = "Lái xe",
+                        slot = 2,
                         subtitle = "Bản đồ và biển báo",
                         palette = palette,
                         modifier = Modifier.weight(1f),
@@ -246,6 +248,7 @@ fun PixdeskHomeWorkspaceScreen(
                     PixFeatureTile(
                         icon = Icons.Outlined.AutoAwesome,
                         title = "Lily AI",
+                        slot = 3,
                         subtitle = "Trò chuyện, gọi thoại",
                         palette = palette,
                         modifier = Modifier.weight(1f),

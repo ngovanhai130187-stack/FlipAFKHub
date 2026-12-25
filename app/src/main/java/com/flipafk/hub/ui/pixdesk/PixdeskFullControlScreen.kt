@@ -1,5 +1,7 @@
 package com.flipafk.hub.ui.pixdesk
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -8,10 +10,14 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -27,12 +33,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.flipafk.hub.BuildConfig
+import com.flipafk.hub.R
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
@@ -40,14 +49,18 @@ import com.flipafk.hub.dex.DexDisplayTuning
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.withTheme
 import com.flipafk.hub.service.FlipControlAccessibilityService
+import com.flipafk.hub.widget.DexWidgetProvider
+import com.flipafk.hub.widget.PanelWidgetProvider
 import kotlinx.coroutines.launch
 import java.io.File
 
 private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
+    LOOK("Theme và giao diện", "Màu, hình nền, biểu tượng", Icons.Outlined.Palette),
+    WIDGET("Widget", "Lối tắt ở màn hình chính và màn ngoài", Icons.Outlined.Widgets),
     COVER("Màn hình ngoài", "Khi gập máy, cỡ và khung hình", Icons.Outlined.Smartphone),
     DEX("DeX và màn hình rời", "Tự mở, độ phân giải, con trỏ", Icons.Outlined.DesktopWindows),
-    LOOK("Giao diện", "Màu, hình nền, biểu tượng, thanh Dock", Icons.Outlined.Palette),
     KEYBOARD("Bàn phím", "Tiếng Việt, chiều cao, bàn phím DeX", Icons.Outlined.Keyboard),
     ACCESS("Quyền và màn trong", "Trợ năng, gỡ lỗi Wi-Fi, khoá màn trong", Icons.Outlined.AdminPanelSettings),
     SYSTEM("Cập nhật và hệ thống", "Phiên bản, cài từ tệp, tắt hẳn", Icons.Outlined.SystemUpdate)
@@ -68,7 +81,6 @@ fun PixdeskFullControlScreen(
     onToggleInnerLock: (Boolean) -> Unit,
     onToggleAdvancedCoverBar: (Boolean) -> Unit,
     onToggleVirtualNavBar: (Boolean) -> Unit,
-    onCycleUiStyle: () -> Unit,
     onOpenAirMouse: () -> Unit,
     onOpenTvCast: () -> Unit,
     onOpenWallpaper: () -> Unit,
@@ -106,8 +118,10 @@ fun PixdeskFullControlScreen(
         }
 
         key(page) {
+            val listState = rememberLazyListState()
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize().fadeUnderHeader(listState),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
             ) {
@@ -126,8 +140,9 @@ fun PixdeskFullControlScreen(
                             )
                             SettingsPage.DEX -> DexSettings(settings, displayProfile, palette, onUpdateSettings, onOpenAirMouse, onOpenTvCast)
                             SettingsPage.LOOK -> LookSettings(
-                                settings, palette, onUpdateSettings, onCycleUiStyle, onOpenWallpaper, onOpenHiddenApps, onToggleVirtualNavBar
+                                settings, palette, onUpdateSettings, onOpenWallpaper, onOpenHiddenApps, onToggleVirtualNavBar
                             )
+                            SettingsPage.WIDGET -> WidgetSettings(palette)
                             SettingsPage.KEYBOARD -> KeyboardSettings(settings, displayProfile, palette, quickActions, onUpdateSettings, onOpenPermissionWizard)
                             SettingsPage.ACCESS -> AccessSettings(
                                 settings, toggleState, palette, onToggleInnerLock, onOpenPermissionWizard, onOpenWirelessAdb, onDisableAccessibility
@@ -162,6 +177,93 @@ private fun SettingsPageRow(page: SettingsPage, palette: AppllamaPalette, onClic
     }
 }
 
+/** Những mục ít dùng, chỉ hiện khi bấm mở. */
+@Composable
+private fun AdvancedSection(palette: AppllamaPalette, content: @Composable () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { expanded = !expanded }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Nâng cao", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.labelSecondary, modifier = Modifier.weight(1f))
+        Icon(
+            if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+            if (expanded) "Thu gọn" else "Mở",
+            Modifier.size(20.dp),
+            tint = palette.labelTertiary
+        )
+    }
+    if (expanded) content()
+}
+
+@Composable
+private fun WidgetSettings(palette: AppllamaPalette) {
+    val context = LocalContext.current
+    fun pin(provider: Class<*>) {
+        val manager = AppWidgetManager.getInstance(context)
+        val pinned = manager.isRequestPinAppWidgetSupported &&
+            manager.requestPinAppWidget(ComponentName(context, provider), null, null)
+        if (!pinned) Toast.makeText(context, "Hãy giữ màn hình chính, chọn Widget rồi tìm Pixdesk", Toast.LENGTH_LONG).show()
+    }
+    WidgetCard("Lối tắt Pixdesk", "Màn ngoài, DeX, Lái xe và Lily AI", R.drawable.widget_preview_panel, 92.dp, palette) {
+        pin(PanelWidgetProvider::class.java)
+    }
+    WidgetCard("Bật tắt DeX", "Một chạm, đổi màu khi DeX đang chạy", R.drawable.widget_preview_dex, 92.dp, palette) {
+        pin(DexWidgetProvider::class.java)
+    }
+    WidgetCard("Màn hình ngoài", "Đồng hồ và ba lối tắt khi gập máy", R.drawable.widget_preview_cover, 170.dp, palette, onAdd = null)
+    Text(
+        text = "Để thêm widget màn ngoài, mở Cài đặt của máy, chọn Màn hình ngoài, Widget, rồi chọn Pixdesk.",
+        fontSize = 13.sp,
+        color = palette.labelSecondary,
+        modifier = Modifier.padding(horizontal = 16.dp)
+    )
+}
+
+@Composable
+private fun WidgetCard(
+    title: String,
+    description: String,
+    @DrawableRes preview: Int,
+    previewHeight: Dp,
+    palette: AppllamaPalette,
+    onAdd: (() -> Unit)?
+) {
+    PixCard(palette) {
+        Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.surfaceRaised).padding(14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(painterResource(preview), null, Modifier.height(previewHeight))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.labelPrimary)
+                    Text(description, fontSize = 12.sp, color = palette.labelTertiary)
+                }
+                if (onAdd != null) {
+                    Text(
+                        text = "Thêm",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accentInk,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(palette.accent)
+                            .clickable(onClick = onAdd)
+                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun CoverSettings(
     settings: PixdeskSettings,
@@ -188,12 +290,6 @@ private fun CoverSettings(
         PixSwitchRow("Chạm hai lần để tắt màn hình", null, settings.doubleTapToSleepEnabled, palette) {
             onUpdateSettings(settings.copy(doubleTapToSleepEnabled = it))
         }
-        PixDivider(palette)
-        PixSwitchRow("Thanh mở app ở mép trái", null, settings.advancedCoverLauncher, palette, onToggleAdvancedCoverBar)
-        PixDivider(palette)
-        PixSwitchRow("An toàn cho app ngân hàng", "Tự ẩn lớp phủ khi mở ngân hàng hoặc game", settings.bankingSafeModeEnabled, palette) {
-            onUpdateSettings(settings.copy(bankingSafeModeEnabled = it))
-        }
     }
     PixCard(palette) {
         PixNavRow(null, "Ứng dụng trên màn ngoài", "$appCount", palette, onClick = onOpenCoverAppsPicker)
@@ -209,15 +305,24 @@ private fun CoverSettings(
         PixChoiceRow("Số cột ứng dụng", listOf(3 to "3", 4 to "4", 5 to "5"), settings.coverGridColumns, palette) {
             onUpdateSettings(settings.copy(coverGridColumns = it))
         }
-        PixDivider(palette)
-        PixChoiceRow(
-            title = "Khung hình",
-            options = listOf("fit_full" to "Chuẩn", "safe_4_3" to "Gọn", "natural" to "One UI"),
-            selected = settings.coverLayoutMode,
-            palette = palette
-        ) { onUpdateSettings(settings.copy(coverLayoutMode = it)) }
-        PixDivider(palette)
-        PixNavRow(null, "Khôi phục cỡ và khung gốc", null, palette, onClick = onRepairCoverGeometry)
+    }
+    AdvancedSection(palette) {
+        PixCard(palette) {
+            PixChoiceRow(
+                title = "Khung hình",
+                options = listOf("fit_full" to "Chuẩn", "safe_4_3" to "Gọn", "natural" to "One UI"),
+                selected = settings.coverLayoutMode,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(coverLayoutMode = it)) }
+            PixDivider(palette)
+            PixNavRow(null, "Khôi phục cỡ và khung gốc", null, palette, onClick = onRepairCoverGeometry)
+            PixDivider(palette)
+            PixSwitchRow("Thanh mở app ở mép trái", null, settings.advancedCoverLauncher, palette, onToggleAdvancedCoverBar)
+            PixDivider(palette)
+            PixSwitchRow("An toàn cho app ngân hàng", "Tự ẩn lớp phủ khi mở ngân hàng hoặc game", settings.bankingSafeModeEnabled, palette) {
+                onUpdateSettings(settings.copy(bankingSafeModeEnabled = it))
+            }
+        }
     }
 }
 
@@ -257,48 +362,50 @@ private fun DexSettings(
             engine.arrangeSplitLayout(next) { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
         }
     }
-    PixCard(palette) {
-        PixSwitchRow(
-            title = "Tự vừa màn hình",
-            subtitle = if (settings.autoFitDesktopScreen) "Theo màn rời ${displayProfile.externalResolutionText}" else null,
-            checked = settings.autoFitDesktopScreen,
-            palette = palette
-        ) {
-            onUpdateSettings(settings.copy(autoFitDesktopScreen = it))
-            engine.reapplyDesktopScale()
-        }
-        PixDivider(palette)
-        PixStepperRow(
-            title = "Độ lớn chữ và nút",
-            value = if (settings.autoFitDesktopScreen) "Tự động" else "${settings.desktopDpi} dpi",
-            palette = palette,
-            onMinus = { setDpi(settings.desktopDpi - 12) },
-            onPlus = { setDpi(settings.desktopDpi + 12) }
-        )
-        PixDivider(palette)
-        PixNavRow(null, "Hướng màn rời", DexDisplayTuning.rotationLabel(settings.desktopRotationDegrees), palette) {
-            onUpdateSettings(settings.copy(desktopRotationDegrees = (settings.desktopRotationDegrees + 90) % 360))
-            engine.reapplyOutputRotation { error ->
-                if (error.isNotBlank()) Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+    AdvancedSection(palette) {
+        PixCard(palette) {
+            PixSwitchRow(
+                title = "Tự vừa màn hình",
+                subtitle = if (settings.autoFitDesktopScreen) "Theo màn rời ${displayProfile.externalResolutionText}" else null,
+                checked = settings.autoFitDesktopScreen,
+                palette = palette
+            ) {
+                onUpdateSettings(settings.copy(autoFitDesktopScreen = it))
+                engine.reapplyDesktopScale()
+            }
+            PixDivider(palette)
+            PixStepperRow(
+                title = "Độ lớn chữ và nút",
+                value = if (settings.autoFitDesktopScreen) "Tự động" else "${settings.desktopDpi} dpi",
+                palette = palette,
+                onMinus = { setDpi(settings.desktopDpi - 12) },
+                onPlus = { setDpi(settings.desktopDpi + 12) }
+            )
+            PixDivider(palette)
+            PixNavRow(null, "Hướng màn rời", DexDisplayTuning.rotationLabel(settings.desktopRotationDegrees), palette) {
+                onUpdateSettings(settings.copy(desktopRotationDegrees = (settings.desktopRotationDegrees + 90) % 360))
+                engine.reapplyOutputRotation { error ->
+                    if (error.isNotBlank()) Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                }
+            }
+            PixDivider(palette)
+            PixSwitchRow("Ưu tiên tần số quét cao", "Có hiệu lực từ lần mở DeX sau", settings.boost120Hz, palette) {
+                onUpdateSettings(settings.copy(boost120Hz = it))
             }
         }
-        PixDivider(palette)
-        PixSwitchRow("Ưu tiên tần số quét cao", "Có hiệu lực từ lần mở DeX sau", settings.boost120Hz, palette) {
-            onUpdateSettings(settings.copy(boost120Hz = it))
+        PixCard(palette) {
+            PixNavRow(null, "Cỡ con trỏ", settings.pointerSize.label, palette) {
+                onUpdateSettings(settings.copy(pointerSize = settings.pointerSize.next()))
+            }
+            PixDivider(palette)
+            PixStepperRow(
+                title = "Độ nhạy con trỏ",
+                value = "%.2fx".format(settings.touchSensitivity),
+                palette = palette,
+                onMinus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f))) },
+                onPlus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f))) }
+            )
         }
-    }
-    PixCard(palette) {
-        PixNavRow(null, "Cỡ con trỏ", settings.pointerSize.label, palette) {
-            onUpdateSettings(settings.copy(pointerSize = settings.pointerSize.next()))
-        }
-        PixDivider(palette)
-        PixStepperRow(
-            title = "Độ nhạy con trỏ",
-            value = "%.2fx".format(settings.touchSensitivity),
-            palette = palette,
-            onMinus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f))) },
-            onPlus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f))) }
-        )
     }
 }
 
@@ -307,14 +414,14 @@ private fun LookSettings(
     settings: PixdeskSettings,
     palette: AppllamaPalette,
     onUpdateSettings: (PixdeskSettings) -> Unit,
-    onCycleUiStyle: () -> Unit,
     onOpenWallpaper: () -> Unit,
     onOpenHiddenApps: () -> Unit,
     onToggleVirtualNavBar: (Boolean) -> Unit
 ) {
     PixCard(palette) {
-        PixNavRow(null, "Kiểu giao diện", settings.uiStyle.label, palette, onClick = onCycleUiStyle)
-        PixDivider(palette)
+        PixThemePicker(settings.uiStyle, palette) { onUpdateSettings(settings.withTheme(it)) }
+    }
+    PixCard(palette) {
         PixNavRow(null, "Hình nền", null, palette, onClick = onOpenWallpaper)
         PixDivider(palette)
         PixStepperRow(
@@ -344,24 +451,26 @@ private fun LookSettings(
         PixDivider(palette)
         PixNavRow(null, "Ứng dụng đã ẩn", "${settings.hiddenPackages.size}", palette, onClick = onOpenHiddenApps)
     }
-    PixCard(palette) {
-        PixNavRow(null, "Thanh Dock", settings.dockPinMode.label, palette) {
-            onUpdateSettings(settings.copy(dockPinMode = settings.dockPinMode.next()))
-        }
-        PixDivider(palette)
-        PixStepperRow(
-            title = "Cỡ thanh Dock và cửa sổ",
-            value = "${settings.taskScalePercent}%",
-            palette = palette,
-            onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
-            onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
-        )
-        PixDivider(palette)
-        PixSwitchRow("Thanh điều hướng ảo", null, settings.virtualNavBarEnabled, palette, onToggleVirtualNavBar)
-        if (settings.virtualNavBarEnabled) {
+    AdvancedSection(palette) {
+        PixCard(palette) {
+            PixNavRow(null, "Thanh Dock", settings.dockPinMode.label, palette) {
+                onUpdateSettings(settings.copy(dockPinMode = settings.dockPinMode.next()))
+            }
             PixDivider(palette)
-            PixSwitchRow("Chỉ hiện ở màn ngoài", null, settings.virtualNavBarCoverOnly, palette) {
-                onUpdateSettings(settings.copy(virtualNavBarCoverOnly = it))
+            PixStepperRow(
+                title = "Cỡ thanh Dock và cửa sổ",
+                value = "${settings.taskScalePercent}%",
+                palette = palette,
+                onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
+                onPlus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent + 5).coerceIn(70, 140))) }
+            )
+            PixDivider(palette)
+            PixSwitchRow("Thanh điều hướng ảo", null, settings.virtualNavBarEnabled, palette, onToggleVirtualNavBar)
+            if (settings.virtualNavBarEnabled) {
+                PixDivider(palette)
+                PixSwitchRow("Chỉ hiện ở màn ngoài", null, settings.virtualNavBarCoverOnly, palette) {
+                    onUpdateSettings(settings.copy(virtualNavBarCoverOnly = it))
+                }
             }
         }
     }

@@ -47,7 +47,7 @@ import com.flipafk.hub.data.WirelessAdbNotificationHelper
 import com.flipafk.hub.model.AppFolder
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
-import com.flipafk.hub.model.PixdeskUiStyle
+import com.flipafk.hub.model.withWallpaper
 import com.flipafk.hub.model.PixdeskWallpaperPreset
 import com.flipafk.hub.ui.cover.followCoverRotation
 import kotlinx.coroutines.launch
@@ -647,6 +647,7 @@ fun PixdeskWallpaperDialog(
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val palette = AppllamaTheme.paletteFor(settings)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -664,61 +665,13 @@ fun PixdeskWallpaperDialog(
         Surface(
             modifier = Modifier.followCoverRotation().fillMaxWidth(0.92f),
             shape = RoundedCornerShape(22.dp),
-            color = if (settings.wallpaperPreset.isDark) Color(0xFF15294A) else Color(0xFFF8FBFF),
-            contentColor = if (settings.wallpaperPreset.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+            color = palette.surface.copy(alpha = 1f),
+            contentColor = palette.labelPrimary
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Đổi hình nền & Giao diện", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("Hình nền", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) { Icon(Icons.Outlined.Close, "Đóng", Modifier.size(18.dp)) }
-                }
-
-                // 3 phong cách giao diện gọn trong 1 hàng (chuẩn Galaxy S24 Ultra — không nền đen!)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    PixdeskUiStyle.entries.forEach { st ->
-                        val isSel = settings.uiStyle == st
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    when {
-                                        isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color(0xFF1D4ED8)
-                                        isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFFDBEAFE)
-                                        isSel -> Color(0xFF2563EB)
-                                        else -> Color(0x2264748B)
-                                    }
-                                )
-                                .border(
-                                    width = if (isSel) 1.4.dp else 0.7.dp,
-                                    color = if (isSel) Color(0xFF60A5FA) else Color.Gray.copy(alpha = 0.3f),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .clickable {
-                                    val matchingWp = when (st) {
-                                        PixdeskUiStyle.APPLLAMA_DARK -> if (settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.S24_OCEAN_GLASS
-                                        PixdeskUiStyle.APPLLAMA_LIGHT -> if (!settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.S24_AURORA_SKY
-                                        PixdeskUiStyle.PASTEL_CLASSIC -> if (!settings.wallpaperPreset.isDark) settings.wallpaperPreset else PixdeskWallpaperPreset.PASTEL_SKY_CREAM
-                                    }
-                                    onUpdate(settings.copy(uiStyle = st, wallpaperPreset = matchingWp))
-                                }
-                                .padding(vertical = 7.dp, horizontal = 3.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = st.label,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = when {
-                                    isSel && st == PixdeskUiStyle.APPLLAMA_DARK -> Color.White
-                                    isSel && st == PixdeskUiStyle.APPLLAMA_LIGHT -> Color(0xFF0F294E)
-                                    isSel -> Color.White
-                                    else -> if (settings.wallpaperPreset.isDark) Color(0xFFE2E8F0) else Color(0xFF1E293B)
-                                },
-                                maxLines = 1
-                            )
-                        }
-                    }
                 }
 
                 // Dải màu nền gọn đẹp 1 hàng ngang
@@ -736,16 +689,11 @@ fun PixdeskWallpaperDialog(
                                 )
                                 .border(
                                     width = if (selected) 2.2.dp else 0.8.dp,
-                                    color = if (selected) Color(0xFFF0DCC8) else Color.Gray.copy(alpha = 0.4f),
+                                    color = if (selected) palette.accent else Color.Gray.copy(alpha = 0.4f),
                                     shape = RoundedCornerShape(12.dp)
                                 )
                                 .clickable {
-                                    val syncedStyle = when {
-                                        settings.uiStyle == PixdeskUiStyle.PASTEL_CLASSIC -> PixdeskUiStyle.PASTEL_CLASSIC
-                                        wp.isDark -> PixdeskUiStyle.APPLLAMA_DARK
-                                        else -> PixdeskUiStyle.APPLLAMA_LIGHT
-                                    }
-                                    onUpdate(settings.copy(uiStyle = syncedStyle, wallpaperPreset = wp, customWallpaperUri = null))
+                                    onUpdate(settings.withWallpaper(wp))
                                 }
                                 .padding(6.dp),
                             contentAlignment = Alignment.BottomStart
@@ -784,8 +732,8 @@ fun PixdeskWallpaperDialog(
                     Button(
                         onClick = { picker.launch("image/*") },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFF0DCC8),
-                            contentColor = Color(0xFF2B2725)
+                            containerColor = palette.accent,
+                            contentColor = palette.accentInk
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f).height(38.dp)

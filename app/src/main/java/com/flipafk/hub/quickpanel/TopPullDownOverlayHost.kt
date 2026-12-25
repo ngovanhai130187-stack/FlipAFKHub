@@ -8,7 +8,6 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
@@ -16,7 +15,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
@@ -31,22 +29,26 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
-import android.widget.TextView
 import android.widget.Toast
-import com.flipafk.hub.cover.CoverCutoutRatioMode
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.flipafk.hub.cover.CoverTaskGuard
-import com.flipafk.hub.cover.InnerScreenRescueBridge
-import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverSessionStore
+import com.flipafk.hub.data.FeatureRequests
+import com.flipafk.hub.data.PixdeskFeature
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
+import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.QuickToolId
-import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
+import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -84,8 +86,6 @@ class TopPullDownOverlayHost(
     private var triggerStripView: View? = null
     private var fallbackDotView: View? = null
     private var nativeSheetRoot: FrameLayout? = null
-    private var nativeSheetCard: LinearLayout? = null
-    private var nativeSheetLp: WindowManager.LayoutParams? = null
     private var screenOffRegistered = false
     private var lastConfigSig: String = ""
     private var rotationJob: Job? = null
@@ -402,8 +402,8 @@ class TopPullDownOverlayHost(
                             } else {
                                 when {
                                     vy <= -950f || (dy < screenH * 0.10f && vy < 600f) -> dismissNativeSheetSync()
-                                    vy >= 950f || dy >= screenH * 0.42f -> showNativeLiquidGlassSheet(dispCtx, coverDisp, activeChannel, expanded = true)
-                                    else -> showNativeLiquidGlassSheet(dispCtx, coverDisp, activeChannel, expanded = false)
+                                    vy >= 950f || dy >= screenH * 0.42f -> showNativeSheet(dispCtx, coverDisp, activeChannel, expanded = true)
+                                    else -> showNativeSheet(dispCtx, coverDisp, activeChannel, expanded = false)
                                 }
                             }
                         }
@@ -435,7 +435,7 @@ class TopPullDownOverlayHost(
                 if (CoverSessionStore.state.value.isPixdeskCoverForeground && composeCtrl != null) {
                     composeCtrl.openQuick(PullChannel.UNIFIED, expanded = true)
                 } else {
-                    showNativeLiquidGlassSheet(dispCtx, coverDisp, PullChannel.UNIFIED, expanded = true)
+                    showNativeSheet(dispCtx, coverDisp, PullChannel.UNIFIED, expanded = true)
                 }
             }
         }
@@ -449,23 +449,17 @@ class TopPullDownOverlayHost(
         return if (frac >= cfg.splitRatio) PullChannel.QUICK_PANEL else PullChannel.NOTIFICATIONS
     }
 
-    private fun updateNativeDragOffset(dyPx: Float, screenH: Int) {
-        val card = nativeSheetCard ?: return
-        val targetH = (screenH * 0.85f).coerceAtLeast(260f)
-        card.translationY = (dyPx - targetH).coerceIn(-targetH, 0f)
-    }
-
     /**
-     * Bảng Liquid Glass native chạy trên mọi ứng dụng thứ 3 ở màn hình phụ (Zalo/YouTube/Chrome/Maps...):
-     * - 1 trục dọc duy nhất, hỗ trợ Nấc 1 (PEEK: hàng ghim + sáng + thông báo) và Nấc 2 (EXPANDED: cuộn dọc toàn diện).
-     * - Dùng Hardware Blur Android 12+ và tự hạ cấp theo SnapdragonThermalRamGovernor.
+     * Bảng kéo hiện trên ứng dụng khác ở màn ngoài, cùng màu và cùng cách sắp xếp với bảng trong Pixdesk.
+     * Kéo nhẹ: thao tác với app, nút đã ghim và độ sáng. Kéo hết: thêm nút, âm lượng, nhạc và thông báo.
      */
     @Suppress("DEPRECATION")
-    private fun showNativeLiquidGlassSheet(
+    private fun showNativeSheet(
         dispCtx: Context,
         coverDisp: Display,
         channel: PullChannel,
-        expanded: Boolean
+        expanded: Boolean,
+        showAllTiles: Boolean = false
     ) {
         val wm = coverWm ?: return
         dismissNativeSheetSync()
@@ -475,21 +469,15 @@ class TopPullDownOverlayHost(
         }
         if (isIncomingCallRinging()) return
 
-        val cfg = QuickTileOrderStore.config.value
-        val toggle = QuickActionsController.stateFlow.value
-        val settings = AppRepository.settingsFlow.value
-        val thermal = SnapdragonThermalRamGovernor.state.value
-        val density = dispCtx.resources.displayMetrics.density.coerceAtLeast(1f)
-        fun dp(v: Int): Int = (v * density).toInt().coerceAtLeast(1)
-
-        val blurAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            !thermal.reducedEffects &&
-            !toggle.powerSaveEnabled &&
-            thermal.blurRadiusPx > 0 &&
-            runCatching { wm.isCrossWindowBlurEnabled }.getOrDefault(false)
-
+        val dm = DisplayMetrics()
+        runCatching { coverDisp.getRealMetrics(dm) }
+        val screenH = dm.heightPixels.takeIf { it > 0 } ?: 748
+        val cardHeight = if (expanded) (screenH * 0.90f).toInt() else FrameLayout.LayoutParams.WRAP_CONTENT
+        val card = buildNativeSheetCard(dispCtx, coverDisp.displayId, channel, expanded, showAllTiles) { nextChannel, nextShowAll ->
+            showNativeSheet(dispCtx, coverDisp, nextChannel, expanded = true, showAllTiles = nextShowAll)
+        }
         val root = FrameLayout(dispCtx).apply {
-            setBackgroundColor(Color.parseColor("#99030712"))
+            setBackgroundColor(Color.parseColor("#99000000"))
             setOnClickListener { dismissNativeSheetSync() }
             isFocusableInTouchMode = true
             setOnKeyListener { _, keyCode, event ->
@@ -498,477 +486,220 @@ class TopPullDownOverlayHost(
                     true
                 } else false
             }
+            addView(card, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, cardHeight, Gravity.TOP))
         }
-
-        val card = LinearLayout(dispCtx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor(if (blurAllowed) "#DE141B2D" else "#F7101726"),
-                    Color.parseColor(if (blurAllowed) "#EC0A101E" else "#FA070B14")
-                )
-            ).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), Color.parseColor("#44FFFFFF"))
-            }
-            setOnClickListener { /* giữ sự kiện bên trong bảng */ }
-        }
-
-        // Header
-        val header = LinearLayout(dispCtx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val timeLabel = SimpleDateFormat("HH:mm · dd/MM", Locale.getDefault()).format(Date())
-        header.addView(TextView(dispCtx).apply {
-            text = "$timeLabel · ${toggle.batteryPercent}% · ${thermal.tier.label}"
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-
-        fun headerPill(lbl: String, bgHex: String, onTap: () -> Unit): TextView = TextView(dispCtx).apply {
-            text = lbl
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(bgHex))
-                cornerRadius = dp(12).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(4)
-            }
-            setOnClickListener { onTap() }
-        }
-
-        header.addView(headerPill("✦ AI", "#1D4ED8") {
-            dismissNativeSheetSync()
-            onRequestAlilyVoice(coverDisp.displayId)
-        })
-        header.addView(headerPill(if (expanded) "⌃" else "⌄", "#33FFFFFF") {
-            if (expanded) dismissNativeSheetSync() else showNativeLiquidGlassSheet(dispCtx, coverDisp, channel, expanded = true)
-        })
-        card.addView(header)
-
-        // THANH ĐÓNG APP ƯU TIÊN CAO NHẤT — LUÔN HIỆN Ở CẢ NẤC 1 (PEEK) LẪN NẤC 2 (EXPANDED)!
-        // Giúp người dùng 1 kéo + 1 chạm là đóng dứt điểm BẤT KỲ ứng dụng/game nào đang chạy trên màn hình ngoài!
-        val instantCloseBar = LinearLayout(dispCtx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-            }
-        }
-        fun topActionBtn(lbl: String, bgHex: String, weight: Float, onTap: () -> Unit): TextView = TextView(dispCtx).apply {
-            text = lbl
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(bgHex))
-                cornerRadius = dp(13).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), weight).apply { setMargins(dp(2), 0, dp(2), 0) }
-            setOnClickListener { onTap() }
-        }
-        instantCloseBar.addView(topActionBtn("✕ Đóng app", "#DC2626", 1.3f) {
-            dismissNativeSheetSync()
-            CoverTaskGuard.closeForegroundAppOnCoverAsync(
-                context = hostContext,
-                coverDisplayId = coverDisp.displayId,
-                forceStopImmediately = true
-            ) { _, msg ->
-                Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
-            }
-        })
-        instantCloseBar.addView(topActionBtn("◀ Back", "#33FFFFFF", 0.85f) {
-            dismissNativeSheetSync()
-            FlipControlAccessibilityService.performBack(coverDisp.displayId)
-        })
-        instantCloseBar.addView(topActionBtn("● Màn chính", "#2563EB", 1.1f) {
-            dismissNativeSheetSync()
-            FlipControlAccessibilityService.performHome()
-            CoverTaskGuard.bringCoverLauncherToFront(hostContext, coverDisp.displayId)
-        })
-        card.addView(instantCloseBar)
-
-        // Chế độ Tách đôi: chuyển nhanh Điều khiển <-> Thông báo
-        if (cfg.pullMode == TopPullMode.SPLIT_PULL) {
-            val tabRow = LinearLayout(dispCtx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(6)
-                }
-            }
-            tabRow.addView(headerPill("Điều khiển", if (channel != PullChannel.NOTIFICATIONS) "#2563EB" else "#26FFFFFF") {
-                showNativeLiquidGlassSheet(dispCtx, coverDisp, PullChannel.QUICK_PANEL, expanded = true)
-            }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(4) } })
-            tabRow.addView(headerPill("Thông báo", if (channel == PullChannel.NOTIFICATIONS) "#2563EB" else "#26FFFFFF") {
-                showNativeLiquidGlassSheet(dispCtx, coverDisp, PullChannel.NOTIFICATIONS, expanded = true)
-            }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f) })
-            card.addView(tabRow)
-        }
-
-        val scroll = ScrollView(dispCtx).apply {
-            isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = dp(7)
-            }
-        }
-        val body = LinearLayout(dispCtx).apply { orientation = LinearLayout.VERTICAL }
-
-        fun makeTileChip(label: String, active: Boolean, onTap: () -> Unit): TextView = TextView(dispCtx).apply {
-            text = label
-            textSize = 9.8f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(if (active) Color.parseColor("#04101D") else Color.WHITE)
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (active) "#38BDF8" else "#28FFFFFF"))
-                cornerRadius = dp(14).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
-            setOnClickListener {
-                onTap()
-                quickActions.refreshNowAsync()
-            }
-        }
-
-        if (channel == PullChannel.NOTIFICATIONS) {
-            val notifs = PixdeskNotificationListenerService.notifications.value
-            if (notifs.isEmpty()) {
-                body.addView(TextView(dispCtx).apply {
-                    text = "Chưa có thông báo mới."
-                    textSize = 11f
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(16), 0, dp(16))
-                })
-            } else {
-                notifs.take(8).forEach { n ->
-                    body.addView(TextView(dispCtx).apply {
-                        text = "${n.appName}: ${n.title}\n${n.text}"
-                        textSize = 10f
-                        setTextColor(Color.WHITE)
-                        setPadding(dp(10), dp(7), dp(10), dp(7))
-                        background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#24FFFFFF"))
-                            cornerRadius = dp(14).toFloat()
-                        }
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                            bottomMargin = dp(5)
-                        }
-                    })
-                }
-            }
-        } else {
-            // Danh sách tác vụ theo thứ tự QuickTileOrderStore (Nấc 1 = 4–6 ghim, Nấc 2 = cuộn dọc đầy đủ)
-            val idsToShow = if (!expanded) {
-                cfg.pinnedPeekIds.take(6)
-            } else {
-                cfg.orderedTileIds.filterNot { it in cfg.hiddenTileIds }
-            }
-            val cols = if (!expanded) idsToShow.size.coerceIn(4, 5) else 4
-            idsToShow.chunked(cols).forEach { rowIds ->
-                val row = LinearLayout(dispCtx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(4)
-                    }
-                }
-                rowIds.forEach { tid ->
-                    val (lbl, isOn, action) = resolveNativeTileAction(tid, toggle, settings, coverDisp.displayId)
-                    row.addView(makeTileChip(lbl, isOn, action))
-                }
-                repeat(cols - rowIds.size) {
-                    row.addView(View(dispCtx).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f) })
-                }
-                body.addView(row)
-            }
-
-            // Thanh trượt Độ sáng (luôn hiện cả Nấc 1 & Nấc 2) + Âm lượng (Nấc 2)
-            body.addView(buildSliderRow(dispCtx, "☀ Sáng", (toggle.systemBrightnessFraction * 100).toInt()) { pct ->
-                quickActions.setSystemBrightnessFraction(pct / 100f)
-            })
-            if (expanded) {
-                body.addView(buildSliderRow(dispCtx, "🔊 Loa", (toggle.mediaVolumeFraction * 100).toInt()) { pct ->
-                    quickActions.setMediaVolumeFraction(pct / 100f)
-                })
-
-                // Nhóm Cover OS (3 tỷ lệ + Cứu hộ #0 + Phím gọn)
-                val coverRow = LinearLayout(dispCtx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(4)
-                    }
-                }
-                coverRow.addView(makeTileChip("An toàn", settings.coverCutoutMode == CoverCutoutRatioMode.SAFE_AREA.id) {
-                    SafeRollbackWatchdog.rollbackNow()
-                    appRepository.savePixdeskSettings(settings.copy(coverCutoutMode = CoverCutoutRatioMode.SAFE_AREA.id))
-                    dismissNativeSheetSync()
-                })
-                coverRow.addView(makeTileChip("Toàn Flex", settings.coverCutoutMode == CoverCutoutRatioMode.FULL_FLEX.id) {
-                    SafeRollbackWatchdog.rollbackNow()
-                    appRepository.savePixdeskSettings(settings.copy(coverCutoutMode = CoverCutoutRatioMode.FULL_FLEX.id))
-                    dismissNativeSheetSync()
-                })
-                coverRow.addView(makeTileChip("Mini DPI", settings.coverCutoutMode == CoverCutoutRatioMode.MINI_DESKTOP.id) {
-                    val ok = SafeRollbackWatchdog.applyCoverDpiWithWatchdog(hostContext, coverDisp.displayId, 240)
-                    Toast.makeText(hostContext, if (ok) "Mini DPI 240 (tự hoàn tác 15s)" else "Cần bật ADB Wi-Fi!", Toast.LENGTH_SHORT).show()
-                    dismissNativeSheetSync()
-                })
-                coverRow.addView(makeTileChip("Cứu hộ #0", false) {
-                    InnerScreenRescueBridge.captureInnerDisplayFrameAsync("", "Màn hình trong")
-                    dismissNativeSheetSync()
-                    onRequestCoverHome(coverDisp.displayId)
-                })
-                body.addView(coverRow)
-
-                // Media + Nav + DeX
-                val media = PixdeskNotificationListenerService.mediaSnapshot.value
-                val mediaRow = LinearLayout(dispCtx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(4)
-                    }
-                }
-                mediaRow.addView(makeTileChip("⏮", false) { PixdeskNotificationListenerService.sendMediaAction(hostContext, KeyEvent.KEYCODE_MEDIA_PREVIOUS) })
-                mediaRow.addView(makeTileChip(if (media.isPlaying) "⏸ Nhạc" else "▶ Nhạc", media.isPlaying) {
-                    PixdeskNotificationListenerService.sendMediaAction(hostContext, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                })
-                mediaRow.addView(makeTileChip("⏭", false) { PixdeskNotificationListenerService.sendMediaAction(hostContext, KeyEvent.KEYCODE_MEDIA_NEXT) })
-                mediaRow.addView(makeTileChip("🖥 DeX", true) {
-                    dismissNativeSheetSync()
-                    onRequestDexLaunch()
-                })
-                body.addView(mediaRow)
-
-                // Hàng ưu tiên cao nhất trên app đang chạy: Đóng app này / Ép dừng (Treo) / Về màn hình chính!
-                val closeAppRow = LinearLayout(dispCtx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(4)
-                    }
-                }
-                closeAppRow.addView(makeTileChip("✕ Đóng app này", true) {
-                    dismissNativeSheetSync()
-                    CoverTaskGuard.closeForegroundAppOnCoverAsync(hostContext, coverDisp.displayId, forceStopImmediately = false) { _, msg ->
-                        Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
-                    }
-                })
-                closeAppRow.addView(makeTileChip("⚡ Ép dừng", false) {
-                    dismissNativeSheetSync()
-                    CoverTaskGuard.closeForegroundAppOnCoverAsync(hostContext, coverDisp.displayId, forceStopImmediately = true) { _, msg ->
-                        Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
-                    }
-                })
-                closeAppRow.addView(makeTileChip("● Màn chính", false) {
-                    dismissNativeSheetSync()
-                    CoverTaskGuard.bringCoverLauncherToFront(hostContext, coverDisp.displayId)
-                })
-                body.addView(closeAppRow)
-
-                val navRow = LinearLayout(dispCtx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(4)
-                    }
-                }
-                navRow.addView(makeTileChip("◀ Back", false) {
-                    dismissNativeSheetSync()
-                    FlipControlAccessibilityService.performBack(coverDisp.displayId)
-                })
-                navRow.addView(makeTileChip("▢ Đa nhiệm", false) {
-                    dismissNativeSheetSync()
-                    FlipControlAccessibilityService.performRecents(coverDisp.displayId)
-                })
-                navRow.addView(makeTileChip("📷 Chụp", false) {
-                    dismissNativeSheetSync()
-                    FlipControlAccessibilityService.performTakeScreenshot()
-                })
-                body.addView(navRow)
-            } else {
-                // Thông báo mới nhất ở Nấc 1 (PEEK)
-                PixdeskNotificationListenerService.notifications.value.firstOrNull()?.let { latest ->
-                    body.addView(TextView(dispCtx).apply {
-                        text = "🔔 ${latest.appName}: ${latest.title} — ${latest.text}"
-                        textSize = 9.5f
-                        setTextColor(Color.parseColor("#E2E8F0"))
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(dp(8), dp(6), dp(8), dp(6))
-                        background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#24FFFFFF"))
-                            cornerRadius = dp(12).toFloat()
-                        }
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                            topMargin = dp(4)
-                        }
-                        setOnClickListener { showNativeLiquidGlassSheet(dispCtx, coverDisp, channel, expanded = true) }
-                    })
-                }
-            }
-        }
-
-        scroll.addView(body)
-        card.addView(scroll)
-
-        // Thanh đáy bấm/vuốt đóng hoặc mở rộng
-        val handle = FrameLayout(dispCtx).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(20))
-            addView(
-                View(dispCtx).apply {
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#99FFFFFF"))
-                        cornerRadius = dp(4).toFloat()
-                    }
-                },
-                FrameLayout.LayoutParams(dp(44), dp(4), Gravity.CENTER)
-            )
-            setOnClickListener {
-                if (!expanded) showNativeLiquidGlassSheet(dispCtx, coverDisp, channel, expanded = true)
-                else dismissNativeSheetSync()
-            }
-        }
-        card.addView(handle)
-
-        val dm = DisplayMetrics()
-        runCatching { coverDisp.getRealMetrics(dm) }
-        val screenH = dm.heightPixels.takeIf { it > 0 } ?: 748
-        val cardMaxH = if (expanded) (screenH * 0.90f).toInt() else (screenH * 0.44f).toInt()
-
-        root.addView(
-            card,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, cardMaxH, Gravity.TOP).apply {
-                setMargins(dp(6), dp(4), dp(6), dp(8))
-            }
-        )
-
-        val lpFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-            if (blurAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0
-
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             activeOverlayWindowType,
-            lpFlags,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             windowAnimations = 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                blurBehindRadius = if (blurAllowed) thermal.blurRadiusPx else 0
-            }
         }
 
         runCatching {
             wm.addView(root, lp)
             nativeSheetRoot = root
-            nativeSheetCard = card
-            nativeSheetLp = lp
-            card.translationY = -cardMaxH * 0.35f
+            card.translationY = -screenH * 0.3f
             card.animate().translationY(0f).setDuration(180L).setInterpolator(DecelerateInterpolator()).start()
         }
     }
 
-    private fun buildSliderRow(ctx: Context, title: String, initPct: Int, onChange: (Int) -> Unit): LinearLayout {
-        val density = ctx.resources.displayMetrics.density.coerceAtLeast(1f)
-        fun dp(v: Int) = (v * density).toInt().coerceAtLeast(1)
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(2), dp(8), dp(2))
+    /** [reopen] vẽ lại bảng đã mở hết với ngăn và kiểu hiện nút mới. */
+    internal fun buildNativeSheetCard(
+        ctx: Context,
+        coverDisplayId: Int,
+        channel: PullChannel,
+        expanded: Boolean,
+        showAllTiles: Boolean,
+        reopen: (channel: PullChannel, showAllTiles: Boolean) -> Unit
+    ): View {
+        val cfg = QuickTileOrderStore.config.value
+        val toggle = QuickActionsController.stateFlow.value
+        val settings = AppRepository.settingsFlow.value
+        val notifications = PixdeskNotificationListenerService.notifications.value
+        val ui = SheetViews(ctx, AppllamaTheme.coverPaletteFor(settings))
+
+        val card = ui.column().apply {
+            setPadding(ui.dp(12), ui.dp(6), ui.dp(12), 0)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#20FFFFFF"))
-                cornerRadius = dp(12).toFloat()
+                setColor(ui.palette.surface.copy(alpha = 1f).toArgb())
+                val r = ui.dp(26).toFloat()
+                cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
             }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
-                topMargin = dp(4)
-            }
-            addView(TextView(ctx).apply {
-                text = title
-                textSize = 9.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-            })
-            addView(SeekBar(ctx).apply {
-                max = 100
-                progress = initPct.coerceIn(0, 100)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                        if (fromUser) onChange(progress)
-                    }
-                    override fun onStartTrackingTouch(sb: SeekBar?) {}
-                    override fun onStopTrackingTouch(sb: SeekBar?) {}
-                })
-            })
+            setOnClickListener { /* giữ thao tác chạm bên trong bảng */ }
         }
+
+        val timeText = SimpleDateFormat("HH:mm · EEEE, d/M", Locale("vi", "VN")).format(Date())
+        card.addView(ui.row().apply {
+            minimumHeight = ui.dp(36)
+            addView(ui.text("$timeText · ${toggle.batteryPercent}%", 14f, ui.palette.labelPrimary, medium = true), ui.weighted())
+        })
+
+        if (cfg.pullMode == TopPullMode.SPLIT_PULL) {
+            val showingNotifications = channel == PullChannel.NOTIFICATIONS
+            card.addView(ui.row().apply {
+                addView(ui.pill("Điều khiển", !showingNotifications) { reopen(PullChannel.QUICK_PANEL, showAllTiles) }, ui.weighted())
+                addView(ui.pill("Thông báo", showingNotifications) { reopen(PullChannel.NOTIFICATIONS, showAllTiles) }, ui.weighted())
+            }, ui.below(6))
+        }
+
+        val body = ui.column()
+        body.addView(ui.card {
+            addView(ui.tileRow(appActions(coverDisplayId)))
+        })
+        if (channel == PullChannel.NOTIFICATIONS) {
+            if (notifications.isEmpty()) {
+                body.addView(ui.text("Chưa có thông báo mới", 13f, ui.palette.labelTertiary).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, ui.dp(20), 0, ui.dp(20))
+                })
+            }
+            notifications.take(8).forEach { item -> body.addView(ui.card { addView(ui.notification(item)) }, ui.below(8)) }
+        } else {
+            val ids = if (expanded) cfg.orderedTileIds.filterNot { it in cfg.hiddenTileIds } else cfg.pinnedPeekIds.take(4)
+            val shownIds = if (showAllTiles) ids else ids.take(COMPACT_TILE_COUNT)
+            body.addView(ui.card {
+                shownIds.map { nativeTile(it, toggle, settings, coverDisplayId) }.chunked(4).forEach { addView(ui.tileRow(it), ui.below(4)) }
+                if (ids.size > COMPACT_TILE_COUNT) {
+                    val label = if (showAllTiles) "Thu gọn" else "Xem thêm ${ids.size - COMPACT_TILE_COUNT} nút"
+                    addView(ui.text(label, 13f, ui.palette.accent, medium = true).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(0, ui.dp(8), 0, ui.dp(6))
+                        setOnClickListener { reopen(channel, !showAllTiles) }
+                    })
+                }
+            }, ui.below(8))
+
+            body.addView(ui.card {
+                addView(ui.slider(Icons.Outlined.Brightness6, "Độ sáng", toggle.systemBrightnessFraction, quickActions::setSystemBrightnessFraction))
+                if (expanded) {
+                    addView(ui.slider(Icons.Outlined.VolumeUp, "Âm lượng", toggle.mediaVolumeFraction, quickActions::setMediaVolumeFraction))
+                }
+            }, ui.below(8))
+
+            val media = PixdeskNotificationListenerService.mediaSnapshot.value
+            if (expanded && (media.hasActiveSession || media.isPlaying)) {
+                body.addView(ui.card {
+                    addView(ui.row().apply {
+                        addView(ui.twoLines(media.title, media.artist), ui.weighted())
+                        addView(ui.roundButton(Icons.Outlined.SkipPrevious, "Bài trước") { sendMedia(KeyEvent.KEYCODE_MEDIA_PREVIOUS) })
+                        val playIcon = if (media.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow
+                        addView(ui.roundButton(playIcon, "Phát hoặc dừng") { sendMedia(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) })
+                        addView(ui.roundButton(Icons.Outlined.SkipNext, "Bài tiếp") { sendMedia(KeyEvent.KEYCODE_MEDIA_NEXT) })
+                    })
+                }, ui.below(8))
+            }
+            if (expanded && cfg.pullMode == TopPullMode.UNIFIED && notifications.isNotEmpty()) {
+                body.addView(ui.card {
+                    notifications.take(3).forEach { addView(ui.notification(it), ui.below(4)) }
+                }, ui.below(8))
+            }
+        }
+
+        val scroll = ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(ui.dp(18))
+            addView(body)
+        }
+        val scrollLp = if (expanded) {
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        } else {
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        card.addView(scroll, scrollLp.apply { topMargin = ui.dp(6) })
+
+        card.addView(FrameLayout(ctx).apply {
+            addView(
+                View(ctx).apply { background = ui.rounded(ui.palette.labelTertiary, 2) },
+                FrameLayout.LayoutParams(ui.dp(44), ui.dp(4), Gravity.CENTER)
+            )
+            setOnClickListener { if (expanded) dismissNativeSheetSync() else reopen(channel, false) }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(24)))
+        return card
     }
 
-    private fun resolveNativeTileAction(
-        id: String,
-        toggle: com.flipafk.hub.data.SystemToggleState,
-        settings: com.flipafk.hub.model.PixdeskSettings,
-        coverDispId: Int
-    ): Triple<String, Boolean, () -> Unit> = when (id) {
-        QuickToolId.WIFI.id -> Triple("Wi-Fi", toggle.wifiConnected) { quickActions.toggleWifiDirect(onRefreshed = {}) }
-        QuickToolId.BLUETOOTH.id -> Triple("BT", toggle.bluetoothEnabled) { quickActions.toggleBluetoothDirect(onRefreshed = {}) }
-        QuickToolId.MOBILE_DATA.id -> Triple("4G/5G", toggle.mobileDataConnected) { quickActions.toggleMobileDataDirect(onRefreshed = {}) }
-        QuickToolId.HOTSPOT.id -> Triple("Phát WF", toggle.hotspotEnabled) { quickActions.toggleHotspotDirect(onRefreshed = {}) }
-        QuickToolId.DND.id -> Triple("K.phiền", toggle.dndEnabled) { quickActions.toggleDnd() }
-        QuickToolId.FLASHLIGHT.id -> Triple("Đèn pin", toggle.flashlightOn) { quickActions.toggleFlashlight() }
-        QuickToolId.AUTO_ROTATE.id -> Triple("Tự xoay", settings.coverAutoRotateEnabled) {
-            val next = !settings.coverAutoRotateEnabled
-            quickActions.setAutoRotateDirect(next)
-        }
-        QuickToolId.SOUND.id -> Triple("Âm thanh", toggle.ringerMode != AudioManager.RINGER_MODE_SILENT) { quickActions.cycleSoundMode() }
-        QuickToolId.POWER_SAVE.id -> Triple("Pin", toggle.powerSaveEnabled) { quickActions.togglePowerSavingDirect(onRefreshed = {}) }
-        QuickToolId.LOCATION.id -> Triple("Vị trí", toggle.locationEnabled) { quickActions.toggleLocationDirect(onRefreshed = {}) }
-        QuickToolId.NFC.id -> Triple("NFC", toggle.nfcEnabled) { quickActions.toggleNfcDirect(onRefreshed = {}) }
-        QuickToolId.DARK_MODE.id -> Triple("Tối", toggle.darkModeEnabled) { quickActions.toggleDarkModeDirect(onRefreshed = {}) }
-        QuickToolId.LILY_AI.id -> Triple("✦ Alily", true) { dismissNativeSheetSync(); onRequestAlilyVoice(coverDispId) }
-        QuickToolId.DEX_TV_CAST.id -> Triple("DeX", false) { dismissNativeSheetSync(); onRequestDexLaunch() }
-        QuickToolId.FLOATING_KB.id -> Triple("Phím ảo", FlipControlAccessibilityService.isFloatingKeyboardActive) {
+    private fun sendMedia(keyCode: Int) {
+        PixdeskNotificationListenerService.sendMediaAction(hostContext, keyCode)
+    }
+
+    private fun appActions(coverDisplayId: Int): List<NativeTile> = listOf(
+        NativeTile("Quay lại", Icons.AutoMirrored.Outlined.ArrowBack) {
             dismissNativeSheetSync()
-            FlipControlAccessibilityService.toggleFloatingKeyboard(coverDispId)
+            FlipControlAccessibilityService.performBack(coverDisplayId)
+        },
+        NativeTile("Màn chính", Icons.Outlined.Home) {
+            dismissNativeSheetSync()
+            FlipControlAccessibilityService.performHome()
+            CoverTaskGuard.bringCoverLauncherToFront(hostContext, coverDisplayId)
+        },
+        NativeTile("Đa nhiệm", Icons.Outlined.ViewCarousel) {
+            dismissNativeSheetSync()
+            FlipControlAccessibilityService.performRecents(coverDisplayId)
+        },
+        NativeTile("Đóng app", Icons.Outlined.Close) {
+            dismissNativeSheetSync()
+            CoverTaskGuard.closeForegroundAppOnCoverAsync(hostContext, coverDisplayId, forceStopImmediately = true) { _, msg ->
+                Toast.makeText(hostContext, msg, Toast.LENGTH_SHORT).show()
+            }
         }
-        QuickToolId.INNER_LOCK.id -> Triple("Khóa #0", settings.deadInnerScreenLockEnabled) {
+    )
+
+    private fun nativeTile(id: String, toggle: SystemToggleState, settings: PixdeskSettings, coverDispId: Int): NativeTile = when (id) {
+        QuickToolId.WIFI.id -> toggleTile("Wi-Fi", Icons.Outlined.Wifi, toggle.wifiConnected) { quickActions.toggleWifiDirect(onRefreshed = {}) }
+        QuickToolId.BLUETOOTH.id -> toggleTile("Bluetooth", Icons.Outlined.Bluetooth, toggle.bluetoothEnabled) { quickActions.toggleBluetoothDirect(onRefreshed = {}) }
+        QuickToolId.MOBILE_DATA.id -> toggleTile("Dữ liệu", Icons.Outlined.SwapVert, toggle.mobileDataConnected) { quickActions.toggleMobileDataDirect(onRefreshed = {}) }
+        QuickToolId.HOTSPOT.id -> toggleTile("Điểm phát", Icons.Outlined.WifiTethering, toggle.hotspotEnabled) { quickActions.toggleHotspotDirect(onRefreshed = {}) }
+        QuickToolId.DND.id -> toggleTile("Không phiền", Icons.Outlined.DoNotDisturbOn, toggle.dndEnabled) { quickActions.toggleDnd() }
+        QuickToolId.FLASHLIGHT.id -> toggleTile("Đèn pin", Icons.Outlined.FlashlightOn, toggle.flashlightOn) { quickActions.toggleFlashlight() }
+        QuickToolId.AUTO_ROTATE.id -> toggleTile("Tự xoay", Icons.Outlined.ScreenRotation, settings.coverAutoRotateEnabled) {
+            quickActions.setAutoRotateDirect(!settings.coverAutoRotateEnabled)
+        }
+        QuickToolId.SOUND.id -> toggleTile("Âm thanh", Icons.Outlined.VolumeUp, toggle.ringerMode != AudioManager.RINGER_MODE_SILENT) { quickActions.cycleSoundMode() }
+        QuickToolId.POWER_SAVE.id -> toggleTile("Tiết kiệm pin", Icons.Outlined.BatterySaver, toggle.powerSaveEnabled) { quickActions.togglePowerSavingDirect(onRefreshed = {}) }
+        QuickToolId.LOCATION.id -> toggleTile("Vị trí", Icons.Outlined.LocationOn, toggle.locationEnabled) { quickActions.toggleLocationDirect(onRefreshed = {}) }
+        QuickToolId.NFC.id -> toggleTile("NFC", Icons.Outlined.Nfc, toggle.nfcEnabled) { quickActions.toggleNfcDirect(onRefreshed = {}) }
+        QuickToolId.DARK_MODE.id -> toggleTile("Chế độ tối", Icons.Outlined.DarkMode, toggle.darkModeEnabled) { quickActions.toggleDarkModeDirect(onRefreshed = {}) }
+        QuickToolId.LILY_AI.id -> closingTile("Lily AI", Icons.Outlined.AutoAwesome) { onRequestAlilyVoice(coverDispId) }
+        QuickToolId.DEX_TV_CAST.id -> closingTile("DeX và TV", Icons.Outlined.CastConnected, onRequestDexLaunch)
+        QuickToolId.FLOATING_KB.id -> closingTile("Bàn phím", Icons.Outlined.Keyboard) { FlipControlAccessibilityService.toggleFloatingKeyboard(coverDispId) }
+        QuickToolId.INNER_LOCK.id -> toggleTile("Khoá màn trong", Icons.Outlined.DoNotTouch, settings.deadInnerScreenLockEnabled) {
             if (settings.deadInnerScreenLockEnabled || settings.innerTouchLocked) {
                 DeviceFoldStateMachine.setManualInnerBrokenLock(false)
                 appRepository.savePixdeskSettings(settings.copy(deadInnerScreenLockEnabled = false, innerTouchLocked = false))
                 FlipControlAccessibilityService.syncCoverConfig()
                 DeviceFoldStateMachine.dispatchRestoreInnerImmediately("pulldown_unlock")
-                Toast.makeText(hostContext, "Đã mở khóa màn hình trong hoàn toàn!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(hostContext, "Đã mở khoá màn trong", Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(
-                    hostContext,
-                    "Để bật Khóa màn trong hỏng, hãy mở Tổng quan → Full Cover OS (xác nhận 2 bước).",
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(hostContext, "Bật trong Pixdesk: Cài đặt, mục Quyền và cứu hộ", Toast.LENGTH_LONG).show()
             }
         }
-        QuickToolId.SCREENSHOT.id -> Triple("Chụp", false) { dismissNativeSheetSync(); FlipControlAccessibilityService.performTakeScreenshot() }
-        QuickToolId.LOCK_SCREEN.id -> Triple("Tắt màn", false) { dismissNativeSheetSync(); FlipControlAccessibilityService.performLockScreen() }
-        else -> Triple(id.take(7), false) { dismissNativeSheetSync(); onRequestCoverHome(coverDispId) }
+        QuickToolId.SCREENSHOT.id -> closingTile("Chụp hình", Icons.Outlined.Screenshot) { FlipControlAccessibilityService.performTakeScreenshot() }
+        QuickToolId.LOCK_SCREEN.id -> closingTile("Tắt màn", Icons.Outlined.PowerSettingsNew) { FlipControlAccessibilityService.performLockScreen() }
+        QuickToolId.DRIVING_MODE.id -> closingTile("Lái xe", Icons.Outlined.DirectionsCar) {
+            FeatureRequests.open(PixdeskFeature.DRIVING, onCover = true)
+            onRequestCoverHome(coverDispId)
+        }
+        QuickToolId.WIRELESS_ADB.id -> closingTile("Gỡ lỗi Wi-Fi", Icons.Outlined.WifiLock) { onRequestCoverHome(coverDispId) }
+        else -> closingTile("Pixdesk", Icons.Outlined.Apps) { onRequestCoverHome(coverDispId) }
+    }
+
+    private fun toggleTile(label: String, icon: ImageVector, active: Boolean, onClick: () -> Unit) = NativeTile(label, icon, active) {
+        onClick()
+        quickActions.refreshNowAsync()
+    }
+
+    private fun closingTile(label: String, icon: ImageVector, onClick: () -> Unit) = NativeTile(label, icon) {
+        dismissNativeSheetSync()
+        onClick()
     }
 
     private fun dismissNativeSheetSync() {
         val root = nativeSheetRoot ?: return
         nativeSheetRoot = null
-        nativeSheetCard = null
-        nativeSheetLp = null
         runCatching { coverWm?.removeViewImmediate(root) }
     }
 
