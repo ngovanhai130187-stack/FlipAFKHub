@@ -345,7 +345,7 @@ class CoverWorkspaceService : Service() {
                         dexb.toggleDesktop(extId)
                     } else {
                         val openIntent = Intent(this, MainActivity::class.java).apply {
-                            action = MainActivity.ACTION_OPEN_DEXB_PANEL
+                            setAction(MainActivity.ACTION_OPEN_DEXB_PANEL)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         }
                         startActivity(openIntent)
