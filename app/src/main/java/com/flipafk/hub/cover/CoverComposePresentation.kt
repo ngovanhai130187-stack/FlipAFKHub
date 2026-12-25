@@ -36,6 +36,7 @@ import com.flipafk.hub.data.SystemAutoRotate
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
+import com.flipafk.hub.ui.cover.useRotationAwareFling
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -127,6 +128,7 @@ class CoverComposePresentation(
         val displayCtx = hostContext.createDisplayContext(coverDisplay)
         val profile = DisplayProfile.from(displayCtx, displayCtx.resources.configuration)
 
+        useRotationAwareFling()
         val composeView = ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setViewTreeLifecycleOwner(this@CoverComposePresentation)

@@ -28,10 +28,13 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Gọi một chạm cho số quen trên màn lái xe; chưa cấp thì chỉ mở bàn phím quay số -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- Cho phép liệt kê toàn bộ ứng dụng có Launcher, One UI Launcher, Shizuku & bộ đọc giọng nói tiếng Việt (TTS) -->
     <queries>
@@ -84,6 +87,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- Giữ MainActivity là màn chính của gói khi có thêm biểu tượng "Lái xe" -->
+                <category android:name="android.intent.category.INFO" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
@@ -115,6 +120,22 @@
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode" />
+
+        <!-- Màn lái xe cho DeX, có biểu tượng riêng để mở được từ danh sách ứng dụng của Samsung DeX -->
+        <activity
+            android:name=".driving.DexDrivingActivity"
+            android:exported="true"
+            android:label="Lái xe"
+            android:launchMode="singleTask"
+            android:taskAffinity=".dex_driving"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Pixdesk.Fullscreen"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <!-- ContentProvider nhận Binder đặc quyền UID 2000 từ DexB Personal 2.0 (WirelessShellBootstrap) -->
         <provider

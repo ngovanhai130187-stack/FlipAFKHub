@@ -447,17 +447,27 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         return if (sideways) size.height to size.width else size.width to size.height
     }
 
-    private fun systemDesktopDpi(): Int = DesktopDumps.desktopDpi(
-        runCatching {
-            runShell(arrayOf("/system/bin/settings", "get", "global", "screen_zoom_on_external_desktop_display"))
-        }.getOrNull()
-    )
+    private fun automaticDpi(displayId: Int): Int {
+        val size = physicalSize(displayId)
+        return DesktopDumps.desktopDpi(
+            runCatching {
+                runShell(arrayOf("/system/bin/settings", "get", "global", "screen_zoom_on_external_desktop_display"))
+            }.getOrNull(),
+            minOf(size.width, size.height),
+            wirelessTv = isWirelessDisplay(displayId)
+        )
+    }
+
+    private fun isWirelessDisplay(displayId: Int): Boolean = runCatching {
+        runShell(arrayOf("/system/bin/cmd", "display", "get-displays", "--type", "WIFI", "--ids-only"))
+            .split(Regex("\\s+")).contains(displayId.toString())
+    }.getOrDefault(false)
 
     /** Đường 1: biến chính màn rời thành màn desktop. Không thành công thì trả màn rời về như cũ. */
     private fun openDirect(displayId: Int) {
         val id = displayId.toString()
         val size = physicalSize(displayId)
-        tryShell("/system/bin/wm", "density", systemDesktopDpi().toString(), "-d", id)
+        tryShell("/system/bin/wm", "density", automaticDpi(displayId).toString(), "-d", id)
         if (size.scaled) tryShell("/system/bin/wm", "size", "${size.width}x${size.height}", "-d", id)
         val home = if (enableSystemDecors(displayId)) {
             tryShell("/system/bin/wm", "set-display-windowing-mode", "-d", id, "0")
@@ -498,7 +508,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             null
         } ?: return "${ShellDesktopProtocol.PRESENTATION_REQUIRED_PREFIX}:no_layer"
         layerWindow = layer
-        return startVirtualDesktop(displayId, layer.surface, width, height, systemDesktopDpi())
+        return startVirtualDesktop(displayId, layer.surface, width, height, automaticDpi(displayId))
     }
 
     @Synchronized
@@ -597,6 +607,50 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         )
     }
 
+    // Con trỏ có khóa riêng: di chuột không được chờ các lệnh mở/đóng DeX đang giữ khóa của dịch vụ.
+    private val cursorLock = Any()
+    private var cursor: OutputCursor? = null
+
+    override fun setPointerVisible(visible: Boolean, scale: Float): String = synchronized(cursorLock) {
+        val outputId = if (virtualDisplay != null) virtualOutputId else directOutputId
+        releaseCursor()
+        when {
+            !visible -> ""
+            outputId <= 0 -> "One UI Desktop chưa chạy."
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> "Bản Android này chưa vẽ được con trỏ riêng."
+            else -> try {
+                cursor = OutputCursor(outputId, scale).also { it.moveTo(0.5f, 0.5f, desktopContentSize()) }
+                log.add("Đã hiện con trỏ trên màn #$outputId.")
+                ""
+            } catch (e: Exception) {
+                releaseCursor()
+                log.add("Không vẽ được con trỏ: ${describe(e)}")
+                describe(e)
+            }
+        }
+    }
+
+    private fun desktopContentSize(): Pair<Int, Int>? = virtualSize?.let { it.first to it.second }
+
+    private fun releaseCursor() = synchronized(cursorLock) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { cursor?.release() }
+        cursor = null
+    }
+
+    override fun listTasks(): String =
+        runCatching { DesktopTask.encode(windowOrchestrator?.appTasks().orEmpty()) }.getOrElse {
+            Log.w(TAG, "Cannot list desktop tasks", it)
+            ""
+        }
+
+    override fun runTaskAction(taskId: Int, action: Int): String = try {
+        val wanted = DesktopTaskAction.fromCode(action) ?: throw IllegalArgumentException("Thao tác $action không hỗ trợ.")
+        windowOrchestrator?.runTaskAction(taskId, wanted) ?: "One UI Desktop chưa chạy."
+    } catch (e: Exception) {
+        log.add("Thao tác cửa sổ $action thất bại: ${describe(e)}")
+        "Không làm được: ${describe(e)}"
+    }
+
     /** Màn ảo luôn mở khóa nên phải gỡ hình khỏi màn rời khi điện thoại khóa. */
     private fun startWatcher() {
         val layer = layerWindow ?: return
@@ -606,13 +660,16 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         watcher = executor
         executor.scheduleWithFixedDelay({
             runCatching {
-                layer.setVisible(!keyguard.isDeviceLocked)
+                val unlocked = !keyguard.isDeviceLocked
+                layer.setVisible(unlocked)
+                synchronized(cursorLock) { cursor?.setVisible(unlocked) }
                 layer.refreshPlacement()
             }.onFailure { Log.w(TAG, "Layer watcher", it) }
         }, 0L, 500L, TimeUnit.MILLISECONDS)
     }
 
     private fun closeLayer() {
+        releaseCursor()
         watcher?.shutdown()
         runCatching { watcher?.awaitTermination(1L, TimeUnit.SECONDS) }
         watcher = null
@@ -644,6 +701,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         runCatching { setPhoneScreenOff(false) }
         releaseInputAndWindowHooks()
         releaseWakeLock()
+        releaseCursor()
         directOutputId = -1
         resetDirectDisplay(displayId)
         log.add("Đã trả màn #$displayId về phản chiếu.")
@@ -744,19 +802,20 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             if (vd != null) {
                 // Lớp hình có kích thước cố định nên chỉ đổi mật độ; dpi = 0 nghĩa là về mặc định của DeX.
                 val (currentWidth, currentHeight, _) = virtualSize ?: return "Lỗi: Màn ảo chưa sẵn sàng."
-                val newDpi = dpi.takeIf { it > 0 } ?: systemDesktopDpi()
+                val newDpi = if (dpi > 0) {
+                    DesktopDumps.scaledDpi(dpi, minOf(currentWidth, currentHeight))
+                } else {
+                    automaticDpi(virtualOutputId)
+                }
                 vd.resize(currentWidth, currentHeight, newDpi)
                 virtualSize = Triple(currentWidth, currentHeight, newDpi)
                 return "Đã áp dụng ${newDpi}dpi cho desktop."
             }
-            if (width <= 0 || height <= 0 || dpi <= 0) {
-                runCatching { runShell(arrayOf("/system/bin/wm", "size", "reset", "-d", targetId.toString())) }
-                runCatching { runShell(arrayOf("/system/bin/wm", "density", "reset", "-d", targetId.toString())) }
-                return "Đã đặt lại tỉ lệ gốc cho màn hình #$targetId."
-            }
-            runShell(arrayOf("/system/bin/wm", "size", "${width}x$height", "-d", targetId.toString()))
-            runShell(arrayOf("/system/bin/wm", "density", dpi.toString(), "-d", targetId.toString()))
-            "Đã áp dụng ${width}×$height @ ${dpi}dpi trên màn hình #$targetId."
+            // Khổ desktop đã chọn lúc mở (tối đa 1080 dòng) nên ở đây chỉ đổi mật độ, để icon không bị nhỏ đi trên màn 4K.
+            val size = physicalSize(targetId)
+            val newDpi = if (dpi > 0) DesktopDumps.scaledDpi(dpi, minOf(size.width, size.height)) else automaticDpi(targetId)
+            runShell(arrayOf("/system/bin/wm", "density", newDpi.toString(), "-d", targetId.toString()))
+            "Đã áp dụng ${newDpi}dpi trên màn hình #$targetId."
         } catch (e: Exception) {
             failMessage(e)
         }
@@ -797,6 +856,9 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     override fun sendPointer(kind: Int, xNorm: Float, yNorm: Float, scrollX: Float, scrollY: Float): String =
         remoteCommand {
             val action = RemoteInputKind.fromCode(kind) ?: throw IllegalArgumentException("Thao tác $kind không hỗ trợ.")
+            synchronized(cursorLock) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) cursor?.moveTo(xNorm, yNorm, desktopContentSize())
+            }
             inputInjector.pointer(requireDesktopDisplay(), action, xNorm, yNorm, scrollX, scrollY)
         }
 

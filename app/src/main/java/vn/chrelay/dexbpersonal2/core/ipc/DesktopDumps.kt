@@ -14,6 +14,8 @@ object DesktopDumps {
     /** Từ One UI 8.5, DisplayManager của Samsung chỉ cho màn rời phản chiếu nên desktop phải chạy trên màn ảo. */
     const val ONE_UI_MIRROR_ONLY = 80_500
     const val DEX_DPI = 160
+    const val TV_DPI = 200
+    private const val MIN_DPI = 100
     private const val DEX_MAX_LINES = 1080
 
     private val ACTIVITY_REGEX = Regex("""ActivityRecord\{\S+ u\d+ ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)""")
@@ -104,8 +106,18 @@ object DesktopDumps {
         )
     }
 
-    /** Mật độ Samsung lưu cho desktop ngoài; ngoài khoảng hợp lý thì dùng 160 như DeX mặc định. */
-    fun desktopDpi(setting: String?): Int = setting?.trim()?.toIntOrNull()?.takeIf { it in 120..320 } ?: DEX_DPI
+    /**
+     * Mật độ của desktop cao [shortSide] dòng. Lấy mức thu phóng Samsung lưu cho màn ngoài (mặc định 160, TV xem từ xa
+     * thì 200) rồi co theo số dòng, để icon và chữ chiếm cùng một phần màn hình trên màn 720p, 900p và 1080p.
+     */
+    fun desktopDpi(setting: String?, shortSide: Int = DEX_MAX_LINES, wirelessTv: Boolean = false): Int {
+        val base = setting?.trim()?.toIntOrNull()?.takeIf { it in 120..320 } ?: if (wirelessTv) TV_DPI else DEX_DPI
+        return (base * shortSide.coerceAtMost(DEX_MAX_LINES) / DEX_MAX_LINES).coerceAtLeast(MIN_DPI)
+    }
+
+    /** Mật độ người dùng chọn, tính cho màn 1080 dòng, đổi sang màn cao [shortSide] dòng. */
+    fun scaledDpi(chosen: Int, shortSide: Int): Int =
+        (chosen * shortSide.coerceAtMost(DEX_MAX_LINES) / DEX_MAX_LINES).coerceAtLeast(MIN_DPI)
 
     fun oneUiName(version: Int): String =
         if (version <= 0) "không rõ" else "${version / 10_000}.${version / 100 % 100}"

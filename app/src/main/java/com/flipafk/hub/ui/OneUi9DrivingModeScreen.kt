@@ -91,6 +91,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.driving.DexDrivingLauncher
+import com.flipafk.hub.driving.DrivingCopilot
 import com.flipafk.hub.driving.DrivingHudOverlayController
 import com.flipafk.hub.driving.DrivingMapStyle
 import com.flipafk.hub.driving.DrivingMapTileCache
@@ -216,6 +218,7 @@ fun OneUi9DrivingModeScreen(
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var destinationInput by remember { mutableStateOf("") }
     var btCarConnected by remember { mutableStateOf(isBluetoothAudioConnected(context)) }
+    var dexRunning by remember { mutableStateOf(DexDrivingLauncher.isDexRunning) }
     var showPlacesDialog by remember { mutableStateOf(false) }
     var drivingTab by remember { mutableIntStateOf(0) } // 0 = Bản đồ & Lộ trình, 1 = Biển báo & Đèn, 2 = Nhạc & Nhanh
     var mapZoomFloat by remember { mutableFloatStateOf(16.5f) }
@@ -399,7 +402,7 @@ fun OneUi9DrivingModeScreen(
                         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pixdesk_drive_${now}")
                     }
                 }
-            } else if (voiceEnabled) {
+            } else if (voiceEnabled && !DrivingCopilot.isActive) {
                 // Chống nói dồn/cắt ngang câu đang đọc: tối thiểu 6.5 giây giữa các cảnh báo tự động thường!
                 val engine = ttsEngine
                 if (engine != null && ttsReady && !isSpeaking && (now - lastAutoVoiceSpokenMs) >= 6_500L) {
@@ -417,7 +420,7 @@ fun OneUi9DrivingModeScreen(
     val speakCriticalSafety: (String) -> Unit = remember(ttsEngine, ttsReady, voiceEnabled, voiceRate) {
         { text ->
             val now = System.currentTimeMillis()
-            if (voiceEnabled && (now - lastAutoVoiceSpokenMs) >= 3_200L) {
+            if (voiceEnabled && !DrivingCopilot.isActive && (now - lastAutoVoiceSpokenMs) >= 3_200L) {
                 lastSpokenText = text
                 lastAutoVoiceSpokenMs = now
                 val engine = ttsEngine
@@ -681,6 +684,7 @@ fun OneUi9DrivingModeScreen(
             while (true) {
                 nowMillis = System.currentTimeMillis()
                 btCarConnected = isBluetoothAudioConnected(context)
+                dexRunning = DexDrivingLauncher.isDexRunning
                 hasLocationPermission = hasFineOrCoarseLocationPermission(context)
                 isLocationServiceEnabled = isDeviceLocationEnabled(context)
                 if (hasLocationPermission && !gpsActive) gpsActive = true
@@ -988,6 +992,22 @@ fun OneUi9DrivingModeScreen(
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text("Bật ngay", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+            }
+
+            // Mở màn lái xe riêng trên màn rời khi DeX đang chạy
+            if (targetDisplayId == Display.DEFAULT_DISPLAY && dexRunning) {
+                item(key = "open_on_dex") {
+                    DrivingBottomActionBtn(
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Outlined.DesktopWindows,
+                        label = "Mở lái xe trên màn rời",
+                        bg = Color(0xFF1A73E8)
+                    ) {
+                        DexDrivingLauncher.open(context) { error ->
+                            Toast.makeText(context, error ?: "Đã mở lái xe trên màn rời", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -3064,228 +3084,25 @@ private fun LiveDrivingMapCard(
                 }
         ) {
             // 1. CANVAS BẢN ĐỒ GOOGLE MAPS RETINA (MƯỢT MÀ ZOOM 5..19.5 + TỰ ĐIỀN Ô CHA + VỊ TRÍ THẬT + GHIM ĐỎ!)
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        if (is3dPerspective) {
-                            rotationX = 24f
-                            cameraDistance = 14f * density
-                            scaleX = 1.15f
-                            scaleY = 1.15f
-                        }
-                    }
-            ) {
-                @Suppress("UNUSED_VARIABLE")
-                val _tick = tileTick
-                val w = size.width
-                val h = size.height
-                val anchor = Offset(w / 2f, if (followMyLocation && is3dPerspective) h * 0.64f else h * 0.50f)
-
-                val intZoom = floor(cameraZoom).toInt().coerceIn(5, 19)
-                val zoomScale = 2.0.pow((cameraZoom - intZoom).toDouble()).toFloat()
-                val tileSizePx = 256f * zoomScale
-
-                val (camTileX, camTileY) = DrivingMapTileCache.latLonToTileFloat(cameraLat, cameraLon, intZoom)
-                val baseX = floor(camTileX).toInt()
-                val baseY = floor(camTileY).toInt()
-                val colsHalf = ((w / tileSizePx).toInt() / 2 + 2).coerceIn(2, 5)
-                val rowsHalf = ((h / tileSizePx).toInt() / 2 + 2).coerceIn(2, 5)
-
-                // Nền bản đồ Google Maps nhẹ nhàng khi chờ mạng
-                drawRect(color = if (isDarkCanvas) Color(0xFF0E1726) else Color(0xFFEAECE8))
-
-                fun latLonToMap(lat: Double, lon: Double): Offset {
-                    val (tx, ty) = DrivingMapTileCache.latLonToTileFloat(lat, lon, intZoom)
-                    return Offset(
-                        x = anchor.x + ((tx - camTileX) * tileSizePx).toFloat(),
-                        y = anchor.y + ((ty - camTileY) * tileSizePx).toFloat()
-                    )
-                }
-
-                rotate(degrees = mapRotation, pivot = anchor) {
-                    val maxTile = 1 shl intZoom
-                    for (dx in -colsHalf..colsHalf) {
-                        for (dy in -rowsHalf..rowsHalf) {
-                            val tx = baseX + dx
-                            val ty = baseY + dy
-                            if (ty < 0 || ty >= maxTile) continue
-                            val drawX = anchor.x + ((tx - camTileX) * tileSizePx).toFloat()
-                            val drawY = anchor.y + ((ty - camTileY) * tileSizePx).toFloat()
-                            val dstOff = IntOffset(drawX.roundToInt(), drawY.roundToInt())
-                            val dstSz = IntSize(tileSizePx.roundToInt() + 1, tileSizePx.roundToInt() + 1)
-
-                            val bmp = DrivingMapTileCache.getTileOrFetch(intZoom, tx, ty, mapStyle)
-                            if (bmp != null) {
-                                drawImage(
-                                    image = bmp.asImageBitmap(),
-                                    dstOffset = dstOff,
-                                    dstSize = dstSz
-                                )
-                            } else if (intZoom > 5) {
-                                // Tự động vẽ 1/4 ô cha đã lưu cache để zoom/kéo không bao giờ thấy ô trắng!
-                                val wrappedX = ((tx % maxTile) + maxTile) % maxTile
-                                val parentBmp = DrivingMapTileCache.peekCachedTile(intZoom - 1, wrappedX shr 1, ty shr 1, mapStyle)
-                                if (parentBmp != null) {
-                                    val halfW = parentBmp.width / 2
-                                    val halfH = parentBmp.height / 2
-                                    val srcX = if ((wrappedX and 1) == 1) halfW else 0
-                                    val srcY = if ((ty and 1) == 1) halfH else 0
-                                    drawImage(
-                                        image = parentBmp.asImageBitmap(),
-                                        srcOffset = IntOffset(srcX, srcY),
-                                        srcSize = IntSize(halfW, halfH),
-                                        dstOffset = dstOff,
-                                        dstSize = dstSz
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Đường lộ trình xanh chuẩn Google Maps (#1967D2 viền ngoài + #4285F4 lõi xanh)
-                    val poly = navState.routePolyline
-                    if (poly.size >= 2) {
-                        val routePath = Path()
-                        poly.forEachIndexed { i, pt ->
-                            val off = latLonToMap(pt.lat, pt.lon)
-                            if (i == 0) routePath.moveTo(off.x, off.y) else routePath.lineTo(off.x, off.y)
-                        }
-                        drawPath(
-                            path = routePath,
-                            color = Color(0xFF1967D2),
-                            style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                        drawPath(
-                            path = routePath,
-                            color = Color(0xFF4285F4),
-                            style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-
-                        // Điểm xuất phát đầu tuyến
-                        val startOff = latLonToMap(poly.first().lat, poly.first().lon)
-                        drawCircle(Color(0xFF1967D2), radius = 7.5f, center = startOff)
-                        drawCircle(Color.White, radius = 4.5f, center = startOff)
-
-                        // Chấm trắng viền xanh tại điểm ngoặt kế tiếp
-                        navState.nextStep?.let { ns ->
-                            val turnPt = latLonToMap(ns.maneuverLat, ns.maneuverLon)
-                            drawCircle(Color(0xFF0F9D58), radius = 9.5f, center = turnPt)
-                            drawCircle(Color.White, radius = 5.5f, center = turnPt)
-                        }
-                    }
-
-                    // Ghim Camera phạt nguội, Đèn xanh đèn đỏ & Biển báo thực tế (phân biệt màu sắc chuẩn QCVN VN!)
-                    radarState.nearbyPoints.forEach { hazard ->
-                        val pt = latLonToMap(hazard.lat, hazard.lon)
-                        rotate(degrees = -mapRotation, pivot = pt) {
-                            when (hazard.type) {
-                                TrafficHazardType.TRAFFIC_LIGHT -> {
-                                    // Cụm đèn xanh đèn đỏ 3 bóng mini sắc nét trên bản đồ
-                                    drawRoundRect(
-                                        color = Color(0xFF0F172A),
-                                        topLeft = Offset(pt.x - 6f, pt.y - 13f),
-                                        size = Size(12f, 26f),
-                                        cornerRadius = CornerRadius(5f, 5f)
-                                    )
-                                    drawRoundRect(
-                                        color = Color.White,
-                                        topLeft = Offset(pt.x - 6f, pt.y - 13f),
-                                        size = Size(12f, 26f),
-                                        cornerRadius = CornerRadius(5f, 5f),
-                                        style = Stroke(1.6f)
-                                    )
-                                    drawCircle(Color(0xFFEF4444), 2.7f, Offset(pt.x, pt.y - 7.2f))
-                                    drawCircle(Color(0xFFFACC15), 2.7f, Offset(pt.x, pt.y))
-                                    drawCircle(Color(0xFF22C55E), 2.7f, Offset(pt.x, pt.y + 7.2f))
-                                }
-                                TrafficHazardType.SPEED_CAMERA -> {
-                                    drawCircle(Color(0x40EF4444), radius = 15f, center = pt)
-                                    drawCircle(Color.White, radius = 10.5f, center = pt)
-                                    drawCircle(Color(0xFFDC2626), radius = 8f, center = pt)
-                                    drawCircle(Color.White, radius = 3.2f, center = pt)
-                                }
-                                TrafficHazardType.NO_CARS,
-                                TrafficHazardType.NO_MOTORBIKES,
-                                TrafficHazardType.NO_TRUCKS,
-                                TrafficHazardType.HEIGHT_WEIGHT_LIMIT,
-                                TrafficHazardType.NO_OVERTAKING,
-                                TrafficHazardType.NO_STOP_PARK,
-                                TrafficHazardType.NO_PARKING,
-                                TrafficHazardType.NO_ENTRY,
-                                TrafficHazardType.NO_LEFT_TURN,
-                                TrafficHazardType.NO_UTURN,
-                                TrafficHazardType.STOP_SIGN -> {
-                                    // Biển cấm viền đỏ chuẩn Việt Nam
-                                    drawCircle(Color.White, radius = 11f, center = pt)
-                                    drawCircle(
-                                        if (hazard.type == TrafficHazardType.NO_STOP_PARK || hazard.type == TrafficHazardType.NO_PARKING) Color(0xFF1D4ED8)
-                                        else Color.White,
-                                        radius = 8.5f,
-                                        center = pt
-                                    )
-                                    drawCircle(Color(0xFFDC2626), radius = 8.2f, center = pt, style = Stroke(2.8f))
-                                    drawLine(Color(0xFFDC2626), Offset(pt.x - 5.5f, pt.y - 5.5f), Offset(pt.x + 5.5f, pt.y + 5.5f), strokeWidth = 2.4f)
-                                    if (hazard.type == TrafficHazardType.NO_STOP_PARK) {
-                                        drawLine(Color(0xFFDC2626), Offset(pt.x + 5.5f, pt.y - 5.5f), Offset(pt.x - 5.5f, pt.y + 5.5f), strokeWidth = 2.4f)
-                                    }
-                                }
-                                TrafficHazardType.SCHOOL_ZONE,
-                                TrafficHazardType.PEDESTRIAN_CROSSING,
-                                TrafficHazardType.RAILWAY_CROSSING,
-                                TrafficHazardType.SPEED_BUMP,
-                                TrafficHazardType.SHARP_TURN,
-                                TrafficHazardType.STEEP_DESCENT,
-                                TrafficHazardType.GIVE_WAY -> {
-                                    // Biển nguy hiểm tam giác vàng viền đỏ chuẩn Việt Nam
-                                    val tri = Path().apply {
-                                        moveTo(pt.x, pt.y - 11f)
-                                        lineTo(pt.x + 11f, pt.y + 9f)
-                                        lineTo(pt.x - 11f, pt.y + 9f)
-                                        close()
-                                    }
-                                    drawPath(tri, color = Color(0xFFFACC15))
-                                    drawPath(tri, color = Color(0xFFDC2626), style = Stroke(2.5f, join = StrokeJoin.Round))
-                                }
-                                else -> {
-                                    drawCircle(Color.White, radius = 9.5f, center = pt)
-                                    drawCircle(Color(0xFF1A73E8), radius = 6.8f, center = pt)
-                                    drawCircle(Color.White, radius = 2.5f, center = pt)
-                                }
-                            }
-                        }
-                    }
-
-                    // Phương tiện 3D chibi ngộ nghĩnh xoay mượt theo hướng di chuyển ngay trên bản đồ thực tế!
-                    val userPos = latLonToMap(liveUserLat, liveUserLon)
-                    if (hasRealLocationFix || navState.isDemoSimulating) {
-                        drawCute3dVehicleOnMap(
-                            center = userPos,
-                            headingDeg = smoothHeading,
-                            vehicleType = vehicleType,
-                            pulseScale = radarPulse
-                        )
-                    }
-
-                    // Ghim giọt nước đỏ Google Maps tại ĐIỂM ĐẾN lộ trình (luôn đứng thẳng!)
-                    if (navState.isRouteActive && navState.destinationLat != 0.0) {
-                        val destOff = latLonToMap(navState.destinationLat, navState.destinationLon)
-                        rotate(degrees = -mapRotation, pivot = destOff) {
-                            drawGoogleMapsRedPin(tip = destOff, scale = 1.08f)
-                        }
-                    }
-
-                    // Ghim giọt nước đỏ Google Maps khi người dùng nhấn giữ chọn bất kỳ điểm nào trên bản đồ!
-                    val pinLat = navState.pinnedLat
-                    val pinLon = navState.pinnedLon
-                    if (pinLat != null && pinLon != null) {
-                        val pinOff = latLonToMap(pinLat, pinLon)
-                        rotate(degrees = -mapRotation, pivot = pinOff) {
-                            drawGoogleMapsRedPin(tip = pinOff, scale = 1.15f)
-                        }
-                    }
-                }
-            }
+            DrivingMapCanvas(
+                modifier = Modifier.fillMaxSize(),
+                navState = navState,
+                radarState = radarState,
+                vehicleType = vehicleType,
+                liveUserLat = liveUserLat,
+                liveUserLon = liveUserLon,
+                hasRealLocationFix = hasRealLocationFix,
+                cameraLat = cameraLat,
+                cameraLon = cameraLon,
+                cameraZoom = cameraZoom,
+                followMyLocation = followMyLocation,
+                mapStyle = mapStyle,
+                is3dPerspective = is3dPerspective,
+                mapRotation = mapRotation,
+                smoothHeading = smoothHeading,
+                radarPulse = radarPulse,
+                tileTick = tileTick
+            )
 
             // 2. PHÍA TRÊN BẢN ĐỒ: THANH CHỈ ĐƯỜNG XANH LÁ (KHI ĐANG DẪN ĐƯỜNG) HOẶC THANH TÌM KIẾM GOOGLE MAPS + GỢI Ý!
             val nextStep = navState.nextStep
@@ -3900,6 +3717,255 @@ private fun LiveDrivingMapCard(
     }
 }
 
+/**
+ * Lớp vẽ bản đồ dùng chung cho màn lái xe trên điện thoại và trên DeX.
+ * [tileScale] phóng to ô bản đồ để chữ tên đường đọc được trên màn hình lớn đặt xa mắt.
+ */
+@Composable
+internal fun DrivingMapCanvas(
+    modifier: Modifier,
+    navState: DrivingNavigationSnapshot,
+    radarState: TrafficRadarSnapshot,
+    vehicleType: DrivingVehicleType,
+    liveUserLat: Double,
+    liveUserLon: Double,
+    hasRealLocationFix: Boolean,
+    cameraLat: Double,
+    cameraLon: Double,
+    cameraZoom: Float,
+    followMyLocation: Boolean,
+    mapStyle: DrivingMapStyle,
+    is3dPerspective: Boolean,
+    mapRotation: Float,
+    smoothHeading: Float,
+    radarPulse: Float,
+    tileTick: Long,
+    tileScale: Float = 1f
+) {
+    val isDarkCanvas = mapStyle == DrivingMapStyle.DARK_NAV || mapStyle == DrivingMapStyle.GOOGLE_HYBRID
+    Canvas(
+        modifier = modifier
+            .graphicsLayer {
+                if (is3dPerspective) {
+                    rotationX = 24f
+                    cameraDistance = 14f * density
+                    scaleX = 1.15f
+                    scaleY = 1.15f
+                }
+            }
+    ) {
+        @Suppress("UNUSED_VARIABLE")
+        val _tick = tileTick
+        val w = size.width
+        val h = size.height
+        val anchor = Offset(w / 2f, if (followMyLocation && is3dPerspective) h * 0.64f else h * 0.50f)
+
+        val intZoom = floor(cameraZoom).toInt().coerceIn(5, 19)
+        val zoomScale = 2.0.pow((cameraZoom - intZoom).toDouble()).toFloat()
+        val tileSizePx = 256f * zoomScale * tileScale
+
+        val (camTileX, camTileY) = DrivingMapTileCache.latLonToTileFloat(cameraLat, cameraLon, intZoom)
+        val baseX = floor(camTileX).toInt()
+        val baseY = floor(camTileY).toInt()
+        val colsHalf = ((w / tileSizePx).toInt() / 2 + 2).coerceIn(2, 5)
+        val rowsHalf = ((h / tileSizePx).toInt() / 2 + 2).coerceIn(2, 5)
+
+        // Nền bản đồ Google Maps nhẹ nhàng khi chờ mạng
+        drawRect(color = if (isDarkCanvas) Color(0xFF0E1726) else Color(0xFFEAECE8))
+
+        fun latLonToMap(lat: Double, lon: Double): Offset {
+            val (tx, ty) = DrivingMapTileCache.latLonToTileFloat(lat, lon, intZoom)
+            return Offset(
+                x = anchor.x + ((tx - camTileX) * tileSizePx).toFloat(),
+                y = anchor.y + ((ty - camTileY) * tileSizePx).toFloat()
+            )
+        }
+
+        rotate(degrees = mapRotation, pivot = anchor) {
+            val maxTile = 1 shl intZoom
+            for (dx in -colsHalf..colsHalf) {
+                for (dy in -rowsHalf..rowsHalf) {
+                    val tx = baseX + dx
+                    val ty = baseY + dy
+                    if (ty < 0 || ty >= maxTile) continue
+                    val drawX = anchor.x + ((tx - camTileX) * tileSizePx).toFloat()
+                    val drawY = anchor.y + ((ty - camTileY) * tileSizePx).toFloat()
+                    val dstOff = IntOffset(drawX.roundToInt(), drawY.roundToInt())
+                    val dstSz = IntSize(tileSizePx.roundToInt() + 1, tileSizePx.roundToInt() + 1)
+
+                    val bmp = DrivingMapTileCache.getTileOrFetch(intZoom, tx, ty, mapStyle)
+                    if (bmp != null) {
+                        drawImage(
+                            image = bmp.asImageBitmap(),
+                            dstOffset = dstOff,
+                            dstSize = dstSz
+                        )
+                    } else if (intZoom > 5) {
+                        // Tự động vẽ 1/4 ô cha đã lưu cache để zoom/kéo không bao giờ thấy ô trắng!
+                        val wrappedX = ((tx % maxTile) + maxTile) % maxTile
+                        val parentBmp = DrivingMapTileCache.peekCachedTile(intZoom - 1, wrappedX shr 1, ty shr 1, mapStyle)
+                        if (parentBmp != null) {
+                            val halfW = parentBmp.width / 2
+                            val halfH = parentBmp.height / 2
+                            val srcX = if ((wrappedX and 1) == 1) halfW else 0
+                            val srcY = if ((ty and 1) == 1) halfH else 0
+                            drawImage(
+                                image = parentBmp.asImageBitmap(),
+                                srcOffset = IntOffset(srcX, srcY),
+                                srcSize = IntSize(halfW, halfH),
+                                dstOffset = dstOff,
+                                dstSize = dstSz
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Đường lộ trình xanh chuẩn Google Maps (#1967D2 viền ngoài + #4285F4 lõi xanh)
+            val poly = navState.routePolyline
+            if (poly.size >= 2) {
+                val routePath = Path()
+                poly.forEachIndexed { i, pt ->
+                    val off = latLonToMap(pt.lat, pt.lon)
+                    if (i == 0) routePath.moveTo(off.x, off.y) else routePath.lineTo(off.x, off.y)
+                }
+                drawPath(
+                    path = routePath,
+                    color = Color(0xFF1967D2),
+                    style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = routePath,
+                    color = Color(0xFF4285F4),
+                    style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                // Điểm xuất phát đầu tuyến
+                val startOff = latLonToMap(poly.first().lat, poly.first().lon)
+                drawCircle(Color(0xFF1967D2), radius = 7.5f, center = startOff)
+                drawCircle(Color.White, radius = 4.5f, center = startOff)
+
+                // Chấm trắng viền xanh tại điểm ngoặt kế tiếp
+                navState.nextStep?.let { ns ->
+                    val turnPt = latLonToMap(ns.maneuverLat, ns.maneuverLon)
+                    drawCircle(Color(0xFF0F9D58), radius = 9.5f, center = turnPt)
+                    drawCircle(Color.White, radius = 5.5f, center = turnPt)
+                }
+            }
+
+            // Ghim Camera phạt nguội, Đèn xanh đèn đỏ & Biển báo thực tế (phân biệt màu sắc chuẩn QCVN VN!)
+            radarState.nearbyPoints.forEach { hazard ->
+                val pt = latLonToMap(hazard.lat, hazard.lon)
+                rotate(degrees = -mapRotation, pivot = pt) {
+                    when (hazard.type) {
+                        TrafficHazardType.TRAFFIC_LIGHT -> {
+                            // Cụm đèn xanh đèn đỏ 3 bóng mini sắc nét trên bản đồ
+                            drawRoundRect(
+                                color = Color(0xFF0F172A),
+                                topLeft = Offset(pt.x - 6f, pt.y - 13f),
+                                size = Size(12f, 26f),
+                                cornerRadius = CornerRadius(5f, 5f)
+                            )
+                            drawRoundRect(
+                                color = Color.White,
+                                topLeft = Offset(pt.x - 6f, pt.y - 13f),
+                                size = Size(12f, 26f),
+                                cornerRadius = CornerRadius(5f, 5f),
+                                style = Stroke(1.6f)
+                            )
+                            drawCircle(Color(0xFFEF4444), 2.7f, Offset(pt.x, pt.y - 7.2f))
+                            drawCircle(Color(0xFFFACC15), 2.7f, Offset(pt.x, pt.y))
+                            drawCircle(Color(0xFF22C55E), 2.7f, Offset(pt.x, pt.y + 7.2f))
+                        }
+                        TrafficHazardType.SPEED_CAMERA -> {
+                            drawCircle(Color(0x40EF4444), radius = 15f, center = pt)
+                            drawCircle(Color.White, radius = 10.5f, center = pt)
+                            drawCircle(Color(0xFFDC2626), radius = 8f, center = pt)
+                            drawCircle(Color.White, radius = 3.2f, center = pt)
+                        }
+                        TrafficHazardType.NO_CARS,
+                        TrafficHazardType.NO_MOTORBIKES,
+                        TrafficHazardType.NO_TRUCKS,
+                        TrafficHazardType.HEIGHT_WEIGHT_LIMIT,
+                        TrafficHazardType.NO_OVERTAKING,
+                        TrafficHazardType.NO_STOP_PARK,
+                        TrafficHazardType.NO_PARKING,
+                        TrafficHazardType.NO_ENTRY,
+                        TrafficHazardType.NO_LEFT_TURN,
+                        TrafficHazardType.NO_UTURN,
+                        TrafficHazardType.STOP_SIGN -> {
+                            // Biển cấm viền đỏ chuẩn Việt Nam
+                            drawCircle(Color.White, radius = 11f, center = pt)
+                            drawCircle(
+                                if (hazard.type == TrafficHazardType.NO_STOP_PARK || hazard.type == TrafficHazardType.NO_PARKING) Color(0xFF1D4ED8)
+                                else Color.White,
+                                radius = 8.5f,
+                                center = pt
+                            )
+                            drawCircle(Color(0xFFDC2626), radius = 8.2f, center = pt, style = Stroke(2.8f))
+                            drawLine(Color(0xFFDC2626), Offset(pt.x - 5.5f, pt.y - 5.5f), Offset(pt.x + 5.5f, pt.y + 5.5f), strokeWidth = 2.4f)
+                            if (hazard.type == TrafficHazardType.NO_STOP_PARK) {
+                                drawLine(Color(0xFFDC2626), Offset(pt.x + 5.5f, pt.y - 5.5f), Offset(pt.x - 5.5f, pt.y + 5.5f), strokeWidth = 2.4f)
+                            }
+                        }
+                        TrafficHazardType.SCHOOL_ZONE,
+                        TrafficHazardType.PEDESTRIAN_CROSSING,
+                        TrafficHazardType.RAILWAY_CROSSING,
+                        TrafficHazardType.SPEED_BUMP,
+                        TrafficHazardType.SHARP_TURN,
+                        TrafficHazardType.STEEP_DESCENT,
+                        TrafficHazardType.GIVE_WAY -> {
+                            // Biển nguy hiểm tam giác vàng viền đỏ chuẩn Việt Nam
+                            val tri = Path().apply {
+                                moveTo(pt.x, pt.y - 11f)
+                                lineTo(pt.x + 11f, pt.y + 9f)
+                                lineTo(pt.x - 11f, pt.y + 9f)
+                                close()
+                            }
+                            drawPath(tri, color = Color(0xFFFACC15))
+                            drawPath(tri, color = Color(0xFFDC2626), style = Stroke(2.5f, join = StrokeJoin.Round))
+                        }
+                        else -> {
+                            drawCircle(Color.White, radius = 9.5f, center = pt)
+                            drawCircle(Color(0xFF1A73E8), radius = 6.8f, center = pt)
+                            drawCircle(Color.White, radius = 2.5f, center = pt)
+                        }
+                    }
+                }
+            }
+
+            // Phương tiện 3D chibi ngộ nghĩnh xoay mượt theo hướng di chuyển ngay trên bản đồ thực tế!
+            val userPos = latLonToMap(liveUserLat, liveUserLon)
+            if (hasRealLocationFix || navState.isDemoSimulating) {
+                drawCute3dVehicleOnMap(
+                    center = userPos,
+                    headingDeg = smoothHeading,
+                    vehicleType = vehicleType,
+                    pulseScale = radarPulse
+                )
+            }
+
+            // Ghim giọt nước đỏ Google Maps tại ĐIỂM ĐẾN lộ trình (luôn đứng thẳng!)
+            if (navState.isRouteActive && navState.destinationLat != 0.0) {
+                val destOff = latLonToMap(navState.destinationLat, navState.destinationLon)
+                rotate(degrees = -mapRotation, pivot = destOff) {
+                    drawGoogleMapsRedPin(tip = destOff, scale = 1.08f)
+                }
+            }
+
+            // Ghim giọt nước đỏ Google Maps khi người dùng nhấn giữ chọn bất kỳ điểm nào trên bản đồ!
+            val pinLat = navState.pinnedLat
+            val pinLon = navState.pinnedLon
+            if (pinLat != null && pinLon != null) {
+                val pinOff = latLonToMap(pinLat, pinLon)
+                rotate(degrees = -mapRotation, pivot = pinOff) {
+                    drawGoogleMapsRedPin(tip = pinOff, scale = 1.15f)
+                }
+            }
+        }
+    }
+}
+
 private fun DrawScope.drawGoogleBlueLocationDot(
     center: Offset,
     headingDeg: Float
@@ -4139,13 +4205,13 @@ private fun DrivingSavedPlacesDialog(
     }
 }
 
-private fun hasFineOrCoarseLocationPermission(context: Context): Boolean {
+internal fun hasFineOrCoarseLocationPermission(context: Context): Boolean {
     val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     return fine || coarse
 }
 
-private fun isDeviceLocationEnabled(context: Context): Boolean = runCatching {
+internal fun isDeviceLocationEnabled(context: Context): Boolean = runCatching {
     val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@runCatching false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         lm.isLocationEnabled
@@ -4154,7 +4220,7 @@ private fun isDeviceLocationEnabled(context: Context): Boolean = runCatching {
     }
 }.getOrDefault(false)
 
-private fun openDeviceLocationSettings(context: Context) {
+internal fun openDeviceLocationSettings(context: Context) {
     runCatching {
         val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -4163,7 +4229,7 @@ private fun openDeviceLocationSettings(context: Context) {
     }
 }
 
-private fun isBetterLocation(candidate: Location, currentBest: Location?): Boolean {
+internal fun isBetterLocation(candidate: Location, currentBest: Location?): Boolean {
     if (currentBest == null) return true
     val timeDelta = candidate.time - currentBest.time
     val isSignificantlyNewer = timeDelta > 15_000L
@@ -4180,7 +4246,7 @@ private fun isBetterLocation(candidate: Location, currentBest: Location?): Boole
 }
 
 @SuppressLint("MissingPermission")
-private fun startAccurateLocationTracking(
+internal fun startAccurateLocationTracking(
     context: Context,
     lm: LocationManager?,
     listener: LocationListener,

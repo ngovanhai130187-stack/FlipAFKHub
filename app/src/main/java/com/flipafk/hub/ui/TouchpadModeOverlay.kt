@@ -59,6 +59,7 @@ import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.dex.ExternalDisplayManager
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.DexbRemote
+import com.flipafk.hub.driving.DexDrivingLauncher
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -66,6 +67,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.pow
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopTaskAction
 import vn.chrelay.dexbpersonal2.core.ipc.RemoteInputKind
 
 /** Số pixel cuộn trên bàn di tương đương một nấc bánh xe chuột. */
@@ -182,6 +184,13 @@ fun TouchpadModeOverlay(
         )
     }
 
+    val scope = rememberCoroutineScope()
+    val dexbEngine = remember(context) { DexbEngineManager.get(context) }
+    val dexbUi by dexbEngine.uiState.collectAsState()
+    val dexRunning = dexbUi.desktopDisplayId > 0
+    // Con trỏ do bộ điều khiển vẽ trên cùng màn rời; khi máy không cho vẽ thì dùng con trỏ dạng cửa sổ như trước.
+    var nativeCursor by remember { mutableStateOf(false) }
+
     var sensitivity by remember(initialSensitivity) { mutableFloatStateOf(initialSensitivity.coerceIn(0.6f, 3.0f)) }
     var naturalScrolling by remember { mutableStateOf(true) }
     var rotatePad90 by remember { mutableStateOf(false) }
@@ -240,8 +249,12 @@ fun TouchpadModeOverlay(
             val liveDisp = ExternalDisplayManager.state.value.activeDisplay
             val targetW = liveDisp.widthPx.takeIf { it > 0 }?.toFloat() ?: 1920f
             val targetH = liveDisp.heightPx.takeIf { it > 0 }?.toFloat() ?: 1080f
-            val overlayNorm = CoverWorkspaceService.moveOverlayCursorBy(dxPx, dyPx)
-                ?: FlipControlAccessibilityService.moveSystemCursorBy(dxPx, dyPx)
+            val overlayNorm = if (nativeCursor) {
+                null
+            } else {
+                CoverWorkspaceService.moveOverlayCursorBy(dxPx, dyPx)
+                    ?: FlipControlAccessibilityService.moveSystemCursorBy(dxPx, dyPx)
+            }
             if (overlayNorm != null) {
                 cursorXNorm = overlayNorm.first
                 cursorYNorm = overlayNorm.second
@@ -249,8 +262,8 @@ fun TouchpadModeOverlay(
                 cursorXNorm = (cursorXNorm + dxPx / targetW).coerceIn(0f, 1f)
                 cursorYNorm = (cursorYNorm + dyPx / targetH).coerceIn(0f, 1f)
             }
-            if (remoteDragging) DexbRemote.pointer(RemoteInputKind.DRAG_MOVE, cursorXNorm, cursorYNorm)
-            onCursorMove(cursorXNorm, cursorYNorm)
+            DexbRemote.move(cursorXNorm, cursorYNorm, remoteDragging)
+            if (!nativeCursor) onCursorMove(cursorXNorm, cursorYNorm)
         }
     }
 
@@ -355,11 +368,15 @@ fun TouchpadModeOverlay(
 
     val recenterControlFocus: () -> Unit = remember {
         {
-            val norm = CoverWorkspaceService.recenterOverlayCursor()
-                ?: FlipControlAccessibilityService.recenterSystemCursor()
+            val norm = if (nativeCursor) {
+                null
+            } else {
+                CoverWorkspaceService.recenterOverlayCursor() ?: FlipControlAccessibilityService.recenterSystemCursor()
+            }
             cursorXNorm = norm?.first ?: 0.5f
             cursorYNorm = norm?.second ?: 0.5f
-            onCursorMove(cursorXNorm, cursorYNorm)
+            DexbRemote.move(cursorXNorm, cursorYNorm, dragging = false)
+            if (!nativeCursor) onCursorMove(cursorXNorm, cursorYNorm)
             subtleStatusText = "Đã đưa con trỏ về giữa màn hình DeX"
         }
     }
@@ -382,8 +399,21 @@ fun TouchpadModeOverlay(
         }
     }
 
-    DisposableEffect(pointerScale, targetMouseDisplayId) {
-        if (targetMouseDisplayId != android.view.Display.DEFAULT_DISPLAY) {
+    DisposableEffect(pointerScale, dexRunning) {
+        if (dexRunning) {
+            DexbRemote.showPointer(true, pointerScale) { shown ->
+                nativeCursor = shown
+                if (shown) DexbRemote.move(cursorXNorm, cursorYNorm, dragging = false)
+            }
+        }
+        onDispose {
+            nativeCursor = false
+            DexbRemote.showPointer(false, pointerScale)
+        }
+    }
+
+    DisposableEffect(pointerScale, targetMouseDisplayId, nativeCursor) {
+        if (!nativeCursor && targetMouseDisplayId != android.view.Display.DEFAULT_DISPLAY) {
             CoverWorkspaceService.setOverlayMouseVisible(true, pointerScale, targetMouseDisplayId)
             if (!CoverWorkspaceService.isOverlayCursorActive) {
                 FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
@@ -963,7 +993,33 @@ fun TouchpadModeOverlay(
             }
 
             // Tay cầm tối giản ở cạnh đáy để mở nhanh Thanh điều hướng & Ứng dụng DeX khi cần (giữ bề mặt sạch bóng chuẩn Samsung DeX!)
-            if (!showQuickDockSheet) {
+            if (!showQuickDockSheet && dexRunning) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xF0142D57))
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    SamsungDockMiniBtn(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Quay lại", Modifier.weight(1f)) {
+                        onSendBackDex()
+                    }
+                    SamsungDockMiniBtn(Icons.Outlined.RadioButtonUnchecked, "Desktop", Modifier.weight(1f)) {
+                        onShowDesktopDex()
+                    }
+                    SamsungDockMiniBtn(Icons.Outlined.Remove, "Thu nhỏ", Modifier.weight(1f)) {
+                        scope.runOnTopDexApp(context, DesktopTaskAction.MINIMIZE)
+                    }
+                    SamsungDockMiniBtn(Icons.Outlined.Close, "Đóng app", Modifier.weight(1f)) {
+                        scope.runOnTopDexApp(context, DesktopTaskAction.CLOSE)
+                    }
+                    SamsungDockMiniBtn(Icons.Outlined.Apps, "Mở app", Modifier.weight(1f)) {
+                        showQuickDockSheet = true
+                    }
+                }
+            } else if (!showQuickDockSheet) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1001,9 +1057,18 @@ fun TouchpadModeOverlay(
                         .clip(RoundedCornerShape(22.dp))
                         .background(Color(0xF0142D57))
                         .border(1.dp, Color(0x6693C5FD), RoundedCornerShape(22.dp))
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState())
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (dexRunning) {
+                        DexRunningApps()
+                        DexDisplaySizeRow(appSettings) { next ->
+                            appRepo.savePixdeskSettings(next)
+                            dexbEngine.reapplyDesktopScale()
+                        }
+                    }
                     // 4 chế độ cửa sổ trên màn hình rời
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1110,8 +1175,20 @@ fun TouchpadModeOverlay(
                         }
                         SamsungDockMiniBtn(Icons.Outlined.ShoppingBag, "CH Play", Modifier.weight(1f)) {
                             showQuickDockSheet = false
-                            CoverWorkspaceService.activeDexPresentation?.openPlayStoreFromRemote()
+                            val store = context.packageManager.getLaunchIntentForPackage("com.android.vending")?.component
+                            val sent = dexRunning && store != null && dexbEngine.launchOnDesktop(
+                                dexbUi.desktopDisplayId, store.flattenToString(), fullscreen = false
+                            ) { result ->
+                                result.exceptionOrNull()?.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+                            }
+                            if (!sent) CoverWorkspaceService.activeDexPresentation?.openPlayStoreFromRemote()
                             subtleStatusText = "Đang mở Kho CH Play trên DeX"
+                        }
+                        SamsungDockMiniBtn(Icons.Outlined.DirectionsCar, "Lái xe", Modifier.weight(1f)) {
+                            showQuickDockSheet = false
+                            DexDrivingLauncher.open(context) { error ->
+                                if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                            }
                         }
                         SamsungDockMiniBtn(Icons.Outlined.Tune, "Nhanh", Modifier.weight(1f)) {
                             showQuickDockSheet = false

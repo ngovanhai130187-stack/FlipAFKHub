@@ -82,6 +82,9 @@ interface DexControllerRepository {
     suspend fun setPreferVirtualPresentation(prefer: Boolean)
     /** Gửi một thao tác điều khiển tới desktop đang chạy. Có gọi IPC nên không chạy trên Main Thread. */
     fun remoteControl(command: (IDesktop) -> String): Result<Unit>
+    /** Hỏi desktop đang chạy và lấy nguyên câu trả lời. Có gọi IPC nên không chạy trên Main Thread. */
+    fun remoteQuery(query: (IDesktop) -> String): Result<String> =
+        Result.failure(IllegalStateException("One UI Desktop chưa chạy."))
     suspend fun refreshVerifiedState(): DexSessionDiagnostics
     /** Nhật ký từng bước mở DeX lấy từ bộ điều khiển, để người dùng sao chép hoặc chia sẻ. */
     suspend fun sessionLog(): String
@@ -616,12 +619,16 @@ class DexControllerRepositoryImpl(
         }
     }
 
-    override fun remoteControl(command: (IDesktop) -> String): Result<Unit> {
+    override fun remoteQuery(query: (IDesktop) -> String): Result<String> {
         val svc = activeService
         if (svc == null || !_state.value.isDesktopRunning) {
             return Result.failure(IllegalStateException("One UI Desktop chưa chạy."))
         }
-        val error = runCatching { command(svc) }.getOrElse { it.message ?: it.javaClass.simpleName }
+        return runCatching { query(svc) }
+    }
+
+    override fun remoteControl(command: (IDesktop) -> String): Result<Unit> {
+        val error = remoteQuery(command).getOrElse { it.message ?: it.javaClass.simpleName }
         return if (error.isBlank()) Result.success(Unit) else Result.failure(IllegalStateException(error))
     }
 

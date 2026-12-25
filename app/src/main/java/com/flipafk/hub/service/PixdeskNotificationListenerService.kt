@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.KeyEvent
+import com.flipafk.hub.driving.DrivingInbox
 import com.flipafk.hub.model.MediaPlaybackSnapshot
 import com.flipafk.hub.model.PixdeskNotificationItem
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +76,7 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         unregisterMediaSessionObserver()
+        DrivingInbox.clear()
         _isConnected.value = false
         instanceRef?.clear()
         instanceRef = null
@@ -89,10 +91,12 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (!com.flipafk.hub.data.AppRepository.settingsFlow.value.pixdeskEnabled) return
+        if (sbn != null) runCatching { worker.execute { runCatching { DrivingInbox.onPosted(this, sbn) } } }
         scheduleRefresh(force = false)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (sbn != null) runCatching { worker.execute { DrivingInbox.onRemoved(sbn.key) } }
         if (!com.flipafk.hub.data.AppRepository.settingsFlow.value.pixdeskEnabled) return
         scheduleRefresh(force = false)
     }
@@ -351,6 +355,7 @@ class PixdeskNotificationListenerService : NotificationListenerService() {
             svc.mainHandler.post {
                 svc.unregisterMediaSessionObserver()
                 _notifications.value = emptyList()
+                DrivingInbox.clear()
             }
         }
 

@@ -51,6 +51,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * Hệ thống bắt cử chỉ kéo từ cạnh trên xuống (Top-Edge Pull-Down Overlay) chạy xuyên suốt trên mọi ứng dụng
@@ -82,6 +88,7 @@ class TopPullDownOverlayHost(
     private var nativeSheetLp: WindowManager.LayoutParams? = null
     private var screenOffRegistered = false
     private var lastConfigSig: String = ""
+    private var rotationJob: Job? = null
 
     val isAttached: Boolean get() = triggerStripView != null
     val attachedCoverDisplayId: Int get() = attachedDisplayId
@@ -184,6 +191,27 @@ class TopPullDownOverlayHost(
                     fallbackDotView = dot
                 }
             }
+            rotationJob = CoroutineScope(Dispatchers.Main.immediate).launch {
+                CoverSessionStore.state.map { it.coverUiRotation != 0 }.distinctUntilChanged().collect(::setTouchPassThrough)
+            }
+        }
+    }
+
+    /**
+     * Khi Pixdesk đang tự xoay giao diện, mép trên của giao diện không còn là mép trên vật lý: vùng kéo phải cho chạm
+     * đi xuyên qua, còn thanh trạng thái trong giao diện (đã xoay đúng) nhận thao tác kéo.
+     */
+    private fun setTouchPassThrough(passThrough: Boolean) {
+        val wm = coverWm ?: return
+        listOfNotNull(triggerStripView, fallbackDotView).forEach { view ->
+            val lp = view.layoutParams as? WindowManager.LayoutParams ?: return@forEach
+            lp.flags = if (passThrough) {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
+            view.visibility = if (passThrough) View.INVISIBLE else View.VISIBLE
+            runCatching { wm.updateViewLayout(view, lp) }
         }
     }
 
@@ -206,6 +234,8 @@ class TopPullDownOverlayHost(
                 runCatching { hostContext.unregisterReceiver(systemDismissReceiver) }
                 screenOffRegistered = false
             }
+            rotationJob?.cancel()
+            rotationJob = null
             val wm = coverWm
             triggerStripView?.let { v -> runCatching { wm?.removeViewImmediate(v) } }
             fallbackDotView?.let { v -> runCatching { wm?.removeViewImmediate(v) } }

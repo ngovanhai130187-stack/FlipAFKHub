@@ -157,18 +157,80 @@ class DesktopWindowOrchestrator(
             if (!knownTasks.add(task.taskId) || !arrivalsReady) continue
             val fullscreen = getWindowingModeMethod.invoke(task) as Int == 1
             if (!fullscreen || packageName in ignoredPackages || packageName in keepFullscreen) continue
-            runCatching {
-                val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
-                ActivityOptions::class.java
-                    .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
-                    .invoke(options, 5)
-                atmService.javaClass
-                    .getMethod("startActivityFromRecents", Int::class.javaPrimitiveType, Bundle::class.java)
-                    .invoke(atmService, task.taskId, options.toBundle())
-            }.onFailure { Log.w(TAG, "Cannot reopen task ${task.taskId} as window", it) }
+            runCatching { reopen(task.taskId, 5) }
+                .onFailure { Log.w(TAG, "Cannot reopen task ${task.taskId} as window", it) }
         }
         knownTasks.retainAll(present)
         arrivalsReady = true
+    }
+
+    /** Các ứng dụng đang mở trên desktop, không tính màn hình chính và thành phần hệ thống. */
+    fun appTasks(): List<DesktopTask> = appTaskInfos().map { task ->
+        DesktopTask(
+            taskId = task.taskId,
+            packageName = packageOf(task)!!,
+            visible = visibleField.getBoolean(task),
+            focused = focusedField.getBoolean(task),
+            fullscreen = getWindowingModeMethod.invoke(task) as Int == 1
+        )
+    }
+
+    private fun packageOf(task: ActivityManager.RunningTaskInfo): String? =
+        (task.baseActivity ?: task.topActivity)?.packageName
+
+    private fun appTaskInfos(): List<ActivityManager.RunningTaskInfo> = desktopTasks().filter {
+        val component = it.baseActivity ?: it.topActivity
+        taskDisplayField.getInt(it) == displayId && component != null &&
+            component.packageName !in systemPackages && component.className != PIXDESK_DESKTOP_CLASS
+    }
+
+    /** Trả về chuỗi rỗng khi làm được, ngược lại là lý do để hiện cho người dùng. */
+    fun runTaskAction(taskId: Int, action: DesktopTaskAction): String {
+        val tasks = appTaskInfos()
+        val task = if (taskId == DesktopTask.TOP) {
+            tasks.firstOrNull { focusedField.getBoolean(it) } ?: tasks.firstOrNull { visibleField.getBoolean(it) }
+        } else {
+            tasks.firstOrNull { it.taskId == taskId }
+        } ?: return "Không có ứng dụng nào đang mở trên DeX."
+        when (action) {
+            DesktopTaskAction.FOCUS -> reopen(task.taskId, null)
+            DesktopTaskAction.WINDOW -> reopen(task.taskId, 5)
+            DesktopTaskAction.MAXIMIZE -> {
+                expandOverviewTask(task)
+                reopen(task.taskId, null)
+            }
+            DesktopTaskAction.MINIMIZE -> return minimize(task)
+            DesktopTaskAction.CLOSE -> {
+                val closed = Class.forName("android.app.IActivityTaskManager")
+                    .getMethod("removeTask", Int::class.javaPrimitiveType)
+                    .invoke(atmService, task.taskId) as Boolean
+                if (!closed) return "One UI không cho đóng ứng dụng này."
+            }
+        }
+        return ""
+    }
+
+    private fun reopen(taskId: Int, windowingMode: Int?) {
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+        if (windowingMode != null) {
+            ActivityOptions::class.java
+                .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                .invoke(options, windowingMode)
+        }
+        atmService.javaClass
+            .getMethod("startActivityFromRecents", Int::class.javaPrimitiveType, Bundle::class.java)
+            .invoke(atmService, taskId, options.toBundle())
+    }
+
+    /** Đưa cửa sổ xuống dưới màn hình chính, giống nút thu nhỏ của DeX. */
+    private fun minimize(task: ActivityManager.RunningTaskInfo): String {
+        val wct = wctClass.getConstructor().newInstance()
+        wctClass.getMethod("reorder", windowTokenClass, Boolean::class.javaPrimitiveType)
+            .invoke(wct, tokenField.get(task), false)
+        applyTransactionMethod.invoke(organizer, wct)
+        SystemClock.sleep(350L)
+        val stillShown = appTaskInfos().any { it.taskId == task.taskId && visibleField.getBoolean(it) }
+        return if (stillShown) "One UI giữ cửa sổ này hiện. Hãy bấm nút thu nhỏ trên thanh tiêu đề của nó." else ""
     }
 
     /** Người dùng chọn mở [packageName] toàn màn hình: không tự thu nó về cửa sổ. */
@@ -282,6 +344,9 @@ class DesktopWindowOrchestrator(
 
     companion object {
         private const val TAG = "Dexb2WindowOrch"
-        private val ignoredPackages = setOf("com.sec.android.app.launcher", "com.flipafk.hub", "com.android.systemui", "android")
+        private const val PIXDESK_DESKTOP_CLASS = "com.flipafk.hub.dex.DexDesktopActivity"
+        private val systemPackages = setOf("com.sec.android.app.launcher", "com.android.systemui", "android")
+        /** Không tự thu về cửa sổ: hệ thống và các màn toàn màn hình của Pixdesk. */
+        private val ignoredPackages = systemPackages + "com.flipafk.hub"
     }
 }

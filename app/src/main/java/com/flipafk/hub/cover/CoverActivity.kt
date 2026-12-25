@@ -50,6 +50,7 @@ import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
+import com.flipafk.hub.ui.cover.useRotationAwareFling
 import kotlinx.coroutines.launch
 
 /**
@@ -172,6 +173,7 @@ class CoverActivity : ComponentActivity() {
             }
         }
 
+        useRotationAwareFling()
         setContent {
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
             val fallbackDeg = fallbackRotationState.intValue

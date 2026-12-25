@@ -183,7 +183,7 @@ object DrivingHudOverlayController {
     }
 
     private fun speak(text: String, isCritical: Boolean = false) {
-        if (!voiceEnabled || !ttsReady || text.isBlank()) return
+        if (!voiceEnabled || !ttsReady || text.isBlank() || DrivingCopilot.isActive) return
         val now = System.currentTimeMillis()
         val minGap = if (isCritical) 3_500L else 7_000L
         if (now - lastAnyVoiceSpokenMs < minGap) return

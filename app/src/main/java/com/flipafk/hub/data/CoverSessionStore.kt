@@ -25,6 +25,8 @@ data class CoverSharedState(
     val lastCoverUserAppLaunchMs: Long = 0L,
     val lastCoverUserAppSeenMs: Long = 0L,
     val isPixdeskCoverForeground: Boolean = false,
+    /** Góc giao diện Pixdesk đang tự xoay trên màn ngoài; 0 khi không hiện hoặc không xoay. */
+    val coverUiRotation: Int = 0,
     val sessions: List<WindowSessionCard> = listOf(
         WindowSessionCard(
             packageName = "com.flipafk.hub",
@@ -38,6 +40,10 @@ object CoverSessionStore {
 
     private val _state = MutableStateFlow(CoverSharedState())
     val state: StateFlow<CoverSharedState> = _state.asStateFlow()
+
+    fun setCoverUiRotation(degrees: Int) {
+        _state.update { it.copy(coverUiRotation = degrees) }
+    }
 
     fun selectTab(tab: CoverTab) {
         _state.update { it.copy(activeCoverTab = tab) }

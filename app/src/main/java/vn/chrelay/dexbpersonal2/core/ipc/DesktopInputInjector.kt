@@ -17,7 +17,8 @@ enum class RemoteInputKind(val code: Int) {
     SCROLL(3),
     DRAG_START(4),
     DRAG_MOVE(5),
-    DRAG_END(6);
+    DRAG_END(6),
+    MOVE(7);
 
     companion object {
         fun fromCode(code: Int): RemoteInputKind? = entries.firstOrNull { it.code == code }
@@ -59,6 +60,7 @@ class DesktopInputInjector(private val inputManager: InputManager) {
             }
             RemoteInputKind.SECONDARY_CLICK -> secondaryClick(id, now, x, y)
             RemoteInputKind.SCROLL -> mouse(id, MotionEvent.ACTION_SCROLL, now, x, y, 0, 0, scrollX, scrollY)
+            RemoteInputKind.MOVE -> mouse(id, MotionEvent.ACTION_HOVER_MOVE, now, x, y, 0, 0)
             RemoteInputKind.DRAG_START -> {
                 dragDownTime = now
                 touch(id, MotionEvent.ACTION_DOWN, now, now, x, y)

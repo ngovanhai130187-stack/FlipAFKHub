@@ -1,7 +1,10 @@
 package com.flipafk.hub.dexb
 
 import android.app.Activity
+import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.IBinder
@@ -9,15 +12,20 @@ import android.os.Looper
 import android.view.Display
 import android.view.Surface
 import android.widget.Toast
+import com.flipafk.hub.MainActivity
 import com.flipafk.hub.dex.DexFreeformWindowManager
 import com.flipafk.hub.model.SplitLayoutPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.model.AdbConnectionState
@@ -115,6 +123,17 @@ class DexbEngineManager private constructor(val appContext: Context) {
     private val _uiState = MutableStateFlow(DexbUiState())
     val uiState: StateFlow<DexbUiState> = _uiState.asStateFlow()
 
+    private val _controlCountdown = MutableStateFlow<Int?>(null)
+    /** Số giây còn lại trước khi điện thoại chuyển sang phần điều khiển; null khi không đếm. */
+    val controlCountdown: StateFlow<Int?> = _controlCountdown.asStateFlow()
+
+    private val _controlRequested = MutableStateFlow(false)
+    /** `true` khi đã tới lúc mở phần điều khiển mà chưa giao diện nào nhận. */
+    val controlRequested: StateFlow<Boolean> = _controlRequested.asStateFlow()
+
+    private var countdownJob: Job? = null
+    @Volatile private var controlHostVisible = false
+
     private val verifiedBridgeProxy = object : IDexbDesktop.Stub() {
         override fun destroy() {
             scope.launch { container.dexControllerRepository.endSession(exiting = true) }
@@ -198,6 +217,58 @@ class DexbEngineManager private constructor(val appContext: Context) {
                 }
             }
         }
+    }
+
+    init {
+        scope.launch {
+            uiState.map { it.desktopDisplayId > 0 }.distinctUntilChanged().collect { running ->
+                cancelControlCountdown()
+                _controlRequested.value = false
+                if (running) startControlCountdown()
+            }
+        }
+    }
+
+    private fun startControlCountdown() {
+        countdownJob = scope.launch {
+            try {
+                for (second in CONTROL_DELAY_SECONDS downTo 1) {
+                    _controlCountdown.value = second
+                    delay(1_000L)
+                }
+                _controlRequested.value = true
+                if (!controlHostVisible) bringPixdeskToFront()
+            } finally {
+                _controlCountdown.value = null
+            }
+        }
+    }
+
+    /** Người dùng muốn ở lại màn hình hiện tại. */
+    fun cancelControlCountdown() {
+        countdownJob?.cancel()
+        countdownJob = null
+    }
+
+    fun onControlOpened() {
+        cancelControlCountdown()
+        _controlRequested.value = false
+    }
+
+    /** Giao diện Pixdesk báo đang hiện trước mặt người dùng hay không. */
+    fun setControlHostVisible(visible: Boolean) {
+        controlHostVisible = visible
+    }
+
+    /** Khi máy gập hoặc đang khóa thì chờ: phần điều khiển sẽ mở lúc người dùng quay lại Pixdesk. */
+    private fun bringPixdeskToFront() {
+        val inner = appContext.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val locked = appContext.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        if (inner?.state != Display.STATE_ON || locked) return
+        val intent = Intent(appContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+        runCatching { appContext.startActivity(intent, options.toBundle()) }
     }
 
     fun isShizukuRunning(): Boolean = container.shizukuRepository.state.value.isBinderAlive
@@ -354,6 +425,8 @@ class DexbEngineManager private constructor(val appContext: Context) {
     }
 
     companion object {
+        private const val CONTROL_DELAY_SECONDS = 5
+
         @Volatile
         private var instance: DexbEngineManager? = null
 

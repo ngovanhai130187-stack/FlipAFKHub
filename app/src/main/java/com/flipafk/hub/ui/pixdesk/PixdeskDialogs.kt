@@ -49,6 +49,7 @@ import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskUiStyle
 import com.flipafk.hub.model.PixdeskWallpaperPreset
+import com.flipafk.hub.ui.cover.followCoverRotation
 import kotlinx.coroutines.launch
 
 /**
@@ -66,7 +67,7 @@ fun PixdeskPermissionWizardDialog(
     val wizardCtx = LocalContext.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxSize(0.94f),
+            modifier = Modifier.followCoverRotation().fillMaxSize(0.94f),
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface
         ) {
@@ -265,7 +266,7 @@ fun PixdeskCoverAppsDialog(
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxSize(0.94f),
+            modifier = Modifier.followCoverRotation().fillMaxSize(0.94f),
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface
         ) {
@@ -400,7 +401,7 @@ fun PixdeskWirelessAdbDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 680.dp),
+            modifier = Modifier.followCoverRotation().fillMaxWidth(0.94f).heightIn(max = 680.dp),
             shape = RoundedCornerShape(26.dp),
             color = Color(0xFF161922),
             contentColor = Color.White
@@ -674,7 +675,7 @@ fun PixdeskWallpaperDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.92f),
+            modifier = Modifier.followCoverRotation().fillMaxWidth(0.92f),
             shape = RoundedCornerShape(22.dp),
             color = if (settings.wallpaperPreset.isDark) Color(0xFF15294A) else Color(0xFFF8FBFF),
             contentColor = if (settings.wallpaperPreset.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
@@ -839,7 +840,7 @@ fun PixdeskHiddenAppsDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxSize(0.92f),
+            modifier = Modifier.followCoverRotation().fillMaxSize(0.92f),
             shape = RoundedCornerShape(26.dp),
             color = Color(0xFFF6FAFF),
             contentColor = Color(0xFF0F172A)
@@ -983,7 +984,7 @@ fun PixdeskCreateFolderDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxSize(0.92f),
+            modifier = Modifier.followCoverRotation().fillMaxSize(0.92f),
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface
         ) {
@@ -1053,7 +1054,7 @@ fun PixdeskFolderViewerDialog(
     val folderApps = folder.packageNames.mapNotNull { appsByPackage[it] }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.9f),
+            modifier = Modifier.followCoverRotation().fillMaxWidth(0.9f),
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface
         ) {

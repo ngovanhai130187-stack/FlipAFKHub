@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -85,6 +86,9 @@ import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
+import com.flipafk.hub.ui.cover.LocalCoverRotation
+import com.flipafk.hub.ui.cover.ReportCoverRotation
+import com.flipafk.hub.ui.cover.useRotationAwareFling
 import com.flipafk.hub.ui.pixdesk.PixdeskApp
 import kotlinx.coroutines.launch
 
@@ -227,6 +231,7 @@ class MainActivity : ComponentActivity() {
             runCatching { requestNotificationPermissionIfNeeded() }
         }
 
+        useRotationAwareFling()
         setContent {
             val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
             val forceInner = forceInnerUiState.value
@@ -309,6 +314,7 @@ class MainActivity : ComponentActivity() {
                         label = "main_cover_gpu_rot"
                     )
                     val isQuarterTurn = deg == 90 || deg == 270
+                    ReportCoverRotation(deg)
                     val isEmulatingInnerOnCover = profile.isCompactCover && forceInner
 
                     val outerFrameModifier = if (isEmulatingInnerOnCover) {
@@ -352,6 +358,7 @@ class MainActivity : ComponentActivity() {
                                     .graphicsLayer { rotationZ = smoothRot }
                             }
                         ) {
+                            CompositionLocalProvider(LocalCoverRotation provides deg) {
                             PixdeskApp(
                             displayProfile = profile,
                             appRepository = appRepository,
@@ -424,6 +431,7 @@ class MainActivity : ComponentActivity() {
                                 mainHandler.postDelayed({ refreshDisplayAndRouting(force = true) }, 350L)
                             }
                         )
+                            }
                         }
                         }
                     }

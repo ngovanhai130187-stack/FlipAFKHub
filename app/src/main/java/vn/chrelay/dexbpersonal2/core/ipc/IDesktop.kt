@@ -76,6 +76,18 @@ interface IDesktop : IInterface {
     @Throws(RemoteException::class)
     fun setOutputRotation(displayId: Int, degrees: Int): String
 
+    /** Hiện hoặc ẩn con trỏ của bàn di trên màn rời. Trả về chuỗi rỗng nếu được, ngược lại là lý do. */
+    @Throws(RemoteException::class)
+    fun setPointerVisible(visible: Boolean, scale: Float): String
+
+    /** Danh sách ứng dụng đang mở, đọc bằng [DesktopTask.decode]. */
+    @Throws(RemoteException::class)
+    fun listTasks(): String
+
+    /** [action] là mã của [DesktopTaskAction]; [taskId] có thể là [DesktopTask.TOP]. */
+    @Throws(RemoteException::class)
+    fun runTaskAction(taskId: Int, action: Int): String
+
     @Keep
     abstract class Stub : Binder(), IDesktop {
         init {
@@ -213,6 +225,24 @@ interface IDesktop : IInterface {
                     val displayId = data.readInt()
                     val degrees = data.readInt()
                     val result = setOutputRotation(displayId, degrees)
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_setPointerVisible -> {
+                    val result = setPointerVisible(data.readInt() != 0, data.readFloat())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_listTasks -> {
+                    val result = listTasks()
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_runTaskAction -> {
+                    val result = runTaskAction(data.readInt(), data.readInt())
                     reply?.writeNoException()
                     reply?.writeString(result)
                     return true
@@ -359,6 +389,19 @@ interface IDesktop : IInterface {
                     it.writeInt(degrees)
                 }
 
+            override fun setPointerVisible(visible: Boolean, scale: Float): String =
+                transactString(TRANSACTION_setPointerVisible) {
+                    it.writeInt(if (visible) 1 else 0)
+                    it.writeFloat(scale)
+                }
+
+            override fun listTasks(): String = transactString(TRANSACTION_listTasks) { }
+
+            override fun runTaskAction(taskId: Int, action: Int): String = transactString(TRANSACTION_runTaskAction) {
+                it.writeInt(taskId)
+                it.writeInt(action)
+            }
+
             private fun transactString(code: Int, writeArgs: (Parcel) -> Unit): String {
                 val data = Parcel.obtain()
                 val reply = Parcel.obtain()
@@ -396,6 +439,9 @@ interface IDesktop : IInterface {
             const val TRANSACTION_openVirtualDesktop = 17
             const val TRANSACTION_getSessionLog = 18
             const val TRANSACTION_setOutputRotation = 19
+            const val TRANSACTION_setPointerVisible = 20
+            const val TRANSACTION_listTasks = 21
+            const val TRANSACTION_runTaskAction = 22
 
             fun asInterface(binder: IBinder?): IDesktop? {
                 if (binder == null) return null

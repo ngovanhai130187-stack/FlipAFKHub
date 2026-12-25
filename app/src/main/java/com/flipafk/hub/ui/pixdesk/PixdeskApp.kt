@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.R
 import com.flipafk.hub.data.AppRepository
@@ -131,7 +132,28 @@ fun PixdeskApp(
             showConfirmInnerLockDialog = false
         }
     }
-    var mouseCountdownSeconds by remember { mutableStateOf<Int?>(null) }
+    val dexbEngine = remember(context) { DexbEngineManager.get(context) }
+    val controlCountdown by dexbEngine.controlCountdown.collectAsState()
+    val mouseCountdownSeconds = controlCountdown.takeIf { !isMouseModeActive }
+    LaunchedEffect(isMouseModeActive) {
+        if (isMouseModeActive) dexbEngine.onControlOpened()
+    }
+    // DeX vừa chạy được 5 giây thì chuyển sang phần điều khiển, kể cả khi người dùng vừa quay lại từ ứng dụng khác.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            dexbEngine.setControlHostVisible(true)
+            try {
+                dexbEngine.controlRequested.collect { requested ->
+                    if (requested) {
+                        isMouseModeActive = true
+                        dexbEngine.onControlOpened()
+                    }
+                }
+            } finally {
+                dexbEngine.setControlHostVisible(false)
+            }
+        }
+    }
 
     var showFullControlScreen by remember { mutableStateOf(false) }
     var showDrivingMode by remember { mutableStateOf(false) }
@@ -292,13 +314,12 @@ fun PixdeskApp(
     // Khi rút cáp / ngắt TV -> lập tức thoát chế độ Bàn di chuột để màn hình trong hoạt động hoàn toàn bình thường!
     // (V1.1.5: Không tự động phủ màn hình đen Touchpad lên màn hình trong khi người dùng chưa bấm nút xuất DeX / Chuột!)
     LaunchedEffect(isRealDexConnected) {
-        mouseCountdownSeconds = null
         if (!isRealDexConnected && isMouseModeActive) {
             isMouseModeActive = false
         }
     }
 
-    val dexbUi by remember(context) { com.flipafk.hub.dexb.DexbEngineManager.get(context) }.uiState.collectAsState()
+    val dexbUi by dexbEngine.uiState.collectAsState()
     val launchTargetApp: (AppItem) -> Unit = remember(
         selectedTargetDisplayId,
         displayProfile.externalDisplayId,
@@ -897,7 +918,7 @@ fun PixdeskApp(
                                                     }
                                                 }
                                             },
-                                            onCancelCountdown = { mouseCountdownSeconds = null }
+                                            onCancelCountdown = dexbEngine::cancelControlCountdown
                                         )
                                     }
 
@@ -1139,6 +1160,29 @@ fun PixdeskApp(
                             }
                         }
                     )
+                }
+
+                if (mouseCountdownSeconds != null && (showDexbOneUiScreen || showFullControlScreen || showDrivingMode || showLilyAiBox)) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF142D57))
+                            .padding(start = 16.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Mở phần điều khiển DeX sau $mouseCountdownSeconds giây",
+                            modifier = Modifier.weight(1f),
+                            fontSize = 13.sp,
+                            color = Color.White
+                        )
+                        TextButton(onClick = dexbEngine::cancelControlCountdown) {
+                            Text("Ở lại đây", color = Color(0xFF93C5FD))
+                        }
+                    }
                 }
 
                 AnimatedVisibility(

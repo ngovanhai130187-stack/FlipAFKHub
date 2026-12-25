@@ -420,7 +420,9 @@ fun CoverWorkspaceScreen(
     )
     val isQuarterTurn = normalizedRot == 90 || normalizedRot == 270
 
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+    ReportCoverRotation(normalizedRot)
+
+    CompositionLocalProvider(LocalDensity provides scaledDensity, LocalCoverRotation provides normalizedRot) {
         val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val cutoutBottomInset = WindowInsets.displayCutout.asPaddingValues().calculateBottomPadding()
         val systemBottomInset = maxOf(navBottomInset, cutoutBottomInset)

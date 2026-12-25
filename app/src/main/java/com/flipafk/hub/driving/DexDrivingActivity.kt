@@ -1,0 +1,313 @@
+package com.flipafk.hub.driving
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Bundle
+import android.provider.ContactsContract
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.dexb.DexbRemote
+import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.service.PixdeskNotificationListenerService
+import com.flipafk.hub.ui.driving.DexDrivingActions
+import com.flipafk.hub.ui.driving.DexDrivingScreen
+import com.flipafk.hub.ui.openDeviceLocationSettings
+
+/**
+ * Màn lái xe cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi và lệnh nói trên một màn hình, nút lớn, ít thao tác.
+ * Mở từ biểu tượng "Lái xe" trong DeX hoặc từ màn lái xe trên điện thoại.
+ */
+class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
+
+    private lateinit var repository: AppRepository
+    private lateinit var quickActions: QuickActionsController
+    private lateinit var prefs: DrivingPrefs
+    private lateinit var copilot: DrivingCopilot
+
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        copilot.restartLocation()
+    }
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) copilot.startListening() else copilot.reply("Hãy cấp quyền micro để ra lệnh bằng giọng nói.")
+    }
+    private val callPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        pendingCall?.let { placeCall(it, direct = granted) }
+        pendingCall = null
+    }
+    private val contactPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.data?.let(::saveContact)
+    }
+    private var pendingCall: DrivingContact? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        repository = AppRepository(applicationContext)
+        repository.loadPixdeskSettings()
+        quickActions = QuickActionsController(applicationContext)
+        prefs = DrivingPrefs.get(this)
+        copilot = DrivingCopilot(applicationContext, ::onVoiceCommand)
+
+        enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemBars()
+        setContent { DexDrivingScreen(copilot = copilot, prefs = prefs, actions = this) }
+
+        if (savedInstanceState == null && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) requestLocation()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        copilot.start()
+        PixdeskNotificationListenerService.refreshNow()
+    }
+
+    override fun onStop() {
+        copilot.stop()
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    // region DexDrivingActions
+
+    override fun exit() = finish()
+
+    override fun requestLocation() {
+        if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            openDeviceLocationSettings(this)
+        } else {
+            locationPermission.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+        }
+    }
+
+    override fun listen() {
+        if (granted(Manifest.permission.RECORD_AUDIO)) copilot.startListening()
+        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    override fun updateSettings(transform: (PixdeskSettings) -> PixdeskSettings) {
+        val before = AppRepository.settingsFlow.value
+        val after = transform(before)
+        repository.savePixdeskSettings(after)
+        if (after.drivingVehicleType != before.drivingVehicleType) copilot.setVehicleChanged()
+    }
+
+    override fun navigateTo(query: String) {
+        val nav = DrivingRouteEngine.state.value
+        if (query.isBlank()) return
+        if (!nav.hasRealGpsFix) {
+            copilot.reply("Chưa có vị trí GPS nên chưa tính được đường đi.")
+            return
+        }
+        copilot.reply("Đang tìm đường tới $query.")
+        DrivingRouteEngine.requestRouteToQuery(applicationContext, nav.currentLat, nav.currentLon, query)
+    }
+
+    override fun navigateTo(place: PlaceSearchResult) = navigateTo(place.lat, place.lon, place.title)
+
+    private fun navigateTo(lat: Double, lon: Double, label: String) {
+        val nav = DrivingRouteEngine.state.value
+        if (!nav.hasRealGpsFix) {
+            copilot.reply("Chưa có vị trí GPS nên chưa tính được đường đi.")
+            return
+        }
+        DrivingRouteEngine.requestRouteToCoordinate(nav.currentLat, nav.currentLon, lat, lon, label)
+    }
+
+    override fun navigateToParkedCar() {
+        val parked = prefs.state.value.parkedCar
+        if (parked == null) copilot.reply("Chưa lưu chỗ đỗ xe.") else navigateTo(parked.lat, parked.lon, "Chỗ đỗ xe của bạn")
+    }
+
+    override fun saveParkedCar() {
+        val nav = DrivingRouteEngine.state.value
+        if (!nav.hasRealGpsFix) {
+            copilot.reply("Chưa có vị trí GPS nên chưa lưu được chỗ đỗ.")
+            return
+        }
+        prefs.update { it.copy(parkedCar = ParkedCar(nav.currentLat, nav.currentLon, System.currentTimeMillis())) }
+        copilot.reply("Đã nhớ chỗ đỗ xe.")
+    }
+
+    /** Mở Google Maps trên cùng màn hình, kèm điểm đến đang dẫn nếu có. */
+    override fun openGoogleMaps() {
+        val nav = DrivingRouteEngine.state.value
+        val intent = if (nav.isRouteActive && nav.destinationLat != 0.0) {
+            Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${nav.destinationLat},${nav.destinationLon}&mode=d"))
+                .setPackage(GOOGLE_MAPS)
+        } else {
+            packageManager.getLaunchIntentForPackage(GOOGLE_MAPS)
+        }
+        if (intent == null || !startHere(intent)) copilot.reply("Không mở được Google Maps.")
+    }
+
+    override fun openMusicApp() {
+        val current = PixdeskNotificationListenerService.mediaSnapshot.value.packageName
+        val intent = (listOf(current) + MUSIC_APPS).filter { it.isNotBlank() }
+            .firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }
+        if (intent == null || !startHere(intent)) copilot.reply("Không tìm thấy ứng dụng nghe nhạc.")
+    }
+
+    override fun mediaKey(keyCode: Int) = PixdeskNotificationListenerService.sendMediaAction(applicationContext, keyCode)
+
+    override fun stepVolume(delta: Int) = quickActions.stepMediaVolume(delta)
+
+    override fun openNotificationAccess() = quickActions.openNotificationListenerSettings()
+
+    override fun answerCall() {
+        if (!DrivingInbox.answerCall(this)) copilot.reply("Không nghe được từ đây. Hãy nghe trên điện thoại.")
+    }
+
+    override fun endCall() {
+        if (!DrivingInbox.endCall(this)) copilot.reply("Không cúp được từ đây. Hãy cúp trên điện thoại.")
+    }
+
+    override fun call(contact: DrivingContact) {
+        if (granted(Manifest.permission.CALL_PHONE)) {
+            placeCall(contact, direct = true)
+        } else {
+            pendingCall = contact
+            callPermission.launch(Manifest.permission.CALL_PHONE)
+        }
+    }
+
+    override fun pickContact() {
+        val pick = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+        try {
+            contactPicker.launch(pick)
+        } catch (_: ActivityNotFoundException) {
+            copilot.reply("Máy không mở được danh bạ.")
+        }
+    }
+
+    // endregion
+
+    private fun placeCall(contact: DrivingContact, direct: Boolean) {
+        val uri = Uri.fromParts("tel", contact.number, null)
+        if (!startHere(Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, uri))) {
+            copilot.reply("Không gọi được từ màn này. Hãy gọi trên điện thoại.")
+        }
+    }
+
+    private fun saveContact(uri: Uri) {
+        val columns = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        val picked = runCatching {
+            contentResolver.query(uri, columns, null, null, null)?.use { c ->
+                if (c.moveToFirst()) DrivingContact(c.getString(0).orEmpty(), c.getString(1).orEmpty()) else null
+            }
+        }.getOrNull()?.takeIf { it.number.isNotBlank() } ?: return
+        prefs.update { state ->
+            state.copy(contacts = (state.contacts.filter { it.number != picked.number } + picked).takeLast(DrivingPrefs.MAX_CONTACTS))
+        }
+    }
+
+    /** Mở app ngay trên màn đang hiện; nếu One UI từ chối thì nhờ bộ điều khiển DeX mở. */
+    private fun startHere(intent: Intent): Boolean {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { startActivity(intent) }.isSuccess) return true
+        val component = intent.component ?: intent.`package`
+            ?.let { packageManager.getLaunchIntentForPackage(it)?.component } ?: return false
+        if (!DexbRemote.isRunning) return false
+        return DexbEngineManager.get(applicationContext)
+            .launchOnDesktop(DexbRemote.desktopDisplayId, component.flattenToString(), fullscreen = true) { result ->
+                if (result.isFailure) copilot.reply("Không mở được ứng dụng trên màn rời.")
+            }
+    }
+
+    private fun onVoiceCommand(command: DrivingVoiceCommand) {
+        val settings = AppRepository.settingsFlow.value
+        when (command) {
+            DrivingVoiceCommand.GoHome -> goSaved(settings.drivingHomeAddress, "nhà")
+            DrivingVoiceCommand.GoWork -> goSaved(settings.drivingWorkAddress, "công ty")
+            DrivingVoiceCommand.FindParkedCar -> navigateToParkedCar()
+            is DrivingVoiceCommand.GoNearby -> navigateTo(command.place.query)
+            is DrivingVoiceCommand.GoTo -> navigateTo(command.destination)
+            DrivingVoiceCommand.StopNavigation -> {
+                DrivingRouteEngine.clearRoute()
+                copilot.reply("Đã dừng dẫn đường.")
+            }
+            DrivingVoiceCommand.OpenGoogleMaps -> openGoogleMaps()
+            DrivingVoiceCommand.ShowTraffic -> {
+                prefs.update { it.copy(showTraffic = true) }
+                copilot.reply("Đã bật lớp giao thông trên bản đồ.")
+            }
+            DrivingVoiceCommand.MusicPlay ->
+                if (!PixdeskNotificationListenerService.mediaSnapshot.value.isPlaying) mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            DrivingVoiceCommand.MusicPause ->
+                if (PixdeskNotificationListenerService.mediaSnapshot.value.isPlaying) mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            DrivingVoiceCommand.MusicNext -> mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            DrivingVoiceCommand.MusicPrevious -> mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            DrivingVoiceCommand.VolumeUp -> stepVolume(2)
+            DrivingVoiceCommand.VolumeDown -> stepVolume(-2)
+            is DrivingVoiceCommand.Call -> callByName(command.name)
+            DrivingVoiceCommand.AnswerCall -> answerCall()
+            DrivingVoiceCommand.RejectCall -> endCall()
+            DrivingVoiceCommand.ReadMessage -> copilot.readLatestMessage()
+            is DrivingVoiceCommand.Unknown -> copilot.reply("Tôi chưa hiểu: ${command.heard}.")
+        }
+    }
+
+    private fun goSaved(address: String, name: String) {
+        if (address.isBlank()) copilot.reply("Chưa có địa chỉ $name. Hãy thêm trong Cài đặt khi xe dừng.")
+        else navigateTo(address)
+    }
+
+    private fun callByName(name: String) {
+        val wanted = foldVietnamese(name)
+        val match = prefs.state.value.contacts.firstOrNull {
+            val saved = foldVietnamese(it.name)
+            saved.contains(wanted) || wanted.contains(saved)
+        }
+        if (match == null) copilot.reply("Không có $name trong danh sách gọi nhanh.") else call(match)
+    }
+
+    private companion object {
+        const val GOOGLE_MAPS = "com.google.android.apps.maps"
+        val MUSIC_APPS = listOf(
+            "com.spotify.music",
+            "com.google.android.apps.youtube.music",
+            "com.zing.mp3",
+            "ht.nct",
+            "com.soundcloud.android",
+            "com.sec.android.app.music"
+        )
+    }
+}
