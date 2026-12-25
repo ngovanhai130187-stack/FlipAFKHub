@@ -33,10 +33,14 @@ data class DexbScreenSummary(
     val name: String,
     val width: Int,
     val height: Int,
-    val refreshHz: Int
+    val refreshHz: Int,
+    val isWireless: Boolean = false
 ) {
     val resolutionLabel: String
         get() = String.format(Locale.getDefault(), "%d × %d  ·  %d Hz", width, height, refreshHz)
+
+    val connectionTypeLabel: String
+        get() = if (isWireless) "Phản chiếu TV không dây" else "Màn hình cáp ngoài"
 }
 
 data class DexbUiState(
@@ -206,9 +210,24 @@ class DexbEngineManager private constructor(val appContext: Context) {
 
     fun screens(): Array<Display> {
         val dm = appContext.getSystemService(DisplayManager::class.java)
-        return dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-            .filter { it.name != DexbDesktopService.VIRTUAL_DISPLAY_NAME }
-            .toTypedArray()
+        val byId = LinkedHashMap<Int, Display>()
+        val presDisplays = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+        val presIds = HashSet<Int>()
+        for (d in presDisplays) {
+            if (d.name == DexbDesktopService.VIRTUAL_DISPLAY_NAME) continue
+            if (d.displayId == Display.DEFAULT_DISPLAY) continue
+            presIds.add(d.displayId)
+            byId[d.displayId] = d
+        }
+        // Quét bổ sung mọi màn hình rời / TV phản chiếu (Smart View / Miracast / HDMI) đang hoạt động
+        for (d in dm.displays) {
+            if (byId.containsKey(d.displayId)) continue
+            if (d.name == DexbDesktopService.VIRTUAL_DISPLAY_NAME) continue
+            if (com.flipafk.hub.model.DisplayProfile.isRealExternalDisplay(d, presIds)) {
+                byId[d.displayId] = d
+            }
+        }
+        return byId.values.toTypedArray()
     }
 
     fun selectDisplay(displayId: Int) {
@@ -640,12 +659,14 @@ class DexbEngineManager private constructor(val appContext: Context) {
 
         val summaries = dispList.map { d ->
             val m = d.mode
+            val isWireless = com.flipafk.hub.data.CoverAppLauncher.isWirelessOrMirrorDisplay(d)
             DexbScreenSummary(
                 displayId = d.displayId,
                 name = d.name ?: "Màn hình #${d.displayId}",
                 width = m.physicalWidth,
                 height = m.physicalHeight,
-                refreshHz = Math.round(d.refreshRate)
+                refreshHz = Math.round(d.refreshRate),
+                isWireless = isWireless
             )
         }
 

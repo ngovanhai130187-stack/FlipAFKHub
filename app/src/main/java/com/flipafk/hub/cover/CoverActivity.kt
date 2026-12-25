@@ -319,13 +319,7 @@ class CoverActivity : ComponentActivity() {
         mainHandler.removeCallbacks(debouncedProfileRunnable)
         runCatching { orientationListener?.disable() }
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
-        val activeExtId = displayProfileState.value?.externalDisplayId
-        if (dexPresentation?.isShowing == true && activeExtId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
-            dismissExternalPresentation()
-            CoverWorkspaceService.startShowDexPresentation(this)
-        } else {
-            dismissExternalPresentation()
-        }
+        dismissExternalPresentation()
         super.onStop()
     }
 
@@ -352,122 +346,18 @@ class CoverActivity : ComponentActivity() {
     }
 
     private fun syncCoverMouseCursorSuppression() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
-        val hideCursor = displayProfileState.value?.hasExternalDexDisplay == true || DexPeripheralManager.state.value.hasMouse
-        runCatching {
-            window?.decorView?.pointerIcon = PointerIcon.getSystemIcon(
-                this,
-                if (hideCursor) PointerIcon.TYPE_NULL else PointerIcon.TYPE_ARROW
-            )
-        }
-    }
-
-    private fun isExternalMouseEvent(ev: MotionEvent): Boolean {
-        return (ev.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE ||
-            (ev.source and InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE
-    }
-
-    private fun routeExternalMouseEventToDex(ev: MotionEvent): Boolean {
-        val extId = displayProfileState.value?.externalDisplayId ?: return false
-        if (extId == Display.DEFAULT_DISPLAY) return false
-        syncCoverMouseCursorSuppression()
-
-        val activeDex = CoverWorkspaceService.activeDexPresentation ?: dexPresentation
-        if (activeDex == null) {
-            CoverWorkspaceService.ensureDexOverlaysActive(this, extId)
-        }
-        val ptrScale = AppRepository.settingsFlow.value.pointerSize.scale
-        if (!CoverWorkspaceService.isOverlayCursorActive) {
-            CoverWorkspaceService.setOverlayMouseVisible(true, ptrScale, extId)
-        }
-
-        val sensitivity = AppRepository.settingsFlow.value.touchSensitivity.coerceIn(0.6f, 3.0f)
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_HOVER_ENTER -> {
-                lastExternalMouseX = ev.x
-                lastExternalMouseY = ev.y
-                return true
-            }
-            MotionEvent.ACTION_HOVER_EXIT -> {
-                lastExternalMouseX = Float.NaN
-                lastExternalMouseY = Float.NaN
-                return true
-            }
-            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
-                val dx = if (!lastExternalMouseX.isNaN()) (ev.x - lastExternalMouseX) * sensitivity * 1.45f else 0f
-                val dy = if (!lastExternalMouseY.isNaN()) (ev.y - lastExternalMouseY) * sensitivity * 1.45f else 0f
-                lastExternalMouseX = ev.x
-                lastExternalMouseY = ev.y
-                if (dx != 0f || dy != 0f) {
-                    val norm = CoverWorkspaceService.moveOverlayCursorBy(dx, dy)
-                        ?: FlipControlAccessibilityService.moveSystemCursorBy(dx, dy)
-                    if (norm != null) activeDex?.updateCursorPosition(norm.first, norm.second)
-                }
-                return true
-            }
-            MotionEvent.ACTION_SCROLL -> {
-                val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
-                if (vs != 0f || hs != 0f) {
-                    val handled = activeDex?.dispatchScroll(hs * 130f, vs * 150f) == true
-                    if (!handled) FlipControlAccessibilityService.scrollAtSystemCursor(hs * 130f, vs * 150f)
-                }
-                return true
-            }
-            MotionEvent.ACTION_BUTTON_PRESS -> {
-                when (ev.actionButton) {
-                    MotionEvent.BUTTON_PRIMARY -> {
-                        externalMousePrimaryDown = true
-                        if (activeDex?.dispatchLeftClick() != true) FlipControlAccessibilityService.clickAtSystemCursor()
-                    }
-                    MotionEvent.BUTTON_SECONDARY -> {
-                        if (activeDex?.dispatchRightClickContextMenu() != true) FlipControlAccessibilityService.longPressAtSystemCursor()
-                    }
-                    MotionEvent.BUTTON_TERTIARY, MotionEvent.BUTTON_BACK -> {
-                        if (activeDex?.handleBackFromRemote() != true) FlipControlAccessibilityService.performBack(extId)
-                    }
-                }
-                return true
-            }
-            MotionEvent.ACTION_BUTTON_RELEASE -> {
-                if (ev.actionButton == MotionEvent.BUTTON_PRIMARY) externalMousePrimaryDown = false
-                return true
-            }
-            MotionEvent.ACTION_DOWN -> {
-                lastExternalMouseX = ev.x
-                lastExternalMouseY = ev.y
-                if ((ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0) {
-                    if (activeDex?.dispatchRightClickContextMenu() != true) FlipControlAccessibilityService.longPressAtSystemCursor()
-                } else if (!externalMousePrimaryDown) {
-                    externalMousePrimaryDown = true
-                    if (activeDex?.dispatchLeftClick() != true) FlipControlAccessibilityService.clickAtSystemCursor()
-                }
-                return true
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                externalMousePrimaryDown = false
-                return true
-            }
-        }
-        return true
+        // V1.5.0: DexbDesktopInputs tự định tuyến chuột/phím rời trực tiếp sang màn hình One UI Desktop chuẩn DexB!
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        syncCoverMouseCursorSuppression()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (displayProfileState.value?.hasExternalDexDisplay == true && isExternalMouseEvent(ev)) {
-            return routeExternalMouseEventToDex(ev)
-        }
         return super.dispatchTouchEvent(ev)
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        if (displayProfileState.value?.hasExternalDexDisplay == true && isExternalMouseEvent(ev)) {
-            return routeExternalMouseEventToDex(ev)
-        }
         return super.dispatchGenericMotionEvent(ev)
     }
 
@@ -531,45 +421,22 @@ class CoverActivity : ComponentActivity() {
         if (displayProfileState.value != next) {
             displayProfileState.value = next
         }
-        val settings = AppRepository.settingsFlow.value
-        val extId = next.externalDisplayId
-        if (next.hasExternalDexDisplay && extId != null && extId != Display.DEFAULT_DISPLAY && extId != next.displayId) {
-            if (settings.autoStartDesktopOnPlug && launchedDexDisplayId != extId) {
-                launchDexUnifiedFromCover(extId)
-            }
-        } else {
-            launchedDexDisplayId = null
-            dismissExternalPresentation()
-        }
-        syncCoverMouseCursorSuppression()
+        // V1.5.0: Không tự vẽ DeX Overlay cũ trên Cover — DexbMonitorService tự quản lý chuẩn DexB 1.6!
+        dismissExternalPresentation()
+        runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).changed() }
     }
 
     /**
-     * Xuất Samsung DeX lên TV / Màn hình rời HOÀN TOÀN TỪ MÀN HÌNH NGOÀI (KHÔNG mở màn hình trong!):
-     * - Nếu có quyền Overlay -> chạy bền vững qua CoverWorkspaceService (không tắt khi chuyển app trên màn ngoài!).
-     * - Nếu chưa có quyền Overlay -> chạy ngay bằng DexPcPresentation gắn token của CoverActivity (0 cần mở màn trong!).
+     * V1.5.0: Xuất Samsung One UI Desktop từ Màn hình ngoài 100% chuẩn DexB 1.6 (HDMI & Phản chiếu TV Smart View).
      */
     private fun launchDexUnifiedFromCover(requestedTargetId: Int? = null) {
-        val profile = displayProfileState.value ?: DisplayProfile.from(this, resources.configuration)
-        val extId = requestedTargetId ?: profile.externalDisplayId
-        if (extId == null || extId == Display.DEFAULT_DISPLAY) {
-            Toast.makeText(
-                this,
-                "Chưa kết nối TV / Màn rời — hãy chọn TV trong bảng Chiếu TV DeX ngay trên màn ngoài.",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
-        val extDisplay = displayManager.getDisplay(extId)
-        if (extDisplay == null || extDisplay.state != Display.STATE_ON) {
-            Toast.makeText(this, "TV / Màn hình rời #$extId chưa sẵn sàng.", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        // Ưu tiên mở Samsung One UI Desktop THẬT 100% qua DexB Engine ngay cả khi đang gập màn hình ngoài!
+        dismissExternalPresentation()
         val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
-        if (dexb.service != null) {
-            dismissExternalPresentation()
+        val extId = requestedTargetId?.takeIf { it > 0 && it != Display.DEFAULT_DISPLAY }
+            ?: dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
+            ?: dexb.screens().firstOrNull()?.displayId
+
+        if (dexb.service != null && extId != null && extId > 0) {
             dexb.toggleDesktop(extId) { msg ->
                 if (msg.isNotBlank()) {
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -579,22 +446,19 @@ class CoverActivity : ComponentActivity() {
             return
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
-            dismissExternalPresentation()
-            CoverWorkspaceService.startShowDexPresentation(this)
-            launchedDexDisplayId = extId
-            Toast.makeText(this, "Đã xuất Samsung DeX lên ${profile.externalDisplayName ?: "TV"}!", Toast.LENGTH_SHORT).show()
-            return
+        if (extId == null) {
+            Toast.makeText(
+                this,
+                "Chưa kết nối TV / Màn rời — hãy chọn Phản chiếu TV trong bảng DexB ngay trên màn ngoài.",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            Toast.makeText(
+                this,
+                "Hãy ghép đôi ADB không dây trong mục Thiết lập của DexB để mở Samsung One UI Desktop.",
+                Toast.LENGTH_LONG
+            ).show()
         }
-
-        if (CoverAppLauncher.launchDexDesktopOnDisplay(this, extId, allowFallbackToCurrent = false)) {
-            launchedDexDisplayId = extId
-            syncCoverMouseCursorSuppression()
-            Toast.makeText(this, "Đã xuất Samsung DeX lên ${profile.externalDisplayName ?: "TV"}!", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        Toast.makeText(this, "Hãy cấp quyền Overlay để xuất Samsung DeX độc lập.", Toast.LENGTH_LONG).show()
     }
 
     private fun showDexPcPresentationLocal(extDisplay: Display): Boolean {

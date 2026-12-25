@@ -446,11 +446,19 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 launchCoverWorkspaceOnDisplay(cId, resetToDefault = false)
             },
             onRequestDexLaunch = {
-                val showIntent = Intent(this, CoverWorkspaceService::class.java)
-                    .setAction(CoverWorkspaceService.ACTION_SHOW_DEX_PRESENTATION)
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(showIntent)
-                    else startService(showIntent)
+                // V1.5.0: Kích hoạt trực tiếp Samsung One UI Desktop qua DexB 1.6 Engine (mở hoặc mở giao diện DexB)
+                val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
+                dexb.exiting = false
+                val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
+                    ?: dexb.screens().firstOrNull()?.displayId
+                if (dexb.service != null && extId != null && extId > 0) {
+                    dexb.toggleDesktop(extId)
+                } else {
+                    val openIntent = Intent(this, MainActivity::class.java).apply {
+                        action = MainActivity.ACTION_OPEN_DEXB_PANEL
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    runCatching { startActivity(openIntent) }
                 }
             }
         )
@@ -919,13 +927,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             cachedAppsForOverlay = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
             mainHandler.post {
-                if (dexTaskbarView != null) {
-                    findActiveExternalDexDisplay()?.let { ext ->
-                        if (!CoverWorkspaceService.isDexPresentationShowing) {
-                            showDexTaskbarSync(ext, cachedSettings.taskScalePercent)
-                        }
-                    }
-                }
+                // V1.5.0: Không vẽ thanh Taskbar phủ cũ trên màn hình ngoài (Samsung One UI Desktop tự quản lý Taskbar gốc!)
+                hideDexTaskbarSync()
             }
         }
     }
@@ -1119,20 +1122,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
             wasCoverAwakeFolded = isNowCoverAwakeFolded
 
-            // 3. Đồng bộ Thanh Taskbar One UI 9 Samsung DeX cố định CHỈ KHI có màn rời HDMI/TV VÀ DexPcPresentation đang ẩn
-            val activeExt = findActiveExternalDexDisplay()
-            if (settings.pixdeskEnabled && activeExt != null && !CoverWorkspaceService.isDexPresentationShowing &&
-                !CoverWorkspaceService.isSystemTaskbarActive && !CoverWorkspaceService.isMirrorModeActive
-            ) {
-                if (dexTaskbarView == null ||
-                    dexTaskbarDisplayId != activeExt.displayId ||
-                    dexTaskbarAppliedScale != settings.taskScalePercent
-                ) {
-                    showDexTaskbarSync(activeExt, settings.taskScalePercent)
-                }
-            } else {
-                hideDexTaskbarSync()
-            }
+            // 3. V1.5.0: Không bao giờ vẽ Taskbar Overlay cũ lên màn hình ngoài — để Samsung One UI Desktop (DexB 1.6) hiển thị trọn vẹn!
+            hideDexTaskbarSync()
         }
     }
 

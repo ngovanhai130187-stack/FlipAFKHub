@@ -236,11 +236,34 @@ class ExternalDisplayManagerTest {
             isConnected = true,
             sessionOutputId = 2,
             selectedDisplayId = 2,
-            screens = listOf(com.flipafk.hub.dexb.DexbScreenSummary(2, "DELL E2314H", 1920, 1080, 60))
+            screens = listOf(com.flipafk.hub.dexb.DexbScreenSummary(2, "DELL E2314H", 1920, 1080, 60, isWireless = false))
         )
         assertEquals("Đang chạy", running.stateLabel)
         assertEquals("Sẵn sàng", running.setupLabel)
         assertTrue(running.isRunningOnSelected)
         assertEquals("1920 × 1080  ·  60 Hz", running.selectedScreen?.resolutionLabel)
+        assertEquals("Màn hình cáp ngoài", running.selectedScreen?.connectionTypeLabel)
+    }
+
+    @Test
+    fun v150_dexbUnifiedWirelessTvAndWiredFallback() {
+        val smartTv = com.flipafk.hub.dexb.DexbScreenSummary(
+            displayId = 3,
+            name = "[TV] Samsung 7 Series",
+            width = 1920,
+            height = 1080,
+            refreshHz = 60,
+            isWireless = true
+        )
+        assertEquals("Phản chiếu TV không dây", smartTv.connectionTypeLabel)
+        assertEquals("1920 × 1080  ·  60 Hz", smartTv.resolutionLabel)
+
+        // Mọi lỗi từ chối direct task hosting trên TV Smart View / HDMI mirror-only đều tự động rơi về Trusted VirtualDisplay 0x20541
+        assertTrue(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("One UI chưa bật cửa sổ tự do."))
+        assertTrue(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("Chế độ cửa sổ chưa được hỗ trợ: mode=undefined"))
+        assertTrue(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("canHostTasks false"))
+        assertTrue(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("SecurityException: secondary_home not allowed"))
+        assertFalse(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("Màn hình ngoài đã ngắt."))
+        assertFalse(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation(null))
     }
 }

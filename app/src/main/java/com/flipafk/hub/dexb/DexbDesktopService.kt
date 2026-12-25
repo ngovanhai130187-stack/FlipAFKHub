@@ -165,6 +165,39 @@ class DexbDesktopService @Keep constructor(private val context: Context) : IDexb
         }
     }
 
+    @Throws(Exception::class)
+    private fun requiresPresentationDisplay(displayId: Int): Boolean {
+        val prefix = "Display id $displayId:"
+        for (type in arrayOf("EXTERNAL", "WIFI", "OVERLAY")) {
+            val info = try {
+                run(arrayOf("/system/bin/cmd", "display", "get-displays", "--type", type))
+            } catch (_: Exception) {
+                ""
+            }
+            for (line in info.split('\n')) {
+                if (line.startsWith(prefix) && line.contains("canHostTasks false")) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    @Throws(Exception::class)
+    private fun isWifiOrOverlayDisplay(displayId: Int): Boolean {
+        val target = displayId.toString()
+        for (type in arrayOf("WIFI", "OVERLAY")) {
+            val ids = try {
+                run(arrayOf("/system/bin/cmd", "display", "get-displays", "--type", type, "--ids-only"))
+                    .split(Regex("\\s+"))
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (ids.contains(target)) return true
+        }
+        return false
+    }
+
     @Synchronized
     override fun openDesktop(displayId: Int): String {
         var changedMode = false
@@ -177,25 +210,39 @@ class DexbDesktopService @Keep constructor(private val context: Context) : IDexb
                 return "Đã mở desktop One UI."
             }
 
-            // Kiểm tra xem màn hình ngoài có bị One UI đánh dấu canHostTasks false hay không
-            val extInfo = run(arrayOf("/system/bin/cmd", "display", "get-displays", "--type", "EXTERNAL"))
-            val prefix = "Display id $displayId:"
-            for (line in extInfo.split('\n')) {
-                if (line.startsWith(prefix) && line.contains("canHostTasks false")) {
+            // Kiểm tra canHostTasks false trên TẤT CẢ các loại đầu ra: HDMI/USB-C (EXTERNAL), TV Smart View/Miracast (WIFI) & OVERLAY
+            if (requiresPresentationDisplay(displayId)) {
+                return PRESENTATION_REQUIRED
+            }
+
+            val wirelessDisplay = isWifiOrOverlayDisplay(displayId)
+            try {
+                if (getMode(displayId) != "freeform") {
+                    setMode(displayId, "5")
+                    changedMode = true
+                }
+                if (getMode(displayId) != "freeform") {
+                    throw IllegalStateException("One UI chưa bật cửa sổ tự do.")
+                }
+
+                requireExternal(displayId)
+                launchHome(displayId)
+            } catch (directErr: Exception) {
+                // Nếu màn hình không dây (Smart View / Miracast TV) hoặc HDMI mirror-only từ chối mở trực tiếp
+                // -> hoàn trả mode gốc và tự chuyển sang Presentation Trusted VirtualDisplay (0x20541) chuẩn DexB!
+                if (changedMode) {
+                    try {
+                        setMode(displayId, "0")
+                    } catch (_: Exception) {
+                    }
+                    changedMode = false
+                }
+                if (wirelessDisplay || shouldFallbackToPresentation(directErr.message)) {
+                    Log.i(TAG, "Direct desktop unsupported on display $displayId (${directErr.message}), using Presentation")
                     return PRESENTATION_REQUIRED
                 }
+                throw directErr
             }
-
-            if (getMode(displayId) != "freeform") {
-                setMode(displayId, "5")
-                changedMode = true
-            }
-            if (getMode(displayId) != "freeform") {
-                throw IllegalStateException("One UI chưa bật cửa sổ tự do.")
-            }
-
-            requireExternal(displayId)
-            launchHome(displayId)
 
             val shellCtx = context.createPackageContext("com.android.shell", 0)
             val dm = shellCtx.getSystemService(DisplayManager::class.java)
@@ -375,5 +422,20 @@ class DexbDesktopService @Keep constructor(private val context: Context) : IDexb
          * - 0x20000: VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS (bit 17 -> kích hoạt Samsung One UI Desktop!)
          */
         const val VIRTUAL_DISPLAY_FLAGS = 0x20541
+
+        /** Phát hiện lỗi từ chối direct task hosting trên HDMI/TV mirror-only để tự động chuyển sang Trusted VirtualDisplay 0x20541. */
+        fun shouldFallbackToPresentation(errorMessage: String?): Boolean {
+            if (errorMessage.isNullOrBlank()) return false
+            val lower = errorMessage.lowercase()
+            return lower.contains("canhosttasks") ||
+                lower.contains("chưa bật cửa sổ tự do") ||
+                lower.contains("chế độ cửa sổ chưa được hỗ trợ") ||
+                lower.contains("securityexception") ||
+                lower.contains("not allowed") ||
+                lower.contains("mirror") ||
+                lower.contains("secondary_home") ||
+                lower.contains("unable to resolve") ||
+                lower.contains("does not support")
+        }
     }
 }

@@ -397,19 +397,19 @@ fun PixdeskHomeWorkspaceScreen(
                 )
                 HomeCircleButton(
                     icon = Icons.Outlined.DesktopWindows,
-                    label = "PC DeX",
+                    label = "DexB DeX",
                     active = displayProfile.hasExternalDexDisplay,
                     btnBg = btnBg,
                     textMain = textMain,
                     onClick = onLaunchDexDesktop
                 )
                 HomeCircleButton(
-                    icon = Icons.Outlined.SettingsRemote,
-                    label = "Điều khiển",
+                    icon = Icons.Outlined.Tv,
+                    label = "Chiếu TV",
                     active = displayProfile.hasExternalDexDisplay,
                     btnBg = btnBg,
                     textMain = textMain,
-                    onClick = onOpenAirMouse
+                    onClick = onOpenDexbOneUi
                 )
                 HomeCircleButton(
                     icon = Icons.Outlined.DoNotTouch,
@@ -958,11 +958,11 @@ private fun AppllamaHomeWorkspaceContent(
                         onClick = onOpenCoverWorkspace
                     )
                     AppllamaGlassPillButton(
-                        text = if (displayProfile.hasExternalDexDisplay) "Xuất PC DeX" else "Chiếu TV DeX",
+                        text = if (displayProfile.hasExternalDexDisplay) "DexB DeX" else "Chiếu TV DexB",
                         palette = palette,
                         icon = Icons.Outlined.DesktopWindows,
                         modifier = Modifier.weight(1f),
-                        onClick = if (displayProfile.hasExternalDexDisplay) onLaunchDexDesktop else onConnectTvMirror
+                        onClick = onOpenDexbOneUi
                     )
                 }
 
@@ -980,12 +980,12 @@ private fun AppllamaHomeWorkspaceContent(
                         onClick = onOpenWallpaper
                     )
                     AppllamaMiniActionChip(
-                        icon = Icons.Outlined.SettingsRemote,
-                        label = "Điều khiển",
+                        icon = Icons.Outlined.Tv,
+                        label = "Chiếu TV",
                         active = displayProfile.hasExternalDexDisplay,
                         palette = palette,
                         modifier = Modifier.weight(1f),
-                        onClick = onOpenAirMouse
+                        onClick = onOpenDexbOneUi
                     )
                     AppllamaMiniActionChip(
                         icon = Icons.Outlined.DoNotTouch,
@@ -1298,9 +1298,9 @@ private fun DexbHomeQuickCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF1D4ED8), Color(0xFF0F766E))))
-            .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(DexbSkinColors.CardBrush)
+            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(18.dp))
             .clickable(onClick = onOpenPanel)
             .padding(horizontal = 13.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1309,35 +1309,51 @@ private fun DexbHomeQuickCard(
         Box(
             modifier = Modifier
                 .size(38.dp)
-                .clip(CircleShape)
-                .background(Color(0x33FFFFFF)),
+                .clip(RoundedCornerShape(14.dp))
+                .background(DexbSkinColors.StepCircle)
+                .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Outlined.DesktopWindows, null, Modifier.size(21.dp), tint = Color.White)
+            Icon(Icons.Outlined.DesktopWindows, null, Modifier.size(20.dp), tint = DexbSkinColors.White)
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Desktop One UI · DexB 1.6 Engine",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val screenText = dexbUi.selectedScreen?.let { "${it.name} (${it.resolutionLabel})" }
-                ?: "Chưa cắm màn ngoài · Ghép ADB 1 chạm"
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "DexB · Desktop One UI",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DexbSkinColors.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (dexbUi.isConnected || dexbUi.isRunningOnSelected) DexbSkinColors.GreenText
+                            else DexbSkinColors.AmberText
+                        )
+                )
+            }
+            val screenText = dexbUi.selectedScreen?.let { "${it.name} · ${it.resolutionLabel}" }
+                ?: "Cắm HDMI hoặc mở Phản chiếu TV (Smart View)"
             Text(
                 text = "${dexbUi.stateLabel} · $screenText",
-                fontSize = 10.sp,
-                color = Color(0xFFE0F2FE),
+                fontSize = 10.5.sp,
+                color = DexbSkinColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (dexbUi.isRunningOnSelected) Color(0xFFDC2626) else Color.White)
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (dexbUi.isRunningOnSelected) DexbSkinColors.DangerBtn else DexbSkinColors.PrimaryBtn)
+                .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(20.dp))
                 .clickable {
                     if (dexbUi.isConnected && dexbUi.selectedDisplayId > 0) {
                         engine.toggleDesktop(dexbUi.selectedDisplayId) { msg ->
@@ -1349,17 +1365,17 @@ private fun DexbHomeQuickCard(
                         onOpenPanel()
                     }
                 }
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .padding(horizontal = 11.dp, vertical = 7.dp)
         ) {
             Text(
                 text = when {
                     dexbUi.isRunningOnSelected -> "Tắt DeX"
                     dexbUi.isConnected && dexbUi.selectedDisplayId > 0 -> "Mở DeX"
-                    else -> "Thiết lập"
+                    else -> "Mở DexB"
                 },
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (dexbUi.isRunningOnSelected) Color.White else Color(0xFF1D4ED8)
+                color = DexbSkinColors.White
             )
         }
     }

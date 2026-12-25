@@ -24,39 +24,73 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.flipafk.hub.data.CoverTvCastManager
+import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.dexb.DexbEngineManager
 
 /**
- * Màn hình điều khiển **Desktop One UI (DexB 1.6 Engine)** tích hợp toàn diện trong Pixdesk:
- * Giữ nguyên 100% chức năng & quy trình vận hành của DexB Cá Nhân 1.6:
- * - Thẻ Trạng thái (`Đang chạy / Sẵn sàng / Chờ thiết lập` + nút `Mở DeX / Tắt DeX`)
- * - Thẻ Thiết lập (`ADB không dây / Shizuku`, ghép đôi 1 chạm từ thanh thông báo, cổng dự phòng)
- * - Thẻ Màn hình ngoài (hiển thị độ phân giải & tần số quét, chọn màn hình khi có nhiều màn ngoài)
- * - Công tắc: `Bàn phím ảo`, `Tự mở DeX`, `Tắt màn hình điện thoại khi dùng DeX`
- * - Nút `Thêm` ô `Desktop One UI` vào Cài đặt nhanh (`StatusBarManager.requestAddTileService`)
- * - Nút dự phòng mở DeX Overlay Pixdesk (cho trường hợp chưa ghép ADB)
+ * Bảng màu & ngôn ngữ thị giác chuẩn nguyên bản **DeskSkin.java** của DexB Cá Nhân 1.6.
+ */
+object DexbSkinColors {
+    val BgTop = Color(0xFF101214)
+    val BgBottom = Color(0xFF14171B)
+    val CardTop = Color(0xFF1E232A)
+    val CardBottom = Color(0xFF222830)
+    val PillTop = Color(0xFF1F252C)
+    val PillBottom = Color(0xFF222830)
+    val Stroke = Color(0xFF424B56)
+    val PrimaryBtn = Color(0xFF2F5368)
+    val SecondaryBtn = Color(0xFF222830)
+    val DangerBtn = Color(0xFF7F1D1D)
+    val StepCircle = Color(0xFF1D3442)
+    val GreenBg = Color(0xFF21372D)
+    val GreenText = Color(0xFF81C995)
+    val AmberBg = Color(0xFF36332A)
+    val AmberText = Color(0xFFEECB83)
+    val White = Color(0xFFE8EAED)
+    val Muted = Color(0xFFAAB4BE)
+
+    val PageBrush = Brush.verticalGradient(listOf(BgTop, BgBottom))
+    val CardBrush = Brush.verticalGradient(listOf(CardTop, CardBottom))
+    val PillBrush = Brush.verticalGradient(listOf(PillTop, PillBottom))
+}
+
+/**
+ * Giao diện xuất DeX & phản chiếu Tivi **100% nguyên bản theo DexB Cá Nhân 1.6** (`DeskSkin` + `HomePanel` + `WirelessSettings`):
+ * - Thay thế hoàn toàn giao diện xuất DeX / phản chiếu TV cũ trong Pixdesk (hoạt động đồng nhất trên cả màn hình chính & màn hình ngoài Z Flip 5).
+ * - Tích hợp ngay quét/kết nối TV không dây (Smart View / Miracast) trong thẻ **Màn hình ngoài & Phản chiếu Tivi**.
+ * - Mọi thao tác, điều khiển, định tuyến chuột/phím rời, tắt màn hình điện thoại, bàn phím ảo, tự mở DeX và ô Cài đặt nhanh
+ *   vận hành hoàn toàn qua **DexbEngineManager** chuẩn Samsung One UI Desktop thật 100%!
  */
 @Composable
 fun DexbOneUiDesktopScreen(
-    isDark: Boolean,
-    onFallbackOverlayDex: (() -> Unit)? = null,
+    isCompactCover: Boolean = false,
+    coverDisplayId: Int? = null,
+    quickActions: QuickActionsController? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     val engine = remember(context) { DexbEngineManager.get(context) }
+    val resolvedQuickActions = remember(context, quickActions) {
+        quickActions ?: QuickActionsController(context.applicationContext)
+    }
     val ui by engine.uiState.collectAsState()
+    val tvCastState by CoverTvCastManager.state.collectAsState()
 
+    var showWirelessPage by remember { mutableStateOf(false) }
     var showSetupDialog by remember { mutableStateOf(false) }
     var showScreenPicker by remember { mutableStateOf(false) }
     var showSwitchToWirelessConfirm by remember { mutableStateOf(false) }
@@ -80,8 +114,17 @@ fun DexbOneUiDesktopScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    DisposableEffect(context) {
         engine.connect()
+        engine.changed()
+        CoverTvCastManager.startScanning(context)
+        onDispose {
+            CoverTvCastManager.stopScanning()
+        }
+    }
+
+    // Đồng bộ lại danh sách màn hình DexB mỗi khi TV không dây vừa kết nối hoặc ngắt kết nối
+    LaunchedEffect(tvCastState.connectedExternalDisplayId) {
         engine.changed()
     }
 
@@ -95,638 +138,524 @@ fun DexbOneUiDesktopScreen(
         engine.startPairingServiceAndOpenWirelessSettings(context)
     }
 
-    val bgBrush = if (isDark) {
-        Brush.verticalGradient(listOf(Color(0xFF0E131A), Color(0xFF131B26)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFFEAF2FF), Color(0xFFF6F9FF)))
-    }
-    val cardBg = if (isDark) Color(0xFF19222E) else Color.White
-    val cardBorder = if (isDark) Color(0xFF283546) else Color(0xFFDCE7F8)
-    val innerPillBg = if (isDark) Color(0xFF202A37) else Color(0xFFF1F5FB)
-    val textMain = if (isDark) Color(0xFFE8EAED) else Color(0xFF0F172A)
-    val textSub = if (isDark) Color(0xFFAAB4BE) else Color(0xFF475569)
-    val okGreen = Color(0xFF16A34A)
-    val primaryBlue = Color(0xFF2563EB)
-
-    val notificationsEnabled = remember(ui, showSetupDialog) {
+    val notificationsEnabled = remember(ui, showSetupDialog, showWirelessPage) {
         runCatching {
             context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         }.getOrDefault(true)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        // Thanh tiêu đề trên cùng
-        Row(
+    val pageHorizontalPad = if (isCompactCover) 8.dp else 17.dp
+    val cardPad = if (isCompactCover) 10.dp else 16.dp
+    val itemGap = if (isCompactCover) 7.dp else 8.dp
+
+    // Trang con "Gỡ lỗi không dây" nguyên bản WirelessSettings.java của DexB 1.6
+    if (showWirelessPage) {
+        DexbWirelessSettingsSubPage(
+            isCompactCover = isCompactCover,
+            ui = ui,
+            fallbackPortText = fallbackPortText,
+            portErrorText = portErrorText,
+            onPortTextChange = {
+                fallbackPortText = it.filter { ch -> ch.isDigit() }.take(5)
+                portErrorText = null
+            },
+            onStartPairing = {
+                if (ui.sessionOutputId > 0 && !ui.useWirelessAdb) {
+                    showSwitchToWirelessConfirm = true
+                } else {
+                    beginWirelessPairingFlow()
+                }
+            },
+            onReconnect = {
+                if (!ui.useWirelessAdb && ui.sessionOutputId > 0 && ui.isWirelessPaired) {
+                    showReconnectSwitchConfirm = true
+                } else {
+                    val err = engine.saveFallbackPortAndReconnect(fallbackPortText)
+                    portErrorText = err
+                    if (err != null) {
+                        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onUseShizuku = {
+                if (ui.sessionOutputId > 0) {
+                    showSwitchToShizukuConfirm = true
+                } else {
+                    engine.connectOrRequestShizuku(context)
+                }
+            },
+            onConnectShizuku = { engine.connectOrRequestShizuku(context) },
+            onBackToDesktop = { showWirelessPage = false }
+        )
+    } else {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxSize()
+                .background(DexbSkinColors.PageBrush)
+                .then(if (isCompactCover) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(cardBg)
-                    .border(1.dp, cardBorder, CircleShape)
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = textMain)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Desktop One UI · DexB Engine",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textMain,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Chế độ máy tính Samsung One UI thật trên màn hình ngoài",
-                    fontSize = 11.5.sp,
-                    color = textSub,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            // Thanh quay lại gọn + Tiêu đề căn giữa chuẩn HomePanel.java của DexB 1.6
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (ui.isConnected) Color(0x1F16A34A) else Color(0x1FF59E0B))
-                    .border(1.dp, if (ui.isConnected) Color(0x5516A34A) else Color(0x55F59E0B), RoundedCornerShape(14.dp))
-                    .clickable { engine.connect() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = pageHorizontalPad, vertical = if (isCompactCover) 6.dp else 10.dp)
             ) {
-                Text(
-                    text = ui.backendLabel,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (ui.isConnected) okGreen else Color(0xFFD97706)
-                )
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp)
-        ) {
-            // 1. Hai thẻ tóm tắt song song: Trạng thái (Mở/Tắt DeX) & Thiết lập (Xem)
-            item(key = "dexb_summary_row") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .size(if (isCompactCover) 32.dp else 38.dp)
+                        .clip(CircleShape)
+                        .background(DexbSkinColors.SecondaryBtn)
+                        .border(1.dp, DexbSkinColors.Stroke, CircleShape)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Thẻ Trạng thái
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Trạng thái", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textMain)
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(if (ui.isConnected || ui.isRunningOnSelected) okGreen else textSub.copy(alpha = 0.45f))
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(innerPillBg)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = ui.stateLabel,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textMain,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            val canToggle = !ui.isBusy && ui.selectedDisplayId > 0 && !ui.isBinding
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(
-                                        when {
-                                            ui.isRunningOnSelected -> Color(0xFFDC2626)
-                                            canToggle -> primaryBlue
-                                            else -> primaryBlue.copy(alpha = 0.4f)
-                                        }
-                                    )
-                                    .clickable(enabled = !ui.isBusy && !ui.isBinding) {
-                                        if (!ui.isConnected) {
-                                            showSetupDialog = true
-                                        } else if (ui.selectedDisplayId <= 0) {
-                                            Toast.makeText(
-                                                context,
-                                                "Hãy cắm cáp USB-C/HDMI hoặc bật Smart View kết nối màn hình ngoài trước.",
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        } else {
-                                            engine.toggleDesktop(ui.selectedDisplayId) { msg ->
-                                                if (msg.isNotBlank()) {
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = if (ui.isRunningOnSelected) "Tắt DeX" else "Mở DeX",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-
-                    // Thẻ Thiết lập
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Thiết lập", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textMain)
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(if (ui.isConnected) okGreen else textSub.copy(alpha = 0.45f))
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(innerPillBg)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = ui.setupLabel,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textMain,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(if (isDark) Color(0xFF2D3A4B) else Color(0xFFE2E8F0))
-                                    .clickable { showSetupDialog = true }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = "Xem",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textMain
-                                )
-                            }
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Quay lại",
+                        tint = DexbSkinColors.White,
+                        modifier = Modifier.size(if (isCompactCover) 17.dp else 20.dp)
+                    )
                 }
-            }
 
-            // Thông báo trạng thái / lỗi chi tiết từ DexB engine (nếu có)
-            val statusMsg = ui.statusMessage
-            if (statusMsg.isNotBlank() && !statusMsg.startsWith("Đã mở") && !statusMsg.startsWith("Đã trả")) {
-                item(key = "dexb_status_banner") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0x22F59E0B))
-                            .border(1.dp, Color(0x55F59E0B), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = Color(0xFFD97706))
-                        Text(statusMsg, fontSize = 12.sp, color = textMain, modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-
-            // 2. Thẻ Màn hình ngoài (hiển thị W × H · Hz, bấm để chọn nếu có ≥ 2 màn hình)
-            item(key = "dexb_external_screen") {
-                val sel = ui.selectedScreen
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(cardBg)
-                        .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-                        .clickable(enabled = ui.screens.size > 1) { showScreenPicker = true }
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .align(Alignment.Center)
+                        .padding(horizontal = 42.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Text(
+                        text = "DexB",
+                        fontSize = if (isCompactCover) 18.sp else 25.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DexbSkinColors.White,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Chế độ máy tính trên màn hình ngoài & phản chiếu Tivi",
+                        fontSize = if (isCompactCover) 10.sp else 13.sp,
+                        color = DexbSkinColors.Muted,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = pageHorizontalPad),
+                verticalArrangement = Arrangement.spacedBy(itemGap),
+                contentPadding = PaddingValues(top = 4.dp, bottom = if (isCompactCover) 16.dp else 28.dp)
+            ) {
+                // 1. Hàng 2 thẻ tóm tắt song song: Trạng thái (Mở DeX / Tắt DeX) + Thiết lập (Xem) — y hệt HomePanel.summary()
+                item(key = "dexb_summary_row") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val canToggle = !ui.isBusy && ui.selectedDisplayId > 0 && !ui.isBinding
+                        DexbSummaryCard(
+                            title = "Trạng thái",
+                            lightOn = ui.isConnected || ui.isRunningOnSelected,
+                            valueText = ui.stateLabel,
+                            actionLabel = if (ui.isRunningOnSelected) "Tắt DeX" else "Mở DeX",
+                            primaryAction = true,
+                            dangerAction = ui.isRunningOnSelected,
+                            actionEnabled = canToggle || !ui.isConnected,
+                            actionAlpha = if (canToggle || !ui.isConnected) 1f else 0.55f,
+                            compact = isCompactCover,
+                            modifier = Modifier.weight(1f),
+                            onAction = {
+                                if (!ui.isConnected) {
+                                    showSetupDialog = true
+                                } else if (ui.selectedDisplayId <= 0) {
+                                    Toast.makeText(
+                                        context,
+                                        "Chưa kết nối màn hình ngoài hoặc TV. Hãy cắm cáp HDMI hoặc bấm Phản chiếu TV bên dưới.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    engine.toggleDesktop(ui.selectedDisplayId) { msg ->
+                                        if (msg.isNotBlank()) {
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            }
+                        )
+
+                        DexbSummaryCard(
+                            title = "Thiết lập",
+                            lightOn = ui.isConnected,
+                            valueText = ui.setupLabel,
+                            actionLabel = "Xem",
+                            primaryAction = false,
+                            dangerAction = false,
+                            actionEnabled = true,
+                            actionAlpha = 1f,
+                            compact = isCompactCover,
+                            modifier = Modifier.weight(1f),
+                            onAction = { showSetupDialog = true }
+                        )
+                    }
+                }
+
+                // 2. Thẻ Màn hình ngoài & Phản chiếu Tivi (HDMI / USB-C / Smart View / Miracast)
+                item(key = "dexb_output_card") {
+                    val sel = ui.selectedScreen
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(DexbSkinColors.CardBrush)
+                            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(18.dp))
+                            .clickable(enabled = ui.screens.size > 1) { showScreenPicker = true }
+                            .padding(cardPad),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Màn hình ngoài",
+                                fontSize = if (isCompactCover) 13.5.sp else 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DexbSkinColors.White,
+                                modifier = Modifier.weight(1f)
+                            )
+                            DexbStatusBadge(
+                                text = if (sel != null) "Đã kết nối" else "Chưa kết nối",
+                                positive = sel != null
+                            )
+                        }
+
+                        Text(
+                            text = when {
+                                sel != null -> "${sel.name} · ${sel.resolutionLabel}" +
+                                    if (sel.isWireless) " · TV không dây" else ""
+                                ui.screens.isNotEmpty() -> "Chọn màn hình ngoài"
+                                else -> "Chưa kết nối màn hình ngoài hoặc Tivi."
+                            },
+                            fontSize = if (isCompactCover) 11.5.sp else 13.sp,
+                            color = DexbSkinColors.Muted
+                        )
+
+                        if (ui.screens.size > 1) {
+                            Text(
+                                text = "Chạm vào thẻ này để chọn màn hình đích (${ui.screens.size} màn hình đang kết nối).",
+                                fontSize = 11.sp,
+                                color = DexbSkinColors.GreenText
+                            )
+                        }
+
+                        HorizontalDivider(color = DexbSkinColors.Stroke.copy(alpha = 0.55f))
+
+                        // Hàng điều khiển Phản chiếu Tivi không dây (Smart View / Miracast) ngay trong thẻ Màn hình ngoài của DexB
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.DesktopWindows, null, Modifier.size(20.dp), tint = primaryBlue)
-                            Text("Màn hình ngoài", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel != null) Color(0x1F16A34A) else Color(0x1F64748B))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = if (sel != null) "Đã kết nối" else "Chưa kết nối",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (sel != null) okGreen else textSub
+                            DexbActionPill(
+                                label = "Phản chiếu TV (Smart View)",
+                                primary = sel == null,
+                                compact = isCompactCover,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    CoverTvCastManager.triggerSmartViewStrictlyOnCover(
+                                        context = context,
+                                        quickActions = resolvedQuickActions,
+                                        coverDisplayId = coverDisplayId,
+                                        preferQuickTile = false
+                                    )
+                                }
+                            )
+                            DexbActionPill(
+                                label = "Quét TV",
+                                primary = false,
+                                compact = isCompactCover,
+                                onClick = {
+                                    CoverTvCastManager.rescanNow(context)
+                                    engine.changed()
+                                }
                             )
                         }
-                    }
-                    Text(
-                        text = when {
-                            sel != null -> "${sel.name}  •  ${sel.resolutionLabel}" +
-                                if (ui.screens.size > 1) "  (chạm để đổi)" else ""
-                            ui.screens.isNotEmpty() -> "Chọn màn hình ngoài"
-                            else -> "Chưa kết nối màn hình ngoài. Cắm cáp USB-C sang HDMI hoặc bật Smart View."
-                        },
-                        fontSize = 12.5.sp,
-                        color = textSub
-                    )
-                }
-            }
 
-            item(key = "dexb_gboard_tip") {
-                Text(
-                    text = "Mẹo: Nên dùng Gboard để nhập chữ trên màn hình cảm ứng ngoài.",
-                    fontSize = 11.5.sp,
-                    color = textSub,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-            }
-
-            // 3. Các công tắc chuẩn DexB Cá Nhân 1.6
-            item(key = "dexb_option_soft_keyboard") {
-                DexbOptionSwitchCard(
-                    title = "Bàn phím ảo",
-                    subtitle = "Cho phép hiện bàn phím ảo khi kết nối phím, chuột. Áp dụng ngay.",
-                    checked = ui.softKeyboardEnabled,
-                    enabled = !keyboardBusy,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { checked ->
-                        keyboardBusy = true
-                        engine.setSoftKeyboard(checked) { err ->
-                            keyboardBusy = false
-                            if (err.isNotBlank()) {
-                                Toast.makeText(context, err, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
-                )
-            }
-
-            item(key = "dexb_option_auto_open") {
-                DexbOptionSwitchCard(
-                    title = "Tự mở DeX",
-                    subtitle = "Desktop One UI tự động mở ngay khi cắm cáp HDMI hoặc kết nối màn hình ngoài.",
-                    checked = ui.autoOpenDexEnabled,
-                    enabled = true,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { engine.setAutoOpenDex(it) }
-                )
-            }
-
-            item(key = "dexb_option_phone_screen") {
-                DexbOptionSwitchCard(
-                    title = "Tắt màn hình điện thoại khi dùng DeX",
-                    subtitle = "Tắt tấm nền Z Flip 5 giúp tiết kiệm pin & giảm nóng. Để bật lại, bỏ chọn hoặc rút cáp.",
-                    checked = ui.phoneScreenOffEnabled,
-                    enabled = true,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
-                    textMain = textMain,
-                    textSub = textSub,
-                    onCheckedChange = { engine.setPhoneScreenOff(it) }
-                )
-            }
-
-            item(key = "dexb_option_qs_tile") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(cardBg)
-                        .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Cài đặt nhanh (Quick Settings)", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = textMain)
-                        Text("Thêm ô 'Desktop One UI' để bật/tắt DeX 1 chạm từ thanh thông báo.", fontSize = 11.5.sp, color = textSub)
-                    }
-                    Button(
-                        onClick = {
-                            if (activity != null) {
-                                engine.requestAddQuickTile(activity)
-                            } else {
-                                Toast.makeText(context, "Hãy mở từ màn hình chính để thêm ô Cài đặt nhanh.", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text("Thêm", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            // 4. Thiết lập ADB không dây & Shizuku (trực tiếp ngay trong màn hình này!)
-            item(key = "dexb_wireless_setup_card") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(cardBg)
-                        .border(1.dp, cardBorder, RoundedCornerShape(22.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Gỡ lỗi không dây & Shizuku", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
-                        Text(
-                            text = when {
-                                ui.useWirelessAdb && ui.isConnected -> "Đã kết nối ADB"
-                                ui.useWirelessAdb && ui.isWirelessPaired -> "Đã ghép đôi"
-                                !ui.useWirelessAdb && ui.isConnected -> "Đã kết nối Shizuku"
-                                else -> "Chưa ghép đôi"
-                            },
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (ui.isConnected) okGreen else Color(0xFFD97706)
-                        )
-                    }
-
-                    Text(
-                        text = "Kết nối Wi-Fi và bật Tùy chọn nhà phát triển. Bấm 'Bắt đầu ghép đôi', mở Gỡ lỗi không dây → chọn 'Ghép nối thiết bị bằng mã ghép nối'. Giữ hộp thoại đó mở, kéo thanh thông báo xuống và nhập mã 6 số vào thông báo Pixdesk One UI DeX.",
-                        fontSize = 11.5.sp,
-                        color = textSub,
-                        lineHeight = 16.sp
-                    )
-
-                    Button(
-                        onClick = {
-                            if (ui.sessionOutputId > 0 && !ui.useWirelessAdb) {
-                                showSwitchToWirelessConfirm = true
-                            } else {
-                                beginWirelessPairingFlow()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = primaryBlue)
-                    ) {
-                        Icon(Icons.Outlined.WifiTethering, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Bắt đầu ghép đôi ADB không dây", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    // Cổng kết nối dự phòng + Kết nối lại
-                    Text("Cổng kết nối dự phòng", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                    Text(
-                        text = "Nếu điện thoại không tự tìm thấy cổng, nhập cổng ở dòng 'Địa chỉ IP và cổng' trên trang Gỡ lỗi không dây (bỏ trống để tự tìm).",
-                        fontSize = 11.sp,
-                        color = textSub
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = fallbackPortText,
-                            onValueChange = {
-                                fallbackPortText = it.filter { ch -> ch.isDigit() }.take(5)
-                                portErrorText = null
-                            },
-                            placeholder = { Text("Tự động tìm cổng", fontSize = 12.sp) },
-                            singleLine = true,
-                            isError = portErrorText != null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        Button(
-                            onClick = {
-                                if (!ui.useWirelessAdb && ui.sessionOutputId > 0 && ui.isWirelessPaired) {
-                                    showReconnectSwitchConfirm = true
-                                } else {
-                                    val err = engine.saveFallbackPortAndReconnect(fallbackPortText)
-                                    portErrorText = err
-                                    if (err != null) {
-                                        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                        // Danh sách Tivi Miracast/Smart View phát hiện trực tiếp (chạm 1 phát kết nối -> tự hiện trong DexB!)
+                        if (tvCastState.routes.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                tvCastState.routes.take(4).forEach { route ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(DexbSkinColors.PillBrush)
+                                            .border(
+                                                1.dp,
+                                                if (route.isSelected) DexbSkinColors.GreenText.copy(alpha = 0.7f) else DexbSkinColors.Stroke,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable {
+                                                if (route.isSelected) {
+                                                    CoverTvCastManager.disconnectWirelessRoute()
+                                                } else {
+                                                    CoverTvCastManager.connectToRoute(route.id)
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Tv,
+                                                contentDescription = null,
+                                                tint = if (route.isSelected) DexbSkinColors.GreenText else DexbSkinColors.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = route.name,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = DexbSkinColors.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = route.statusText,
+                                                    fontSize = 10.5.sp,
+                                                    color = if (route.isSelected) DexbSkinColors.GreenText else DexbSkinColors.Muted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = if (route.isSelected) "Ngắt" else "Kết nối",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (route.isSelected) DexbSkinColors.AmberText else DexbSkinColors.GreenText
+                                        )
                                     }
                                 }
-                            },
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Text("Kết nối lại", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    portErrorText?.let { err ->
-                        Text(err, fontSize = 11.sp, color = Color(0xFFDC2626))
-                    }
-
-                    HorizontalDivider(color = cardBorder)
-
-                    // Chế độ Shizuku dự phòng (y hệt DexB Cá Nhân 1.6)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (ui.useWirelessAdb) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (ui.sessionOutputId > 0) {
-                                        showSwitchToShizukuConfirm = true
-                                    } else {
-                                        engine.connectOrRequestShizuku(context)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Text("Dùng Shizuku", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        } else {
-                            Button(
-                                onClick = { engine.connectOrRequestShizuku(context) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Text("Kết nối Shizuku", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        if (onFallbackOverlayDex != null) {
-                            OutlinedButton(
-                                onClick = onFallbackOverlayDex,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Text("DeX Overlay", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
-            }
 
-            // 5. Hướng dẫn sử dụng 2 bước chuẩn DexB Cá Nhân 1.6
-            item(key = "dexb_guide_card") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(cardBg)
-                        .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Hướng dẫn sử dụng", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textMain)
-                    DexbGuideStepRow("1", "Ghép đôi ADB không dây ở mục Thiết lập phía trên (chỉ cần làm 1 lần).", textSub)
-                    DexbGuideStepRow("2", "Cắm cáp USB-C sang HDMI hoặc kết nối Smart View rồi bấm 'Mở DeX'.", textSub)
-                    DexbGuideStepRow("3", "Mọi ứng dụng CH Play, chuột USB/Bluetooth & bàn phím chạy trực tiếp chuẩn Samsung One UI Desktop!", textSub)
+                // Gợi ý Gboard y nguyên DexB 1.6
+                item(key = "dexb_gboard_tip") {
+                    Text(
+                        text = "Nên dùng Gboard để nhập chữ trên màn hình cảm ứng.",
+                        fontSize = if (isCompactCover) 10.5.sp else 12.sp,
+                        color = DexbSkinColors.Muted,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    )
+                }
+
+                // 3. Bốn thẻ tùy chọn chuẩn DexB 1.6
+                item(key = "dexb_opt_keyboard") {
+                    DexbOptionCard(
+                        title = "Bàn phím ảo",
+                        subtitle = "Cho phép hiện bàn phím ảo khi kết nối phím, chuột. Áp dụng ngay.",
+                        checked = ui.softKeyboardEnabled,
+                        enabled = !keyboardBusy,
+                        compact = isCompactCover,
+                        onCheckedChange = { checked ->
+                            keyboardBusy = true
+                            engine.setSoftKeyboard(checked) { err ->
+                                keyboardBusy = false
+                                if (err.isNotBlank()) {
+                                    Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    )
+                }
+
+                item(key = "dexb_opt_auto") {
+                    DexbOptionCard(
+                        title = "Tự mở DeX",
+                        subtitle = "DeX tự mở khi kết nối màn hình ngoài hoặc phản chiếu Tivi.",
+                        checked = ui.autoOpenDexEnabled,
+                        enabled = true,
+                        compact = isCompactCover,
+                        onCheckedChange = { engine.setAutoOpenDex(it) }
+                    )
+                }
+
+                item(key = "dexb_opt_phone_screen") {
+                    DexbOptionCard(
+                        title = "Tắt màn hình điện thoại khi dùng DeX",
+                        subtitle = "Để bật sáng lại, bỏ chọn trong ứng dụng trên màn hình ngoài hoặc rút cáp.",
+                        checked = ui.phoneScreenOffEnabled,
+                        enabled = true,
+                        compact = isCompactCover,
+                        onCheckedChange = { engine.setPhoneScreenOff(it) }
+                    )
+                }
+
+                item(key = "dexb_opt_tile") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(DexbSkinColors.CardBrush)
+                            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(18.dp))
+                            .padding(cardPad),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Cài đặt nhanh",
+                                fontSize = if (isCompactCover) 13.5.sp else 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DexbSkinColors.White
+                            )
+                            Text(
+                                text = "Mở hoặc tắt DeX từ Cài đặt nhanh.",
+                                fontSize = if (isCompactCover) 10.5.sp else 12.sp,
+                                color = DexbSkinColors.Muted
+                            )
+                        }
+                        DexbActionPill(
+                            label = "Thêm",
+                            primary = false,
+                            compact = isCompactCover,
+                            modifier = Modifier.widthIn(min = if (isCompactCover) 68.dp else 88.dp),
+                            onClick = {
+                                if (activity != null) {
+                                    engine.requestAddQuickTile(activity)
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Kéo Cài đặt nhanh xuống để thêm ô 'Desktop One UI'.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+                    }
+                }
+
+                // 4. Thẻ Hướng dẫn sử dụng chuẩn DexB 1.6
+                item(key = "dexb_guide") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(DexbSkinColors.CardBrush)
+                            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(18.dp))
+                            .padding(cardPad),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Hướng dẫn sử dụng",
+                            fontSize = if (isCompactCover) 14.sp else 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DexbSkinColors.White
+                        )
+                        DexbNumberStep("1", "Ghép đôi ADB không dây trong Thiết lập (chỉ làm 1 lần).")
+                        DexbNumberStep("2", "Cắm cáp HDMI hoặc kết nối Phản chiếu TV (Smart View) rồi bấm Mở DeX.")
+                    }
+                }
+
+                // 5. Dòng trạng thái / lỗi chi tiết ở chân trang (y hệt HomePanel.message)
+                val statusMsg = ui.statusMessage
+                if (statusMsg.isNotBlank() && !statusMsg.startsWith("Đã mở") && !statusMsg.startsWith("Đã trả")) {
+                    item(key = "dexb_status_msg") {
+                        Text(
+                            text = statusMsg,
+                            fontSize = 13.sp,
+                            color = DexbSkinColors.AmberText,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
     }
 
-    // Hộp thoại Thiết lập nhanh (Thông báo + ADB không dây) — y hệt HomePanel.showSetup()
+    // Hộp thoại Thiết lập (Thông báo + ADB không dây) — 100% nguyên bản HomePanel.showSetup()
     if (showSetupDialog) {
         AlertDialog(
             onDismissRequest = { showSetupDialog = false },
-            title = { Text("Thiết lập Desktop One UI", fontWeight = FontWeight.Bold) },
+            containerColor = DexbSkinColors.CardTop,
+            titleContentColor = DexbSkinColors.White,
+            textContentColor = DexbSkinColors.Muted,
+            title = { Text("Thiết lập", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Thông báo", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                            Text(
-                                if (notificationsEnabled) "Đã cấp · Dùng để nhập mã ghép đôi" else "Chưa cấp · Cần bật để nhập mã",
-                                fontSize = 11.5.sp,
-                                color = if (notificationsEnabled) okGreen else Color(0xFFD97706)
-                            )
-                        }
-                        TextButton(onClick = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DexbSetupDialogRow(
+                        title = "Thông báo",
+                        badgeText = if (notificationsEnabled) "Đã cấp" else "Chưa cấp",
+                        positive = notificationsEnabled,
+                        description = "Dùng để nhập mã ghép đôi.",
+                        actionLabel = if (notificationsEnabled) "Xem" else "Cấp quyền",
+                        primary = false,
+                        onAction = {
                             showSetupDialog = false
                             val intent = Intent("android.settings.APP_NOTIFICATION_SETTINGS")
                                 .putExtra("android.provider.extra.APP_PACKAGE", context.packageName)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { context.startActivity(intent) }
-                        }) {
-                            Text(if (notificationsEnabled) "Xem" else "Cấp quyền")
                         }
-                    }
-                    HorizontalDivider()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("ADB không dây", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                            Text(
-                                if (ui.useWirelessAdb && ui.isConnected) "Đã kết nối sẵn sàng"
-                                else "Bật Gỡ lỗi không dây rồi ghép đôi bằng mã 6 số.",
-                                fontSize = 11.5.sp,
-                                color = if (ui.useWirelessAdb && ui.isConnected) okGreen else Color(0xFFD97706)
-                            )
-                        }
-                        Button(onClick = {
+                    )
+                    DexbSetupDialogRow(
+                        title = "ADB không dây",
+                        badgeText = if (ui.useWirelessAdb && ui.isConnected) "Đã kết nối" else "Chưa kết nối",
+                        positive = ui.useWirelessAdb && ui.isConnected,
+                        description = "Bật Gỡ lỗi không dây rồi ghép đôi bằng mã.",
+                        actionLabel = if (ui.useWirelessAdb && ui.isConnected) "Ghép lại" else "Ghép đôi",
+                        primary = true,
+                        onAction = {
                             showSetupDialog = false
-                            beginWirelessPairingFlow()
-                        }) {
-                            Text(if (ui.isConnected) "Ghép lại" else "Ghép đôi")
+                            showWirelessPage = true
                         }
-                    }
+                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSetupDialog = false }) { Text("Đóng") }
+                DexbActionPill(
+                    label = "Đóng",
+                    primary = false,
+                    compact = true,
+                    onClick = { showSetupDialog = false }
+                )
             }
         )
     }
 
-    // Bộ chọn màn hình ngoài khi có nhiều màn hình kết nối cùng lúc
+    // Chọn màn hình ngoài khi kết nối ≥ 2 màn hình
     if (showScreenPicker && ui.screens.size > 1) {
         AlertDialog(
             onDismissRequest = { showScreenPicker = false },
-            title = { Text("Chọn màn hình ngoài") },
+            containerColor = DexbSkinColors.CardTop,
+            titleContentColor = DexbSkinColors.White,
+            title = { Text("Màn hình ngoài", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ui.screens.forEach { screen ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (screen.displayId == ui.selectedDisplayId) Color(0x222563EB) else Color.Transparent)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (screen.displayId == ui.selectedDisplayId) DexbSkinColors.PrimaryBtn.copy(alpha = 0.45f)
+                                    else DexbSkinColors.PillTop
+                                )
+                                .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(14.dp))
                                 .clickable {
                                     engine.selectDisplay(screen.displayId)
                                     showScreenPicker = false
@@ -735,19 +664,25 @@ fun DexbOneUiDesktopScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column {
-                                Text(screen.name, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                Text(screen.resolutionLabel, fontSize = 11.5.sp, color = textSub)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(screen.name, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = DexbSkinColors.White)
+                                Text(
+                                    "${screen.resolutionLabel} · ${screen.connectionTypeLabel}",
+                                    fontSize = 11.5.sp,
+                                    color = DexbSkinColors.Muted
+                                )
                             }
                             if (screen.displayId == ui.selectedDisplayId) {
-                                Icon(Icons.Outlined.CheckCircle, null, tint = primaryBlue)
+                                Icon(Icons.Outlined.CheckCircle, null, tint = DexbSkinColors.GreenText)
                             }
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showScreenPicker = false }) { Text("Đóng") }
+                TextButton(onClick = { showScreenPicker = false }) {
+                    Text("Đóng", color = DexbSkinColors.White)
+                }
             }
         )
     }
@@ -755,16 +690,21 @@ fun DexbOneUiDesktopScreen(
     if (showSwitchToWirelessConfirm) {
         AlertDialog(
             onDismissRequest = { showSwitchToWirelessConfirm = false },
+            containerColor = DexbSkinColors.CardTop,
+            titleContentColor = DexbSkinColors.White,
+            textContentColor = DexbSkinColors.Muted,
             title = { Text("Chuyển sang Gỡ lỗi không dây?") },
-            text = { Text("Sau khi ghép đôi, Pixdesk sẽ đóng phiên desktop hiện tại để chuyển kết nối. Hãy lưu các cửa sổ đang mở.") },
+            text = { Text("Sau khi ghép đôi, DexB sẽ đóng phiên desktop hiện tại để chuyển kết nối. Hãy lưu các cửa sổ đang mở.") },
             confirmButton = {
                 TextButton(onClick = {
                     showSwitchToWirelessConfirm = false
                     beginWirelessPairingFlow()
-                }) { Text("Tiếp tục") }
+                }) { Text("Tiếp tục", color = DexbSkinColors.GreenText) }
             },
             dismissButton = {
-                TextButton(onClick = { showSwitchToWirelessConfirm = false }) { Text("Hủy") }
+                TextButton(onClick = { showSwitchToWirelessConfirm = false }) {
+                    Text("Hủy", color = DexbSkinColors.Muted)
+                }
             }
         )
     }
@@ -772,16 +712,21 @@ fun DexbOneUiDesktopScreen(
     if (showReconnectSwitchConfirm) {
         AlertDialog(
             onDismissRequest = { showReconnectSwitchConfirm = false },
+            containerColor = DexbSkinColors.CardTop,
+            titleContentColor = DexbSkinColors.White,
+            textContentColor = DexbSkinColors.Muted,
             title = { Text("Đổi kết nối và đóng phiên desktop?") },
-            text = { Text("Chuyển sang ADB không dây sẽ đóng phiên Shizuku hiện tại.") },
+            text = { Text("Phiên desktop Shizuku hiện tại sẽ đóng để chuyển sang ADB không dây.") },
             confirmButton = {
                 TextButton(onClick = {
                     showReconnectSwitchConfirm = false
                     engine.saveFallbackPortAndReconnect(fallbackPortText)
-                }) { Text("Tiếp tục") }
+                }) { Text("Tiếp tục", color = DexbSkinColors.GreenText) }
             },
             dismissButton = {
-                TextButton(onClick = { showReconnectSwitchConfirm = false }) { Text("Hủy") }
+                TextButton(onClick = { showReconnectSwitchConfirm = false }) {
+                    Text("Hủy", color = DexbSkinColors.Muted)
+                }
             }
         )
     }
@@ -789,6 +734,9 @@ fun DexbOneUiDesktopScreen(
     if (showSwitchToShizukuConfirm) {
         AlertDialog(
             onDismissRequest = { showSwitchToShizukuConfirm = false },
+            containerColor = DexbSkinColors.CardTop,
+            titleContentColor = DexbSkinColors.White,
+            textContentColor = DexbSkinColors.Muted,
             title = { Text("Chuyển sang Shizuku?") },
             text = { Text("Phiên desktop hiện tại sẽ đóng.") },
             confirmButton = {
@@ -796,10 +744,12 @@ fun DexbOneUiDesktopScreen(
                     showSwitchToShizukuConfirm = false
                     engine.switchToShizuku()
                     engine.connectOrRequestShizuku(context)
-                }) { Text("Chuyển") }
+                }) { Text("Chuyển", color = DexbSkinColors.GreenText) }
             },
             dismissButton = {
-                TextButton(onClick = { showSwitchToShizukuConfirm = false }) { Text("Hủy") }
+                TextButton(onClick = { showSwitchToShizukuConfirm = false }) {
+                    Text("Hủy", color = DexbSkinColors.Muted)
+                }
             }
         )
     }
@@ -807,60 +757,399 @@ fun DexbOneUiDesktopScreen(
     if (showNotifRequiredDialog) {
         AlertDialog(
             onDismissRequest = { showNotifRequiredDialog = false },
+            containerColor = DexbSkinColors.CardTop,
+            titleContentColor = DexbSkinColors.White,
+            textContentColor = DexbSkinColors.Muted,
             title = { Text("Cần quyền Thông báo") },
-            text = { Text("Bật quyền thông báo cho Pixdesk để nhập mã ghép đôi 6 số khi hộp thoại Gỡ lỗi không dây đang mở.") },
+            text = { Text("Bật quyền thông báo cho Pixdesk để nhập mã khi hộp thoại ghép đôi đang mở.") },
             confirmButton = {
                 TextButton(onClick = {
                     showNotifRequiredDialog = false
                     val intent = Intent("android.settings.APP_NOTIFICATION_SETTINGS")
                         .putExtra("android.provider.extra.APP_PACKAGE", context.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { context.startActivity(intent) }
-                }) { Text("Cài đặt") }
+                }) { Text("Cài đặt", color = DexbSkinColors.GreenText) }
             },
             dismissButton = {
-                TextButton(onClick = { showNotifRequiredDialog = false }) { Text("Đóng") }
+                TextButton(onClick = { showNotifRequiredDialog = false }) {
+                    Text("Đóng", color = DexbSkinColors.Muted)
+                }
             }
         )
     }
 }
 
+/**
+ * Trang "Gỡ lỗi không dây" nguyên bản từ `WirelessSettings.java` trong DexB Cá Nhân 1.6.
+ */
 @Composable
-private fun DexbOptionSwitchCard(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    enabled: Boolean,
-    cardBg: Color,
-    cardBorder: Color,
-    textMain: Color,
-    textSub: Color,
-    onCheckedChange: (Boolean) -> Unit
+private fun DexbWirelessSettingsSubPage(
+    isCompactCover: Boolean,
+    ui: com.flipafk.hub.dexb.DexbUiState,
+    fallbackPortText: String,
+    portErrorText: String?,
+    onPortTextChange: (String) -> Unit,
+    onStartPairing: () -> Unit,
+    onReconnect: () -> Unit,
+    onUseShizuku: () -> Unit,
+    onConnectShizuku: () -> Unit,
+    onBackToDesktop: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(cardBg)
-            .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = textMain)
-            Text(subtitle, fontSize = 11.5.sp, color = textSub, lineHeight = 15.5.sp)
+    val statusLine = buildString {
+        append(
+            when {
+                ui.useWirelessAdb && ui.isConnected -> "Đã kết nối qua Gỡ lỗi không dây"
+                ui.isWirelessPaired -> "Đã ghép đôi với điện thoại này"
+                else -> "Chưa ghép đôi"
+            }
+        )
+        if (ui.useWirelessAdb && ui.statusMessage.isNotBlank()) {
+            append("\n")
+            append(ui.statusMessage)
         }
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onCheckedChange
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DexbSkinColors.PageBrush)
+            .then(if (isCompactCover) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
+            .padding(horizontal = if (isCompactCover) 10.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(vertical = 14.dp)
+    ) {
+        item {
+            Text(
+                text = "Gỡ lỗi không dây",
+                fontSize = if (isCompactCover) 20.sp else 26.sp,
+                fontWeight = FontWeight.Bold,
+                color = DexbSkinColors.White
+            )
+        }
+        item {
+            Text(
+                text = statusLine,
+                fontSize = if (isCompactCover) 13.sp else 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (ui.isConnected) DexbSkinColors.GreenText else DexbSkinColors.AmberText
+            )
+        }
+        item {
+            Text(
+                text = "Kết nối Wi-Fi và bật Tùy chọn nhà phát triển. Chọn Bắt đầu ghép đôi, mở Gỡ lỗi không dây và chọn Ghép nối thiết bị bằng mã ghép nối. Giữ hộp thoại đó mở, kéo thanh thông báo xuống và nhập mã vào thông báo Pixdesk One UI DeX.",
+                fontSize = if (isCompactCover) 11.5.sp else 14.sp,
+                color = DexbSkinColors.Muted,
+                lineHeight = if (isCompactCover) 16.sp else 20.sp
+            )
+        }
+        item {
+            DexbActionPill(
+                label = "Bắt đầu ghép đôi",
+                primary = true,
+                compact = isCompactCover,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onStartPairing
+            )
+        }
+        item {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Cổng kết nối dự phòng",
+                fontSize = if (isCompactCover) 14.sp else 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = DexbSkinColors.White
+            )
+            Text(
+                text = "Nếu điện thoại không tìm được cổng tự động, nhập cổng ở dòng Địa chỉ IP và cổng trên trang Gỡ lỗi không dây. Cổng trong hộp thoại mã chỉ dùng để ghép đôi.",
+                fontSize = if (isCompactCover) 11.sp else 13.5.sp,
+                color = DexbSkinColors.Muted,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+        item {
+            OutlinedTextField(
+                value = fallbackPortText,
+                onValueChange = onPortTextChange,
+                placeholder = { Text("Tự động tìm cổng", color = DexbSkinColors.Muted) },
+                singleLine = true,
+                isError = portErrorText != null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = DexbSkinColors.White,
+                    unfocusedTextColor = DexbSkinColors.White,
+                    focusedBorderColor = DexbSkinColors.PrimaryBtn,
+                    unfocusedBorderColor = DexbSkinColors.Stroke,
+                    focusedContainerColor = DexbSkinColors.CardTop,
+                    unfocusedContainerColor = DexbSkinColors.CardTop
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            portErrorText?.let { err ->
+                Text(err, fontSize = 11.5.sp, color = Color(0xFFF87171), modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        item {
+            DexbActionPill(
+                label = "Kết nối lại",
+                primary = true,
+                compact = isCompactCover,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onReconnect
+            )
+        }
+        item {
+            if (ui.useWirelessAdb) {
+                DexbActionPill(
+                    label = "Dùng Shizuku",
+                    primary = false,
+                    compact = isCompactCover,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onUseShizuku
+                )
+            } else {
+                DexbActionPill(
+                    label = "Kết nối Shizuku",
+                    primary = false,
+                    compact = isCompactCover,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onConnectShizuku
+                )
+            }
+        }
+        item {
+            DexbActionPill(
+                label = "Quay lại desktop",
+                primary = false,
+                compact = isCompactCover,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onBackToDesktop
+            )
+        }
+    }
+}
+
+@Composable
+private fun DexbSummaryCard(
+    title: String,
+    lightOn: Boolean,
+    valueText: String,
+    actionLabel: String,
+    primaryAction: Boolean,
+    dangerAction: Boolean,
+    actionEnabled: Boolean,
+    actionAlpha: Float,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onAction: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(DexbSkinColors.CardBrush)
+            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(18.dp))
+            .padding(if (compact) 9.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                fontSize = if (compact) 11.5.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = DexbSkinColors.White
+            )
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(if (lightOn) DexbSkinColors.GreenText else DexbSkinColors.Muted)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(15.dp))
+                .background(DexbSkinColors.PillBrush)
+                .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(15.dp))
+                .padding(start = 7.dp, top = 3.dp, end = 4.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = valueText,
+                fontSize = if (compact) 10.5.sp else 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = DexbSkinColors.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            val btnColor = when {
+                dangerAction -> DexbSkinColors.DangerBtn
+                primaryAction -> DexbSkinColors.PrimaryBtn
+                else -> DexbSkinColors.SecondaryBtn
+            }
+            Box(
+                modifier = Modifier
+                    .alpha(actionAlpha)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(btnColor)
+                    .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(22.dp))
+                    .clickable(enabled = actionEnabled, onClick = onAction)
+                    .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = actionLabel,
+                    fontSize = if (compact) 10.5.sp else 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DexbSkinColors.White,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DexbStatusBadge(text: String, positive: Boolean) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (positive) DexbSkinColors.GreenBg else DexbSkinColors.AmberBg)
+            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(20.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (positive) DexbSkinColors.GreenText else DexbSkinColors.AmberText
         )
     }
 }
 
 @Composable
-private fun DexbGuideStepRow(num: String, text: String, textColor: Color) {
+private fun DexbActionPill(
+    label: String,
+    primary: Boolean,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = if (compact) 34.dp else 38.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (primary) DexbSkinColors.PrimaryBtn else DexbSkinColors.SecondaryBtn)
+            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = if (compact) 11.sp else 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = DexbSkinColors.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun DexbOptionCard(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    compact: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(DexbSkinColors.CardBrush)
+            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(18.dp))
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(if (compact) 10.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = title,
+                fontSize = if (compact) 13.sp else 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = DexbSkinColors.White
+            )
+            Text(
+                text = subtitle,
+                fontSize = if (compact) 10.5.sp else 12.sp,
+                color = DexbSkinColors.Muted,
+                lineHeight = if (compact) 14.sp else 16.sp
+            )
+        }
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = DexbSkinColors.White,
+                checkedTrackColor = DexbSkinColors.PrimaryBtn,
+                uncheckedThumbColor = DexbSkinColors.Muted,
+                uncheckedTrackColor = DexbSkinColors.PillTop
+            )
+        )
+    }
+}
+
+@Composable
+private fun DexbSetupDialogRow(
+    title: String,
+    badgeText: String,
+    positive: Boolean,
+    description: String,
+    actionLabel: String,
+    primary: Boolean,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(DexbSkinColors.PillBrush)
+            .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(16.dp))
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = DexbSkinColors.White)
+            DexbStatusBadge(text = badgeText, positive = positive)
+            Text(description, fontSize = 11.5.sp, color = DexbSkinColors.Muted)
+        }
+        DexbActionPill(
+            label = actionLabel,
+            primary = primary,
+            compact = true,
+            modifier = Modifier.widthIn(min = 80.dp),
+            onClick = onAction
+        )
+    }
+}
+
+@Composable
+private fun DexbNumberStep(number: String, text: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -868,13 +1157,14 @@ private fun DexbGuideStepRow(num: String, text: String, textColor: Color) {
     ) {
         Box(
             modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF1D3442)),
+                .size(28.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(DexbSkinColors.StepCircle)
+                .border(1.dp, DexbSkinColors.Stroke, RoundedCornerShape(15.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text(num, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(number, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DexbSkinColors.White)
         }
-        Text(text, fontSize = 12.5.sp, color = textColor, modifier = Modifier.weight(1f))
+        Text(text, fontSize = 13.sp, color = DexbSkinColors.Muted, modifier = Modifier.weight(1f))
     }
 }

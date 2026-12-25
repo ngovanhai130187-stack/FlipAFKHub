@@ -158,12 +158,12 @@ jobs:
             gh release upload "${VER}" "${REL_APK}" --clobber
             gh release upload "${VER}" "${MANIFEST_JSON}" "${DBG_APK}" --clobber
             gh release edit "${VER}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Tích Hợp Toàn Diện DexB 1.6 (Samsung One UI Desktop Thật), Tắt/Mở Hoàn Toàn App & App Gốc CH Play" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Thay Thế Hoàn Toàn Giao Diện Xuất DeX & Phản Chiếu TV Theo Chuẩn DexB 1.6 (HDMI & Smart View)" \
               --notes-file release-notes.md \
               --latest
           else
             gh release create "${VER}" "${REL_APK}" "${MANIFEST_JSON}" "${DBG_APK}" \
-              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Tích Hợp Toàn Diện DexB 1.6 (Samsung One UI Desktop Thật), Tắt/Mở Hoàn Toàn App & App Gốc CH Play" \
+              --title "Pixdesk ${VER} (Build #${RUN_NUM}) — Thay Thế Hoàn Toàn Giao Diện Xuất DeX & Phản Chiếu TV Theo Chuẩn DexB 1.6 (HDMI & Smart View)" \
               --notes-file release-notes.md \
               --latest
           fi

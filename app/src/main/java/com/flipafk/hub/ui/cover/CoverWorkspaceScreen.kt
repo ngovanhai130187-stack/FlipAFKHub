@@ -464,76 +464,15 @@ fun CoverWorkspaceScreen(
             Box(
                 modifier = rotContentModifier.onSizeChanged { topPullController.updateViewportHeight(it.height) }
             ) {
-            if (isCoverDexTouchpadOpen && displayProfile.hasExternalDexDisplay) {
-                TouchpadModeOverlay(
-                    connectedTargetName = displayProfile.externalDisplayName ?: "Màn hình rời DeX",
-                    targetMouseDisplayId = displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
-                    pinnedApps = (allowedCoverApps.filter { it.isPinned } + allowedCoverApps).distinctBy { it.packageName }.take(16),
-                    pointerScale = settings.pointerSize.scale,
-                    initialSensitivity = settings.touchSensitivity,
-                    onSensitivityChanged = { updateSettings(settings.copy(touchSensitivity = it)) },
-                    isWirelessAdbConnected = toggleState.wirelessAdbConnected,
-                    onOpenWirelessAdb = { showCoverWirelessAdbDialog = true },
-                    onOpenPermissionWizard = { showCoverPermissionWizard = true },
-                    onCursorMove = onExternalCursorMove,
-                    onCursorClick = onExternalCursorClick,
-                    onCursorDoubleClick = onExternalCursorDoubleClick,
-                    onCursorRightClick = onExternalCursorRightClick,
-                    onCursorScroll = onExternalCursorScroll,
-                    onCursorDragHold = onExternalCursorDragHold,
-                    onShowDesktopDex = {
-                        onShowDexDesktopClean()
-                        onLaunchExternalDex()
-                    },
-                    onToggleDexStartMenu = onToggleDexStartMenu,
-                    onToggleDexSearch = { CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad() },
-                    onToggleDexQuickPanel = { CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad() },
-                    onToggleDexNotifications = { CoverWorkspaceService.activeDexPresentation?.toggleNotificationsFromTouchpad() },
-                    onSendBackDex = {
-                        val handled = CoverWorkspaceService.activeDexPresentation?.handleBackFromRemote() == true
-                        if (!handled) {
-                            val extId = displayProfile.externalDisplayId
-                            if (extId != null) FlipControlAccessibilityService.performBack(extId)
-                        }
-                    },
-                    onSendRecentsDex = {
-                        val extId = displayProfile.externalDisplayId
-                        if (extId != null) FlipControlAccessibilityService.performRecents(extId)
-                    },
-                    onLaunchAppExternal = { app ->
-                        val extId = displayProfile.externalDisplayId
-                        if (extId == null) {
-                            Toast.makeText(context, "Chưa phát hiện TV / Màn hình rời DeX.", Toast.LENGTH_SHORT).show()
-                        } else {
-                            val activeHost = CoverWorkspaceService.activeDexPresentation
-                            if (activeHost != null && activeHost.isHostShowing) {
-                                activeHost.launchAppFromRemote(app)
-                            } else {
-                                val placement = if (settings.floatingWindowsEnabled) DexWindowPlacement.FLOATING else DexWindowPlacement.FULLSCREEN
-                                CoverAppLauncher.launchAppIndependentOnDex(
-                                    context = context,
-                                    packageName = app.packageName,
-                                    externalDisplayId = extId,
-                                    placement = placement,
-                                    activityName = app.activityName
-                                ) { res ->
-                                    if (res.launched && res.landedOnTargetDisplay) {
-                                        CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
-                                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
-                                    } else {
-                                        onLaunchExternalDex()
-                                        scope.launch {
-                                            delay(350L)
-                                            CoverWorkspaceService.activeDexPresentation?.launchAppFromRemote(app)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onOpenDexSettings = { showCoverTvCastDialog = true },
-                    onOpenBluetoothSettings = { quickActions.openBluetoothDetail() },
-                    onExitMouseMode = { isCoverDexTouchpadOpen = false }
+            if (isCoverDexTouchpadOpen || showCoverTvCastDialog) {
+                com.flipafk.hub.ui.pixdesk.DexbOneUiDesktopScreen(
+                    isCompactCover = true,
+                    coverDisplayId = targetCoverDisplayId,
+                    quickActions = quickActions,
+                    onBack = {
+                        isCoverDexTouchpadOpen = false
+                        showCoverTvCastDialog = false
+                    }
                 )
             } else {
             PixdeskBackdrop(
@@ -881,8 +820,16 @@ fun CoverWorkspaceScreen(
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .background(Color(0xFF10B981))
                                                     .clickable {
-                                                        onLaunchExternalDex()
-                                                        isCoverDexTouchpadOpen = true
+                                                        val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(context)
+                                                        val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
+                                                            ?: displayProfile.externalDisplayId
+                                                        if (dexb.service != null && extId != null && extId > 0) {
+                                                            dexb.toggleDesktop(extId) { msg ->
+                                                                if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        } else {
+                                                            showCoverTvCastDialog = true
+                                                        }
                                                     }
                                                     .padding(horizontal = 7.dp, vertical = 2.5.dp)
                                             ) {
@@ -891,11 +838,11 @@ fun CoverWorkspaceScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
-                                                    .background(Color(0xFF2563EB))
-                                                    .clickable { isCoverDexTouchpadOpen = true }
+                                                    .background(Color(0xFF2F5368))
+                                                    .clickable { showCoverTvCastDialog = true }
                                                     .padding(horizontal = 7.dp, vertical = 2.5.dp)
                                             ) {
-                                                Text("Remote", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                Text("DexB", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                             }
                                         }
                                     }
@@ -1295,7 +1242,7 @@ fun CoverWorkspaceScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Full Cover OS · V1.4.0",
+                                                text = "Full Cover OS · V1.5.0",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = textMain
@@ -1327,27 +1274,20 @@ fun CoverWorkspaceScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .background(Color(0xFF1D4ED8))
-                                                .clickable {
-                                                    if (dexbUi.isConnected && dexbUi.selectedDisplayId > 0) {
-                                                        dexbEngine.toggleDesktop(dexbUi.selectedDisplayId) { msg ->
-                                                            if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    } else {
-                                                        onLaunchExternalDex()
-                                                    }
-                                                }
+                                                .background(com.flipafk.hub.ui.pixdesk.DexbSkinColors.PrimaryBtn)
+                                                .border(0.8.dp, com.flipafk.hub.ui.pixdesk.DexbSkinColors.Stroke, RoundedCornerShape(14.dp))
+                                                .clickable { showCoverTvCastDialog = true }
                                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
                                                 text = if (dexbUi.isRunningOnSelected) {
-                                                    "Desktop One UI đang chạy · Bấm để Tắt DeX"
+                                                    "DexB One UI đang chạy · Chạm điều khiển"
                                                 } else if (dexbUi.isConnected) {
-                                                    "Desktop One UI sẵn sàng · Bấm Mở DeX"
+                                                    "DexB One UI sẵn sàng · Mở DeX / Chiếu TV"
                                                 } else {
-                                                    "Desktop One UI (DexB) · Mở từ màn chính để ghép ADB"
+                                                    "DexB One UI · Thiết lập & Chiếu TV"
                                                 },
                                                 fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -1357,10 +1297,10 @@ fun CoverWorkspaceScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Text(
-                                                text = if (dexbUi.isRunningOnSelected) "Tắt" else "Mở",
+                                                text = if (dexbUi.isRunningOnSelected) "Tắt/Xem" else "Mở DexB",
                                                 fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFFBFDBFE)
+                                                color = com.flipafk.hub.ui.pixdesk.DexbSkinColors.GreenText
                                             )
                                         }
 
@@ -1848,21 +1788,11 @@ fun CoverWorkspaceScreen(
                                     ) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             CoverPillBtn("Mở màn trong", true, btnBg, textMain, Modifier.weight(1f)) { onExpandToInnerScreen() }
-                                            if (displayProfile.hasExternalDexDisplay) {
-                                                CoverPillBtn("Điều khiển", true, btnBg, textMain, Modifier.weight(1f)) {
-                                                    isCoverDexTouchpadOpen = true
-                                                }
-                                            }
                                             CoverPillBtn(
-                                                if (displayProfile.hasExternalDexDisplay) "Mở DeX ✅" else "Chiếu TV DeX",
-                                                displayProfile.hasExternalDexDisplay, btnBg, textMain, Modifier.weight(1f)
+                                                if (displayProfile.hasExternalDexDisplay) "DexB DeX ✅" else "DexB / Chiếu TV",
+                                                displayProfile.hasExternalDexDisplay, btnBg, textMain, Modifier.weight(1.3f)
                                             ) {
-                                                if (displayProfile.hasExternalDexDisplay) {
-                                                    onLaunchExternalDex()
-                                                    isCoverDexTouchpadOpen = true
-                                                } else {
-                                                    showCoverTvCastDialog = true
-                                                }
+                                                showCoverTvCastDialog = true
                                             }
                                         }
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1934,8 +1864,16 @@ fun CoverWorkspaceScreen(
                     onOpenDrivingMode = { isCoverDrivingModeOpen = true },
                     onOpenMusicPlayer = { isCoverMusicPlayerOpen = true },
                     onLaunchDex = {
-                        onLaunchExternalDex()
-                        isCoverDexTouchpadOpen = true
+                        val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(context)
+                        val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
+                            ?: displayProfile.externalDisplayId
+                        if (dexb.service != null && extId != null && extId > 0) {
+                            dexb.toggleDesktop(extId) { msg ->
+                                if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            showCoverTvCastDialog = true
+                        }
                     },
                     onOpenTvCast = { showCoverTvCastDialog = true },
                     onOpenWirelessAdb = { showCoverWirelessAdbDialog = true },
@@ -2013,23 +1951,7 @@ fun CoverWorkspaceScreen(
             }
             }
 
-            // HỘP THOẠI CHIẾU TV & SAMSUNG DeX TRỰC TIẾP TRÊN MÀN HÌNH NGOÀI (HIỆN ĐƯỢC CẢ TRONG TOUCHPAD LẪN TRANG CHÍNH!)
-            if (showCoverTvCastDialog) {
-                CoverTvCastDialog(
-                    displayProfile = displayProfile,
-                    quickActions = quickActions,
-                    onLaunchDexOnExternal = { _ ->
-                        onLaunchExternalDex()
-                    },
-                    onOpenRemoteTouchpad = {
-                        if (displayProfile.hasExternalDexDisplay) {
-                            isCoverDexTouchpadOpen = true
-                        }
-                    },
-                    onOpenWirelessAdb = { showCoverWirelessAdbDialog = true },
-                    onDismiss = { showCoverTvCastDialog = false }
-                )
-            }
+            // Giao diện DexB 1.6 toàn màn hình đã thay thế hoàn toàn CoverTvCastDialog & TouchpadModeOverlay ở nhánh trên!
 
             // HỘP THOẠI GỠ LỖI WI-FI (ADB) NGAY TRÊN MÀN HÌNH NGOÀI (KHÔNG ĐẨY SANG MÀN TRONG!)
             if (showCoverWirelessAdbDialog) {

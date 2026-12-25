@@ -139,15 +139,18 @@ class CoverComposePresentation(
                         onExpandToInnerScreen = onExpandToInnerScreen,
                         onKeepOnCoverScreen = { /* Đang chạy trực tiếp trên Cover Presentation */ },
                         onLaunchExternalDex = {
-                            val extId = profile.externalDisplayId
-                            if (extId != null && extId != Display.DEFAULT_DISPLAY) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(hostContext)) {
-                                    CoverWorkspaceService.startShowDexPresentation(hostContext)
-                                } else {
-                                    CoverAppLauncher.launchDexDesktopOnDisplay(hostContext, extId, allowFallbackToCurrent = false)
-                                }
+                            val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(hostContext)
+                            val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
+                                ?: profile.externalDisplayId
+                            if (dexb.service != null && extId != null && extId > 0) {
+                                dexb.toggleDesktop(extId)
                             } else {
-                                quickActions.openTvMirrorOrSmartView(preferredDisplayId = coverDisplay.displayId)
+                                com.flipafk.hub.data.CoverTvCastManager.triggerSmartViewStrictlyOnCover(
+                                    context = hostContext,
+                                    quickActions = quickActions,
+                                    coverDisplayId = coverDisplay.displayId,
+                                    preferQuickTile = false
+                                )
                             }
                         },
                         onAppLaunched = {

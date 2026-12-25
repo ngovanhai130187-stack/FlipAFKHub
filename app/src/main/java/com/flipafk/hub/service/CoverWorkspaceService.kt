@@ -327,18 +327,29 @@ class CoverWorkspaceService : Service() {
                 startForegroundSafe("Đang hiển thị Cover Presentation màn ngoài")
                 runCatching { routeToCoverDisplay(preferActivity = false) }
             }
-            ACTION_SHOW_DEX_PRESENTATION -> {
+            ACTION_SHOW_DEX_PRESENTATION, ACTION_ENSURE_DEX_OVERLAYS -> {
                 dexSuppressedForDisplayId = null
-                startForegroundSafe("Pixdesk DeX đang chạy trên màn hình rời")
-                runCatching { showDexPresentationOnExternal() }
-            }
-            ACTION_ENSURE_DEX_OVERLAYS -> {
-                dexSuppressedForDisplayId = null
-                startForegroundSafe("Pixdesk DeX đang chạy trên màn hình rời")
-                val targetId = intent.getIntExtra(EXTRA_DEX_DISPLAY_ID, Display.INVALID_DISPLAY)
-                val ext = if (targetId != Display.INVALID_DISPLAY) displayManager.getDisplay(targetId) else findActiveExternalDexDisplay()
-                if (ext != null) {
-                    runCatching { attachModularDexOverlaysOn(ext, launchBottomActivity = false) }
+                startForegroundSafe("DexB · Desktop One UI trên màn hình ngoài")
+                // V1.5.0: Thay thế hoàn toàn DeX Overlay cũ bằng DexB 1.6 Engine (Samsung One UI Desktop thật 100%!)
+                dismissDexPresentation()
+                hideDexPopupHostSync()
+                hideDexBackdropOverlaySync()
+                hideSystemTaskbarSync()
+                hideOverlayMouseCursorSync()
+                runCatching {
+                    val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
+                    dexb.exiting = false
+                    val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
+                        ?: dexb.screens().firstOrNull()?.displayId
+                    if (dexb.service != null && extId != null && extId > 0) {
+                        dexb.toggleDesktop(extId)
+                    } else {
+                        val openIntent = Intent(this, MainActivity::class.java).apply {
+                            action = MainActivity.ACTION_OPEN_DEXB_PANEL
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        }
+                        startActivity(openIntent)
+                    }
                 }
             }
             ACTION_HIDE_DEX_PRESENTATION -> {
@@ -455,27 +466,18 @@ class CoverWorkspaceService : Service() {
         }
         wasCoverAwakeInService = isNowFoldedAwake
 
-        val ext = findActiveExternalDexDisplay()
-        if (ext == null) {
-            dexSuppressedForDisplayId = null
-            dexModularDisplayId = null
-            isMirrorModeActive = false
-            dismissDexPresentation()
-            hideDexPopupHostSync()
-            hideDexBackdropOverlaySync()
-            hideOverlayMouseCursorSync()
-            hideOverlayReturnBarSync()
-            hideSystemTaskbarSync()
-        } else {
-            if (settings.pixdeskEnabled &&
-                settings.autoStartDesktopOnPlug &&
-                attachedDexDisplayId != ext.displayId &&
-                dexSuppressedForDisplayId != ext.displayId &&
-                Settings.canDrawOverlays(this)
-            ) {
-                showDexPresentationOnExternal()
-            }
-        }
+        // V1.5.0: Mọi phiên xuất DeX (HDMI/USB-C & Phản chiếu TV Smart View) do DexbEngineManager + DexbMonitorService
+        // đảm nhiệm 100% chuẩn Samsung One UI Desktop — TUYỆT ĐỐI không gắn lớp phủ DeX cũ gây đè/xung đột!
+        dexSuppressedForDisplayId = null
+        dexModularDisplayId = null
+        isMirrorModeActive = false
+        dismissDexPresentation()
+        hideDexPopupHostSync()
+        hideDexBackdropOverlaySync()
+        hideOverlayMouseCursorSync()
+        hideOverlayReturnBarSync()
+        hideSystemTaskbarSync()
+        runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).changed() }
 
         CoverSessionStore.setServiceStatus(
             running = true,

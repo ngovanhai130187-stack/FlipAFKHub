@@ -433,17 +433,9 @@ fun PixdeskApp(
                 ) { screenMode ->
                     when (screenMode) {
                         "DEXB_ONEUI" -> DexbOneUiDesktopScreen(
-                            isDark = effectiveIsDark,
-                            onFallbackOverlayDex = {
-                                showDexbOneUiScreen = false
-                                val extId = displayProfile.externalDisplayId
-                                if (extId != null) {
-                                    CoverWorkspaceService.startShowDexPresentation(context)
-                                    isMouseModeActive = true
-                                } else {
-                                    showConnectDexDialog = true
-                                }
-                            },
+                            isCompactCover = displayProfile.isCompactCover,
+                            coverDisplayId = displayProfile.coverDisplayId,
+                            quickActions = quickActions,
                             onBack = { showDexbOneUiScreen = false }
                         )
 
@@ -849,8 +841,9 @@ fun PixdeskApp(
                                             onToggleInnerLock = ::setInnerTouchLocked,
                                             onLaunchDexDesktop = {
                                                 val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(context)
-                                                val extId = displayProfile.externalDisplayId
-                                                if (dexb.service != null && extId != null) {
+                                                val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
+                                                    ?: displayProfile.externalDisplayId
+                                                if (dexb.service != null && extId != null && extId > 0) {
                                                     dexb.toggleDesktop(extId) { msg ->
                                                         if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                                     }
@@ -860,9 +853,7 @@ fun PixdeskApp(
                                             },
                                             onOpenDexbOneUi = { showDexbOneUiScreen = true },
                                             onConnectTvMirror = { showDexbOneUiScreen = true },
-                                            onOpenAirMouse = {
-                                                if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
-                                            },
+                                            onOpenAirMouse = { showDexbOneUiScreen = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
                                             onDisableAccessibilityCompat = {
@@ -958,15 +949,7 @@ fun PixdeskApp(
                                             onOpenWirelessAdbDialog = { showWirelessAdbDialog = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
-                                            onOpenTvCast = {
-                                                val extId = displayProfile.externalDisplayId
-                                                if (extId != null) {
-                                                    onLaunchDexDesktop(extId)
-                                                    isMouseModeActive = true
-                                                } else {
-                                                    showConnectDexDialog = true
-                                                }
-                                            }
+                                            onOpenTvCast = { showDexbOneUiScreen = true }
                                         )
                                     }
 
@@ -1011,9 +994,7 @@ fun PixdeskApp(
                                     iconScalePercent = settings.iconScalePercent,
                                     onHomeClick = { navigateToTab(PixdeskTab.HOME) },
                                     onDrawerClick = { navigateToTab(PixdeskTab.APPS) },
-                                    onAirMouseClick = {
-                                        if (isRealDexConnected) isMouseModeActive = true else showConnectDexDialog = true
-                                    },
+                                    onAirMouseClick = { showDexbOneUiScreen = true },
                                     onLaunchApp = launchTargetApp
                                 )
                             }
@@ -1085,21 +1066,10 @@ fun PixdeskApp(
                 }
 
                 if (showConnectDexDialog) {
-                    CoverTvCastDialog(
-                        displayProfile = displayProfile,
-                        quickActions = quickActions,
-                        onLaunchDexOnExternal = { extId ->
-                            onLaunchDexDesktop(extId)
-                            isMouseModeActive = true
-                        },
-                        onOpenRemoteTouchpad = {
-                            if (displayProfile.hasExternalDexDisplay) {
-                                isMouseModeActive = true
-                            }
-                        },
-                        onOpenWirelessAdb = { showWirelessAdbDialog = true },
-                        onDismiss = { showConnectDexDialog = false }
-                    )
+                    LaunchedEffect(Unit) {
+                        showConnectDexDialog = false
+                        showDexbOneUiScreen = true
+                    }
                 }
 
                 if (showPermissionWizard) {
