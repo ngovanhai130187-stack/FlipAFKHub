@@ -180,7 +180,7 @@ enum class PixdeskUiStyle(
 
     companion object {
         fun fromId(id: String?): PixdeskUiStyle =
-            entries.firstOrNull { it.id == id } ?: WHITE
+            entries.firstOrNull { it.id == id } ?: MEADOW
     }
 }
 
@@ -217,7 +217,7 @@ enum class PixdeskWallpaperPreset(
 
     companion object {
         fun fromId(id: String?): PixdeskWallpaperPreset =
-            entries.firstOrNull { it.id == id } ?: PLAIN_WHITE
+            entries.firstOrNull { it.id == id } ?: PLAIN_MEADOW
     }
 }
 
@@ -247,8 +247,8 @@ data class PixdeskSettings(
     val dexPanelToolIds: List<String> = QuickToolId.defaultDexIds,
     val showNotificationBadge: Boolean = true,
     val dockPinMode: DockPinMode = DockPinMode.AUTO,
-    val uiStyle: PixdeskUiStyle = PixdeskUiStyle.WHITE,
-    val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.PLAIN_WHITE,
+    val uiStyle: PixdeskUiStyle = PixdeskUiStyle.MEADOW,
+    val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.PLAIN_MEADOW,
     val customWallpaperUri: String? = null,
     val hiddenPackages: Set<String> = emptySet(),
     val coverAllowedPackages: Set<String> = emptySet(), // Danh sách app chạy trên màn ngoài
@@ -348,7 +348,7 @@ fun PixdeskSettings.withWallpaper(wallpaper: PixdeskWallpaperPreset): PixdeskSet
     val style = when {
         uiStyle.isDarkStyle == wallpaper.isDark -> uiStyle
         wallpaper.isDark -> PixdeskUiStyle.APPLLAMA_DARK
-        else -> PixdeskUiStyle.WHITE
+        else -> PixdeskUiStyle.MEADOW
     }
     return copy(uiStyle = style, wallpaperPreset = wallpaper, customWallpaperUri = null)
 }

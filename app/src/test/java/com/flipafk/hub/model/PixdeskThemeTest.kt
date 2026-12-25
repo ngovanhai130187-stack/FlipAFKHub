@@ -1,10 +1,8 @@
 package com.flipafk.hub.model
 
-import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
+import com.flipafk.hub.ui.pixdesk.PixLayout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PixdeskThemeTest {
@@ -34,18 +32,15 @@ class PixdeskThemeTest {
     @Test
     fun `tuong phan cao chi doi mau man ngoai`() {
         val settings = PixdeskSettings(coverSunlightHighContrast = true)
-        assertEquals(AppllamaTheme.HighContrast, AppllamaTheme.coverPaletteFor(settings))
-        assertEquals(AppllamaTheme.White, AppllamaTheme.paletteFor(settings))
+        assertEquals(AppllamaTheme.HighContrast.copy(layout = PixLayout.LIST), AppllamaTheme.coverPaletteFor(settings))
+        assertEquals(AppllamaTheme.Meadow, AppllamaTheme.paletteFor(settings))
     }
 
     @Test
-    fun `chi may con theme mac dinh cu moi duoc chuyen sang trang toi gian`() {
-        val old = PixdeskUiStyle.APPLLAMA_LIGHT.id
-        val sky = PixdeskWallpaperPreset.S24_AURORA_SKY.id
-        assertTrue(AppRepository.usesOldDefaultTheme(null, null, null))
-        assertTrue(AppRepository.usesOldDefaultTheme(old, sky, null))
-        assertFalse(AppRepository.usesOldDefaultTheme(PixdeskUiStyle.PASTEL_CLASSIC.id, sky, null))
-        assertFalse(AppRepository.usesOldDefaultTheme(old, PixdeskWallpaperPreset.SAKURA_ROSE.id, null))
-        assertFalse(AppRepository.usesOldDefaultTheme(old, sky, "file:///anh.jpg"))
+    fun `theme mac dinh la vuon som voi bo cuc danh sach`() {
+        val defaults = PixdeskSettings()
+        assertEquals(PixdeskUiStyle.MEADOW, defaults.uiStyle)
+        assertEquals(PixdeskUiStyle.MEADOW.wallpaper, defaults.wallpaperPreset)
+        assertEquals(PixLayout.LIST, AppllamaTheme.paletteFor(defaults).layout)
     }
 }

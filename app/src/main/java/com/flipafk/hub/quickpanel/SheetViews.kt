@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.flipafk.hub.model.PixdeskNotificationItem
 import com.flipafk.hub.ui.pixdesk.AppllamaPalette
+import com.flipafk.hub.ui.pixdesk.cardFill
 
 internal class NativeTile(val label: String, val icon: ImageVector, val active: Boolean = false, val onClick: () -> Unit)
 
@@ -47,7 +48,7 @@ internal class SheetViews(private val ctx: Context, val palette: AppllamaPalette
     ).apply { topMargin = dp(marginDp) }
 
     fun card(content: LinearLayout.() -> Unit): LinearLayout = column().apply {
-        background = rounded(palette.lensCard, 20)
+        background = rounded(palette.cardFill, 20)
         setPadding(dp(10), dp(8), dp(10), dp(8))
         content()
     }

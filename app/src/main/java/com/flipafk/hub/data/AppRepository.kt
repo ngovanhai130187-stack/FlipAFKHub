@@ -130,19 +130,13 @@ class AppRepository(private val context: Context) {
             }
             ed.apply()
         }
-        // Theme mặc định mới "Trắng tối giản": chỉ áp cho máy còn dùng theme mặc định cũ, giữ nguyên lựa chọn riêng.
-        if (!prefs.getBoolean(KEY_WHITE_THEME_MIGRATED, false)) {
-            val ed = prefs.edit().putBoolean(KEY_WHITE_THEME_MIGRATED, true)
-            if (usesOldDefaultTheme(
-                    style = prefs.getString(KEY_UI_STYLE, null),
-                    wallpaper = prefs.getString(KEY_PIXDESK_WP, null),
-                    customWallpaper = prefs.getString(KEY_PIXDESK_CUSTOM_WP, null)
-                )
-            ) {
-                ed.putString(KEY_UI_STYLE, PixdeskUiStyle.WHITE.id)
-                    .putString(KEY_PIXDESK_WP, PixdeskUiStyle.WHITE.wallpaper.id)
-            }
-            ed.apply()
+        // Giao diện "Vườn sớm": chuyển mọi máy sang một lần, giữ ảnh nền riêng. Sau đó người dùng đổi theme thì giữ nguyên.
+        if (!prefs.getBoolean(KEY_MEADOW_THEME_MIGRATED, false)) {
+            prefs.edit()
+                .putBoolean(KEY_MEADOW_THEME_MIGRATED, true)
+                .putString(KEY_UI_STYLE, PixdeskUiStyle.MEADOW.id)
+                .putString(KEY_PIXDESK_WP, PixdeskUiStyle.MEADOW.wallpaper.id)
+                .apply()
         }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
@@ -686,12 +680,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
         private const val KEY_V114_UNLOCK_INNER_MIGRATED = "pix_v114_unlock_inner_migrated"
         private const val KEY_V115_SAFE_RESET_MIGRATED = "pix_v115_safe_reset_migrated"
-        private const val KEY_WHITE_THEME_MIGRATED = "pix_white_theme_migrated"
-
-        internal fun usesOldDefaultTheme(style: String?, wallpaper: String?, customWallpaper: String?): Boolean =
-            customWallpaper.isNullOrBlank() &&
-                (style == null || style == PixdeskUiStyle.APPLLAMA_LIGHT.id) &&
-                (wallpaper == null || wallpaper == PixdeskWallpaperPreset.S24_AURORA_SKY.id)
+        private const val KEY_MEADOW_THEME_MIGRATED = "pix_meadow_theme_migrated"
 
         private const val KEY_V130_FRESH_THEME_MIGRATED = "pix_v130_fresh_theme_migrated"
         private const val KEY_DEX_AUTO_HIDE_TASKBAR = "pix_dex_auto_hide_taskbar"
