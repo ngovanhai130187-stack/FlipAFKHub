@@ -706,7 +706,7 @@ private fun LilyMessageBubble(
             LilyMessageAction(Icons.Outlined.ContentCopy, "Chép", false, onCopy, iconOnly = isCompactCover)
             if (showRegenerate) LilyMessageAction(Icons.Outlined.Refresh, "Thử lại", false, onRegenerate, iconOnly = isCompactCover)
             Spacer(Modifier.weight(1f))
-            message.skillTag?.takeIf { it.isNotBlank() }?.let {
+            message.skillTag?.takeIf { it.isNotBlank() && !isCompactCover }?.let {
                 Text(it, fontSize = 11.sp, color = palette.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
