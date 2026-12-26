@@ -13,6 +13,9 @@ import android.view.Display
 import android.view.Surface
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
+import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.widget.PixdeskWidgets
 import com.flipafk.hub.dex.DexFreeformWindowManager
 import com.flipafk.hub.model.SplitLayoutPreset
@@ -34,6 +37,7 @@ import vn.chrelay.dexbpersonal2.core.model.DisplayConnectionType
 import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
 import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -97,6 +101,12 @@ data class DexbUiState(
         get() = if (useWirelessAdb) "ADB không dây" else "Shizuku"
 }
 
+/** Chọn màn của điện thoại để hiện phần điều khiển. */
+internal object ControlScreenPolicy {
+    /** Id màn cần dùng, hoặc `null` khi cả hai màn đang tắt. */
+    fun pick(innerOn: Boolean, coverId: Int?): Int? = if (innerOn) Display.DEFAULT_DISPLAY else coverId
+}
+
 /**
  * Facade tương thích ngược mỏng ủy quyền 100% về **DexB Personal 2.0** (`Dexb2Container`),
  * loại bỏ hoàn toàn ngăn xếp ADB trùng lặp & đảm bảo mọi điểm gọi từ Home / Cover / Quick Tile / Accessibility
@@ -133,7 +143,8 @@ class DexbEngineManager private constructor(val appContext: Context) {
     val controlRequested: StateFlow<Boolean> = _controlRequested.asStateFlow()
 
     private var countdownJob: Job? = null
-    @Volatile private var controlHostVisible = false
+    /** Các giao diện Pixdesk đang hiện: màn trong và màn ngoài có thể đổi chỗ cho nhau khi gập máy. */
+    private val visibleHosts = ConcurrentHashMap.newKeySet<Any>()
 
     private val verifiedBridgeProxy = object : IDexbDesktop.Stub() {
         override fun destroy() {
@@ -226,7 +237,7 @@ class DexbEngineManager private constructor(val appContext: Context) {
                 cancelControlCountdown()
                 _controlRequested.value = false
                 PixdeskWidgets.onDexRunningChanged(appContext, running)
-                if (running) startControlCountdown()
+                if (running) startControlCountdown() else controlOpen = false
             }
         }
     }
@@ -239,7 +250,7 @@ class DexbEngineManager private constructor(val appContext: Context) {
                     delay(1_000L)
                 }
                 _controlRequested.value = true
-                if (!controlHostVisible) bringPixdeskToFront()
+                if (visibleHosts.isEmpty()) bringPixdeskToFront()
             } finally {
                 _controlCountdown.value = null
             }
@@ -252,25 +263,56 @@ class DexbEngineManager private constructor(val appContext: Context) {
         countdownJob = null
     }
 
+    /** `true` từ lúc phần điều khiển mở tới khi người dùng đóng nó hoặc DeX dừng. */
+    @Volatile var controlOpen = false
+        private set
+
     fun onControlOpened() {
         cancelControlCountdown()
         _controlRequested.value = false
+        controlOpen = true
     }
 
-    /** Giao diện Pixdesk báo đang hiện trước mặt người dùng hay không. */
-    fun setControlHostVisible(visible: Boolean) {
-        controlHostVisible = visible
+    fun onControlClosed() {
+        controlOpen = false
     }
 
-    /** Khi máy gập hoặc đang khóa thì chờ: phần điều khiển sẽ mở lúc người dùng quay lại Pixdesk. */
-    private fun bringPixdeskToFront() {
-        val inner = appContext.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-        val locked = appContext.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        if (inner?.state != Display.STATE_ON || locked) return
-        val intent = Intent(appContext, MainActivity::class.java)
+    /** Mở phần điều khiển ngay, không chờ đếm ngược. */
+    fun requestControl() {
+        cancelControlCountdown()
+        _controlRequested.value = true
+    }
+
+    /** Giao diện Pixdesk [host] báo đang hiện trước mặt người dùng hay không. */
+    fun setControlHostVisible(host: Any, visible: Boolean) {
+        if (visible) visibleHosts.add(host) else visibleHosts.remove(host)
+    }
+
+    /**
+     * Đưa Pixdesk lên đúng màn người dùng đang nhìn: màn trong khi mở máy, màn ngoài khi gập.
+     * Máy đang khóa hoặc tắt cả hai màn thì chờ: phần điều khiển sẽ mở lúc người dùng quay lại Pixdesk.
+     */
+    private suspend fun bringPixdeskToFront() {
+        if (appContext.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        val displays = appContext.getSystemService(DisplayManager::class.java).displays
+        val target = ControlScreenPolicy.pick(
+            innerOn = displays.any { it.displayId == Display.DEFAULT_DISPLAY && it.state == Display.STATE_ON },
+            coverId = displays.firstOrNull { it.state == Display.STATE_ON && DisplayProfile.isBuiltInCoverDisplay(it) }?.displayId
+        ) ?: return
+        val activity = if (target == Display.DEFAULT_DISPLAY) MainActivity::class.java else CoverActivity::class.java
+        val intent = Intent(appContext, activity)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+            .putExtra(CoverActivity.EXTRA_RESET_DEFAULT, false)
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(target)
         runCatching { appContext.startActivity(intent, options.toBundle()) }
+        // Android có thể lặng lẽ chặn ứng dụng nền mở màn hình; bộ điều khiển thì không bị chặn.
+        delay(1_200L)
+        if (visibleHosts.isEmpty() && _controlRequested.value) {
+            WirelessAdbEngine.execShell(
+                "am start --user 0 --display $target -f 0x30000000 -n ${appContext.packageName}/${activity.name} " +
+                    "--ez ${CoverActivity.EXTRA_RESET_DEFAULT} false"
+            )
+        }
     }
 
     fun isShizukuRunning(): Boolean = container.shizukuRepository.state.value.isBinderAlive

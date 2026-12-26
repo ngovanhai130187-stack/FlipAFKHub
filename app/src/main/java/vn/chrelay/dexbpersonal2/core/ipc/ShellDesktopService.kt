@@ -16,6 +16,7 @@ import android.view.Display
 import android.view.KeyEvent
 import android.view.Surface
 import androidx.annotation.Keep
+import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.dex.DexDisplayTuning
 import org.json.JSONArray
 import org.json.JSONObject
@@ -177,6 +178,9 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             }.getOrDefault(emptyList())
             if (ids.contains(target)) return
         }
+        // Màn do ứng dụng chiếu khác tạo (Chromecast, SmartThings...) không thuộc ba nhóm trên.
+        val display = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)
+        if (display != null && DisplayProfile.physicalType(display) != DisplayProfile.TYPE_INTERNAL) return
         throw IllegalStateException("Màn hình ngoài (#$displayId) không còn tồn tại trong DisplayManager.")
     }
 
@@ -461,9 +465,51 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     /** Khổ màn ảo theo hướng đang đặt cho màn rời: xoay 90/270 độ thì đổi chiều. */
     private fun virtualDesktopSize(displayId: Int): Pair<Int, Int> {
         val size = physicalSize(displayId)
+        val (width, height) = if (isSideways(displayId)) size.height to size.width else size.width to size.height
+        val logical = OutputLayers.readGeometry(displayId) ?: return width to height
+        if (DesktopDumps.sameShape(logical.width, logical.height, width, height)) return width to height
+        // Không chỉnh được khung của màn rời: vẽ theo đúng khung đó để ít viền đen nhất.
+        return DesktopDumps.desktopSize(logical.width, logical.height).let { it.width to it.height }
+    }
+
+    private fun isSideways(displayId: Int): Boolean {
         val rotation = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.rotation
-        val sideways = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
-        return if (sideways) size.height to size.width else size.width to size.height
+        return rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+    }
+
+    /** Màn rời đang bị phiên này đổi khung, để trả lại khi đóng. */
+    private var resizedOutputId = -1
+
+    /**
+     * Khi khung làm việc của màn rời khác tỉ lệ tấm nền (ví dụ 4:3 trên TV 16:9), Android thêm viền đen quanh khung,
+     * và desktop 16:9 đặt trong khung đó lại có thêm viền nữa. Hàm này đưa khung về đúng khổ tấm nền.
+     */
+    private fun ensureOutputFillsPanel(displayId: Int) {
+        val mode = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.mode ?: return
+        val sideways = isSideways(displayId)
+        val panelWidth = if (sideways) mode.physicalHeight else mode.physicalWidth
+        val panelHeight = if (sideways) mode.physicalWidth else mode.physicalHeight
+        fun fills(): Boolean {
+            val logical = OutputLayers.readGeometry(displayId) ?: return true
+            log.add("Màn #$displayId: tấm nền ${panelWidth}x$panelHeight, khung ${logical.width}x${logical.height}.")
+            return DesktopDumps.sameShape(logical.width, logical.height, panelWidth, panelHeight)
+        }
+        if (fills()) return
+        val id = displayId.toString()
+        tryShell("/system/bin/wm", "size", "reset", "-d", id)
+        SystemClock.sleep(400L)
+        if (fills()) return
+        resizedOutputId = displayId
+        tryShell("/system/bin/wm", "size", "${mode.physicalWidth}x${mode.physicalHeight}", "-d", id)
+        SystemClock.sleep(400L)
+        if (!fills()) log.add("One UI không cho đổi khung của màn #$displayId nên có thể còn viền đen.")
+    }
+
+    private fun restoreOutputFrame() {
+        val displayId = resizedOutputId
+        if (displayId <= 0) return
+        resizedOutputId = -1
+        tryShell("/system/bin/wm", "size", "reset", "-d", displayId.toString())
     }
 
     private fun automaticDpi(displayId: Int): Int {
@@ -485,6 +531,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     /** Đường 1: biến chính màn rời thành màn desktop. Không thành công thì trả màn rời về như cũ. */
     private fun openDirect(displayId: Int) {
         val id = displayId.toString()
+        ensureOutputFillsPanel(displayId)
         val size = physicalSize(displayId)
         tryShell("/system/bin/wm", "density", automaticDpi(displayId).toString(), "-d", id)
         if (size.scaled) tryShell("/system/bin/wm", "size", "${size.width}x${size.height}", "-d", id)
@@ -518,6 +565,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     /** Đường 2 với hình do tiến trình này tự vẽ lên màn rời; không tạo được lớp hình thì nhờ cửa sổ của ứng dụng. */
     private fun openLayered(displayId: Int): String {
+        ensureOutputFillsPanel(displayId)
         val (width, height) = virtualDesktopSize(displayId)
         val layer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { SurfaceLayerWindow(displayId, width, height) }
@@ -677,11 +725,21 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val keyguard = shellContext.getSystemService(KeyguardManager::class.java)
         val executor = Executors.newSingleThreadScheduledExecutor()
         watcher = executor
+        val outputId = virtualOutputId
+        var checkedFrame = OutputLayers.readGeometry(outputId)
+        var frameFixesLeft = 3
         executor.scheduleWithFixedDelay({
             runCatching {
                 val unlocked = !keyguard.isDeviceLocked
                 layer.setVisible(unlocked)
                 synchronized(cursorLock) { cursor?.setVisible(unlocked) }
+                // Gập, mở hoặc xoay máy có thể làm One UI đổi khung của màn rời giữa phiên.
+                val frame = OutputLayers.readGeometry(outputId)
+                if (frame != null && frame != checkedFrame && frameFixesLeft > 0) {
+                    frameFixesLeft--
+                    ensureOutputFillsPanel(outputId)
+                    checkedFrame = OutputLayers.readGeometry(outputId)
+                }
                 layer.refreshPlacement()
             }.onFailure { Log.w(TAG, "Layer watcher", it) }
         }, 0L, 500L, TimeUnit.MILLISECONDS)
@@ -694,6 +752,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         watcher = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { layerWindow?.release() }
         layerWindow = null
+        restoreOutputFrame()
     }
 
     @Synchronized

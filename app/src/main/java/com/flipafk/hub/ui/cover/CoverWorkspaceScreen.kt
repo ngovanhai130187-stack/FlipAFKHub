@@ -91,7 +91,10 @@ import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
-import com.flipafk.hub.ui.TouchpadModeOverlay
+import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.ui.pixdesk.DexControlCountdownBar
+import com.flipafk.hub.ui.pixdesk.DexControlHost
+import com.flipafk.hub.ui.pixdesk.DexControlScreen
 import com.flipafk.hub.ui.rememberCloseAllButton
 import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
@@ -228,10 +231,16 @@ fun CoverWorkspaceScreen(
         }
     }
 
-    // Khi ngắt kết nối màn hình rời -> tự động đóng lớp Bàn di chuột đen để trả lại giao diện màn ngoài bình thường!
-    // (KHÔNG tự động phủ màn đen Touchpad khi người dùng chưa bấm nút xuất DeX / Chuột!)
-    LaunchedEffect(displayProfile.hasExternalDexDisplay) {
-        if (!displayProfile.hasExternalDexDisplay && isCoverDexTouchpadOpen) {
+    val dexbEngine = remember(context) { DexbEngineManager.get(context) }
+    val dexbUi by dexbEngine.uiState.collectAsState()
+    val controlCountdown by dexbEngine.controlCountdown.collectAsState()
+    // DeX chạy được 5 giây thì màn ngoài cũng tự thành phần điều khiển, giống màn trong.
+    DexControlHost(dexbEngine, isCoverDexTouchpadOpen) { isCoverDexTouchpadOpen = true }
+
+    // Khi ngắt màn hình rời hoặc tắt DeX -> đóng phần điều khiển để trả lại giao diện màn ngoài bình thường!
+    val dexScreenConnected = displayProfile.hasExternalDexDisplay || dexbUi.desktopDisplayId > 0
+    LaunchedEffect(dexScreenConnected) {
+        if (!dexScreenConnected && isCoverDexTouchpadOpen) {
             isCoverDexTouchpadOpen = false
         }
     }
@@ -458,15 +467,36 @@ fun CoverWorkspaceScreen(
             Box(
                 modifier = rotContentModifier.onSizeChanged { topPullController.updateViewportHeight(it.height) }
             ) {
-            if (isCoverDexTouchpadOpen || showCoverTvCastDialog) {
+            if (isCoverDexTouchpadOpen) {
+                DexControlScreen(
+                    displayProfile = displayProfile,
+                    settings = settings,
+                    quickApps = allApps.sortedByDescending { it.isPinned }.take(16),
+                    quickActions = quickActions,
+                    onUpdateSettings = ::updateSettings,
+                    onOpenWirelessAdb = { showCoverWirelessAdbDialog = true },
+                    onOpenPermissionWizard = { showCoverPermissionWizard = true },
+                    onOpenDexSettings = {
+                        isCoverDexTouchpadOpen = false
+                        showCoverTvCastDialog = true
+                    },
+                    onExternalCursorMove = onExternalCursorMove,
+                    onExternalCursorClick = onExternalCursorClick,
+                    onExternalCursorDoubleClick = onExternalCursorDoubleClick,
+                    onExternalCursorRightClick = onExternalCursorRightClick,
+                    onExternalCursorScroll = onExternalCursorScroll,
+                    onExternalCursorDragHold = onExternalCursorDragHold,
+                    onShowDexDesktopClean = onShowDexDesktopClean,
+                    onLaunchDexDesktop = dexbEngine::ensureDesktop,
+                    onToggleDexStartMenu = onToggleDexStartMenu,
+                    onExit = { isCoverDexTouchpadOpen = false }
+                )
+            } else if (showCoverTvCastDialog) {
                 com.flipafk.hub.ui.pixdesk.DexbOneUiDesktopScreen(
                     isCompactCover = true,
                     coverDisplayId = targetCoverDisplayId,
                     quickActions = quickActions,
-                    onBack = {
-                        isCoverDexTouchpadOpen = false
-                        showCoverTvCastDialog = false
-                    }
+                    onBack = { showCoverTvCastDialog = false }
                 )
             } else {
             PixdeskBackdrop(
@@ -1368,7 +1398,13 @@ fun CoverWorkspaceScreen(
             }
             }
 
-            // Giao diện DexB 1.6 toàn màn hình đã thay thế hoàn toàn CoverTvCastDialog & TouchpadModeOverlay ở nhánh trên!
+            controlCountdown?.takeIf { !isCoverDexTouchpadOpen }?.let { seconds ->
+                DexControlCountdownBar(
+                    seconds = seconds,
+                    onStay = dexbEngine::cancelControlCountdown,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
 
             // HỘP THOẠI GỠ LỖI WI-FI (ADB) NGAY TRÊN MÀN HÌNH NGOÀI (KHÔNG ĐẨY SANG MÀN TRONG!)
             if (showCoverWirelessAdbDialog) {

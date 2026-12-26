@@ -57,6 +57,18 @@ data class DisplayProfile(
         }
 
     companion object {
+        /** Các giá trị của `Display.getType()`; 0 là không rõ. */
+        const val TYPE_INTERNAL = 1
+        const val TYPE_EXTERNAL = 2
+        const val TYPE_WIFI = 3
+        const val TYPE_OVERLAY = 4
+        const val TYPE_VIRTUAL = 5
+
+        /** Loại màn theo Android; `null` khi One UI không cho đọc, lúc đó mới đoán theo tên và kích thước. */
+        fun physicalType(display: Display): Int? = runCatching {
+            Display::class.java.getMethod("getType").invoke(display) as? Int
+        }.getOrNull()?.takeIf { it > 0 }
+
         @Suppress("DEPRECATION")
         fun isBuiltInPhoneDisplayName(name: String): Boolean {
             val lower = name.lowercase()
@@ -75,6 +87,9 @@ data class DisplayProfile(
         @Suppress("DEPRECATION")
         fun isBuiltInCoverDisplay(disp: Display): Boolean {
             if (disp.displayId == Display.DEFAULT_DISPLAY) return false
+            // Android biết chắc màn nối cáp, TV không dây và màn ảo nên không cần đoán theo tên hay kích thước.
+            val type = physicalType(disp)
+            if (type != null && type > TYPE_INTERNAL) return false
             val metrics = DisplayMetrics()
             runCatching { disp.getRealMetrics(metrics) }
             val wPx = metrics.widthPixels
@@ -112,6 +127,11 @@ data class DisplayProfile(
         @Suppress("DEPRECATION")
         fun isRealExternalDisplay(disp: Display, presentationIds: Set<Int>): Boolean {
             if (disp.displayId == Display.DEFAULT_DISPLAY) return false
+            when (physicalType(disp)) {
+                TYPE_INTERNAL -> return false
+                // Tên TV do hãng hoặc người dùng đặt nên có thể chứa bất kỳ chữ nào; màn vừa nối có thể chưa báo "đang bật".
+                TYPE_EXTERNAL, TYPE_WIFI -> return disp.state != Display.STATE_OFF
+            }
             if (disp.state != Display.STATE_ON) return false
             // Z Flip 5: Display #1 là màn hình ngoài Flex tích hợp -> TUYỆT ĐỐI không nhận nhầm làm màn rời DeX!
             if (disp.displayId == 1) return false

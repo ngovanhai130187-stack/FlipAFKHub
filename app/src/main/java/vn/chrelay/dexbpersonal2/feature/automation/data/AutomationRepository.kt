@@ -125,10 +125,16 @@ class AutomationRepositoryImpl(
         )
         if (decision !is AutomationPolicy.AutoStart.Start) return false
         delay(decision.delaySeconds * 1000L)
-        if (displayRepository.state.value.connectedDisplays.none { it.displayId == display.displayId }) return true
-        val result = dexControllerRepository.startDesktop(display.displayId)
-        if (result.isSuccess && decision.ruleId != null) {
-            ruleDao.markTriggered(decision.ruleId, System.currentTimeMillis())
+        // Màn vừa nối có thể từ chối trong vài giây đầu nên thử lại, trừ khi đã rút hoặc người dùng đã tự mở DeX.
+        for (waitMs in AUTO_START_WAITS_MS) {
+            delay(waitMs)
+            if (displayRepository.state.value.connectedDisplays.none { it.displayId == display.displayId }) return true
+            val session = dexControllerRepository.state.value
+            if (session.isDesktopRunning || session.isBusy) return true
+            if (dexControllerRepository.startDesktop(display.displayId).isSuccess) {
+                decision.ruleId?.let { ruleDao.markTriggered(it, System.currentTimeMillis()) }
+                return true
+            }
         }
         return true
     }
@@ -229,5 +235,9 @@ class AutomationRepositoryImpl(
                 context.stopService(intent)
             }
         }
+    }
+
+    private companion object {
+        val AUTO_START_WAITS_MS = longArrayOf(0L, 4_000L, 10_000L)
     }
 }

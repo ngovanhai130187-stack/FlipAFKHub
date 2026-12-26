@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -136,6 +138,11 @@ class DexControllerRepositoryImpl(
     var autoStartHandler: (suspend (ExternalDisplayInfo) -> Boolean)? = null
 
     init {
+        scope.launch {
+            _state.map { if (it.isDesktopRunning) it.activeOutputDisplayId else -1 }
+                .distinctUntilChanged()
+                .collect(displayRepository::holdSelection)
+        }
         scope.launch {
             combine(
                 preferencesDataStore.preferencesFlow,

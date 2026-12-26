@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.PhonelinkOff
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,10 +41,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.dexb.DexbEngineManager
 import vn.chrelay.dexbpersonal2.core.designsystem.LocalDexbSemantics
 import vn.chrelay.dexbpersonal2.core.designsystem.OneUiSectionCard
 import vn.chrelay.dexbpersonal2.core.designsystem.StatusPill
@@ -66,6 +69,7 @@ fun DashboardScreen(
     val ui by viewModel.uiState.collectAsState()
     val agg = ui.aggregate
     val sem = LocalDexbSemantics.current
+    val context = LocalContext.current
 
     val heroTone = when (agg.verifiedDexMode) {
         VerifiedDexMode.DEX_ACTIVE_DIRECT, VerifiedDexMode.DEX_ACTIVE_VIRTUAL, VerifiedDexMode.DEX_ACTIVE_FALLBACK -> StatusTone.VERIFIED
@@ -239,6 +243,16 @@ fun DashboardScreen(
                             Icon(Icons.Outlined.Layers, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("DeX màn ảo", maxLines = 1)
+                        }
+                    } else if (agg.verifiedDexMode.isDesktopActive) {
+                        FilledTonalButton(
+                            onClick = { DexbEngineManager.get(context).requestControl() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Outlined.TouchApp, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Điều khiển", maxLines = 1)
                         }
                     } else {
                         OutlinedButton(

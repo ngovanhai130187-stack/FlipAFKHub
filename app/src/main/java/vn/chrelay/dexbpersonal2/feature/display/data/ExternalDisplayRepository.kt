@@ -43,6 +43,8 @@ interface ExternalDisplayRepository {
     fun observeSavedProfiles(): Flow<List<DisplayProfileEntity>>
     fun refreshDisplays()
     fun selectDisplay(displayId: Int)
+    /** Giữ lựa chọn ở màn đang chạy DeX khi cắm thêm màn khác; -1 khi DeX không chạy. */
+    fun holdSelection(displayId: Int) = Unit
     fun updateDisplayCapabilities(displayId: Int, canHostTasks: Boolean?, windowingMode: String?)
     suspend fun setProfileAutoLaunch(displayKey: String, enabled: Boolean)
     suspend fun setProfilePreferVirtual(displayKey: String, prefer: Boolean)
@@ -53,7 +55,16 @@ interface ExternalDisplayRepository {
     fun getPhysicalDisplay(displayId: Int): Display?
 }
 
-private const val DISPLAY_TYPE_INTERNAL = 1
+/**
+ * Chọn màn cho DeX: giữ màn đang chạy DeX, nếu không thì ưu tiên màn vừa cắm, rồi mới tới màn đang chọn.
+ */
+internal fun chooseDisplay(selected: Int, held: Int, previous: Set<Int>, connected: List<Int>): Int = when {
+    connected.isEmpty() -> -1
+    held in connected -> held
+    else -> connected.lastOrNull { it !in previous }
+        ?: selected.takeIf { it in connected }
+        ?: connected.first()
+}
 
 class ExternalDisplayRepositoryImpl(
     private val context: Context,
@@ -155,11 +166,12 @@ class ExternalDisplayRepositoryImpl(
 
         val now = System.currentTimeMillis()
         _state.update { cur ->
-            val nextSelected = when {
-                infos.any { it.displayId == cur.selectedDisplayId } -> cur.selectedDisplayId
-                infos.isNotEmpty() -> infos.first().displayId
-                else -> -1
-            }
+            val nextSelected = chooseDisplay(
+                selected = cur.selectedDisplayId,
+                held = heldDisplayId,
+                previous = cur.connectedDisplays.mapTo(HashSet()) { it.displayId },
+                connected = infos.map { it.displayId }
+            )
             cur.copy(
                 connectedDisplays = infos,
                 selectedDisplayId = nextSelected,
@@ -198,28 +210,32 @@ class ExternalDisplayRepositoryImpl(
     private fun isIgnoredDisplay(display: Display): Boolean {
         if (display.displayId == Display.DEFAULT_DISPLAY) return true
         // Màn trong/Flex Window của Z Flip 5 cũng có thể nằm trong nhóm PRESENTATION: không bao giờ coi là màn rời.
-        if (physicalType(display) == DISPLAY_TYPE_INTERNAL || DisplayProfile.isBuiltInCoverDisplay(display)) return true
+        if (DisplayProfile.physicalType(display) == DisplayProfile.TYPE_INTERNAL || DisplayProfile.isBuiltInCoverDisplay(display)) return true
         val n = display.name.orEmpty()
         return n == ShellDesktopProtocol.VIRTUAL_DISPLAY_NAME ||
             n == "Pixdesk One UI" ||
             n.startsWith("DexB Personal")
     }
 
-    private fun physicalType(display: Display): Int? = runCatching {
-        Display::class.java.getMethod("getType").invoke(display) as? Int
-    }.getOrNull()
-
     private fun classifyConnectionType(display: Display, name: String): DisplayConnectionType {
-        val rawType = physicalType(display)
+        val rawType = DisplayProfile.physicalType(display)
         val lower = name.lowercase()
         return when {
-            rawType == 3 -> DisplayConnectionType.WIRELESS_SMART_VIEW
-            rawType == 4 -> DisplayConnectionType.VIRTUAL_OVERLAY
+            rawType == DisplayProfile.TYPE_EXTERNAL -> DisplayConnectionType.WIRED_HDMI_USBC
+            rawType == DisplayProfile.TYPE_WIFI || rawType == DisplayProfile.TYPE_VIRTUAL -> DisplayConnectionType.WIRELESS_SMART_VIEW
+            rawType == DisplayProfile.TYPE_OVERLAY -> DisplayConnectionType.VIRTUAL_OVERLAY
             lower.contains("wifi") || lower.contains("wfd") || lower.contains("smart") ||
                 lower.contains("miracast") || lower.contains("cast") || lower.contains("tv") ->
                 DisplayConnectionType.WIRELESS_SMART_VIEW
             else -> DisplayConnectionType.WIRED_HDMI_USBC
         }
+    }
+
+    @Volatile
+    private var heldDisplayId = -1
+
+    override fun holdSelection(displayId: Int) {
+        heldDisplayId = displayId
     }
 
     override fun selectDisplay(displayId: Int) {

@@ -94,6 +94,13 @@ object DesktopDumps {
         return DeskState(desk, active)
     }
 
+    /** Hai khung có cùng tỉ lệ hay không; lệch dưới 1,5% là do làm tròn điểm ảnh. */
+    fun sameShape(width: Int, height: Int, otherWidth: Int, otherHeight: Int): Boolean {
+        if (width <= 0 || height <= 0 || otherWidth <= 0 || otherHeight <= 0) return true
+        val ratio = (width.toFloat() * otherHeight) / (height.toFloat() * otherWidth)
+        return ratio in 0.985f..1.015f
+    }
+
     /** Như DeX thật: màn trên 1080p được vẽ ở 1080 dòng rồi phóng lên, màn nhỏ hơn giữ nguyên. */
     fun desktopSize(width: Int, height: Int): DesktopSize {
         val shortSide = minOf(width, height)
