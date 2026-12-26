@@ -149,7 +149,7 @@ class CoverComposePresentation(
                             val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(hostContext)
                             val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
                                 ?: profile.externalDisplayId
-                            if (dexb.service != null && extId != null && extId > 0) {
+                            if (dexb.isReady && extId != null && extId > 0) {
                                 dexb.toggleDesktop(extId)
                             } else {
                                 com.flipafk.hub.data.CoverTvCastManager.triggerSmartViewStrictlyOnCover(

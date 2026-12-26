@@ -136,30 +136,6 @@ fun CoverWorkspaceScreen(
     onExpandToInnerScreen: () -> Unit,
     onKeepOnCoverScreen: () -> Unit,
     onLaunchExternalDex: () -> Unit,
-    onExternalCursorMove: (Float, Float) -> Unit = { x, y ->
-        CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
-    },
-    onExternalCursorClick: () -> Boolean = {
-        CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true
-    },
-    onExternalCursorDoubleClick: () -> Boolean = {
-        CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true
-    },
-    onExternalCursorRightClick: () -> Boolean = {
-        CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true
-    },
-    onExternalCursorScroll: (Float, Float) -> Boolean = { dx, dy ->
-        CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true
-    },
-    onExternalCursorDragHold: (Boolean) -> Boolean = { active ->
-        CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true
-    },
-    onToggleDexStartMenu: () -> Unit = {
-        CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
-    },
-    onShowDexDesktopClean: () -> Unit = {
-        CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
-    },
     onAppLaunched: () -> Unit = {},
     onShutdownPixdeskCompletely: (() -> Unit)? = null,
     onCloseCoverMode: () -> Unit
@@ -223,13 +199,6 @@ fun CoverWorkspaceScreen(
             isCoverMusicPlayerOpen = false
             launchAlilyInLiveVoice = true
             isCoverLilyAiOpen = true
-        }
-    }
-
-    // Nếu ứng dụng vừa mở qua chế độ phản chiếu Smart View -> đóng ngay màn đen Touchpad để TV hiện ứng dụng tức thì!
-    LaunchedEffect(sharedState.mirrorLaunchNonce) {
-        if (sharedState.mirrorLaunchNonce > 0L && isCoverDexTouchpadOpen) {
-            isCoverDexTouchpadOpen = false
         }
     }
 
@@ -501,15 +470,6 @@ fun CoverWorkspaceScreen(
                         isCoverDexTouchpadOpen = false
                         showCoverTvCastDialog = true
                     },
-                    onExternalCursorMove = onExternalCursorMove,
-                    onExternalCursorClick = onExternalCursorClick,
-                    onExternalCursorDoubleClick = onExternalCursorDoubleClick,
-                    onExternalCursorRightClick = onExternalCursorRightClick,
-                    onExternalCursorScroll = onExternalCursorScroll,
-                    onExternalCursorDragHold = onExternalCursorDragHold,
-                    onShowDexDesktopClean = onShowDexDesktopClean,
-                    onLaunchDexDesktop = dexbEngine::ensureDesktop,
-                    onToggleDexStartMenu = onToggleDexStartMenu,
                     onExit = { isCoverDexTouchpadOpen = false }
                 )
             } else if (showCoverTvCastDialog) {
@@ -863,7 +823,7 @@ fun CoverWorkspaceScreen(
                                                             dexbEngine.requestControl()
                                                         } else if (dexbUi.isBusy) {
                                                             Toast.makeText(context, "Đang mở DeX…", Toast.LENGTH_SHORT).show()
-                                                        } else if (dexbEngine.service != null && extId != null && extId > 0) {
+                                                        } else if (dexbEngine.isReady && extId != null && extId > 0) {
                                                             dexbEngine.execute(extId, open = true) { msg ->
                                                                 if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                                             }
@@ -1338,7 +1298,7 @@ fun CoverWorkspaceScreen(
                         val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(context)
                         val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
                             ?: displayProfile.externalDisplayId
-                        if (dexb.service != null && extId != null && extId > 0) {
+                        if (dexb.isReady && extId != null && extId > 0) {
                             dexb.toggleDesktop(extId) { msg ->
                                 if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }

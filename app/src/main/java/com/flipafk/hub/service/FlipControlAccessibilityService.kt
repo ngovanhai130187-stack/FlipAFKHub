@@ -59,8 +59,6 @@ import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.keyboard.VietnameseTelexEngine
 import com.flipafk.hub.model.AppItem
-import com.flipafk.hub.dex.DexSystemTaskbar
-import com.flipafk.hub.dex.DexTaskbarActions
 import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
@@ -80,8 +78,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import java.text.Normalizer
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -243,22 +239,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var quickTileAllowRetap: Boolean = true
-    private var dexSystemTaskbar: DexSystemTaskbar? = null
 
-    // --- Persistent Samsung DeX Taskbar Overlay on External Display (CHỈ hiện khi App full-screen che DexPcPresentation!) ---
-    private var dexTaskbarView: View? = null
-    private var dexTaskbarWm: WindowManager? = null
-    private var dexTaskbarDisplayId: Int = Display.DEFAULT_DISPLAY
-    private var dexTaskbarAppliedScale: Int = -1
-    private var dexTaskbarClockView: TextView? = null
-    private val dexTaskbarClockRunnable = object : Runnable {
-        override fun run() {
-            dexTaskbarClockView?.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            if (dexTaskbarView != null) {
-                mainHandler.postDelayed(this, 30_000L)
-            }
-        }
-    }
 
     // --- Inner Screen Touch Blocker Overlay ---
     private var innerLockView: View? = null
@@ -364,9 +345,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             if (isMouseOverlayVisible && cursorDisplayId == Display.DEFAULT_DISPLAY) {
                 hideMouseCursorSync()
             }
-            if (dexTaskbarView != null && dexTaskbarDisplayId == Display.DEFAULT_DISPLAY) {
-                hideDexTaskbarSync()
-            }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             action.run()
@@ -383,47 +361,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             // Bỏ qua bão sự kiện LTPO 24Hz↔120Hz của Z Flip 5 -> giảm mạnh CPU, chống giật lag & nóng máy!
             mainHandler.postDelayed(debouncedOverlaySyncRunnable, 260L)
         }
-    }
-
-    private fun tryAutoClickPlayStoreInstallButton() {
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
-        val targetNode = findPlayStoreInstallNode(root) ?: return
-        val clicked = runCatching {
-            var cur: AccessibilityNodeInfo? = targetNode
-            var ok = false
-            var depth = 0
-            while (cur != null && depth < 5) {
-                if (cur.isClickable && cur.isEnabled) {
-                    ok = cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    if (ok) break
-                }
-                cur = cur.parent
-                depth++
-            }
-            ok
-        }.getOrDefault(false)
-        if (clicked) {
-            com.flipafk.hub.dex.DexPlayStoreManager.markAutoClickFired()
-        }
-    }
-
-    private fun findPlayStoreInstallNode(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
-        if (node == null || depth > 14) return null
-        val txt = node.text?.toString()
-        val desc = node.contentDescription?.toString()
-        if (node.isEnabled && (
-                com.flipafk.hub.dex.DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel(txt) ||
-                    com.flipafk.hub.dex.DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel(desc)
-                )
-        ) {
-            return node
-        }
-        val count = node.childCount
-        for (i in 0 until count) {
-            val hit = findPlayStoreInstallNode(node.getChild(i), depth + 1)
-            if (hit != null) return hit
-        }
-        return null
     }
 
     override fun onServiceConnected() {
@@ -452,7 +389,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
                 dexb.exiting = false
                 val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
                     ?: dexb.screens().firstOrNull()?.displayId
-                if (dexb.service != null && extId != null && extId > 0) {
+                if (dexb.isReady && extId != null && extId > 0) {
                     dexb.toggleDesktop(extId)
                 } else {
                     val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -490,13 +427,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkgEarly = event.packageName?.toString().orEmpty()
-        // Trợ lý tự động bấm "Cài đặt" trên CH Play (CHỈ chạy trong 60s khi người dùng vừa chọn tải app từ Kho CH Play DeX -> 0% tốn tài nguyên lúc bình thường!)
-        if (pkgEarly == com.flipafk.hub.dex.DexPlayStoreManager.PLAY_STORE_PACKAGE &&
-            com.flipafk.hub.dex.DexPlayStoreManager.hasActiveAutoClickWindow()
-        ) {
-            tryAutoClickPlayStoreInstallButton()
-            return
-        }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
         // Siêu nhẹ 0.001ms: nếu máy đang MỞ GẬP BÌNH THƯỜNG (UNFOLDED_NORMAL) -> TUYỆT ĐỐI không can thiệp màn hình trong!
@@ -919,7 +849,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
         hideFlexEdgePillSync()
         hideVirtualNavBarSync()
         hideFloatingKeyboardSync()
-        hideDexTaskbarSync()
         hideInnerTouchLockInternal()
         serviceScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
@@ -931,10 +860,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
     private fun preloadAppsAsync() {
         serviceScope.launch {
             cachedAppsForOverlay = runCatching { appRepository.loadInstalledApps() }.getOrDefault(emptyList())
-            mainHandler.post {
-                // V1.5.0: Không vẽ thanh Taskbar phủ cũ trên màn hình ngoài (Samsung One UI Desktop tự quản lý Taskbar gốc!)
-                hideDexTaskbarSync()
-            }
         }
     }
 
@@ -1019,7 +944,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
      * - Khi vừa GẬP MÁY và màn ngoài Flex Window sáng lên (Display #1 = STATE_ON, Display #0 != STATE_ON):
      *   TỰ ĐỘNG mở thẳng CoverActivity lên màn hình ngoài Flex; nếu One UI khoá chưa cho Activity chạy thì tự mở Ngăn kéo & Quick Panel nổi!
      * - Gắn Thanh mép trái Flex & Thanh điều hướng ảo đúng lên Display #1
-     * - Gắn Thanh Taskbar DeX cố định trên màn rời CHỈ KHI DexPcPresentation đang ẩn (tránh đè 2 Taskbar!)
      */
     private fun syncAllDisplayOverlays(force: Boolean = false) {
         mainHandler.post {
@@ -1028,7 +952,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
             val qpCfg = QuickTileOrderStore.config.value
             val topologySig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" } +
-                "#${settings.pixdeskEnabled}:${settings.advancedCoverLauncher}:${settings.virtualNavBarEnabled}:${settings.virtualNavBarCoverOnly}:${settings.taskScalePercent}:${settings.keyboardHeightPercent}:${settings.keyboardVietnameseTelex}:${settings.iconScalePercent}:${settings.deadInnerScreenLockEnabled}:${settings.emergencyHardwareKeysEnabled}:${qpCfg.pullEnabled}:${qpCfg.pullMode.id}:${qpCfg.triggerHeightDp}:${qpCfg.triggerSpanMode.id}:${qpCfg.prioritizeAppPanel}:${qpCfg.showFallbackMiniDot}:${CoverWorkspaceService.isDexPresentationShowing}"
+                "#${settings.pixdeskEnabled}:${settings.advancedCoverLauncher}:${settings.virtualNavBarEnabled}:${settings.virtualNavBarCoverOnly}:${settings.taskScalePercent}:${settings.keyboardHeightPercent}:${settings.keyboardVietnameseTelex}:${settings.iconScalePercent}:${settings.deadInnerScreenLockEnabled}:${settings.emergencyHardwareKeysEnabled}:${qpCfg.pullEnabled}:${qpCfg.pullMode.id}:${qpCfg.triggerHeightDp}:${qpCfg.triggerSpanMode.id}:${qpCfg.prioritizeAppPanel}:${qpCfg.showFallbackMiniDot}"
             if (!force && topologySig == lastOverlayTopologySig) return@post
             lastOverlayTopologySig = topologySig
 
@@ -1127,8 +1051,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
             wasCoverAwakeFolded = isNowCoverAwakeFolded
 
-            // 3. V1.5.0: Không bao giờ vẽ Taskbar Overlay cũ lên màn hình ngoài — để Samsung One UI Desktop (DexB 1.6) hiển thị trọn vẹn!
-            hideDexTaskbarSync()
         }
     }
 
@@ -1170,18 +1092,23 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     CoverSessionStore.markCoverUserAppActive(topBefore)
                     return@postDelayed
                 }
-                // Nếu API không đọc được topBefore nhưng người dùng vừa dùng app khác chưa bấm Home -> không cướp app!
-                if (topBefore.isBlank() &&
-                    !coverState.lastCoverUserAppPkg.isNullOrBlank() &&
-                    (System.currentTimeMillis() - coverState.lastCoverUserAppSeenMs) < 180_000L
-                ) {
+                if (topBefore.isBlank()) {
+                    // Không đọc được ứng dụng trên cùng: hỏi hệ thống trước, tránh đè lên ứng dụng đang mở dở.
+                    serviceScope.launch {
+                        if (CoverTaskGuard.shouldKeepUserApp(applicationContext, coverId)) return@launch
+                        mainHandler.post { if (findActiveCoverDisplay()?.displayId == coverId) replaceCoverHome(coverId) }
+                    }
                     return@postDelayed
                 }
                 // Màn ngoài đang ở giao diện mặc định Samsung / Good Lock -> thay thế gọn 1 nhịp (KHÔNG gọi đôi native + ADB!)
-                CoverSessionStore.selectTab(CoverTab.APPS)
-                launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
+                replaceCoverHome(coverId)
             }
         }, if (fromUnlock) 120L else 180L)
+    }
+
+    private fun replaceCoverHome(coverId: Int) {
+        CoverSessionStore.selectTab(CoverTab.APPS)
+        launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
     }
 
     private fun getActiveInteractiveDisplayId(): Int {
@@ -2016,7 +1943,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
         activeBankingPackage = pkg
         bankingSafeModeEnteredMs = System.currentTimeMillis()
         _bankingSafeModeActiveFlow.value = true
-        CoverWorkspaceService.setCoverNavGuardPausedForBanking(true)
         // Thu gọn tối thiểu cờ AccessibilityServiceInfo (không giữ FLAG_REPORT_VIEW_IDS / FLAG_RETRIEVE_INTERACTIVE_WINDOWS)
         // để giảm tối đa khả năng bị app Ngân hàng / Game đánh dấu cảnh báo!
         runCatching {
@@ -2045,7 +1971,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
         if (activeBankingPackage == null) return
         activeBankingPackage = null
         _bankingSafeModeActiveFlow.value = false
-        CoverWorkspaceService.setCoverNavGuardPausedForBanking(false)
         // Khôi phục lại đầy đủ cờ AccessibilityServiceInfo khi thoát app nhạy cảm
         runCatching {
             val curInfo = serviceInfo
@@ -3174,23 +3099,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    // =========================================================================
-    // 5. THANH TASKBAR ONE UI 9 SAMSUNG DeX CỐ ĐỊNH Ở ĐÁY MÀN HÌNH RỜI (HDMI / TV)
-    //    Điều hướng & mở ứng dụng ĐỘC LẬP 100% trên màn hình rời, icon trong suốt!
-    // =========================================================================
-
-    private fun hideDexTaskbarSync() {
-        mainHandler.removeCallbacks(dexTaskbarClockRunnable)
-        dexTaskbarClockView = null
-        dexSystemTaskbar?.dismiss()
-        dexSystemTaskbar = null
-        val v = dexTaskbarView
-        val wm = dexTaskbarWm
-        if (v != null && wm != null) runCatching { wm.removeViewImmediate(v) }
-        dexTaskbarView = null
-        dexTaskbarWm = null
-        dexTaskbarAppliedScale = -1
-    }
 
     companion object {
         private var instanceRef: WeakReference<FlipControlAccessibilityService>? = null
@@ -3248,7 +3156,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
          */
         fun shutdownAndDisableSelf(): Boolean {
             val svc = instanceRef?.get() ?: return false
-            com.flipafk.hub.dex.DexPlayStoreManager.clearPendingAutoInstall()
             val cleanAndDisable = Runnable {
                 runCatching {
                     svc.mainHandler.removeCallbacksAndMessages(null)
@@ -3267,7 +3174,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     if (svc.virtualNavBarView != null) svc.hideVirtualNavBarSync()
                     if (svc.floatingKeyboardView != null) svc.hideFloatingKeyboardSync()
                     if (svc.isMouseOverlayVisible) svc.hideMouseCursorSync()
-                    if (svc.dexTaskbarView != null) svc.hideDexTaskbarSync()
                 }
                 runCatching { svc.disableSelf() }
             }
@@ -3313,10 +3219,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             } else {
                 svc.mainHandler.postDelayed(svc.debouncedConfigSyncRunnable, 90L)
             }
-        }
-
-        fun notifyDexPresentationVisibilityChanged() {
-            instanceRef?.get()?.syncAllDisplayOverlays(force = true)
         }
 
         fun toggleFloatingKeyboard(targetDisplayId: Int? = null): Boolean {

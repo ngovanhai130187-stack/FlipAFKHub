@@ -10,6 +10,8 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverTvCastManager
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -355,40 +357,39 @@ class DexControllerRepositoryImpl(
             val wireless = displayInfo.connectionType == DisplayConnectionType.WIRELESS_SMART_VIEW
             if (wireless) CoverTvCastManager.stopAllScanning()
             runCatching { svc.setSmoothWireless(preferencesDataStore.current().smoothWirelessEnabled) }
-            val outcomeResult: Result<Pair<VerifiedDexMode, String>> = try {
-                if (usesWindowRoute(displayInfo.uniqueKey)) {
-                    launchViaVirtualPresentation(targetId, svc)
-                } else {
-                    if (wireless) {
+            val outcomeResult = openOnFirstWorkingRoute(
+                routes = DesktopRoute.order(
+                    preferWindow = usesWindowRoute(displayInfo.uniqueKey),
+                    directAllowed = !useVirtualFirst && !wireless
+                ),
+                open = { route ->
+                    if (wireless && route != DesktopRoute.WINDOW) {
                         // Tách TV khỏi hình phản chiếu trước, chờ luồng hình ổn định rồi mới đưa desktop lên.
                         showOutputBackdrop(targetId)
                         delay(WIRELESS_SETTLE_MS)
                     }
-                    val opened = mapOpenOutcome(
-                        targetId, svc,
-                        if (useVirtualFirst || wireless) svc.openVirtualDesktop(targetId) else svc.openDesktop(targetId)
-                    )
-                    if (opened.isSuccess && activePresentation == null && stillMirroring(svc, targetId)) {
-                        monitorRepository.recordEvent(
-                            "DexController", DiagnosticSeverity.WARN, "Màn rời vẫn phản chiếu",
-                            "Desktop đã chạy nhưng màn #$targetId chưa nhận nội dung riêng, chuyển sang cửa sổ của ứng dụng."
-                        )
-                        svc.restoreDisplay(targetId)
-                        launchViaVirtualPresentation(targetId, svc)
+                    val opened = when (route) {
+                        DesktopRoute.DIRECT -> mapOpenOutcome(targetId, svc.openDesktop(targetId))
+                        DesktopRoute.LAYER -> mapOpenOutcome(targetId, svc.openVirtualDesktop(targetId))
+                        DesktopRoute.WINDOW -> launchViaVirtualPresentation(targetId, svc)
+                    }
+                    if (opened.isSuccess && stillMirroring(svc, targetId)) {
+                        // Desktop đã nằm trên lớp hình mà màn rời vẫn phản chiếu thì mở lại lớp hình cũng vô ích.
+                        val onLayer = opened.getOrThrow().first != VerifiedDexMode.DEX_ACTIVE_DIRECT
+                        Result.failure(DesktopRouteException(STILL_MIRRORING_MESSAGE, layerRuledOut = onLayer))
                     } else {
                         opened
                     }
-                }.let { result ->
-                    if (result.isSuccess && stillMirroring(svc, targetId)) {
-                        svc.restoreDisplay(targetId)
-                        Result.failure(IllegalStateException(STILL_MIRRORING_MESSAGE))
-                    } else {
-                        result
-                    }
+                },
+                onFailed = { route, error ->
+                    monitorRepository.recordEvent(
+                        "DexController", DiagnosticSeverity.WARN, "${route.label} không hiện được DeX", error.message.orEmpty()
+                    )
+                    dismissPresentationAndWait()
+                    runCatching { svc.restoreDisplay(targetId) }
+                    applyOutputRotation(svc, targetId)
                 }
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
+            )
 
             if (outcomeResult.isSuccess) {
                 val (verifiedMode, openedMsg) = outcomeResult.getOrThrow()
@@ -487,7 +488,6 @@ class DexControllerRepositoryImpl(
 
     private suspend fun mapOpenOutcome(
         targetId: Int,
-        svc: IDesktop,
         reply: String
     ): Result<Pair<VerifiedDexMode, String>> = when (val parsed = ShellDesktopProtocol.parseOpenResult(reply)) {
         is ShellOpenOutcome.DirectActive ->
@@ -500,15 +500,9 @@ class DexControllerRepositoryImpl(
             showOutputBackdrop(targetId)
             Result.success(VerifiedDexMode.DEX_ACTIVE_FALLBACK to FALLBACK_MESSAGE)
         }
-        is ShellOpenOutcome.PresentationRequired -> {
-            monitorRepository.recordEvent(
-                "DexController",
-                DiagnosticSeverity.INFO,
-                "Dùng cửa sổ của ứng dụng để xuất hình",
-                "Màn hình #$targetId: ${parsed.reason}."
-            )
-            launchViaVirtualPresentation(targetId, svc)
-        }
+        is ShellOpenOutcome.PresentationRequired -> Result.failure(
+            DesktopRouteException("Bộ điều khiển không tạo được lớp hình (${parsed.reason}).", layerRuledOut = true)
+        )
         is ShellOpenOutcome.Error -> Result.failure(IllegalStateException(parsed.message))
     }
 
@@ -843,6 +837,14 @@ class DexControllerRepositoryImpl(
         }.getOrDefault(DexSessionDiagnostics(displayId = displayId))
     }
 
+    /** Cửa sổ cũ đóng xong sẽ nhờ bộ điều khiển dọn màn ảo; phải chờ lệnh đó chạy hết kẻo nó đóng nhầm phiên mở kế tiếp. */
+    private suspend fun dismissPresentationAndWait() {
+        dismissPresentationSafe()
+        val drained = CompletableDeferred<Unit>()
+        mainHandler.post { ipcWorker.execute { drained.complete(Unit) } }
+        withTimeoutOrNull(DISMISS_TIMEOUT_MS) { drained.await() }
+    }
+
     private fun dismissPresentationSafe() {
         val current = activePresentation
         val backdrop = outputBackdrop
@@ -857,6 +859,7 @@ class DexControllerRepositoryImpl(
 
     private companion object {
         const val WIRELESS_SETTLE_MS = 800L
+        const val DISMISS_TIMEOUT_MS = 5_000L
         const val STILL_MIRRORING_MESSAGE =
             "Màn rời vẫn chỉ phản chiếu điện thoại nên DeX chưa hiện được. Hãy cho Pixdesk quyền Hiển thị trên ứng dụng khác, " +
                 "ngắt rồi nối lại TV và thử lại."

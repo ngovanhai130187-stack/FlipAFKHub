@@ -7,10 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.view.Display
-import android.view.Surface
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
@@ -39,8 +37,6 @@ import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
 import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
 data class DexbScreenSummary(
     val displayId: Int,
@@ -119,21 +115,16 @@ class DexbEngineManager private constructor(val appContext: Context) {
     private val container: Dexb2Container = Dexb2Container.get(appContext)
 
     val mainHandler = Handler(Looper.getMainLooper())
-    val worker: ExecutorService = Executors.newSingleThreadExecutor()
-    val wireless: DexbWirelessLink = DexbWirelessLink(this)
 
-    @Volatile var service: IDexbDesktop? = null
-    @Volatile var binding: Boolean = false
     @Volatile var exiting: Boolean = false
-    @Volatile var sessionOutput: Int = -1
-    @Volatile var status: String = ""
-    @Volatile var presentation: DexbHdmiPresentation? = null
-    @Volatile var autoReady: Runnable? = null
 
     @Volatile private var tileTogglePending: Boolean = false
 
     private val _uiState = MutableStateFlow(DexbUiState())
     val uiState: StateFlow<DexbUiState> = _uiState.asStateFlow()
+
+    /** Bộ điều khiển UID 2000 đã kết nối và mở được DeX. */
+    val isReady: Boolean get() = _uiState.value.isConnected
 
     private val _controlCountdown = MutableStateFlow<Int?>(null)
     /** Số giây còn lại trước khi điện thoại chuyển sang phần điều khiển; null khi không đếm. */
@@ -146,32 +137,6 @@ class DexbEngineManager private constructor(val appContext: Context) {
     private var countdownJob: Job? = null
     /** Các giao diện Pixdesk đang hiện: màn trong và màn ngoài có thể đổi chỗ cho nhau khi gập máy. */
     private val visibleHosts = ConcurrentHashMap.newKeySet<Any>()
-
-    private val verifiedBridgeProxy = object : IDexbDesktop.Stub() {
-        override fun destroy() {
-            scope.launch { container.dexControllerRepository.endSession(exiting = true) }
-        }
-
-        override fun mode(displayId: Int): String {
-            val snap = container.dexControllerRepository.state.value
-            return if (snap.verifiedMode.isDesktopActive && snap.activeOutputDisplayId == displayId) {
-                "freeform"
-            } else {
-                "fullscreen"
-            }
-        }
-
-        override fun openDesktop(displayId: Int): String = "DELEGATED_TO_DEXB2"
-        override fun restoreDisplay(displayId: Int): String = "DELEGATED_TO_DEXB2"
-        override fun present(outputId: Int, surface: Surface?, width: Int, height: Int, dpi: Int): String = "DELEGATED_TO_DEXB2"
-        override fun closePresentation(outputId: Int) = Unit
-        override fun attachOwner(owner: IBinder?) = Unit
-        override fun endSession() {
-            scope.launch { container.dexControllerRepository.endSession(exiting = false) }
-        }
-        override fun setSoftKeyboard(enabled: Boolean): String = ""
-        override fun setPhoneScreenOff(off: Boolean): String = ""
-    }
 
     init {
         scope.launch {
@@ -193,11 +158,10 @@ class DexbEngineManager private constructor(val appContext: Context) {
                     )
                 }
                 val isReady = dex.isControllerReady
-                service = if (isReady) verifiedBridgeProxy else null
-                binding = adb.connectionState == AdbConnectionState.CONNECTING ||
+                val binding = adb.connectionState == AdbConnectionState.CONNECTING ||
                     adb.connectionState == AdbConnectionState.DISCOVERING_PORT
-                sessionOutput = if (dex.verifiedMode.isDesktopActive) dex.activeOutputDisplayId else -1
-                status = dex.statusMessage.ifBlank { adb.lastStatusMessage }
+                val sessionOutput = if (dex.verifiedMode.isDesktopActive) dex.activeOutputDisplayId else -1
+                val status = dex.statusMessage.ifBlank { adb.lastStatusMessage }
 
                 DexbUiState(
                     isConnected = isReady,
@@ -339,12 +303,6 @@ class DexbEngineManager private constructor(val appContext: Context) {
         }
     }
 
-    fun isShizukuRunning(): Boolean = container.shizukuRepository.state.value.isBinderAlive
-    fun shizukuGranted(): Boolean = container.shizukuRepository.state.value.isPermissionGranted
-    fun softKeyboardEnabled(): Boolean = container.dexControllerRepository.state.value.softKeyboardEnabled
-    fun autoOpenEnabled(): Boolean = _uiState.value.autoOpenDexEnabled
-    fun phoneScreenOff(): Boolean = container.dexControllerRepository.state.value.phoneScreenOffEnabled
-
     fun screens(): Array<Display> {
         container.displayRepository.refreshDisplays()
         val dm = appContext.getSystemService(DisplayManager::class.java)
@@ -357,16 +315,6 @@ class DexbEngineManager private constructor(val appContext: Context) {
 
     fun connect() {
         if (exiting) return
-        container.tryAutoConnectPreferredBackend()
-    }
-
-    fun connected(binder: IBinder) {
-        // Giữ tương thích cho legacy provider nếu được gọi
-        container.tryAutoConnectPreferredBackend()
-    }
-
-    fun pairComplete() {
-        exiting = false
         container.tryAutoConnectPreferredBackend()
     }
 

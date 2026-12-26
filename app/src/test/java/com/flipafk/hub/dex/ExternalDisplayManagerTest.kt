@@ -182,50 +182,7 @@ class ExternalDisplayManagerTest {
     }
 
     @Test
-    fun v132_dexPlayStoreAutoInstallFlowAndOfficialButtonLabels() {
-        assertTrue(DexPlayStoreManager.catalog.size >= 20)
-        assertTrue(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Cài đặt"))
-        assertTrue(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Install"))
-        assertTrue(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Cập nhật"))
-        assertTrue(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Update"))
-        assertFalse(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Gỡ cài đặt"))
-        assertFalse(DexPlayStoreManager.isOfficialPlayStoreInstallButtonLabel("Uninstall"))
-
-        DexPlayStoreManager.clearPendingAutoInstall()
-        DexPlayStoreManager.setAutoClickInstallEnabled(true)
-        assertFalse(DexPlayStoreManager.hasActiveAutoClickWindow())
-
-        DexPlayStoreManager.beginPendingAutoInstall("com.google.android.youtube", "YouTube", 2)
-        assertTrue(DexPlayStoreManager.hasActiveAutoClickWindow())
-
-        DexPlayStoreManager.markAutoClickFired()
-        assertFalse(DexPlayStoreManager.hasActiveAutoClickWindow())
-
-        val (shouldAutoLaunch, label, dispId) = DexPlayStoreManager.onPackageInstalled("com.google.android.youtube")
-        assertTrue(shouldAutoLaunch)
-        assertEquals("YouTube", label)
-        assertEquals(2, dispId)
-        assertEquals(null, DexPlayStoreManager.state.value.pendingPackageName)
-    }
-
-    @Test
-    fun v140_dexbOneUiDesktopEngineConstantsAndState() {
-        // Xác minh bộ cờ Trusted VirtualDisplay 0x20541 (132417) & Launcher chính chủ Samsung One UI Desktop
-        assertEquals(0x20541, com.flipafk.hub.dexb.DexbDesktopService.VIRTUAL_DISPLAY_FLAGS)
-        assertEquals(132417, com.flipafk.hub.dexb.DexbDesktopService.VIRTUAL_DISPLAY_FLAGS)
-        assertEquals(
-            "com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher",
-            com.flipafk.hub.dexb.DexbDesktopService.LAUNCHER
-        )
-        assertEquals("PRESENTATION_REQUIRED", com.flipafk.hub.dexb.DexbDesktopService.PRESENTATION_REQUIRED)
-        assertEquals("com.flipafk.hub.dexb.wireless", com.flipafk.hub.dexb.DexbWirelessController.AUTHORITY)
-        assertEquals(0xffff9b, com.flipafk.hub.dexb.IDexbDesktop.Stub.TRANSACTION_destroy)
-
-        // Kiểm tra định dạng mã phiên 32 ký tự hex (chống chèn lệnh shell)
-        assertTrue(com.flipafk.hub.dexb.DexbLocalAdb.isValidToken("0123456789abcdef0123456789abcdef"))
-        assertFalse(com.flipafk.hub.dexb.DexbLocalAdb.isValidToken("short"))
-        assertFalse(com.flipafk.hub.dexb.DexbLocalAdb.isValidToken("0123456789abcdef0123456789abcde;rm"))
-
+    fun v140_dexbUiState() {
         // Kiểm tra trạng thái UI tóm tắt DexB
         val idle = com.flipafk.hub.dexb.DexbUiState()
         assertEquals("Chờ thiết lập", idle.stateLabel)
@@ -246,7 +203,7 @@ class ExternalDisplayManagerTest {
     }
 
     @Test
-    fun v150_dexbUnifiedWirelessTvAndWiredFallback() {
+    fun v150_wirelessTvSummary() {
         val smartTv = com.flipafk.hub.dexb.DexbScreenSummary(
             displayId = 3,
             name = "[TV] Samsung 7 Series",
@@ -257,13 +214,5 @@ class ExternalDisplayManagerTest {
         )
         assertEquals("Phản chiếu TV không dây", smartTv.connectionTypeLabel)
         assertEquals("1920 × 1080  ·  60 Hz", smartTv.resolutionLabel)
-
-        // Mọi lỗi từ chối direct task hosting trên TV Smart View / HDMI mirror-only đều tự động rơi về Trusted VirtualDisplay 0x20541
-        assertTrue(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("One UI chưa bật cửa sổ tự do."))
-        assertTrue(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("Chế độ cửa sổ chưa được hỗ trợ: mode=undefined"))
-        assertTrue(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("canHostTasks false"))
-        assertTrue(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("SecurityException: secondary_home not allowed"))
-        assertFalse(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation("Màn hình ngoài đã ngắt."))
-        assertFalse(com.flipafk.hub.dexb.DexbDesktopService.shouldFallbackToPresentation(null))
     }
 }

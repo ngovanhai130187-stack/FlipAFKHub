@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.DisplayMetrics
 import android.view.Display
 import androidx.compose.runtime.Immutable
+import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
 
 enum class DisplayMode {
     FLEX_COVER,      // Màn hình ngoài Z Flip 5 (~720x748, tỷ lệ gần vuông)
@@ -141,7 +142,7 @@ data class DisplayProfile(
 
             val nameLower = disp.name.lowercase()
             // Loại trừ chính Trusted VirtualDisplay của Pixdesk One UI (DexB Engine) & màn hình ảo nội bộ hệ thống
-            if (disp.name == com.flipafk.hub.dexb.DexbDesktopService.VIRTUAL_DISPLAY_NAME) return false
+            if (disp.name == ShellDesktopProtocol.VIRTUAL_DISPLAY_NAME) return false
             val isSystemVirtualNoise = nameLower.contains("recorder") ||
                 nameLower.contains("screenshot") ||
                 nameLower.contains("smartcapture") ||

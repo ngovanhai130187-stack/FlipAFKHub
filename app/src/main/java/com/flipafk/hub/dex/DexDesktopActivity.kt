@@ -135,7 +135,6 @@ class DexDesktopActivity : ComponentActivity() {
                     packageManager.getApplicationLabel(ai).toString()
                 }.getOrDefault(pkg.substringAfterLast('.'))
                 CoverSessionStore.recordSession(WindowSessionCard(pkg, label, "Độc lập trên DeX"))
-                CoverWorkspaceService.refreshDexTaskbar()
             } else if (!actName.isNullOrBlank() && com.flipafk.hub.data.WirelessAdbEngine.isConnected()) {
                 com.flipafk.hub.data.WirelessAdbEngine.launchAppOnExternalDisplayAsync(
                     packageName = pkg,
@@ -153,7 +152,6 @@ class DexDesktopActivity : ComponentActivity() {
         activeDisplayId = dispId
         if (dispId != Display.DEFAULT_DISPLAY) {
             CoverAppLauncher.registerExternalDesktopActivity(this, dispId)
-            CoverWorkspaceService.notifyDesktopActivityResumed(dispId)
         }
     }
 

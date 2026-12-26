@@ -15,6 +15,7 @@ import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.SessionCloser
 import com.flipafk.hub.data.WirelessAdbEngine
+import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.WindowSessionCard
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -355,7 +356,22 @@ object CoverTaskGuard {
     /** Có ứng dụng khác đang mở trên màn ngoài hay không; `null` khi chưa có bộ điều khiển để hỏi. */
     suspend fun isUserAppOnCover(context: Context, coverDisplayId: Int): Boolean? {
         if (!WirelessAdbEngine.isConnected()) return null
-        return detectTopUserPackageOnCoverAdbSync(coverDisplayId, context.packageName) != null
+        val windows = withTimeoutOrNull(SHELL_TIMEOUT_MS) { WirelessAdbEngine.execShell("dumpsys window displays") }.orEmpty()
+        // Trang chính đang ở trên thì ứng dụng còn nằm dưới nó không tính là đang mở.
+        return CoverWakePolicy.focusedOnUserApp(windows, coverDisplayId, context.packageName)
+            ?: (detectTopUserPackageOnCoverAdbSync(coverDisplayId, context.packageName) != null)
+    }
+
+    /** Màn ngoài vừa sáng: ứng dụng người dùng đang mở dở có còn ở đó để giữ nguyên không. */
+    suspend fun shouldKeepUserApp(context: Context, coverDisplayId: Int): Boolean {
+        val session = CoverSessionStore.state.value
+        return CoverWakePolicy.keepUserApp(
+            userAppOnCover = isUserAppOnCover(context, coverDisplayId),
+            lastUserApp = session.lastCoverUserAppPkg,
+            lastSeenAt = session.lastCoverUserAppSeenMs,
+            unfoldedAt = DeviceFoldStateMachine.lastUnfoldedAtMs,
+            now = System.currentTimeMillis()
+        )
     }
 
     private suspend fun resetGeometryIfNeededLocked(coverDisplayId: Int) {

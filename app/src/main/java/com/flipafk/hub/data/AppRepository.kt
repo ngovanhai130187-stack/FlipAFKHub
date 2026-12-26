@@ -595,7 +595,7 @@ class AppRepository(private val context: Context) {
     companion object {
         private const val ICON_DECODE_PX = 192
 
-        // Đồng bộ cài đặt thời gian thực xuyên suốt MainActivity, CoverActivity, DexPcPresentation, IME và Service!
+        // Đồng bộ cài đặt thời gian thực xuyên suốt MainActivity, CoverActivity, IME và Service!
         private val _settingsFlow = MutableStateFlow(PixdeskSettings())
         val settingsFlow: StateFlow<PixdeskSettings> = _settingsFlow.asStateFlow()
 

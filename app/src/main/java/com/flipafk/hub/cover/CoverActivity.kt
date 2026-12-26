@@ -43,7 +43,6 @@ import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemAutoRotate
 import com.flipafk.hub.data.WirelessAdbEngine
-import com.flipafk.hub.dex.DexPcPresentation
 import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
@@ -51,7 +50,6 @@ import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.perf.SnapdragonThermalRamGovernor
 import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.service.CoverWorkspaceService
-import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.cover.CoverWorkspaceScreen
 import com.flipafk.hub.ui.cover.useRotationAwareFling
 import kotlinx.coroutines.launch
@@ -78,8 +76,6 @@ class CoverActivity : ComponentActivity() {
     private var lastDisplayTopologySig: String = ""
     private var repairedCoverGeometryOnce = false
     private var coverServiceStartedOnce = false
-    private var dexPresentation: DexPcPresentation? = null
-    private var launchedDexDisplayId: Int? = null
     private var lastExternalMouseX: Float = Float.NaN
     private var lastExternalMouseY: Float = Float.NaN
     private var externalMousePrimaryDown: Boolean = false
@@ -195,38 +191,6 @@ class CoverActivity : ComponentActivity() {
                     onKeepOnCoverScreen = { routeToCoverIfAvailable(profile) },
                     onLaunchExternalDex = {
                         launchDexUnifiedFromCover(profile.externalDisplayId)
-                    },
-                    onExternalCursorMove = { x, y ->
-                        dexPresentation?.updateCursorPosition(x, y)
-                        CoverWorkspaceService.activeDexPresentation?.updateCursorPosition(x, y)
-                    },
-                    onExternalCursorClick = {
-                        (dexPresentation?.dispatchLeftClick() == true) ||
-                            (CoverWorkspaceService.activeDexPresentation?.dispatchLeftClick() == true)
-                    },
-                    onExternalCursorDoubleClick = {
-                        (dexPresentation?.dispatchDoubleClick() == true) ||
-                            (CoverWorkspaceService.activeDexPresentation?.dispatchDoubleClick() == true)
-                    },
-                    onExternalCursorRightClick = {
-                        (dexPresentation?.dispatchRightClickContextMenu() == true) ||
-                            (CoverWorkspaceService.activeDexPresentation?.dispatchRightClickContextMenu() == true)
-                    },
-                    onExternalCursorScroll = { dx, dy ->
-                        (dexPresentation?.dispatchScroll(dx, dy) == true) ||
-                            (CoverWorkspaceService.activeDexPresentation?.dispatchScroll(dx, dy) == true)
-                    },
-                    onExternalCursorDragHold = { active ->
-                        (dexPresentation?.setDragHold(active) == true) ||
-                            (CoverWorkspaceService.activeDexPresentation?.setDragHold(active) == true)
-                    },
-                    onToggleDexStartMenu = {
-                        dexPresentation?.toggleStartMenuFromTouchpad()
-                        CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
-                    },
-                    onShowDexDesktopClean = {
-                        dexPresentation?.showDesktopFromTouchpad()
-                        CoverWorkspaceService.activeDexPresentation?.showDesktopFromTouchpad()
                     },
                     onShutdownPixdeskCompletely = {
                         com.flipafk.hub.data.PixdeskPowerController.powerOffCompletely(
@@ -366,7 +330,6 @@ class CoverActivity : ComponentActivity() {
         mainHandler.removeCallbacks(debouncedProfileRunnable)
         runCatching { orientationListener?.disable() }
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
-        dismissExternalPresentation()
         super.onStop()
     }
 
@@ -374,15 +337,11 @@ class CoverActivity : ComponentActivity() {
         DeviceFoldStateMachine.unregisterRestoreInnerCallback(unfoldRestoreCallback)
         foldingFeatureJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
-        dismissExternalPresentation()
         super.onDestroy()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val activeDex = dexPresentation ?: CoverWorkspaceService.activeDexPresentation
-        if (activeDex != null && activeDex.isHostShowing) {
-            if (activeDex.dispatchPhysicalKeyEvent(event)) return true
-        } else if (event.action == KeyEvent.ACTION_DOWN &&
+        if (event.action == KeyEvent.ACTION_DOWN &&
             displayProfileState.value?.hasExternalDexDisplay == true &&
             (event.keyCode == KeyEvent.KEYCODE_META_LEFT || event.keyCode == KeyEvent.KEYCODE_META_RIGHT)
         ) {
@@ -393,7 +352,7 @@ class CoverActivity : ComponentActivity() {
     }
 
     private fun syncCoverMouseCursorSuppression() {
-        // V1.5.0: DexbDesktopInputs tự định tuyến chuột/phím rời trực tiếp sang màn hình One UI Desktop chuẩn DexB!
+        // Bộ điều khiển DeX tự định tuyến chuột/phím rời trực tiếp sang màn hình One UI Desktop chuẩn DexB!
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -468,8 +427,6 @@ class CoverActivity : ComponentActivity() {
         if (displayProfileState.value != next) {
             displayProfileState.value = next
         }
-        // V1.5.0: Không tự vẽ DeX Overlay cũ trên Cover — DexbMonitorService tự quản lý chuẩn DexB 1.6!
-        dismissExternalPresentation()
         runCatching { com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).changed() }
     }
 
@@ -477,19 +434,17 @@ class CoverActivity : ComponentActivity() {
      * V1.5.0: Xuất Samsung One UI Desktop từ Màn hình ngoài 100% chuẩn DexB 1.6 (HDMI & Phản chiếu TV Smart View).
      */
     private fun launchDexUnifiedFromCover(requestedTargetId: Int? = null) {
-        dismissExternalPresentation()
         val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
         val extId = requestedTargetId?.takeIf { it > 0 && it != Display.DEFAULT_DISPLAY }
             ?: dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
             ?: dexb.screens().firstOrNull()?.displayId
 
-        if (dexb.service != null && extId != null && extId > 0) {
+        if (dexb.isReady && extId != null && extId > 0) {
             dexb.toggleDesktop(extId) { msg ->
                 if (msg.isNotBlank()) {
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 }
             }
-            launchedDexDisplayId = extId
             return
         }
 
@@ -505,46 +460,6 @@ class CoverActivity : ComponentActivity() {
                 "Hãy ghép đôi ADB không dây trong mục Thiết lập của DexB để mở Samsung One UI Desktop.",
                 Toast.LENGTH_LONG
             ).show()
-        }
-    }
-
-    private fun showDexPcPresentationLocal(extDisplay: Display): Boolean {
-        if (dexPresentation?.isShowing == true && dexPresentation?.display?.displayId == extDisplay.displayId) {
-            return true
-        }
-        dismissExternalPresentation()
-        return runCatching {
-            val pres = DexPcPresentation(
-                hostContext = this,
-                externalDisplay = extDisplay,
-                appRepository = appRepository,
-                quickActions = quickActions,
-                useOverlayWindowType = false,
-                onAppLaunchedHidePresentation = { dismissExternalPresentation() },
-                onExitDesktop = { dismissExternalPresentation() }
-            )
-            pres.show()
-            dexPresentation = pres
-            CoverWorkspaceService.activeDexPresentation = pres
-            CoverWorkspaceService.isDexPresentationShowing = true
-            FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
-            true
-        }.getOrElse { ex ->
-            Toast.makeText(this, "Không thể xuất DeX lên TV: ${ex.javaClass.simpleName}", Toast.LENGTH_LONG).show()
-            false
-        }
-    }
-
-    private fun dismissExternalPresentation() {
-        val local = dexPresentation ?: return
-        runCatching { local.dismiss() }
-        dexPresentation = null
-        if (CoverWorkspaceService.activeDexPresentation === local) {
-            CoverWorkspaceService.activeDexPresentation = null
-        }
-        if (CoverWorkspaceService.activeDexPresentation == null) {
-            CoverWorkspaceService.isDexPresentationShowing = false
-            FlipControlAccessibilityService.notifyDexPresentationVisibilityChanged()
         }
     }
 

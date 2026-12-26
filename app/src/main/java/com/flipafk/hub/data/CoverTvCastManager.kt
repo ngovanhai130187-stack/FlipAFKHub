@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import com.flipafk.hub.model.DisplayProfile
-import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,7 +32,6 @@ data class CoverTvCastState(
     val connectedExternalDisplayName: String? = null,
     val connectedResolution: String = "",
     val isWirelessDisplay: Boolean = false,
-    val isDexShowing: Boolean = false,
     val statusMessage: String = "Sẵn sàng quét TV / Miracast ngay trên màn hình ngoài"
 )
 
@@ -303,7 +301,6 @@ object CoverTvCastManager {
             }
         }
 
-        val dexShowing = CoverWorkspaceService.isDexPresentationShowing
         val msg = when {
             extDisplay != null -> "Đã kết nối ${extDisplay.name.ifBlank { "TV / Màn rời #${extDisplay.displayId}" }} (${extRes.ifBlank { "Full HD" }}) — dùng DeX trực tiếp trên màn ngoài!"
             discovered.isNotEmpty() -> "Tìm thấy ${discovered.size} TV không dây — chạm tên TV để chiếu ngay không cần mở máy!"
@@ -317,7 +314,6 @@ object CoverTvCastManager {
                 connectedExternalDisplayName = extDisplay?.name?.ifBlank { "Màn hình rời #${extDisplay.displayId}" },
                 connectedResolution = extRes,
                 isWirelessDisplay = isWireless,
-                isDexShowing = dexShowing,
                 statusMessage = msg
             )
         }

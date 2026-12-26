@@ -74,6 +74,10 @@ object DeviceFoldStateMachine {
     private val _state = MutableStateFlow(FoldMachineSnapshot())
     val state: StateFlow<FoldMachineSnapshot> = _state.asStateFlow()
 
+    /** Lần gần nhất người dùng mở máy sang màn trong. */
+    @Volatile var lastUnfoldedAtMs: Long = 0L
+        private set
+
     private val restoreInnerCallbacks = CopyOnWriteArrayList<() -> Unit>()
     private val modeChangeCallbacks = CopyOnWriteArrayList<(DeviceFoldMode, FoldMachineSnapshot) -> Unit>()
 
@@ -312,6 +316,7 @@ object DeviceFoldStateMachine {
         // BẮT BUỘC: Ngay khi mở gập (UNFOLDED_NORMAL) hoặc màn hình trong vừa sáng lên ->
         // chạy tức thì `restoreInnerScreenImmediately()` (< 50ms) gỡ sạch 100% lớp phủ & khóa chạm!
         if (willRestoreInner) {
+            lastUnfoldedAtMs = System.currentTimeMillis()
             dispatchRestoreInnerImmediately(reason)
         }
         if (modeChanged) {

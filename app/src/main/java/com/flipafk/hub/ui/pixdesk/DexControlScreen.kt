@@ -1,6 +1,7 @@
 package com.flipafk.hub.ui.pixdesk
 
 import android.widget.Toast
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
@@ -41,9 +42,7 @@ import com.flipafk.hub.model.*
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.TouchpadModeOverlay
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.launch
 
 /**
  * Đặt trong giao diện nào có thể hiện phần điều khiển DeX (màn trong và màn ngoài).
@@ -117,15 +116,6 @@ fun DexControlScreen(
     onOpenWirelessAdb: () -> Unit,
     onOpenPermissionWizard: () -> Unit,
     onOpenDexSettings: () -> Unit,
-    onExternalCursorMove: (Float, Float) -> Unit,
-    onExternalCursorClick: () -> Boolean,
-    onExternalCursorDoubleClick: () -> Boolean,
-    onExternalCursorRightClick: () -> Boolean,
-    onExternalCursorScroll: (Float, Float) -> Boolean,
-    onExternalCursorDragHold: (Boolean) -> Boolean,
-    onShowDexDesktopClean: () -> Unit,
-    onLaunchDexDesktop: (Int) -> Unit,
-    onToggleDexStartMenu: () -> Unit,
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
@@ -144,6 +134,16 @@ fun DexControlScreen(
         onDispose { view.keepScreenOn = before }
     }
 
+    // Desktop chưa chạy nên phím điều khiển không có nơi nhận: mở DeX, hoặc dẫn tới phần ghép đôi nếu chưa có bộ điều khiển.
+    val openDex: () -> Unit = {
+        val extId = displayProfile.externalDisplayId
+        when {
+            !dexbUi.isConnected -> onOpenWirelessAdb()
+            extId != null -> dexbEngine.ensureDesktop(extId)
+            else -> Toast.makeText(context, "Chưa phát hiện màn hình rời Samsung DeX.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     TouchpadModeOverlay(
         connectedTargetName = displayProfile.externalDisplayName ?: "Màn hình rời DeX",
         targetMouseDisplayId = dexbUi.desktopDisplayId.takeIf { it > 0 }
@@ -155,103 +155,17 @@ fun DexControlScreen(
         isWirelessAdbConnected = wirelessAdbState.isConnected,
         onOpenWirelessAdb = onOpenWirelessAdb,
         onOpenPermissionWizard = onOpenPermissionWizard,
-        onCursorMove = onExternalCursorMove,
-        onCursorClick = onExternalCursorClick,
-        onCursorDoubleClick = onExternalCursorDoubleClick,
-        onCursorRightClick = onExternalCursorRightClick,
-        onCursorScroll = onExternalCursorScroll,
-        onCursorDragHold = onExternalCursorDragHold,
-        onShowDesktopDex = {
-            val host = CoverWorkspaceService.activeDexPresentation
-            if (DexbRemote.key(android.view.KeyEvent.KEYCODE_HOME)) {
-                // Desktop đang chạy tự xử lý phím.
-            } else if (host != null) {
-                host.showDesktopFromTouchpad()
-            } else {
-                onShowDexDesktopClean()
-                displayProfile.externalDisplayId?.let(onLaunchDexDesktop)
-            }
-        },
-        onToggleDexStartMenu = {
-            val host = CoverWorkspaceService.activeDexPresentation
-            if (DexbRemote.key(android.view.KeyEvent.KEYCODE_ALL_APPS)) {
-                // Desktop đang chạy tự xử lý phím.
-            } else if (host != null) {
-                host.toggleStartMenuFromTouchpad()
-            } else {
-                val extId = displayProfile.externalDisplayId
-                if (extId != null) {
-                    CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
-                    scope.launch {
-                        delay(260L)
-                        CoverWorkspaceService.activeDexPresentation?.toggleStartMenuFromTouchpad()
-                    }
-                } else {
-                    onToggleDexStartMenu()
-                }
-            }
-        },
-        onToggleDexSearch = {
-            val host = CoverWorkspaceService.activeDexPresentation
-            if (DexbRemote.key(android.view.KeyEvent.KEYCODE_SEARCH)) {
-                // Desktop đang chạy tự xử lý phím.
-            } else if (host != null) {
-                host.toggleSearchFromTouchpad()
-            } else {
-                val extId = displayProfile.externalDisplayId
-                if (extId != null) {
-                    CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
-                    scope.launch {
-                        delay(260L)
-                        CoverWorkspaceService.activeDexPresentation?.toggleSearchFromTouchpad()
-                    }
-                }
-            }
-        },
-        onToggleDexQuickPanel = {
-            val host = CoverWorkspaceService.activeDexPresentation
-            if (DexbRemote.key(android.view.KeyEvent.KEYCODE_NOTIFICATION)) {
-                // Desktop đang chạy tự xử lý phím.
-            } else if (host != null) {
-                host.toggleQuickPanelFromTouchpad()
-            } else {
-                val extId = displayProfile.externalDisplayId
-                if (extId != null) {
-                    CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
-                    scope.launch {
-                        delay(260L)
-                        CoverWorkspaceService.activeDexPresentation?.toggleQuickPanelFromTouchpad()
-                    }
-                }
-            }
-        },
-        onToggleDexNotifications = {
-            val host = CoverWorkspaceService.activeDexPresentation
-            if (DexbRemote.key(android.view.KeyEvent.KEYCODE_NOTIFICATION)) {
-                // Desktop đang chạy tự xử lý phím.
-            } else if (host != null) {
-                host.toggleNotificationsFromTouchpad()
-            } else {
-                val extId = displayProfile.externalDisplayId
-                if (extId != null) {
-                    CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
-                    scope.launch {
-                        delay(260L)
-                        CoverWorkspaceService.activeDexPresentation?.toggleNotificationsFromTouchpad()
-                    }
-                }
-            }
-        },
+        onShowDesktopDex = { if (!DexbRemote.key(KeyEvent.KEYCODE_HOME)) openDex() },
+        onToggleDexStartMenu = { if (!DexbRemote.key(KeyEvent.KEYCODE_ALL_APPS)) openDex() },
+        onToggleDexSearch = { if (!DexbRemote.key(KeyEvent.KEYCODE_SEARCH)) openDex() },
+        onToggleDexQuickPanel = { if (!DexbRemote.key(KeyEvent.KEYCODE_NOTIFICATION)) openDex() },
+        onToggleDexNotifications = { if (!DexbRemote.key(KeyEvent.KEYCODE_NOTIFICATION)) openDex() },
         onSendBackDex = {
-            val handled = CoverWorkspaceService.activeDexPresentation?.handleBackFromRemote() == true
-            if (!handled) {
-                val extId = displayProfile.externalDisplayId
-                if (extId != null) {
-                    if (WirelessAdbEngine.isConnected()) {
-                        WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, android.view.KeyEvent.KEYCODE_BACK)
-                    } else {
-                        FlipControlAccessibilityService.performBack(extId)
-                    }
+            displayProfile.externalDisplayId?.let { extId ->
+                if (WirelessAdbEngine.isConnected()) {
+                    WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, KeyEvent.KEYCODE_BACK)
+                } else {
+                    FlipControlAccessibilityService.performBack(extId)
                 }
             }
         },
@@ -259,7 +173,7 @@ fun DexControlScreen(
             val extId = displayProfile.externalDisplayId
             if (extId != null) {
                 if (WirelessAdbEngine.isConnected()) {
-                    WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, android.view.KeyEvent.KEYCODE_APP_SWITCH)
+                    WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, KeyEvent.KEYCODE_APP_SWITCH)
                 } else {
                     FlipControlAccessibilityService.performRecents(extId)
                 }
@@ -270,33 +184,17 @@ fun DexControlScreen(
             if (extId == null) {
                 Toast.makeText(context, "Chưa phát hiện màn hình rời Samsung DeX.", Toast.LENGTH_SHORT).show()
             } else {
-                // Giữ nguyên điện thoại làm Bàn di chuột Samsung DeX — mở app 100% độc lập trên màn rời/TV!
-                val activeHost = CoverWorkspaceService.activeDexPresentation
-                if (activeHost != null && activeHost.isHostShowing) {
-                    activeHost.launchAppFromRemote(app)
-                } else {
-                    CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
-                    scope.launch {
-                        delay(220L)
-                        val readyHost = CoverWorkspaceService.activeDexPresentation
-                        if (readyHost != null) {
-                            readyHost.launchAppFromRemote(app)
-                        } else {
-                            CoverAppLauncher.launchAppOnExternalDisplay(
-                                context = context,
-                                packageName = app.packageName,
-                                externalDisplayId = extId,
-                                placement = CoverWorkspaceService.activeDexPlacement,
-                                activityName = app.activityName
-                            ) { res ->
-                                if (res.launched && res.landedOnTargetDisplay) {
-                                    CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
-                                    CoverWorkspaceService.refreshDexTaskbar()
-                                } else if (!res.message.isNullOrBlank()) {
-                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                CoverAppLauncher.launchAppOnExternalDisplay(
+                    context = context,
+                    packageName = app.packageName,
+                    externalDisplayId = extId,
+                    placement = CoverWorkspaceService.activeDexPlacement,
+                    activityName = app.activityName
+                ) { res ->
+                    if (res.launched && res.landedOnTargetDisplay) {
+                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
+                    } else if (!res.message.isNullOrBlank()) {
+                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
                     }
                 }
             }

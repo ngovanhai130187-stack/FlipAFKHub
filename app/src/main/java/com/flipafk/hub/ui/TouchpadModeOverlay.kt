@@ -116,12 +116,6 @@ fun TouchpadModeOverlay(
     isWirelessAdbConnected: Boolean = true,
     onOpenWirelessAdb: () -> Unit = {},
     onOpenPermissionWizard: () -> Unit,
-    onCursorMove: (Float, Float) -> Unit,
-    onCursorClick: () -> Boolean,
-    onCursorDoubleClick: () -> Boolean = { false },
-    onCursorRightClick: () -> Boolean = { false },
-    onCursorScroll: (Float, Float) -> Boolean = { _, _ -> false },
-    onCursorDragHold: (Boolean) -> Boolean = { false },
     onShowDesktopDex: () -> Unit = {},
     onToggleDexStartMenu: () -> Unit = {},
     onToggleDexSearch: () -> Unit = {},
@@ -236,7 +230,6 @@ fun TouchpadModeOverlay(
                 cursorYNorm = (cursorYNorm + dyPx / targetH).coerceIn(0f, 1f)
             }
             DexbRemote.move(cursorXNorm, cursorYNorm, remoteDragging)
-            if (!nativeCursor) onCursorMove(cursorXNorm, cursorYNorm)
         }
     }
 
@@ -247,10 +240,7 @@ fun TouchpadModeOverlay(
                 remoteDragging = active
                 return@performDragHold
             }
-            val handledByDex = onCursorDragHold(active)
-            if (!handledByDex || !active) {
-                FlipControlAccessibilityService.setSystemDragHold(active)
-            }
+            FlipControlAccessibilityService.setSystemDragHold(active)
         }
     }
 
@@ -266,26 +256,20 @@ fun TouchpadModeOverlay(
             val isDoubleTap = (now - lastSingleTapTimeMs) in 35L..220L
             lastSingleTapTimeMs = if (isDoubleTap) 0L else now
             if (isDoubleTap) {
-                val dexDbl = onCursorDoubleClick()
-                if (!dexDbl) {
-                    val accOk = FlipControlAccessibilityService.doubleClickAtSystemCursor()
-                    if (!accOk && WirelessAdbEngine.isConnected()) {
-                        val px = CoverWorkspaceService.getOverlayCursorPx()
-                            ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
-                        CoverWorkspaceService.pulseOverlayCursorClick()
-                        WirelessAdbEngine.dispatchTapOnDisplayAsync(targetMouseDisplayId, px.first, px.second)
-                    }
+                val accOk = FlipControlAccessibilityService.doubleClickAtSystemCursor()
+                if (!accOk && WirelessAdbEngine.isConnected()) {
+                    val px = CoverWorkspaceService.getOverlayCursorPx()
+                        ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
+                    CoverWorkspaceService.pulseOverlayCursorClick()
+                    WirelessAdbEngine.dispatchTapOnDisplayAsync(targetMouseDisplayId, px.first, px.second)
                 }
             } else {
-                val dexClicked = onCursorClick()
-                if (!dexClicked) {
-                    val accOk = FlipControlAccessibilityService.clickAtSystemCursor()
-                    if (!accOk && WirelessAdbEngine.isConnected()) {
-                        val px = CoverWorkspaceService.getOverlayCursorPx()
-                            ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
-                        CoverWorkspaceService.pulseOverlayCursorClick()
-                        WirelessAdbEngine.dispatchTapOnDisplayAsync(targetMouseDisplayId, px.first, px.second)
-                    }
+                val accOk = FlipControlAccessibilityService.clickAtSystemCursor()
+                if (!accOk && WirelessAdbEngine.isConnected()) {
+                    val px = CoverWorkspaceService.getOverlayCursorPx()
+                        ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
+                    CoverWorkspaceService.pulseOverlayCursorClick()
+                    WirelessAdbEngine.dispatchTapOnDisplayAsync(targetMouseDisplayId, px.first, px.second)
                 }
             }
         }
@@ -294,16 +278,13 @@ fun TouchpadModeOverlay(
     val performContextAction: () -> Unit = remember(targetMouseDisplayId) {
         performContext@{
             if (DexbRemote.pointer(RemoteInputKind.SECONDARY_CLICK, cursorXNorm, cursorYNorm)) return@performContext
-            val dexMenu = onCursorRightClick()
-            if (!dexMenu) {
-                val accOk = FlipControlAccessibilityService.longPressAtSystemCursor()
-                if (!accOk && WirelessAdbEngine.isConnected()) {
-                    val px = CoverWorkspaceService.getOverlayCursorPx()
-                        ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
-                    WirelessAdbEngine.dispatchSwipeOnDisplayAsync(
-                        targetMouseDisplayId, px.first, px.second, px.first, px.second, 520L
-                    )
-                }
+            val accOk = FlipControlAccessibilityService.longPressAtSystemCursor()
+            if (!accOk && WirelessAdbEngine.isConnected()) {
+                val px = CoverWorkspaceService.getOverlayCursorPx()
+                    ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
+                WirelessAdbEngine.dispatchSwipeOnDisplayAsync(
+                    targetMouseDisplayId, px.first, px.second, px.first, px.second, 520L
+                )
             }
         }
     }
@@ -318,23 +299,20 @@ fun TouchpadModeOverlay(
                 scrollX = -sx * dir / WHEEL_STEP_PX, scrollY = sy * dir / WHEEL_STEP_PX
             )
             if (sent) return@performScroll
-            val dexScrolled = onCursorScroll(sx * dir, sy * dir)
-            if (!dexScrolled) {
-                val accOk = FlipControlAccessibilityService.scrollAtSystemCursor(sx * dir, sy * dir)
-                if (!accOk && WirelessAdbEngine.isConnected()) {
-                    val px = CoverWorkspaceService.getOverlayCursorPx()
-                        ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
-                    val liveDisp = ExternalDisplayManager.state.value.activeDisplay
-                    val maxX = (liveDisp.widthPx.takeIf { it > 0 } ?: 1920) - 10f
-                    val maxY = (liveDisp.heightPx.takeIf { it > 0 } ?: 1080) - 10f
-                    WirelessAdbEngine.dispatchSwipeOnDisplayAsync(
-                        targetMouseDisplayId,
-                        px.first, px.second,
-                        (px.first + sx * dir).coerceIn(10f, maxX),
-                        (px.second + sy * dir).coerceIn(10f, maxY),
-                        100L
-                    )
-                }
+            val accOk = FlipControlAccessibilityService.scrollAtSystemCursor(sx * dir, sy * dir)
+            if (!accOk && WirelessAdbEngine.isConnected()) {
+                val px = CoverWorkspaceService.getOverlayCursorPx()
+                    ?: ExternalDisplayManager.mapNormalizedToActiveDisplayPx(cursorXNorm, cursorYNorm)
+                val liveDisp = ExternalDisplayManager.state.value.activeDisplay
+                val maxX = (liveDisp.widthPx.takeIf { it > 0 } ?: 1920) - 10f
+                val maxY = (liveDisp.heightPx.takeIf { it > 0 } ?: 1080) - 10f
+                WirelessAdbEngine.dispatchSwipeOnDisplayAsync(
+                    targetMouseDisplayId,
+                    px.first, px.second,
+                    (px.first + sx * dir).coerceIn(10f, maxX),
+                    (px.second + sy * dir).coerceIn(10f, maxY),
+                    100L
+                )
             }
         }
     }
@@ -349,7 +327,6 @@ fun TouchpadModeOverlay(
             cursorXNorm = norm?.first ?: 0.5f
             cursorYNorm = norm?.second ?: 0.5f
             DexbRemote.move(cursorXNorm, cursorYNorm, dragging = false)
-            if (!nativeCursor) onCursorMove(cursorXNorm, cursorYNorm)
             subtleStatusText = "Con trỏ đã về giữa"
         }
     }
@@ -391,7 +368,6 @@ fun TouchpadModeOverlay(
             if (!CoverWorkspaceService.isOverlayCursorActive) {
                 FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
             }
-            onCursorMove(cursorXNorm, cursorYNorm)
         }
         onDispose {
             if (isHoldingDrag) performDragHold(false)
@@ -807,7 +783,7 @@ fun TouchpadModeOverlay(
                             ) { result ->
                                 result.exceptionOrNull()?.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
                             }
-                            if (!sent) CoverWorkspaceService.activeDexPresentation?.openPlayStoreFromRemote()
+                            if (!sent) onToggleDexStartMenu()
                         }
                         DexPadRow("Lái xe") {
                             showQuickDockSheet = false

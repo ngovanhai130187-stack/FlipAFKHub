@@ -61,7 +61,6 @@ import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.*
-import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.DexPad
@@ -89,14 +88,6 @@ fun PixdeskApp(
     onOpenCoverWorkspace: () -> Unit,
     onShowCoverPresentation: () -> Unit,
     onCoverRotationChanged: (Boolean, Int) -> Unit = { _, _ -> },
-    onExternalCursorMove: (Float, Float) -> Unit,
-    onExternalCursorClick: () -> Boolean,
-    onExternalCursorDoubleClick: () -> Boolean = { false },
-    onExternalCursorRightClick: () -> Boolean = { false },
-    onExternalCursorScroll: (Float, Float) -> Boolean = { _, _ -> false },
-    onExternalCursorDragHold: (Boolean) -> Boolean = { false },
-    onToggleDexStartMenu: () -> Unit = {},
-    onShowDexDesktopClean: () -> Unit = {},
     onToggleCoverService: (Boolean) -> Unit = {},
     onShutdownPixdeskCompletely: () -> Unit = {},
     onRefreshDisplayProfile: () -> Unit = {}
@@ -295,13 +286,6 @@ fun PixdeskApp(
         }
     }
 
-    // V1.3.0: Chỉ đóng bảng Điều khiển khi người dùng CHỦ ĐỘNG bấm nút "▶ Chiếu App lên TV" trên thẻ cửa sổ game/APK gốc!
-    LaunchedEffect(coverSharedState.mirrorLaunchNonce) {
-        if (coverSharedState.mirrorLaunchNonce > 0L && isMouseModeActive) {
-            isMouseModeActive = false
-        }
-    }
-
     // Khi rút cáp / ngắt TV -> lập tức thoát chế độ Bàn di chuột để màn hình trong hoạt động hoàn toàn bình thường!
     // (V1.1.5: Không tự động phủ màn hình đen Touchpad lên màn hình trong khi người dùng chưa bấm nút xuất DeX / Chuột!)
     LaunchedEffect(isRealDexConnected) {
@@ -327,37 +311,20 @@ fun PixdeskApp(
             }
 
             if (targetingExternalDex && extId != null) {
-                // V1.3.0: Luôn định tuyến qua DeX Engine (mở APK độc lập trên HDMI hoặc Cửa sổ S24 Ultra ngay trên Smart View TV!)
-                val activeHost = CoverWorkspaceService.activeDexPresentation
-                if (activeHost != null && activeHost.isHostShowing) {
-                    activeHost.launchAppFromRemote(item)
-                    isMouseModeActive = true
-                } else {
-                    CoverWorkspaceService.ensureDexOverlaysActive(context, extId)
-                    isMouseModeActive = true
-                    scope.launch {
-                        delay(260L)
-                        val readyHost = CoverWorkspaceService.activeDexPresentation
-                        if (readyHost != null) {
-                            readyHost.launchAppFromRemote(item)
-                        } else {
-                            CoverAppLauncher.launchAppIndependentOnDex(
-                                context = context,
-                                packageName = item.packageName,
-                                externalDisplayId = extId,
-                                placement = placement,
-                                activityName = item.activityName
-                            ) { res ->
-                                if (res.launched && res.landedOnTargetDisplay) {
-                                    CoverSessionStore.recordSession(
-                                        WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX")
-                                    )
-                                    CoverWorkspaceService.notifyDexAppLaunchedById(extId, false)
-                                } else if (!res.message.isNullOrBlank()) {
-                                    Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                isMouseModeActive = true
+                CoverAppLauncher.launchAppOnExternalDisplay(
+                    context = context,
+                    packageName = item.packageName,
+                    externalDisplayId = extId,
+                    placement = placement,
+                    activityName = item.activityName
+                ) { res ->
+                    if (res.launched && res.landedOnTargetDisplay) {
+                        CoverSessionStore.recordSession(
+                            WindowSessionCard(item.packageName, item.label, "Độc lập trên DeX")
+                        )
+                    } else if (!res.message.isNullOrBlank()) {
+                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
                     }
                 }
             } else {
@@ -496,15 +463,6 @@ fun PixdeskApp(
                             onOpenWirelessAdb = { showWirelessAdbDialog = true },
                             onOpenPermissionWizard = { showPermissionWizard = true },
                             onOpenDexSettings = { showWallpaperDialog = true },
-                            onExternalCursorMove = onExternalCursorMove,
-                            onExternalCursorClick = onExternalCursorClick,
-                            onExternalCursorDoubleClick = onExternalCursorDoubleClick,
-                            onExternalCursorRightClick = onExternalCursorRightClick,
-                            onExternalCursorScroll = onExternalCursorScroll,
-                            onExternalCursorDragHold = onExternalCursorDragHold,
-                            onShowDexDesktopClean = onShowDexDesktopClean,
-                            onLaunchDexDesktop = onLaunchDexDesktop,
-                            onToggleDexStartMenu = onToggleDexStartMenu,
                             onExit = { isMouseModeActive = false }
                         )
 

@@ -19,7 +19,6 @@ data class CoverSharedState(
     val isCoverPresentationShowing: Boolean = false,
     val activeCoverDisplayId: Int? = null,
     val lastSystemBlockMessage: String? = null,
-    val mirrorLaunchNonce: Long = 0L,
     /** Đổi khi người dùng bấm Home: màn ngoài đóng mọi trang phụ và về danh sách ứng dụng. */
     val homeNonce: Long = 0L,
     val emergencyAlilyVoiceNonce: Long = 0L,
@@ -63,10 +62,6 @@ object CoverSessionStore {
 
     fun setSystemBlockMessage(msg: String?) {
         _state.update { it.copy(lastSystemBlockMessage = msg) }
-    }
-
-    fun notifyMirroredAppLaunched() {
-        _state.update { it.copy(mirrorLaunchNonce = System.currentTimeMillis()) }
     }
 
     fun returnToHomePage() {
