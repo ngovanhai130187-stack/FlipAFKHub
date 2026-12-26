@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 @Immutable
@@ -259,7 +260,13 @@ class QuickActionsController(private val context: Context) {
         return snapshot
     }
 
+    /** Đường dự phòng khi chưa nối bộ điều khiển: ứng dụng tự xin Android bằng quyền "Sửa đổi cài đặt hệ thống". */
+    private val ownHotspot by lazy { HotspotTethering(appCtx, appCtx.packageName) }
+
     fun isPersonalHotspotActive(): Boolean {
+        HotspotTethering.broadcastState(appCtx)?.let {
+            return it == HotspotTethering.AP_ENABLED || it == HotspotTethering.AP_ENABLING
+        }
         val viaReflection = runCatching {
             val wm = appCtx.getSystemService(Context.WIFI_SERVICE) as WifiManager
             val enabledMethod = runCatching { wm.javaClass.getDeclaredMethod("isWifiApEnabled") }.getOrNull()
@@ -589,39 +596,56 @@ class QuickActionsController(private val context: Context) {
         return true
     }
 
+    /**
+     * Bật/tắt Điểm truy cập di động mà không kéo bảng thông báo xuống ở màn hình ngoài: bảng ở đó không có ô này,
+     * nên tìm ô chỉ làm danh sách thông báo bị kéo giật.
+     */
     fun toggleHotspotDirect(onRefreshed: () -> Unit = {}, onNeedUnlockWizard: () -> Unit = {}): Boolean {
+        // Sóng cần vài giây để lên; bấm thêm trong lúc chờ sẽ đảo ngược lệnh vừa gửi.
+        if (!hotspotBusy.compareAndSet(false, true)) {
+            Toast.makeText(appCtx, "Điểm truy cập đang chuyển trạng thái, chờ một chút", Toast.LENGTH_SHORT).show()
+            return true
+        }
         val next = !isPersonalHotspotActive()
         patchOptimistic { it.copy(hotspotEnabled = next) }
 
         toggleExecutor.execute {
-            if (tryEnsureAdbSilent()) {
-                val cmdOk = runCatching { WirelessAdbEngine.setHotspotEnabledDirect(next) }.getOrDefault(false)
-                if (cmdOk) {
-                    for (attempt in 0 until 6) {
-                        runCatching { Thread.sleep(210L) }
-                        if (isPersonalHotspotActive() == next) {
-                            mainHandler.post {
-                                refreshNowAsync(onRefreshed)
-                                Toast.makeText(
-                                    appCtx,
-                                    if (next) "Đã bật Điểm truy cập cá nhân" else "Đã tắt Điểm truy cập cá nhân",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                            return@execute
-                        }
-                    }
+            val error = try {
+                WirelessAdbEngine.setHotspotEnabledDirect(next)?.takeUnless {
+                    !WirelessAdbEngine.isConnected() && Settings.System.canWrite(appCtx) && ownHotspot.set(next) == null
                 }
+            } finally {
+                hotspotBusy.set(false)
             }
             mainHandler.post {
-                triggerAccessibilityTileSilent(
-                    keywords = listOf("diem truy cap di dong", "diem truy cap", "mobile hotspot", "hotspot", "phat wifi", "chia se mang", "diem phat"),
-                    friendlyName = "Điểm truy cập di động",
-                    verifier = { isPersonalHotspotActive() == next },
-                    onRefreshed = onRefreshed,
-                    onNeedUnlockWizard = onNeedUnlockWizard,
-                    onFallbackPanel = { openHotspotDetail() }
-                )
+                refreshNowAsync(onRefreshed)
+                if (error == null) {
+                    val text = if (next) "Đã bật Điểm truy cập cá nhân" else "Đã tắt Điểm truy cập cá nhân"
+                    Toast.makeText(appCtx, text, Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val verb = if (next) "bật" else "tắt"
+                val onCover = resolveActiveDisplayIdForLaunch() != android.view.Display.DEFAULT_DISPLAY
+                when {
+                    WirelessAdbEngine.isConnected() -> {
+                        Toast.makeText(appCtx, "Chưa $verb được Điểm truy cập: $error", Toast.LENGTH_LONG).show()
+                        openHotspotDetail()
+                    }
+                    onCover -> Toast.makeText(
+                        appCtx,
+                        "Chưa $verb được Điểm truy cập. Hãy nối Gỡ lỗi không dây trong Pixdesk rồi bấm lại.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    else -> triggerAccessibilityTileSilent(
+                        keywords = listOf("diem truy cap di dong", "diem truy cap", "mobile hotspot", "hotspot", "phat wifi", "chia se mang", "diem phat"),
+                        friendlyName = "Điểm truy cập di động",
+                        verifier = { isPersonalHotspotActive() == next },
+                        onRefreshed = onRefreshed,
+                        onNeedUnlockWizard = onNeedUnlockWizard,
+                        allowRetap = false,
+                        onFallbackPanel = { openHotspotDetail() }
+                    )
+                }
             }
         }
         return true
@@ -1354,6 +1378,7 @@ class QuickActionsController(private val context: Context) {
         private var lastBluetoothToggleMs = 0L
         @Volatile
         private var btTargetToken = 0L
+        private val hotspotBusy = AtomicBoolean(false)
         @Volatile
         private var lastBrightnessHintMs = 0L
 

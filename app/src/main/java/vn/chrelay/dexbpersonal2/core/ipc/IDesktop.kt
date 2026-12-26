@@ -92,6 +92,10 @@ interface IDesktop : IInterface {
     @Throws(RemoteException::class)
     fun exec(command: String): String
 
+    /** Bật/tắt Điểm truy cập di động và chờ kết quả thật. Trả về "OK" hoặc lý do lỗi. */
+    @Throws(RemoteException::class)
+    fun setHotspot(enabled: Boolean): String
+
     @Keep
     abstract class Stub : Binder(), IDesktop {
         init {
@@ -257,6 +261,12 @@ interface IDesktop : IInterface {
                     reply?.writeString(result)
                     return true
                 }
+                TRANSACTION_setHotspot -> {
+                    val result = setHotspot(data.readInt() != 0)
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
                 else -> return super.onTransact(code, data, reply, flags)
             }
         }
@@ -416,6 +426,10 @@ interface IDesktop : IInterface {
                 it.writeString(command)
             }
 
+            override fun setHotspot(enabled: Boolean): String = transactString(TRANSACTION_setHotspot) {
+                it.writeInt(if (enabled) 1 else 0)
+            }
+
             private fun transactString(code: Int, writeArgs: (Parcel) -> Unit): String {
                 val data = Parcel.obtain()
                 val reply = Parcel.obtain()
@@ -457,6 +471,9 @@ interface IDesktop : IInterface {
             const val TRANSACTION_listTasks = 21
             const val TRANSACTION_runTaskAction = 22
             const val TRANSACTION_exec = 23
+            const val TRANSACTION_setHotspot = 24
+
+            const val HOTSPOT_OK = "OK"
 
             fun asInterface(binder: IBinder?): IDesktop? {
                 if (binder == null) return null
