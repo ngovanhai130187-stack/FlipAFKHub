@@ -64,6 +64,7 @@ import com.flipafk.hub.model.*
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
+import com.flipafk.hub.ui.DexPad
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import kotlinx.coroutines.delay
@@ -425,6 +426,8 @@ fun PixdeskApp(
             appRepository = appRepository
         ) {
             Box(Modifier.fillMaxSize().drawBehind { if (sceneDim > 0f) drawRect(appllamaPalette.ink, alpha = sceneDim) })
+            // Bàn di DeX tối màu phủ cả phần sau thanh trạng thái, không để lộ hình nền ở hai đầu màn.
+            if (isMouseModeActive) Box(Modifier.fillMaxSize().background(DexPad.Surface))
             Box(
                 modifier = if (isEmulatingInnerOnCover) {
                     Modifier.fillMaxSize()
