@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -24,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -262,7 +265,13 @@ fun DexBPersonal2Root(
                     bottomBar = {
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface,
-                            modifier = if (isShortScreen) Modifier.height(52.dp) else Modifier
+                            modifier = if (isShortScreen) {
+                                // Phần chừa cho thanh hệ thống nằm ngoài chiều cao cố định, để biểu tượng không bị ép tràn lên danh sách.
+                                Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(48.dp)
+                            } else {
+                                Modifier
+                            },
+                            windowInsets = if (isShortScreen) WindowInsets(0) else NavigationBarDefaults.windowInsets
                         ) {
                             val selectedPrimary = activePrimaryRoute(currentRoute)
                             primaryTabs.forEach { tab ->

@@ -31,6 +31,7 @@ data class DexbPreferences(
     val autoOpenDexEnabled: Boolean = true,
     val autoRestoreOnDisconnect: Boolean = true,
     val preferVirtualPresentation: Boolean = true,
+    val smoothWirelessEnabled: Boolean = true,
     val legacyMigrated: Boolean = false
 )
 
@@ -53,6 +54,7 @@ class DexbPreferencesDataStore(private val context: Context) {
                 autoOpenDexEnabled = prefs[KEY_AUTO_OPEN_DEX] ?: true,
                 autoRestoreOnDisconnect = prefs[KEY_AUTO_RESTORE] ?: true,
                 preferVirtualPresentation = prefs[KEY_PREFER_VIRTUAL] ?: true,
+                smoothWirelessEnabled = prefs[KEY_SMOOTH_WIRELESS] ?: true,
                 legacyMigrated = prefs[KEY_LEGACY_MIGRATED] ?: false
             )
         }
@@ -142,6 +144,10 @@ class DexbPreferencesDataStore(private val context: Context) {
         dataStore.edit { it[KEY_PREFER_VIRTUAL] = prefer }
     }
 
+    suspend fun setSmoothWirelessEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_SMOOTH_WIRELESS] = enabled }
+    }
+
     suspend fun resetAllDefaults() {
         dataStore.edit { p ->
             val keepPaired = p[KEY_WIRELESS_PAIRED] ?: false
@@ -166,6 +172,7 @@ class DexbPreferencesDataStore(private val context: Context) {
             put("autoOpenDexEnabled", cur.autoOpenDexEnabled)
             put("autoRestoreOnDisconnect", cur.autoRestoreOnDisconnect)
             put("preferVirtualPresentation", cur.preferVirtualPresentation)
+            put("smoothWirelessEnabled", cur.smoothWirelessEnabled)
         }.toString(2)
     }
 
@@ -180,6 +187,7 @@ class DexbPreferencesDataStore(private val context: Context) {
             if (obj.has("autoOpenDexEnabled")) p[KEY_AUTO_OPEN_DEX] = obj.optBoolean("autoOpenDexEnabled", false)
             if (obj.has("autoRestoreOnDisconnect")) p[KEY_AUTO_RESTORE] = obj.optBoolean("autoRestoreOnDisconnect", true)
             if (obj.has("preferVirtualPresentation")) p[KEY_PREFER_VIRTUAL] = obj.optBoolean("preferVirtualPresentation", false)
+            if (obj.has("smoothWirelessEnabled")) p[KEY_SMOOTH_WIRELESS] = obj.optBoolean("smoothWirelessEnabled", true)
         }
     }
 
@@ -193,6 +201,7 @@ class DexbPreferencesDataStore(private val context: Context) {
         private val KEY_AUTO_OPEN_DEX = booleanPreferencesKey("auto_open_dex")
         private val KEY_AUTO_RESTORE = booleanPreferencesKey("auto_restore")
         private val KEY_PREFER_VIRTUAL = booleanPreferencesKey("prefer_virtual")
+        private val KEY_SMOOTH_WIRELESS = booleanPreferencesKey("smooth_wireless")
         private val KEY_LEGACY_MIGRATED = booleanPreferencesKey("legacy_migrated")
         private val KEY_AUTO_DEX_V21_APPLIED = booleanPreferencesKey("auto_dex_v21_applied")
     }

@@ -47,6 +47,8 @@ data class CoverTvCastState(
  */
 object CoverTvCastManager {
 
+    private const val SCAN_LIMIT_MS = 20_000L
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow(CoverTvCastState())
     val state: StateFlow<CoverTvCastState> = _state.asStateFlow()
@@ -55,7 +57,6 @@ object CoverTvCastManager {
     private var mediaRouter: MediaRouter? = null
     private var displayManager: DisplayManager? = null
     private val routeMap = LinkedHashMap<String, MediaRouter.RouteInfo>()
-    private var activeConsumers = 0
     private var callbacksRegistered = false
 
     private val routerCallback = object : MediaRouter.SimpleCallback() {
@@ -90,10 +91,12 @@ object CoverTvCastManager {
         override fun onDisplayChanged(displayId: Int) = refreshStateInternal()
     }
 
+    /** Quét TV liên tục chiếm sóng Wi-Fi và làm hình đang chiếu bị khựng, nên mỗi lần quét tự dừng. */
+    private val autoStop = Runnable(::stopNow)
+
     fun startScanning(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
-        activeConsumers++
         mainHandler.post {
             if (mediaRouter == null) {
                 mediaRouter = runCatching {
@@ -121,52 +124,23 @@ object CoverTvCastManager {
             triggerWifiDisplayScanBestEffort()
             _state.update { it.copy(isScanning = true) }
             refreshStateInternal()
+            mainHandler.removeCallbacks(autoStop)
+            mainHandler.postDelayed(autoStop, SCAN_LIMIT_MS)
         }
     }
 
-    fun stopScanning() {
-        mainHandler.post {
-            activeConsumers = (activeConsumers - 1).coerceAtLeast(0)
-            if (activeConsumers == 0 && callbacksRegistered) {
-                runCatching { mediaRouter?.removeCallback(routerCallback) }
-                runCatching { displayManager?.unregisterDisplayListener(displayListener) }
-                callbacksRegistered = false
-                _state.update { it.copy(isScanning = false) }
-            }
-        }
+    /** Dừng mọi lượt quét, gọi khi bắt đầu phát hình lên TV không dây. */
+    fun stopAllScanning() {
+        mainHandler.post(::stopNow)
     }
 
-    fun rescanNow(context: Context) {
-        appContext = context.applicationContext
-        mainHandler.post {
-            if (mediaRouter == null) {
-                mediaRouter = runCatching {
-                    context.applicationContext.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
-                }.getOrNull()
-            }
-            if (displayManager == null) {
-                displayManager = runCatching {
-                    context.applicationContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-                }.getOrNull()
-            }
-            runCatching {
-                mediaRouter?.removeCallback(routerCallback)
-                mediaRouter?.addCallback(
-                    MediaRouter.ROUTE_TYPE_LIVE_VIDEO,
-                    routerCallback,
-                    MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN or MediaRouter.CALLBACK_FLAG_UNFILTERED_EVENTS
-                )
-                callbacksRegistered = true
-            }
-            triggerWifiDisplayScanBestEffort()
-            _state.update {
-                it.copy(
-                    isScanning = true,
-                    statusMessage = "Đang quét TV Smart View / Miracast quanh đây..."
-                )
-            }
-            refreshStateInternal()
-        }
+    private fun stopNow() {
+        mainHandler.removeCallbacks(autoStop)
+        if (!callbacksRegistered) return
+        runCatching { mediaRouter?.removeCallback(routerCallback) }
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        callbacksRegistered = false
+        _state.update { it.copy(isScanning = false) }
     }
 
     private fun triggerWifiDisplayScanBestEffort() {

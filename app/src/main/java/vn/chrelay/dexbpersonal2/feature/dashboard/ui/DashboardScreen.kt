@@ -1,5 +1,7 @@
 package vn.chrelay.dexbpersonal2.feature.dashboard.ui
 
+import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,36 +14,37 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Cast
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.PhonelinkOff
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,11 +58,7 @@ import vn.chrelay.dexbpersonal2.core.model.DexbModuleRoute
 import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 import vn.chrelay.dexbpersonal2.feature.dex.ui.DexLogActions
 
-/**
- * Giao diện chính Samsung DeX siêu gọn (tối ưu cả màn ngoài Z Flip 5 3.4" lẫn màn trong & màn rời):
- * - Chỉ giữ trạng thái thực, nút mở/tắt DeX 1 chạm, chiếu TV Smart View và 3 công tắc thiết yếu.
- * - Khi cắm màn hình rời/TV + bật 'Tự chuyển sang DeX', máy tự thoát phản chiếu vào One UI Desktop hoàn toàn tự động.
- */
+/** Trang DeX và TV: một việc chính theo trạng thái hiện tại, và các công tắc hay dùng. */
 @Composable
 fun DashboardScreen(
     viewModel: DashboardViewModel,
@@ -70,6 +69,9 @@ fun DashboardScreen(
     val agg = ui.aggregate
     val sem = LocalDexbSemantics.current
     val context = LocalContext.current
+    var showFixes by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(viewModel) { viewModel.refreshAll() }
 
     val heroTone = when (agg.verifiedDexMode) {
         VerifiedDexMode.DEX_ACTIVE_DIRECT, VerifiedDexMode.DEX_ACTIVE_VIRTUAL, VerifiedDexMode.DEX_ACTIVE_FALLBACK -> StatusTone.VERIFIED
@@ -80,12 +82,12 @@ fun DashboardScreen(
 
     val heroBadgeText = when (agg.verifiedDexMode) {
         VerifiedDexMode.DEX_ACTIVE_DIRECT, VerifiedDexMode.DEX_ACTIVE_VIRTUAL -> "DeX đang chạy"
-        VerifiedDexMode.DEX_ACTIVE_FALLBACK -> "Desktop Pixdesk đang chạy"
-        VerifiedDexMode.STARTING -> "Đang chuyển…"
+        VerifiedDexMode.DEX_ACTIVE_FALLBACK -> "DeX dự phòng"
+        VerifiedDexMode.STARTING -> "Đang mở…"
         VerifiedDexMode.STOPPING -> "Đang dừng…"
         VerifiedDexMode.MIRRORING_ONLY -> "Đang phản chiếu"
         VerifiedDexMode.ERROR -> "Cần kiểm tra"
-        VerifiedDexMode.NO_DISPLAY -> "Chờ màn hình"
+        VerifiedDexMode.NO_DISPLAY -> "Chưa nối"
     }
 
     LazyColumn(
@@ -95,176 +97,39 @@ fun DashboardScreen(
     ) {
         item(key = "dex_main_hero") {
             OneUiSectionCard(
-                title = agg.selectedDisplay?.name ?: "Chưa cắm màn hình rời",
-                subtitle = agg.selectedDisplay?.resolutionSummary ?: "Cắm cáp USB-C/HDMI hoặc bật Smart View TV",
+                title = agg.selectedDisplay?.name ?: "Chưa nối màn hình",
+                subtitle = agg.selectedDisplay?.resolutionSummary ?: "Cắm cáp hoặc chiếu lên TV",
                 trailing = { StatusPill(label = heroBadgeText, tone = heroTone) }
             ) {
-                val feedbackErr = ui.errorMessage
-                val feedbackOk = ui.actionFeedback
-                if (!feedbackErr.isNullOrBlank()) {
-                    Surface(
-                        color = sem.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = feedbackErr,
-                            color = sem.errorContent,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
+                val error = ui.errorMessage
+                val feedback = ui.actionFeedback
+                if (!error.isNullOrBlank()) {
+                    Notice(error, sem.errorContainer, sem.errorContent)
                     DexLogActions()
                 } else if (!agg.controllerReady && agg.selectedDisplay != null) {
-                    Surface(
-                        color = sem.pendingContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (agg.isWirelessPaired) {
-                                "Màn hình đang phản chiếu — bấm Kết nối ADB để tự chuyển sang Samsung DeX."
-                            } else {
-                                "Màn hình đang phản chiếu — ghép đôi Wireless ADB (2 bước) để chuyển sang Samsung DeX."
-                            },
-                            color = sem.pendingContent,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                } else if (!feedbackOk.isNullOrBlank()) {
-                    Surface(
-                        color = sem.infoContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = feedbackOk,
-                            color = sem.infoContent,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
+                    Notice("Màn hình đang chỉ phản chiếu điện thoại. Hãy kết nối để mở DeX.", sem.pendingContainer, sem.pendingContent)
+                } else if (!feedback.isNullOrBlank()) {
+                    Notice(feedback, sem.infoContainer, sem.infoContent)
                 }
 
-                // Nút hành động chính 1 chạm
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    when {
-                        !agg.controllerReady && !agg.isWirelessPaired -> {
-                            Button(
-                                onClick = { onNavigateModule(DexbModuleRoute.WIRELESS_ADB) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.Outlined.Link, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Kết nối ADB (2 bước)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        !agg.controllerReady -> {
-                            Button(
-                                onClick = { viewModel.quickConnectAdb() },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.Outlined.Link, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Kết nối ADB & Mở DeX", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        else -> {
-                            Button(
-                                onClick = { viewModel.toggleDesktop() },
-                                enabled = !agg.isBusy && agg.selectedDisplay != null,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = if (agg.verifiedDexMode.isDesktopActive) {
-                                    ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                } else {
-                                    ButtonDefaults.buttonColors()
-                                }
-                            ) {
-                                if (agg.isBusy) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (agg.verifiedDexMode.isDesktopActive) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (agg.verifiedDexMode.isDesktopActive) "Dừng Samsung DeX" else "Mở Samsung DeX",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = { viewModel.refreshAll() },
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp)
+                when {
+                    !agg.controllerReady -> MainButton(
+                        text = if (agg.isWirelessPaired) "Kết nối" else "Thiết lập lần đầu",
+                        icon = Icons.Outlined.Link
                     ) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Làm mới", modifier = Modifier.size(18.dp))
+                        if (agg.isWirelessPaired) viewModel.quickConnectAdb() else onNavigateModule(DexbModuleRoute.WIRELESS_ADB)
                     }
-                }
-
-                // Hàng phụ gọn: chiếu TV không dây, và mở DeX bằng màn ảo khi đang phản chiếu
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = { viewModel.openSmartView() },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Outlined.Cast, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Chiếu TV", maxLines = 1)
+                    agg.isBusy -> MainButton(heroBadgeText, icon = null, enabled = false) {}
+                    agg.verifiedDexMode.isDesktopActive -> {
+                        MainButton("Điều khiển DeX", Icons.Outlined.TouchApp) { DexbEngineManager.get(context).requestControl() }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SideButton("Sửa hình", Icons.Outlined.Build, Modifier.weight(1f)) { showFixes = !showFixes }
+                            SideButton("Dừng DeX", Icons.Outlined.Stop, Modifier.weight(1f)) { viewModel.toggleDesktop() }
+                        }
+                        if (showFixes) DisplayFixes()
                     }
-                    if (agg.controllerReady && agg.selectedDisplay != null && !agg.verifiedDexMode.isDesktopActive) {
-                        FilledTonalButton(
-                            onClick = { viewModel.startDesktopVirtual() },
-                            enabled = !agg.isBusy,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Outlined.Layers, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("DeX màn ảo", maxLines = 1)
-                        }
-                    } else if (agg.verifiedDexMode.isDesktopActive) {
-                        FilledTonalButton(
-                            onClick = { DexbEngineManager.get(context).requestControl() },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Outlined.TouchApp, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Điều khiển", maxLines = 1)
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = { onNavigateModule(DexbModuleRoute.WIRELESS_ADB) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(Icons.Outlined.DesktopWindows, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (agg.controllerReady) "UID 2000 ✓" else "Kết nối", maxLines = 1)
-                        }
-                    }
+                    agg.selectedDisplay != null -> MainButton("Mở DeX", Icons.Outlined.PlayArrow) { viewModel.toggleDesktop() }
+                    else -> MainButton("Chiếu lên TV", Icons.Outlined.Cast) { viewModel.openSmartView() }
                 }
             }
         }
@@ -272,23 +137,26 @@ fun DashboardScreen(
         item(key = "dex_compact_switches") {
             OneUiSectionCard {
                 CompactSwitchRow(
-                    icon = Icons.Outlined.AutoAwesome,
-                    title = "Tự chuyển sang DeX khi kết nối",
-                    subtitle = "Cắm cáp HDMI/TV là tự thoát phản chiếu",
+                    title = "Tự mở DeX khi nối màn hình",
+                    subtitle = null,
                     checked = agg.autoOpenDexEnabled,
                     onCheckedChange = { viewModel.toggleAutoOpenDex(it) }
                 )
                 CompactSwitchRow(
-                    icon = Icons.Outlined.PhonelinkOff,
+                    title = "Hình mượt trên TV không dây",
+                    subtitle = "Nét giảm nhẹ, dùng từ lần mở DeX sau",
+                    checked = agg.smoothWirelessEnabled,
+                    onCheckedChange = { viewModel.toggleSmoothWireless(it) }
+                )
+                CompactSwitchRow(
                     title = "Tắt màn hình điện thoại",
-                    subtitle = "Giảm nhiệt khi đang xuất DeX",
+                    subtitle = "Đỡ nóng máy khi dùng DeX",
                     checked = agg.phoneScreenOffEnabled,
                     onCheckedChange = { viewModel.togglePhoneScreenOff(it) }
                 )
                 CompactSwitchRow(
-                    icon = Icons.Outlined.Keyboard,
                     title = "Bàn phím ảo trên DeX",
-                    subtitle = "Hiện phím cảm ứng trên màn rời",
+                    subtitle = null,
                     checked = agg.softKeyboardEnabled,
                     onCheckedChange = { viewModel.toggleSoftKeyboard(it) }
                 )
@@ -300,30 +168,84 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun CompactSwitchRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+private fun Notice(text: String, container: Color, content: Color) {
+    Text(
+        text = text,
+        color = content,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(container)
+            .padding(12.dp)
+    )
+}
+
+@Composable
+private fun MainButton(text: String, icon: ImageVector?, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().height(50.dp),
+        shape = RoundedCornerShape(18.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (icon != null) {
+            Icon(icon, null, modifier = Modifier.size(20.dp))
+        } else {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         }
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontSize = 16.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SideButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier.height(46.dp),
+        shape = RoundedCornerShape(16.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp)
+    ) {
+        Icon(icon, null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Các cách tự xử lý khi màn rời không hiện DeX hoặc hình bị giật. */
+@Composable
+private fun DisplayFixes() {
+    val context = LocalContext.current
+    Text(
+        "Hình giật hoặc TV không hiện DeX? Mở lại DeX bằng cách khác. Nếu vẫn lỗi, chép nhật ký để gửi.",
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    SideButton("Mở lại bằng cách khác", Icons.Outlined.Refresh, Modifier.fillMaxWidth()) {
+        Toast.makeText(context, "Đang mở lại DeX bằng cách khác…", Toast.LENGTH_SHORT).show()
+        DexbEngineManager.get(context).switchOutputRoute { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
+    DexLogActions()
+}
+
+@Composable
+private fun CompactSwitchRow(title: String, subtitle: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (subtitle != null) {
+                Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

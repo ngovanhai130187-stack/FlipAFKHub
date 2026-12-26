@@ -57,7 +57,7 @@ internal object OutputLayers {
  */
 @SuppressLint("PrivateApi", "BlockedPrivateApi")
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-class SurfaceLayerWindow(private val outputId: Int, private val width: Int, private val height: Int) {
+class SurfaceLayerWindow(private val outputId: Int, private val width: Int, private val height: Int, private val frameRate: Float) {
 
     private val control: SurfaceControl
     val surface: Surface
@@ -114,6 +114,7 @@ class SurfaceLayerWindow(private val outputId: Int, private val width: Int, priv
                 .setScale(control, area.scale, area.scale)
                 .setPosition(control, area.left, area.top)
                 .setVisibility(control, visible)
+                .setFrameRate(control, frameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
                 .apply()
         }
     }

@@ -53,4 +53,13 @@ class DexDisplayTuningTest {
         assertEquals(WindowBoundsPx(960, 0, 1920, 1032), DexDisplayTuning.splitCells(1920, 1080, 48, 2, 0)[1])
         assertEquals(WindowBoundsPx(0, 936, 1080, 1872), DexDisplayTuning.splitCells(1080, 1920, 48, 2, 0)[1])
     }
+
+    @Test
+    fun `phone keeps an even pace that matches the output`() {
+        assertEquals(60f, DexDisplayTuning.steadyRefreshRate(60f), 0f)
+        assertEquals(60f, DexDisplayTuning.steadyRefreshRate(59.94f), 0f)
+        assertEquals(60f, DexDisplayTuning.steadyRefreshRate(30f), 0f)
+        assertEquals(120f, DexDisplayTuning.steadyRefreshRate(120f), 0f)
+        assertEquals(120f, DexDisplayTuning.steadyRefreshRate(144f), 0f)
+    }
 }

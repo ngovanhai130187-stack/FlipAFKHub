@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.CoverTvCastManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -116,6 +117,7 @@ class DexControllerRepositoryImpl(
     private val ipcWorker = Executors.newSingleThreadExecutor()
     private val ownerToken: IBinder = Binder()
     private val sessionMutex = Mutex()
+    private val wifiStreamLock = WifiStreamLock(context)
 
     private val _state = MutableStateFlow(DexControllerSnapshot())
     override val state: StateFlow<DexControllerSnapshot> = _state.asStateFlow()
@@ -146,7 +148,11 @@ class DexControllerRepositoryImpl(
         scope.launch {
             _state.map { if (it.isDesktopRunning) it.activeOutputDisplayId else -1 }
                 .distinctUntilChanged()
-                .collect(displayRepository::holdSelection)
+                .collect { outputId ->
+                    displayRepository.holdSelection(outputId)
+                    val output = displayRepository.state.value.connectedDisplays.firstOrNull { it.displayId == outputId }
+                    wifiStreamLock.hold(output?.connectionType == DisplayConnectionType.WIRELESS_SMART_VIEW)
+                }
         }
         scope.launch {
             combine(
@@ -347,6 +353,8 @@ class DexControllerRepositoryImpl(
 
             val rotationError = applyOutputRotation(svc, targetId).exceptionOrNull()?.message
             val wireless = displayInfo.connectionType == DisplayConnectionType.WIRELESS_SMART_VIEW
+            if (wireless) CoverTvCastManager.stopAllScanning()
+            runCatching { svc.setSmoothWireless(preferencesDataStore.current().smoothWirelessEnabled) }
             val outcomeResult: Result<Pair<VerifiedDexMode, String>> = try {
                 if (usesWindowRoute(displayInfo.uniqueKey)) {
                     launchViaVirtualPresentation(targetId, svc)

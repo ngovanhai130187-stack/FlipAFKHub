@@ -2,6 +2,7 @@ package vn.chrelay.dexbpersonal2.feature.dashboard.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferences
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
 import vn.chrelay.dexbpersonal2.core.database.SessionLogEntity
 import vn.chrelay.dexbpersonal2.core.model.ExternalDisplayInfo
@@ -28,6 +29,7 @@ data class DashboardAggregate(
     val softKeyboardEnabled: Boolean = false,
     val phoneScreenOffEnabled: Boolean = false,
     val autoOpenDexEnabled: Boolean = true,
+    val smoothWirelessEnabled: Boolean = true,
     val enabledAutomationCount: Int = 0,
     val health: SystemHealthSnapshot = SystemHealthSnapshot(),
     val recentSessions: List<SessionLogEntity> = emptyList(),
@@ -65,7 +67,7 @@ class DashboardRepositoryImpl(
             monitorRepository.observeSessionLogs(),
             preferencesDataStore.preferencesFlow
         ) { rules, health, sessions, prefs ->
-            AuxQuad(rules.count { it.enabled }, health, sessions.take(5), prefs.autoOpenDexEnabled)
+            AuxQuad(rules.count { it.enabled }, health, sessions.take(5), prefs)
         }
         return combine(coreFlow, auxFlow) { core, aux ->
             val diagnosis = buildMirroringDiagnosis(
@@ -87,7 +89,8 @@ class DashboardRepositoryImpl(
                 selectedDisplay = core.disp.selectedDisplay,
                 softKeyboardEnabled = core.dex.softKeyboardEnabled,
                 phoneScreenOffEnabled = core.dex.phoneScreenOffEnabled,
-                autoOpenDexEnabled = aux.autoOpenDexEnabled,
+                autoOpenDexEnabled = aux.prefs.autoOpenDexEnabled,
+                smoothWirelessEnabled = aux.prefs.smoothWirelessEnabled,
                 enabledAutomationCount = aux.enabledRuleCount,
                 health = aux.health,
                 recentSessions = aux.recentSessions,
@@ -109,7 +112,7 @@ class DashboardRepositoryImpl(
         val enabledRuleCount: Int,
         val health: SystemHealthSnapshot,
         val recentSessions: List<SessionLogEntity>,
-        val autoOpenDexEnabled: Boolean
+        val prefs: DexbPreferences
     )
 
     companion object {

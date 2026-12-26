@@ -57,19 +57,7 @@ class DashboardViewModel(
             feedbackFlow.value = if (res.isSuccess) {
                 res.getOrNull() to null
             } else {
-                null to (res.exceptionOrNull()?.message ?: "Không thể chuyển đổi chế độ One UI Desktop.")
-            }
-        }
-    }
-
-    fun startDesktopVirtual() {
-        viewModelScope.launch {
-            feedbackFlow.value = null to null
-            val res = dexControllerRepository.startDesktop(forceVirtual = true)
-            feedbackFlow.value = if (res.isSuccess) {
-                res.getOrNull() to null
-            } else {
-                null to (res.exceptionOrNull()?.message ?: "Không thể khởi chạy Trusted VirtualDisplay.")
+                null to (res.exceptionOrNull()?.message ?: "Không mở được DeX.")
             }
         }
     }
@@ -79,9 +67,9 @@ class DashboardViewModel(
             feedbackFlow.value = null to null
             val res = wirelessAdbRepository.connect(forceRetry = true)
             feedbackFlow.value = if (res.isSuccess) {
-                "Đã kết nối & xác minh phiên Wireless ADB (UID 2000)." to null
+                "Đã kết nối." to null
             } else {
-                null to (res.exceptionOrNull()?.message ?: "Kết nối Wireless ADB thất bại.")
+                null to (res.exceptionOrNull()?.message ?: "Chưa kết nối được.")
             }
         }
     }
@@ -98,8 +86,12 @@ class DashboardViewModel(
     fun toggleAutoOpenDex(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository?.setAutoOpenDexEnabled(enabled)
-            feedbackFlow.value = (if (enabled) "Đã bật: Tự chuyển sang Samsung DeX khi kết nối màn rời/TV." else "Đã tắt tự chuyển DeX.") to null
+            feedbackFlow.value = (if (enabled) "DeX sẽ tự mở khi nối màn hình hoặc TV." else "DeX sẽ không tự mở nữa.") to null
         }
+    }
+
+    fun toggleSmoothWireless(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository?.setSmoothWirelessEnabled(enabled) }
     }
 
     fun togglePhoneScreenOff(off: Boolean) {

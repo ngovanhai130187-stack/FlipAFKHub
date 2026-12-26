@@ -96,6 +96,10 @@ interface IDesktop : IInterface {
     @Throws(RemoteException::class)
     fun setHotspot(enabled: Boolean): String
 
+    /** Vẽ desktop nhẹ hơn trên TV không dây. Có hiệu lực từ lần mở DeX sau. */
+    @Throws(RemoteException::class)
+    fun setSmoothWireless(enabled: Boolean)
+
     @Keep
     abstract class Stub : Binder(), IDesktop {
         init {
@@ -267,6 +271,11 @@ interface IDesktop : IInterface {
                     reply?.writeString(result)
                     return true
                 }
+                TRANSACTION_setSmoothWireless -> {
+                    setSmoothWireless(data.readInt() != 0)
+                    reply?.writeNoException()
+                    return true
+                }
                 else -> return super.onTransact(code, data, reply, flags)
             }
         }
@@ -430,6 +439,20 @@ interface IDesktop : IInterface {
                 it.writeInt(if (enabled) 1 else 0)
             }
 
+            override fun setSmoothWireless(enabled: Boolean) {
+                val data = Parcel.obtain()
+                val reply = Parcel.obtain()
+                try {
+                    data.writeInterfaceToken(DESCRIPTOR)
+                    data.writeInt(if (enabled) 1 else 0)
+                    remote.transact(TRANSACTION_setSmoothWireless, data, reply, 0)
+                    reply.readException()
+                } finally {
+                    reply.recycle()
+                    data.recycle()
+                }
+            }
+
             private fun transactString(code: Int, writeArgs: (Parcel) -> Unit): String {
                 val data = Parcel.obtain()
                 val reply = Parcel.obtain()
@@ -472,6 +495,7 @@ interface IDesktop : IInterface {
             const val TRANSACTION_runTaskAction = 22
             const val TRANSACTION_exec = 23
             const val TRANSACTION_setHotspot = 24
+            const val TRANSACTION_setSmoothWireless = 25
 
             const val HOTSPOT_OK = "OK"
 

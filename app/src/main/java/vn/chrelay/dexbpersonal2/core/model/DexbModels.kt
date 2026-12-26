@@ -3,7 +3,7 @@ package vn.chrelay.dexbpersonal2.core.model
 import androidx.annotation.Keep
 
 enum class ThemeMode(val storageKey: String, val labelVi: String) {
-    SYSTEM("system", "Theo hệ thống"),
+    SYSTEM("system", "Theo Pixdesk"),
     DARK("dark", "Chế độ tối"),
     LIGHT("light", "Chế độ sáng");
 

@@ -85,5 +85,9 @@ object DexDisplayTuning {
         else -> "Ngang (hướng gốc)"
     }
 
+    /** Nhịp hình của điện thoại trong phiên DeX: đúng nhịp của màn rời nhanh (tới 120 Hz), còn lại là 60 Hz. */
+    fun steadyRefreshRate(outputRate: Float): Float =
+        if (isHighRefresh(outputRate)) outputRate.coerceAtMost(MAX_REFRESH_HZ) else 60f
+
     fun isHighRefresh(rate: Float): Boolean = rate > 60f && abs(rate - 60f) > 1f
 }

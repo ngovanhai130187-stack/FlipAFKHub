@@ -22,6 +22,7 @@ interface SettingsRepository {
     suspend fun setPreferredBackend(backend: PrivilegeBackend)
     suspend fun setAutoOpenDexEnabled(enabled: Boolean)
     suspend fun setAutoRestoreOnDisconnect(enabled: Boolean)
+    suspend fun setSmoothWirelessEnabled(enabled: Boolean)
     suspend fun setPreferVirtualPresentation(prefer: Boolean)
     suspend fun exportConfigJson(): String
     suspend fun importConfigJson(rawJson: String): Result<Unit>
@@ -49,6 +50,9 @@ class SettingsRepositoryImpl(
 
     override suspend fun setAutoRestoreOnDisconnect(enabled: Boolean) =
         preferencesDataStore.setAutoRestoreOnDisconnect(enabled)
+
+    override suspend fun setSmoothWirelessEnabled(enabled: Boolean) =
+        preferencesDataStore.setSmoothWirelessEnabled(enabled)
 
     override suspend fun setPreferVirtualPresentation(prefer: Boolean) =
         preferencesDataStore.setPreferVirtualPresentation(prefer)

@@ -78,27 +78,6 @@ class DashboardViewModelTest {
     }
 
     @Test
-    fun startDesktopVirtualForwardsForceVirtualFlagAndUpdatesFeedback() = runTest {
-        val dashRepo = FakeDashboardRepository(DashboardAggregate(verifiedDexMode = VerifiedDexMode.MIRRORING_ONLY))
-        val dexRepo = FakeDexControllerRepository()
-        val adbRepo = FakeWirelessAdbRepository()
-        val dispRepo = FakeExternalDisplayRepository()
-        val monRepo = FakeSystemMonitorRepository()
-
-        val vm = DashboardViewModel(dashRepo, dexRepo, adbRepo, dispRepo, monRepo)
-        val job = backgroundScope.launch { vm.uiState.collect() }
-        advanceUntilIdle()
-
-        vm.startDesktopVirtual()
-        advanceUntilIdle()
-
-        assertEquals(true, dexRepo.lastForceVirtual)
-        assertNotNull(vm.uiState.value.actionFeedback)
-        assertNull(vm.uiState.value.errorMessage)
-        job.cancel()
-    }
-
-    @Test
     fun autoSwitchFromMirroringToDexIsEnabledByDefaultAndToggleable() = runTest {
         val defaults = vn.chrelay.dexbpersonal2.core.datastore.DexbPreferences()
         assertTrue(defaults.autoOpenDexEnabled)
@@ -119,6 +98,10 @@ class DashboardViewModelTest {
         vm.toggleAutoOpenDex(false)
         advanceUntilIdle()
         assertEquals(false, settingsRepo.mutablePrefs.value.autoOpenDexEnabled)
+
+        vm.toggleSmoothWireless(false)
+        advanceUntilIdle()
+        assertEquals(false, settingsRepo.mutablePrefs.value.smoothWirelessEnabled)
         job.cancel()
     }
 }

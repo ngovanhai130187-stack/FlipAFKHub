@@ -396,6 +396,10 @@ class FakeSettingsRepository(
         mutablePrefs.update { it.copy(autoRestoreOnDisconnect = enabled) }
     }
 
+    override suspend fun setSmoothWirelessEnabled(enabled: Boolean) {
+        mutablePrefs.update { it.copy(smoothWirelessEnabled = enabled) }
+    }
+
     override suspend fun setPreferVirtualPresentation(prefer: Boolean) {
         mutablePrefs.update { it.copy(preferVirtualPresentation = prefer) }
     }

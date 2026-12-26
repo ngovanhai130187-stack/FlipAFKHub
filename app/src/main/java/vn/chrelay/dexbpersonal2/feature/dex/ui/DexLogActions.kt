@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +39,7 @@ fun DexLogActions(modifier: Modifier = Modifier) {
         OutlinedButton(
             onClick = { withLog { copyLog(context, it) } },
             modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 10.dp),
             shape = RoundedCornerShape(14.dp)
         ) {
             Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(16.dp))
@@ -47,6 +49,7 @@ fun DexLogActions(modifier: Modifier = Modifier) {
         OutlinedButton(
             onClick = { withLog { shareLog(context, it) } },
             modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 10.dp),
             shape = RoundedCornerShape(14.dp)
         ) {
             Icon(Icons.Outlined.Share, null, modifier = Modifier.size(16.dp))

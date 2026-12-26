@@ -16,7 +16,9 @@ object DesktopDumps {
     const val DEX_DPI = 160
     const val TV_DPI = 200
     private const val MIN_DPI = 100
-    private const val DEX_MAX_LINES = 1080
+    const val DEX_MAX_LINES = 1080
+    /** Số dòng của desktop khi ưu tiên hình mượt trên TV không dây. */
+    const val SMOOTH_MAX_LINES = 720
 
     private val ACTIVITY_REGEX = Regex("""ActivityRecord\{\S+ u\d+ ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)""")
 
@@ -114,11 +116,11 @@ object DesktopDumps {
         return ratio in 0.985f..1.015f
     }
 
-    /** Như DeX thật: màn trên 1080p được vẽ ở 1080 dòng rồi phóng lên, màn nhỏ hơn giữ nguyên. */
-    fun desktopSize(width: Int, height: Int): DesktopSize {
+    /** Như DeX thật: màn cao hơn [maxLines] dòng được vẽ ở [maxLines] dòng rồi phóng lên, màn nhỏ hơn giữ nguyên. */
+    fun desktopSize(width: Int, height: Int, maxLines: Int = DEX_MAX_LINES): DesktopSize {
         val shortSide = minOf(width, height)
-        if (shortSide <= DEX_MAX_LINES) return DesktopSize(width and 1.inv(), height and 1.inv(), false)
-        val scale = DEX_MAX_LINES / shortSide.toFloat()
+        if (shortSide <= maxLines) return DesktopSize(width and 1.inv(), height and 1.inv(), false)
+        val scale = maxLines / shortSide.toFloat()
         return DesktopSize(
             (width * scale).roundToInt() and 1.inv(),
             (height * scale).roundToInt() and 1.inv(),

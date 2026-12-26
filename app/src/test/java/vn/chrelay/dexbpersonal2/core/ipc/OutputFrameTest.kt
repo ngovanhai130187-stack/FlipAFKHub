@@ -39,6 +39,13 @@ class OutputFrameTest {
     }
 
     @Test
+    fun smoothWirelessDrawsAFullHdTvAt720Lines() {
+        assertEquals(DesktopSize(1280, 720, true), DesktopDumps.desktopSize(1920, 1080, DesktopDumps.SMOOTH_MAX_LINES))
+        assertEquals(DesktopSize(1280, 720, false), DesktopDumps.desktopSize(1280, 720, DesktopDumps.SMOOTH_MAX_LINES))
+        assertEquals(DesktopSize(1920, 1080, false), DesktopDumps.desktopSize(1920, 1080))
+    }
+
+    @Test
     fun ownContentIsReadForTheRightDisplay() {
         val dump = """
             |    mDisplayId=0

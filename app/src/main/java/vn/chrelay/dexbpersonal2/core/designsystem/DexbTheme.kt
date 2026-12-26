@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,12 +32,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.ui.pixdesk.AppllamaPalette
+import com.flipafk.hub.ui.pixdesk.LocalPixPalette
 import vn.chrelay.dexbpersonal2.core.model.ThemeMode
 
 enum class StatusTone {
@@ -138,18 +142,49 @@ private val LightSemantics = DexbSemanticColors(
 
 val LocalDexbSemantics = staticCompositionLocalOf { DarkSemantics }
 
+private fun ColorScheme.tintedBy(palette: AppllamaPalette): ColorScheme {
+    val accent = palette.accent
+    val base = if (palette.isDark) Color.Black else Color.White
+    val text = if (palette.isDark) Color.White else Color(0xFF17211B)
+    return copy(
+        primary = accent,
+        onPrimary = palette.accentInk,
+        primaryContainer = lerp(base, accent, 0.20f),
+        onPrimaryContainer = lerp(text, accent, 0.25f),
+        secondaryContainer = lerp(base, accent, 0.16f),
+        onSecondaryContainer = lerp(text, accent, 0.25f),
+        background = lerp(base, accent, 0.07f),
+        onBackground = text,
+        surface = if (palette.isDark) lerp(base, accent, 0.13f) else base,
+        onSurface = text,
+        surfaceVariant = lerp(base, accent, 0.18f),
+        onSurfaceVariant = lerp(text, base, 0.32f),
+        outline = lerp(base, accent, 0.35f)
+    )
+}
+
 @Composable
 fun DexbPersonal2Theme(
     themeMode: ThemeMode,
     content: @Composable () -> Unit
 ) {
+    val pixdesk = LocalPixPalette.current
     val useDark = when (themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.SYSTEM -> pixdesk?.isDark ?: isSystemInDarkTheme()
     }
-    val scheme = if (useDark) OneUiDarkScheme else OneUiLightScheme
-    val semantics = if (useDark) DarkSemantics else LightSemantics
+    val baseScheme = if (useDark) OneUiDarkScheme else OneUiLightScheme
+    val baseSemantics = if (useDark) DarkSemantics else LightSemantics
+    // Cùng tông với theme Pixdesk đang chọn thay vì luôn màu xanh dương.
+    val matched = pixdesk?.takeIf { it.isDark == useDark }
+    val scheme = if (matched == null) baseScheme else baseScheme.tintedBy(matched)
+    val semantics = if (matched == null) baseSemantics else baseSemantics.copy(
+        pageBackground = scheme.background,
+        cardBorder = Color.Transparent,
+        infoContainer = scheme.primaryContainer,
+        infoContent = scheme.onPrimaryContainer
+    )
     CompositionLocalProvider(LocalDexbSemantics provides semantics) {
         MaterialTheme(
             colorScheme = scheme,

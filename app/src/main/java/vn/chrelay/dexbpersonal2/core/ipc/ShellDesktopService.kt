@@ -54,11 +54,23 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     /** Chỉ dùng cho màn ảo: thanh kéo để đưa app toàn màn hình về lại cửa sổ. */
     private val virtualSettings = listOf(TemporarySetting("global", "multi_window_menu_in_full_screen", "1"))
 
-    private inner class TemporarySetting(group: String, private val name: String, private val value: String) {
+    /**
+     * Màn của Z Flip 5 tự hạ nhịp xuống 24 Hz rồi vọt lên 120 Hz theo thao tác chạm. Màn ảo và màn rời vẽ theo nhịp đó,
+     * nên hình DeX lúc nhanh lúc chậm. Trong phiên DeX giữ một nhịp đều, khớp với màn rời.
+     */
+    private val refreshSettings = listOf(
+        TemporarySetting("system", "peak_refresh_rate"),
+        TemporarySetting("system", "min_refresh_rate")
+    )
+
+    /** TV không dây: vẽ desktop ở 720 dòng để chip vẽ và sóng Wi-Fi nhẹ hơn. */
+    @Volatile private var smoothWireless = true
+
+    private inner class TemporarySetting(group: String, private val name: String, private val value: String = "") {
         private val journal = AtomicSessionSetting(::runShell, group, name)
 
-        fun apply() {
-            runCatching { journal.apply(value, skipIfCurrentlySet = false) }
+        fun apply(wanted: String = value) {
+            runCatching { journal.apply(wanted, skipIfCurrentlySet = false) }
                 .onFailure { log.add("Không đặt được $name: ${describe(it)}") }
         }
 
@@ -116,7 +128,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     init {
-        (sessionSettings + virtualSettings).forEach { it.recover() }
+        (sessionSettings + virtualSettings + refreshSettings).forEach { it.recover() }
     }
 
     private fun failMessage(e: Exception): String {
@@ -225,7 +237,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     private fun recoverDesktopFlags() {
-        (sessionSettings + virtualSettings).forEach { it.recover() }
+        (sessionSettings + virtualSettings + refreshSettings).forEach { it.recover() }
         freeformFlagsActive = false
     }
 
@@ -463,14 +475,32 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         return DesktopDumps.desktopSize(mode.physicalWidth, mode.physicalHeight)
     }
 
+    private fun outputRefreshRate(displayId: Int): Float =
+        shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.refreshRate ?: 60f
+
+    private fun holdSteadyRefresh(outputId: Int) {
+        val output = outputRefreshRate(outputId)
+        val steady = DexDisplayTuning.steadyRefreshRate(output)
+        refreshSettings.forEach { it.apply(steady.toString()) }
+        log.add("Màn rời ${output}Hz, giữ nhịp hình ở ${steady}Hz trong phiên DeX.")
+    }
+
+    private fun desktopMaxLines(displayId: Int): Int =
+        if (smoothWireless && isWirelessDisplay(displayId)) DesktopDumps.SMOOTH_MAX_LINES else DesktopDumps.DEX_MAX_LINES
+
+    override fun setSmoothWireless(enabled: Boolean) {
+        smoothWireless = enabled
+    }
+
     /** Khổ màn ảo theo hướng đang đặt cho màn rời: xoay 90/270 độ thì đổi chiều. */
     private fun virtualDesktopSize(displayId: Int): Pair<Int, Int> {
-        val size = physicalSize(displayId)
+        val maxLines = desktopMaxLines(displayId)
+        val size = physicalSize(displayId).let { DesktopDumps.desktopSize(it.width, it.height, maxLines) }
         val (width, height) = if (isSideways(displayId)) size.height to size.width else size.width to size.height
         val logical = OutputLayers.readGeometry(displayId) ?: return width to height
         if (DesktopDumps.sameShape(logical.width, logical.height, width, height)) return width to height
         // Không chỉnh được khung của màn rời: vẽ theo đúng khung đó để ít viền đen nhất.
-        return DesktopDumps.desktopSize(logical.width, logical.height).let { it.width to it.height }
+        return DesktopDumps.desktopSize(logical.width, logical.height, maxLines).let { it.width to it.height }
     }
 
     private fun isSideways(displayId: Int): Boolean {
@@ -531,16 +561,15 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         tryShell("/system/bin/wm", "size", "reset", "-d", displayId.toString())
     }
 
-    private fun automaticDpi(displayId: Int): Int {
-        val size = physicalSize(displayId)
-        return DesktopDumps.desktopDpi(
+    /** Mật độ tự động cho desktop cao [shortSide] dòng trên màn rời [displayId]. */
+    private fun automaticDpi(displayId: Int, shortSide: Int): Int =
+        DesktopDumps.desktopDpi(
             runCatching {
                 runShell(arrayOf("/system/bin/settings", "get", "global", "screen_zoom_on_external_desktop_display"))
             }.getOrNull(),
-            minOf(size.width, size.height),
+            shortSide,
             wirelessTv = isWirelessDisplay(displayId)
         )
-    }
 
     private fun isWirelessDisplay(displayId: Int): Boolean = runCatching {
         runShell(arrayOf("/system/bin/cmd", "display", "get-displays", "--type", "WIFI", "--ids-only"))
@@ -552,7 +581,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val id = displayId.toString()
         ensureOutputFillsPanel(displayId)
         val size = physicalSize(displayId)
-        tryShell("/system/bin/wm", "density", automaticDpi(displayId).toString(), "-d", id)
+        tryShell("/system/bin/wm", "density", automaticDpi(displayId, minOf(size.width, size.height)).toString(), "-d", id)
         if (size.scaled) tryShell("/system/bin/wm", "size", "${size.width}x${size.height}", "-d", id)
         val home = if (enableSystemDecors(displayId)) {
             tryShell("/system/bin/wm", "set-display-windowing-mode", "-d", id, "0")
@@ -566,6 +595,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             return
         }
         directOutputId = displayId
+        holdSteadyRefresh(displayId)
         resolvedLauncherCache = home
         val display = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)
             ?: throw IllegalStateException("Màn hình ngoài (#$displayId) đã ngắt.")
@@ -587,14 +617,14 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         ensureOutputFillsPanel(displayId)
         val (width, height) = virtualDesktopSize(displayId)
         val layer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { SurfaceLayerWindow(displayId, width, height) }
+            runCatching { SurfaceLayerWindow(displayId, width, height, outputRefreshRate(displayId)) }
                 .onFailure { log.add("Không tạo được lớp hình trên màn #$displayId: ${describe(it)}") }
                 .getOrNull()
         } else {
             null
         } ?: return "${ShellDesktopProtocol.PRESENTATION_REQUIRED_PREFIX}:no_layer"
         layerWindow = layer
-        return startVirtualDesktop(displayId, layer.surface, width, height, automaticDpi(displayId))
+        return startVirtualDesktop(displayId, layer.surface, width, height, automaticDpi(displayId, minOf(width, height)))
     }
 
     @Synchronized
@@ -632,7 +662,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     ): VirtualDisplay {
         val manager = shellContext.getSystemService(DisplayManager::class.java)
         val name = ShellDesktopProtocol.VIRTUAL_DISPLAY_NAME
-        val rate = manager.getDisplay(outputId)?.refreshRate ?: 60f
+        val rate = outputRefreshRate(outputId)
         // Màn ảo mặc định chỉ báo 60 Hz: xin đúng tần số của màn rời khi nó chạy nhanh hơn.
         val fast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && DexDisplayTuning.isHighRefresh(rate)) {
             runCatching {
@@ -651,6 +681,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     /** Dựng màn ảo, chờ màn hình chính DeX, và chuyển sang desktop của Pixdesk nếu One UI không mở. */
     private fun startVirtualDesktop(outputId: Int, surface: Surface, width: Int, height: Int, dpi: Int): String {
         virtualSettings.forEach { it.apply() }
+        holdSteadyRefresh(outputId)
         val vd = ShellDesktopProtocol.VIRTUAL_DISPLAY_FLAG_SETS.firstNotNullOfOrNull { flags ->
             runCatching { createVirtualDisplay(outputId, surface, width, height, dpi, flags) }
                 .onSuccess {
@@ -902,7 +933,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                 val newDpi = if (dpi > 0) {
                     DesktopDumps.scaledDpi(dpi, minOf(currentWidth, currentHeight))
                 } else {
-                    automaticDpi(virtualOutputId)
+                    automaticDpi(virtualOutputId, minOf(currentWidth, currentHeight))
                 }
                 vd.resize(currentWidth, currentHeight, newDpi)
                 virtualSize = Triple(currentWidth, currentHeight, newDpi)
@@ -910,7 +941,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             }
             // Khổ desktop đã chọn lúc mở (tối đa 1080 dòng) nên ở đây chỉ đổi mật độ, để icon không bị nhỏ đi trên màn 4K.
             val size = physicalSize(targetId)
-            val newDpi = if (dpi > 0) DesktopDumps.scaledDpi(dpi, minOf(size.width, size.height)) else automaticDpi(targetId)
+            val shortSide = minOf(size.width, size.height)
+            val newDpi = if (dpi > 0) DesktopDumps.scaledDpi(dpi, shortSide) else automaticDpi(targetId, shortSide)
             runShell(arrayOf("/system/bin/wm", "density", newDpi.toString(), "-d", targetId.toString()))
             "Đã áp dụng ${newDpi}dpi trên màn hình #$targetId."
         } catch (e: Exception) {
