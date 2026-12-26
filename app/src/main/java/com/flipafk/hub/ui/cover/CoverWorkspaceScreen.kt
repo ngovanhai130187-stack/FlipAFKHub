@@ -91,6 +91,8 @@ import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.ui.pixdesk.DexControlCountdownBar
 import com.flipafk.hub.ui.pixdesk.DexControlHost
@@ -235,7 +237,26 @@ fun CoverWorkspaceScreen(
     val dexbUi by dexbEngine.uiState.collectAsState()
     val controlCountdown by dexbEngine.controlCountdown.collectAsState()
     // DeX chạy được 5 giây thì màn ngoài cũng tự thành phần điều khiển, giống màn trong.
-    DexControlHost(dexbEngine, isCoverDexTouchpadOpen) { isCoverDexTouchpadOpen = true }
+    DexControlHost(dexbEngine, isCoverDexTouchpadOpen, onClose = { isCoverDexTouchpadOpen = false }) {
+        isCoverDexTouchpadOpen = true
+    }
+
+    val closeCoverPages = {
+        isCoverDexTouchpadOpen = false
+        showCoverTvCastDialog = false
+        isCoverMusicPlayerOpen = false
+        isCoverDrivingModeOpen = false
+        isCoverLilyAiOpen = false
+    }
+    LaunchedEffect(sharedState.homeNonce) {
+        if (sharedState.homeNonce > 0L) closeCoverPages()
+    }
+    if (LocalOnBackPressedDispatcherOwner.current != null) {
+        BackHandler(
+            enabled = showCoverTvCastDialog || isCoverMusicPlayerOpen || isCoverDrivingModeOpen || isCoverLilyAiOpen,
+            onBack = closeCoverPages
+        )
+    }
 
     // Khi ngắt màn hình rời hoặc tắt DeX -> đóng phần điều khiển để trả lại giao diện màn ngoài bình thường!
     val dexScreenConnected = displayProfile.hasExternalDexDisplay || dexbUi.desktopDisplayId > 0
@@ -836,11 +857,14 @@ fun CoverWorkspaceScreen(
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .background(Color(0xFF10B981))
                                                     .clickable {
-                                                        val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(context)
-                                                        val extId = dexb.uiState.value.selectedDisplayId.takeIf { it > 0 }
+                                                        val extId = dexbUi.selectedDisplayId.takeIf { it > 0 }
                                                             ?: displayProfile.externalDisplayId
-                                                        if (dexb.service != null && extId != null && extId > 0) {
-                                                            dexb.toggleDesktop(extId) { msg ->
+                                                        if (dexbUi.desktopDisplayId > 0) {
+                                                            dexbEngine.requestControl()
+                                                        } else if (dexbUi.isBusy) {
+                                                            Toast.makeText(context, "Đang mở DeX…", Toast.LENGTH_SHORT).show()
+                                                        } else if (dexbEngine.service != null && extId != null && extId > 0) {
+                                                            dexbEngine.execute(extId, open = true) { msg ->
                                                                 if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                                             }
                                                         } else {
@@ -849,7 +873,7 @@ fun CoverWorkspaceScreen(
                                                     }
                                                     .padding(horizontal = 7.dp, vertical = 2.5.dp)
                                             ) {
-                                                Text("Mở DeX", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF052E16))
+                                                Text(if (dexbUi.desktopDisplayId > 0) "Điều khiển" else "Mở DeX", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF052E16))
                                             }
                                             Box(
                                                 modifier = Modifier

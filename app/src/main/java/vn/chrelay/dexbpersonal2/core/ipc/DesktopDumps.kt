@@ -94,6 +94,19 @@ object DesktopDumps {
         return DeskState(desk, active)
     }
 
+    /**
+     * Màn [displayId] đang có nội dung riêng (`true`) hay vẫn chỉ phản chiếu điện thoại (`false`), theo `dumpsys display`.
+     * `null` khi bản One UI này không ghi thông tin đó.
+     */
+    fun hasOwnContent(dump: String, displayId: Int): Boolean? {
+        var inside = false
+        for (line in dump.lineSequence().map { it.trim() }) {
+            if (line.startsWith("mDisplayId=")) inside = line.substringAfter('=').substringBefore(' ') == displayId.toString()
+            if (inside && line.startsWith("mHasContent=")) return line.substringAfter('=').startsWith("true")
+        }
+        return null
+    }
+
     /** Hai khung có cùng tỉ lệ hay không; lệch dưới 1,5% là do làm tròn điểm ảnh. */
     fun sameShape(width: Int, height: Int, otherWidth: Int, otherHeight: Int): Boolean {
         if (width <= 0 || height <= 0 || otherWidth <= 0 || otherHeight <= 0) return true

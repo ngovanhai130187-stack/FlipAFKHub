@@ -485,7 +485,12 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
      * và desktop 16:9 đặt trong khung đó lại có thêm viền nữa. Hàm này đưa khung về đúng khổ tấm nền.
      */
     private fun ensureOutputFillsPanel(displayId: Int) {
-        val mode = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.mode ?: return
+        val display = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return
+        if (DisplayProfile.physicalType(display) != DisplayProfile.TYPE_EXTERNAL) {
+            clearStaleFrame(displayId)
+            return
+        }
+        val mode = display.mode
         val sideways = isSideways(displayId)
         val panelWidth = if (sideways) mode.physicalHeight else mode.physicalWidth
         val panelHeight = if (sideways) mode.physicalWidth else mode.physicalHeight
@@ -503,6 +508,19 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         tryShell("/system/bin/wm", "size", "${mode.physicalWidth}x${mode.physicalHeight}", "-d", id)
         SystemClock.sleep(400L)
         if (!fills()) log.add("One UI không cho đổi khung của màn #$displayId nên có thể còn viền đen.")
+    }
+
+    /**
+     * Đổi khung của TV không dây giữa lúc đang chiếu có thể làm luồng hình đứng hẳn, nên không bao giờ đặt khung mới ở đây.
+     * Chỉ gỡ khung mà bản V2.10.0 có thể đã để lại cho TV này.
+     */
+    private fun clearStaleFrame(displayId: Int) {
+        val id = displayId.toString()
+        OutputLayers.readGeometry(displayId)?.let { log.add("TV không dây #$displayId: khung ${it.width}x${it.height}.") }
+        if (tryShell("/system/bin/wm", "size", "-d", id).contains("Override size")) {
+            tryShell("/system/bin/wm", "size", "reset", "-d", id)
+            SystemClock.sleep(400L)
+        }
     }
 
     private fun restoreOutputFrame() {

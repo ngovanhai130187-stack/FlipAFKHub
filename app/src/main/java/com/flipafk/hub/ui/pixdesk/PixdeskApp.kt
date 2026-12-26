@@ -134,7 +134,7 @@ fun PixdeskApp(
     val dexbEngine = remember(context) { DexbEngineManager.get(context) }
     val controlCountdown by dexbEngine.controlCountdown.collectAsState()
     val mouseCountdownSeconds = controlCountdown.takeIf { !isMouseModeActive }
-    DexControlHost(dexbEngine, isMouseModeActive) { isMouseModeActive = true }
+    DexControlHost(dexbEngine, isMouseModeActive, onClose = { isMouseModeActive = false }) { isMouseModeActive = true }
 
     var showFullControlScreen by remember { mutableStateOf(false) }
     var showDrivingMode by remember { mutableStateOf(false) }

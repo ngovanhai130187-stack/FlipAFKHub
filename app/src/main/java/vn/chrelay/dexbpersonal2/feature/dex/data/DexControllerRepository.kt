@@ -22,13 +22,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferencesDataStore
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopDumps
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopPresentationHost
+import vn.chrelay.dexbpersonal2.core.model.DisplayConnectionType
 import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
 import vn.chrelay.dexbpersonal2.core.ipc.OutputBackdrop
 import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
@@ -94,6 +97,8 @@ interface DexControllerRepository {
     suspend fun reapplyDesktopScale() = Unit
     /** Xoay màn rời của phiên đang chạy theo mục "Hướng màn rời". */
     suspend fun reapplyOutputRotation(): Result<Unit> = Result.success(Unit)
+    /** Màn rời không hiện desktop dù phiên đang chạy: mở lại bằng cách đưa hình còn lại và nhớ cho màn đó. */
+    suspend fun switchOutputRoute(): Result<String> = startDesktop()
     suspend fun endSession(exiting: Boolean)
 }
 
@@ -341,8 +346,38 @@ class DexControllerRepositoryImpl(
                 ?: (savedProfile?.preferVirtualPresentation == true || _state.value.preferVirtualPresentation)
 
             val rotationError = applyOutputRotation(svc, targetId).exceptionOrNull()?.message
+            val wireless = displayInfo.connectionType == DisplayConnectionType.WIRELESS_SMART_VIEW
             val outcomeResult: Result<Pair<VerifiedDexMode, String>> = try {
-                mapOpenOutcome(targetId, svc, if (useVirtualFirst) svc.openVirtualDesktop(targetId) else svc.openDesktop(targetId))
+                if (usesWindowRoute(displayInfo.uniqueKey)) {
+                    launchViaVirtualPresentation(targetId, svc)
+                } else {
+                    if (wireless) {
+                        // Tách TV khỏi hình phản chiếu trước, chờ luồng hình ổn định rồi mới đưa desktop lên.
+                        showOutputBackdrop(targetId)
+                        delay(WIRELESS_SETTLE_MS)
+                    }
+                    val opened = mapOpenOutcome(
+                        targetId, svc,
+                        if (useVirtualFirst || wireless) svc.openVirtualDesktop(targetId) else svc.openDesktop(targetId)
+                    )
+                    if (opened.isSuccess && activePresentation == null && stillMirroring(svc, targetId)) {
+                        monitorRepository.recordEvent(
+                            "DexController", DiagnosticSeverity.WARN, "Màn rời vẫn phản chiếu",
+                            "Desktop đã chạy nhưng màn #$targetId chưa nhận nội dung riêng, chuyển sang cửa sổ của ứng dụng."
+                        )
+                        svc.restoreDisplay(targetId)
+                        launchViaVirtualPresentation(targetId, svc)
+                    } else {
+                        opened
+                    }
+                }.let { result ->
+                    if (result.isSuccess && stillMirroring(svc, targetId)) {
+                        svc.restoreDisplay(targetId)
+                        Result.failure(IllegalStateException(STILL_MIRRORING_MESSAGE))
+                    } else {
+                        result
+                    }
+                }
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -415,6 +450,32 @@ class DexControllerRepositoryImpl(
                 Result.failure(IllegalStateException(errMsg))
             }
         }
+
+    private val routePrefs by lazy { context.getSharedPreferences("dex_output_route", Context.MODE_PRIVATE) }
+
+    /** `true` khi màn này hợp với cách đưa hình qua cửa sổ của ứng dụng hơn là lớp hình của bộ điều khiển. */
+    private fun usesWindowRoute(displayKey: String): Boolean = routePrefs.getBoolean(displayKey, false)
+
+    override suspend fun switchOutputRoute(): Result<String> = scope.async {
+        sessionMutex.withLock {
+            val targetId = _state.value.activeOutputDisplayId.takeIf { it > 0 } ?: resolveTargetDisplayId(null)
+            val key = displayRepository.state.value.connectedDisplays.firstOrNull { it.displayId == targetId }?.uniqueKey
+            if (key != null) routePrefs.edit().putBoolean(key, !usesWindowRoute(key)).apply()
+            stopDesktopLocked(targetId)
+            delay(WIRELESS_SETTLE_MS)
+            startDesktopLocked(targetId, null)
+        }
+    }.await()
+
+    /** Hỏi hệ thống xem màn rời còn phản chiếu điện thoại không; không đọc được thì coi như đã ổn. */
+    private suspend fun stillMirroring(svc: IDesktop, displayId: Int): Boolean {
+        repeat(4) {
+            val dump = runCatching { svc.exec("dumpsys display | grep -E 'mDisplayId=|mHasContent='") }.getOrDefault("")
+            if (DesktopDumps.hasOwnContent(dump, displayId) != false) return false
+            delay(500L)
+        }
+        return true
+    }
 
     private suspend fun mapOpenOutcome(
         targetId: Int,
@@ -787,6 +848,10 @@ class DexControllerRepositoryImpl(
     }
 
     private companion object {
+        const val WIRELESS_SETTLE_MS = 800L
+        const val STILL_MIRRORING_MESSAGE =
+            "Màn rời vẫn chỉ phản chiếu điện thoại nên DeX chưa hiện được. Hãy cho Pixdesk quyền Hiển thị trên ứng dụng khác, " +
+                "ngắt rồi nối lại TV và thử lại."
         const val FALLBACK_MESSAGE =
             "One UI không mở Samsung DeX nên Pixdesk đã mở desktop riêng trên màn rời. Hãy gửi nhật ký DeX để biết lý do."
     }

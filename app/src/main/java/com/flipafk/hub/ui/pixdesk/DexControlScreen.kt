@@ -1,6 +1,8 @@
 package com.flipafk.hub.ui.pixdesk
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +42,7 @@ import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.TouchpadModeOverlay
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
@@ -48,9 +51,13 @@ import kotlinx.coroutines.launch
  * điều khiển thì màn vừa sáng cũng mở tiếp phần điều khiển.
  */
 @Composable
-fun DexControlHost(engine: DexbEngineManager, isOpen: Boolean, onOpen: () -> Unit) {
+fun DexControlHost(engine: DexbEngineManager, isOpen: Boolean, onClose: () -> Unit, onOpen: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnOpen by rememberUpdatedState(onOpen)
+    val latestOnClose by rememberUpdatedState(onClose)
+    LaunchedEffect(engine) {
+        engine.controlDismissals.drop(1).collect { latestOnClose() }
+    }
     var wasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(isOpen) {
         if (isOpen) engine.onControlOpened() else if (wasOpen) engine.onControlClosed()
@@ -127,6 +134,8 @@ fun DexControlScreen(
     val dexbEngine = remember(context) { DexbEngineManager.get(context) }
     val dexbUi by dexbEngine.uiState.collectAsState()
     val wirelessAdbState by WirelessAdbEngine.state.collectAsState()
+
+    if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(onBack = onExit)
 
     // Điện thoại khóa thì desktop bị gỡ khỏi màn rời, nên giữ sáng suốt lúc điều khiển.
     DisposableEffect(view) {

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.model.AdbConnectionState
@@ -237,7 +238,7 @@ class DexbEngineManager private constructor(val appContext: Context) {
                 cancelControlCountdown()
                 _controlRequested.value = false
                 PixdeskWidgets.onDexRunningChanged(appContext, running)
-                if (running) startControlCountdown() else controlOpen = false
+                if (running) startControlCountdown() else dismissControl()
             }
         }
     }
@@ -275,6 +276,29 @@ class DexbEngineManager private constructor(val appContext: Context) {
 
     fun onControlClosed() {
         controlOpen = false
+    }
+
+    private val _controlDismissals = MutableStateFlow(0)
+    /** Tăng mỗi khi mọi giao diện phải rời phần điều khiển: bấm Home hoặc DeX đã dừng. */
+    val controlDismissals: StateFlow<Int> = _controlDismissals.asStateFlow()
+
+    fun dismissControl() {
+        cancelControlCountdown()
+        controlOpen = false
+        _controlRequested.value = false
+        _controlDismissals.update { it + 1 }
+    }
+
+    /** Có giao diện Pixdesk nào đang hiện trên điện thoại hay không. */
+    val isPixdeskVisible: Boolean get() = visibleHosts.isNotEmpty()
+
+    /** TV không hiện desktop: mở lại DeX bằng cách đưa hình còn lại. */
+    fun switchOutputRoute(onDone: (String) -> Unit) {
+        scope.launch {
+            val message = container.dexControllerRepository.switchOutputRoute()
+                .getOrElse { it.message ?: "Không mở lại được DeX." }
+            mainHandler.post { onDone(message) }
+        }
     }
 
     /** Mở phần điều khiển ngay, không chờ đếm ngược. */

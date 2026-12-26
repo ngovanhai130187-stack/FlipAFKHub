@@ -1,6 +1,8 @@
 package com.flipafk.hub.dexb
 
+import android.os.SystemClock
 import android.view.Display
+import android.view.KeyEvent
 import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTask
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTaskAction
@@ -30,7 +32,14 @@ object DexbRemote {
     fun owns(displayId: Int): Boolean =
         session?.let { displayId == it.activeOutputDisplayId || displayId == it.activeVirtualDisplayId } == true
 
-    fun key(keyCode: Int, onDone: ((Boolean) -> Unit)? = null): Boolean = send(onDone) { it.sendKey(keyCode) }
+    /** Lúc gần nhất nút Home được gửi tới desktop, để không nhầm với Home bấm trên điện thoại. */
+    @Volatile var lastHomeSentMs = 0L
+        private set
+
+    fun key(keyCode: Int, onDone: ((Boolean) -> Unit)? = null): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_HOME) lastHomeSentMs = SystemClock.elapsedRealtime()
+        return send(onDone) { it.sendKey(keyCode) }
+    }
 
     fun text(value: String): Boolean = send { it.sendText(value) }
 

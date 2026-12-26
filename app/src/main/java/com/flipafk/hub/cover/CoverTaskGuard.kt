@@ -352,6 +352,12 @@ object CoverTaskGuard {
         }
     }
 
+    /** Có ứng dụng khác đang mở trên màn ngoài hay không; `null` khi chưa có bộ điều khiển để hỏi. */
+    suspend fun isUserAppOnCover(context: Context, coverDisplayId: Int): Boolean? {
+        if (!WirelessAdbEngine.isConnected()) return null
+        return detectTopUserPackageOnCoverAdbSync(coverDisplayId, context.packageName) != null
+    }
+
     private suspend fun resetGeometryIfNeededLocked(coverDisplayId: Int) {
         if (hasCustomGeometryOverride && coverDisplayId != Display.DEFAULT_DISPLAY) {
             withTimeoutOrNull(SHELL_TIMEOUT_MS) {

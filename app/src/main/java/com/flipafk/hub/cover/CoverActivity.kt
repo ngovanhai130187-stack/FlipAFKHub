@@ -337,8 +337,14 @@ class CoverActivity : ComponentActivity() {
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) AccessibilityGuardManager.restoreIfSuspended(this)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        CoverHomeGuard.onUserLeftCover(this)
+    }
+
     override fun onStart() {
         super.onStart()
+        CoverHomeGuard.start(this)
         CoverAppStarter.prepareAllowListAsync(this)
         runCatching { displayManager.registerDisplayListener(displayListener, mainHandler) }
         runCatching {

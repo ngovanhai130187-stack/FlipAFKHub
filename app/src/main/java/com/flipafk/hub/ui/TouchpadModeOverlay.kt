@@ -832,6 +832,7 @@ fun TouchpadModeOverlay(
                         textAlign = TextAlign.Center,
                         lineHeight = 17.sp
                     )
+                    if (dexRunning) OtherOutputButton(dexbEngine)
                 }
             }
 
@@ -1063,6 +1064,7 @@ fun TouchpadModeOverlay(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (dexRunning) {
+                        OtherOutputButton(dexbEngine)
                         DexRunningApps()
                         DexDisplaySizeRow(appSettings) { next ->
                             appRepo.savePixdeskSettings(next)
@@ -1393,6 +1395,26 @@ private fun SamsungTouchpadIconBtn(
             modifier = Modifier.size(17.dp)
         )
     }
+}
+
+/** Android không cho biết TV có thật sự hiện hình hay không, nên để người dùng báo và đổi cách đưa hình. */
+@Composable
+private fun OtherOutputButton(engine: DexbEngineManager) {
+    val context = LocalContext.current
+    Text(
+        text = "TV không hiện DeX? Thử cách khác",
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.White,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF2563EB))
+            .clickable {
+                Toast.makeText(context, "Đang mở lại DeX bằng cách khác…", Toast.LENGTH_SHORT).show()
+                engine.switchOutputRoute { message -> Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+            }
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    )
 }
 
 @Composable

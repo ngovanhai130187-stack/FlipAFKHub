@@ -37,4 +37,20 @@ class OutputFrameTest {
         assertEquals(0f, area.top, 0.01f)
         assertEquals(3840f, area.width, 0.01f)
     }
+
+    @Test
+    fun ownContentIsReadForTheRightDisplay() {
+        val dump = """
+            |    mDisplayId=0
+            |    mHasContent=true
+            |    mDisplayId=7
+            |    mHasContent=false
+            |    mDisplayId=71
+            |    mHasContent=true
+        """.trimMargin()
+        assertEquals(false, DesktopDumps.hasOwnContent(dump, 7))
+        assertEquals(true, DesktopDumps.hasOwnContent(dump, 71))
+        assertEquals(null, DesktopDumps.hasOwnContent(dump, 9))
+        assertEquals(null, DesktopDumps.hasOwnContent("", 7))
+    }
 }

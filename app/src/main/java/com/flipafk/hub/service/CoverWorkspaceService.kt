@@ -256,6 +256,7 @@ class CoverWorkspaceService : Service() {
     override fun onCreate() {
         super.onCreate()
         serviceInstanceRef = WeakReference(this)
+        com.flipafk.hub.cover.CoverHomeGuard.start(this)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         appRepository = AppRepository(applicationContext)
         runCatching { appRepository.loadPixdeskSettings() }

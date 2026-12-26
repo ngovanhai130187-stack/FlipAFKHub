@@ -487,6 +487,12 @@ class MainActivity : ComponentActivity() {
         refreshDisplayAndRouting()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Bấm Home là muốn thoát bàn điều khiển: lần mở sau về trang chính, không kẹt lại ở đó.
+        com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext).dismissControl()
+    }
+
     override fun onResume() {
         super.onResume()
         // Không gọi lại configureCoverWindowEdgeToEdge trên mỗi onResume -> loại bỏ hoàn toàn hiện tượng giật/chớp khung khi mở & thoát app!
