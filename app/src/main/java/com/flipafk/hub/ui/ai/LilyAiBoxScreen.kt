@@ -44,11 +44,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -74,6 +76,8 @@ import com.flipafk.hub.ai.LilyChatMessage
 import com.flipafk.hub.ai.LilyMemoryNote
 import com.flipafk.hub.ai.LilyPersona
 import com.flipafk.hub.ai.VoiceSessionState
+import com.flipafk.hub.voice.VietnameseVoice
+import com.flipafk.hub.voice.VoiceGender
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.ui.pixdesk.AppllamaPalette
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
@@ -164,7 +168,8 @@ fun LilyAiBoxScreen(
     val orbMood = when {
         isListening -> LilyMood.LISTENING
         isProcessingVoice || uiState.isThinking -> LilyMood.THINKING
-        isSpeaking -> LilyMood.SPEAKING
+        // Tắt tự đọc thì Lily vẫn diễn đạt bằng tay trong lúc chữ hiện dần.
+        isSpeaking || uiState.streamingMessageId != null -> LilyMood.SPEAKING
         else -> LilyMood.IDLE
     }
 
@@ -332,35 +337,44 @@ fun LilyAiBoxScreen(
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
                             } else {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(if (isCompactCover) 8.dp else 12.dp),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                LilyBesideMessages(
+                                    mood = orbMood,
+                                    voicing = voiceState.isVoicing,
+                                    inputLevel = voiceRmsLevel,
+                                    isCompactCover = isCompactCover,
+                                    onTalk = { toggleVoiceInput() },
+                                    modifier = Modifier.weight(1f).fillMaxWidth()
                                 ) {
-                                    items(uiState.messages, key = { it.id }) { msg ->
-                                        val isThisSpeaking = isSpeaking && speakingMessageId == msg.id
-                                        val isLastBot = !msg.isUser && msg.id == uiState.messages.lastOrNull { !it.isUser }?.id
-                                        LilyMessageBubble(
-                                            message = msg,
-                                            isCompactCover = isCompactCover,
-                                            isSpeakingThis = isThisSpeaking,
-                                            isWriting = msg.id == uiState.streamingMessageId,
-                                            showRegenerate = isLastBot && !uiState.isAnswering,
-                                            onToggleSpeak = {
-                                                if (isThisSpeaking) stopSpeaking()
-                                                else speakManual(msg.text, msg.id)
-                                            },
-                                            onCopy = { copyToClipboard(msg.text) },
-                                            onRegenerate = {
-                                                stopSpeaking()
-                                                LilyAiBoxEngine.regenerateLastReply(context, quickActions)
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(if (isCompactCover) 8.dp else 12.dp),
+                                        contentPadding = PaddingValues(vertical = 4.dp)
+                                    ) {
+                                        items(uiState.messages, key = { it.id }) { msg ->
+                                            val isThisSpeaking = isSpeaking && speakingMessageId == msg.id
+                                            val isLastBot = !msg.isUser && msg.id == uiState.messages.lastOrNull { !it.isUser }?.id
+                                            LilyMessageBubble(
+                                                message = msg,
+                                                isCompactCover = isCompactCover,
+                                                isSpeakingThis = isThisSpeaking,
+                                                isWriting = msg.id == uiState.streamingMessageId,
+                                                showRegenerate = isLastBot && !uiState.isAnswering,
+                                                onToggleSpeak = {
+                                                    if (isThisSpeaking) stopSpeaking()
+                                                    else speakManual(msg.text, msg.id)
+                                                },
+                                                onCopy = { copyToClipboard(msg.text) },
+                                                onRegenerate = {
+                                                    stopSpeaking()
+                                                    LilyAiBoxEngine.regenerateLastReply(context, quickActions)
+                                                }
+                                            )
+                                        }
+                                        if (uiState.isThinking) {
+                                            item(key = "lily_thinking_wave") {
+                                                LilyThinkingRow(isCompactCover = isCompactCover)
                                             }
-                                        )
-                                    }
-                                    if (uiState.isThinking) {
-                                        item(key = "lily_thinking_wave") {
-                                            LilyThinkingRow(isCompactCover = isCompactCover)
                                         }
                                     }
                                 }
@@ -601,6 +615,48 @@ private fun LilyWelcome(
     }
 }
 
+/** Lily đứng cùng tin nhắn: bên trên khi màn cao, bên trái khi màn ngoài hoặc màn ngang. Đang gõ phím thì nhường chỗ. */
+@Composable
+private fun LilyBesideMessages(
+    mood: LilyMood,
+    voicing: Boolean,
+    inputLevel: Float,
+    isCompactCover: Boolean,
+    onTalk: () -> Unit,
+    modifier: Modifier = Modifier,
+    messages: @Composable () -> Unit
+) {
+    val palette = lilyPalette
+    val isTyping = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val lily: @Composable (Modifier) -> Unit = { place ->
+        Box(
+            place
+                .clip(RoundedCornerShape(22.dp))
+                .background(Brush.verticalGradient(listOf(palette.surfaceRaised, palette.surface)))
+                .clickable(onClickLabel = "Nói với Lily", onClick = onTalk)
+        ) {
+            LilyMoonBackdrop(Modifier.fillMaxSize())
+            LilyCharacter(mood, Modifier.fillMaxSize().padding(top = 6.dp), LilyFraming.HALF, voicing, inputLevel)
+        }
+    }
+    BoxWithConstraints(modifier) {
+        when {
+            isCompactCover || maxWidth > maxHeight -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                lily(Modifier.weight(if (isCompactCover) 0.36f else 0.30f).fillMaxHeight())
+                Box(Modifier.weight(if (isCompactCover) 0.64f else 0.70f)) { messages() }
+            }
+            isTyping || maxHeight < 360.dp -> messages()
+            else -> {
+                val lilyHeight = maxHeight * 0.42f
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    lily(Modifier.fillMaxWidth().height(lilyHeight))
+                    Box(Modifier.weight(1f)) { messages() }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LilyMessageBubble(
     message: LilyChatMessage,
@@ -647,10 +703,10 @@ private fun LilyMessageBubble(
         // Thanh thao tác chỉ hiện khi câu trả lời đã viết xong.
         if (!isWriting) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             LilyMessageAction(if (isSpeakingThis) Icons.Outlined.Stop else Icons.Outlined.VolumeUp, if (isSpeakingThis) "Dừng" else "Nghe", isSpeakingThis, onToggleSpeak)
-            LilyMessageAction(Icons.Outlined.ContentCopy, "Chép", false, onCopy)
-            if (showRegenerate) LilyMessageAction(Icons.Outlined.Refresh, "Thử lại", false, onRegenerate)
+            LilyMessageAction(Icons.Outlined.ContentCopy, "Chép", false, onCopy, iconOnly = isCompactCover)
+            if (showRegenerate) LilyMessageAction(Icons.Outlined.Refresh, "Thử lại", false, onRegenerate, iconOnly = isCompactCover)
             Spacer(Modifier.weight(1f))
-            message.skillTag?.takeIf { it.isNotBlank() }?.let {
+            message.skillTag?.takeIf { it.isNotBlank() && !isCompactCover }?.let {
                 Text(it, fontSize = 11.sp, color = palette.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -658,7 +714,7 @@ private fun LilyMessageBubble(
 }
 
 @Composable
-private fun LilyMessageAction(icon: ImageVector, label: String, highlighted: Boolean, onClick: () -> Unit) {
+private fun LilyMessageAction(icon: ImageVector, label: String, highlighted: Boolean, onClick: () -> Unit, iconOnly: Boolean = false) {
     val palette = lilyPalette
     val ink = if (highlighted) palette.accentInk else palette.labelSecondary
     Row(
@@ -670,8 +726,8 @@ private fun LilyMessageAction(icon: ImageVector, label: String, highlighted: Boo
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(14.dp))
-        Text(text = label, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = ink)
+        Icon(icon, contentDescription = label.takeIf { iconOnly }, tint = ink, modifier = Modifier.size(if (iconOnly) 16.dp else 14.dp))
+        if (!iconOnly) Text(text = label, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = ink, maxLines = 1)
     }
 }
 
@@ -890,6 +946,11 @@ private fun LilySettings(
                         LilyChoice(label, kotlin.math.abs(draft.voiceSpeechRate - rate) < 0.05f, Modifier.weight(1f)) { draft = draft.copy(voiceSpeechRate = rate) }
                     }
                 }
+                LilyVoicePicker(draft.voiceSpeechRate)
+            }
+
+            LilySettingsGroup("Nhân vật") {
+                LilySwitchRow("Lily cử động khi trò chuyện", draft.animateCharacter) { draft = draft.copy(animateCharacter = it) }
             }
 
             LilySettingsGroup("Lily ghi nhớ về bạn") {
@@ -1003,6 +1064,33 @@ private fun LilyChoice(text: String, selected: Boolean, modifier: Modifier = Mod
         contentAlignment = Alignment.Center
     ) {
         Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (selected) palette.accentInk else palette.labelSecondary, maxLines = 1)
+    }
+}
+
+/** Chạm vào một giọng là chọn và nghe thử ngay. Máy chưa có giọng nữ thì hiện lối tải. */
+@Composable
+private fun LilyVoicePicker(speechRate: Float) {
+    val palette = lilyPalette
+    val context = LocalContext.current
+    val ready = AlilyVoiceController.state.collectAsState().value.ttsReady
+    val options = remember(ready) { AlilyVoiceController.voiceOptions() }
+    var selected by remember(ready) { mutableStateOf(AlilyVoiceController.currentVoiceId(context)) }
+    if (options.isNotEmpty()) {
+        Text("Chạm để nghe thử và chọn giọng của Lily", fontSize = 12.5.sp, color = palette.labelTertiary)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { option ->
+                LilyChoice(option.label, option.id == selected) {
+                    selected = option.id
+                    AlilyVoiceController.chooseVoice(context, option.id, speechRate)
+                }
+            }
+        }
+    }
+    if (ready && options.none { it.gender == VoiceGender.FEMALE }) {
+        Text("Máy chưa có giọng nữ tiếng Việt. Tải về rồi mở lại Lily để dùng.", fontSize = 12.5.sp, lineHeight = 17.sp, color = palette.labelTertiary)
+        LilyWideButton("Tải giọng nữ", Modifier.fillMaxWidth(), primary = false) {
+            if (!VietnameseVoice.openVoiceDownload(context)) Toast.makeText(context, "Mở Cài đặt máy, tìm “Chuyển văn bản thành giọng nói”", Toast.LENGTH_LONG).show()
+        }
     }
 }
 

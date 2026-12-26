@@ -56,6 +56,21 @@ class AlilyVoiceStateMachineTest {
     }
 
     @Test
+    fun nextUtterance_isReportedUntilTheEngineStartsAndFinishesIt() {
+        val sm = AlilyVoiceStateMachine()
+        val reply = sm.openReply(messageId = "msg-1")
+        val first = sm.addReplyPart(reply, "Câu một.")!!
+        val second = sm.addReplyPart(reply, "Câu hai.")!!
+        assertEquals(first, sm.nextUtterance())
+        assertFalse(sm.isStarted(first))
+        sm.onTtsStart(first)
+        assertTrue(sm.isStarted(first))
+        sm.onTtsFinished(first)
+        assertEquals(second, sm.nextUtterance())
+        assertFalse(sm.isStarted(second))
+    }
+
+    @Test
     fun samsungDoubleOnResults_isBlockedByAtomicFlag() {
         val sm = AlilyVoiceStateMachine()
         val (sessionId, delivered) = sm.beginListening()
