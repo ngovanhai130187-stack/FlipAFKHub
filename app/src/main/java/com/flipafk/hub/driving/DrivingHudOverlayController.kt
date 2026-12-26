@@ -72,6 +72,8 @@ object DrivingHudOverlayController {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
+    /** Màn lái xe của Pixdesk đang hiện: ẩn thanh nổi và để màn đó tự đọc cảnh báo. */
+    @Volatile private var hidden = false
     @Volatile private var currentSpeedKmh = 0
     @Volatile private var fallbackLimitKmh = 60
     @Volatile private var voiceEnabled = true
@@ -112,6 +114,12 @@ object DrivingHudOverlayController {
             _isRunning.value = true
         }
         return true
+    }
+
+    fun setHidden(hide: Boolean) {
+        if (hidden == hide) return
+        hidden = hide
+        mainHandler.post { hudView?.visibility = if (hidden) View.GONE else View.VISIBLE }
     }
 
     fun updateVehicleType(vehicleType: DrivingVehicleType) {
@@ -178,7 +186,7 @@ object DrivingHudOverlayController {
     }
 
     private fun speak(text: String, isCritical: Boolean = false) {
-        if (!voiceEnabled || !ttsReady || text.isBlank() || DrivingCopilot.isActive) return
+        if (hidden || !voiceEnabled || !ttsReady || text.isBlank() || DrivingCopilot.isActive) return
         val now = System.currentTimeMillis()
         val minGap = if (isCritical) 3_500L else 7_000L
         if (now - lastAnyVoiceSpokenMs < minGap) return
@@ -303,7 +311,7 @@ object DrivingHudOverlayController {
                     TrafficHazardType.NO_UTURN, TrafficHazardType.STOP_SIGN -> "⛔"
                     else -> "⚠"
                 }
-                alertTitleText?.text = "$iconPrefix ${prox.type.badgeCode} · Còn ${prox.distanceMeters}m"
+                alertTitleText?.text = "$iconPrefix Còn ${prox.distanceMeters} m"
                 alertTitleText?.setTextColor(
                     Color.parseColor(if (isUrgentNear) "#FF453A" else if (prox.distanceMeters <= 100) "#FF9F0A" else "#FFD60A")
                 )
@@ -336,7 +344,7 @@ object DrivingHudOverlayController {
                 alertSubText?.text = light.name
             }
             sign != null && sign.distanceMeters <= 200 -> {
-                alertTitleText?.text = "⚠ ${sign.type.badgeCode} · ${sign.distanceMeters}m"
+                alertTitleText?.text = "⚠ Biển báo · ${sign.distanceMeters} m"
                 alertTitleText?.setTextColor(Color.parseColor("#FACC15"))
                 alertSubText?.text = sign.name
             }
@@ -530,6 +538,7 @@ object DrivingHudOverlayController {
         }
 
         runCatching {
+            root.visibility = if (hidden) View.GONE else View.VISIBLE
             manager.addView(root, lp)
             hudView = root
             hudLp = lp

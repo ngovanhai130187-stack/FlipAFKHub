@@ -28,8 +28,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
@@ -48,9 +51,11 @@ import com.flipafk.hub.driving.RoadWay
 import com.flipafk.hub.driving.TrafficHazardPoint
 import com.flipafk.hub.driving.TrafficHazardType
 import com.flipafk.hub.driving.TrafficRadarSnapshot
+import com.flipafk.hub.driving.angleBetween
 import com.flipafk.hub.driving.normalizeDegrees
 import com.flipafk.hub.driving.pointAlong
 import com.flipafk.hub.driving.projectOnto
+import com.flipafk.hub.driving.roundCorners
 import com.flipafk.hub.model.DrivingVehicleType
 import kotlin.math.abs
 import kotlin.math.cos
@@ -58,23 +63,24 @@ import kotlin.math.min
 import kotlin.math.sin
 
 private class SceneColors(
-    val sky: Color, val haze: Color, val ground: Color,
-    val road: Color, val mainRoad: Color, val edge: Color, val marking: Color,
-    val roof: Color, val wallLight: Color, val wallDark: Color
+    val sky: Color, val haze: Color, val ground: Color, val groundFar: Color,
+    val road: Color, val mainRoad: Color, val curb: Color, val marking: Color,
+    val roof: Color, val wallLight: Color, val wallDark: Color, val window: Color
 )
 
 private val NightScene = SceneColors(
-    sky = Color(0xFF0B1428), haze = Color(0xFF1C2B48), ground = Color(0xFF101A2C),
-    road = Color(0xFF34425C), mainRoad = Color(0xFF43536F), edge = Color(0xFF6B7D9C), marking = Color(0xFFD6DEEB),
-    roof = Color(0xFF26344F), wallLight = Color(0xFF1F2B43), wallDark = Color(0xFF182238)
+    sky = Color(0xFF0B1226), haze = Color(0xFF2A3A5E), ground = Color(0xFF131C2E), groundFar = Color(0xFF1C2842),
+    road = Color(0xFF364259), mainRoad = Color(0xFF414F69), curb = Color(0xFF222E45), marking = Color(0xFFC9D3E4),
+    roof = Color(0xFF33425F), wallLight = Color(0xFF2A3753), wallDark = Color(0xFF202B43), window = Color(0x26FFD9A0)
 )
 private val DayScene = SceneColors(
-    sky = Color(0xFF8EC5F4), haze = Color(0xFFDDEBF7), ground = Color(0xFFE4EADF),
-    road = Color(0xFF8D98A8), mainRoad = Color(0xFF768296), edge = Color(0xFFFFFFFF), marking = Color(0xFFFFFFFF),
-    roof = Color(0xFFF8F6F1), wallLight = Color(0xFFE2DDD3), wallDark = Color(0xFFCCC6BA)
+    sky = Color(0xFF7DB9EE), haze = Color(0xFFE6F0F8), ground = Color(0xFFDDE6D5), groundFar = Color(0xFFE8EEE6),
+    road = Color(0xFF9AA4B2), mainRoad = Color(0xFF858F9F), curb = Color(0xFFF3F2EC), marking = Color(0xFFFFFFFF),
+    roof = Color(0xFFFBF8F2), wallLight = Color(0xFFEAE4D9), wallDark = Color(0xFFD8D0C3), window = Color(0x22607890)
 )
-private val RouteBlue = Color(0xFF2F7DF6)
-private val JunctionAmber = Color(0xFFF59E0B)
+private val RouteBlue = Color(0xFF3B82F6)
+private val RouteEdge = Color(0xFF1D4ED8)
+private val JunctionAmber = Color(0xFFFBBF24)
 
 /** Vị trí và hướng xe trên mặt đất, dùng làm gốc cho máy quay đặt phía sau xe. */
 private class Pose(val at: GroundPoint, val heading: Float)
@@ -83,11 +89,19 @@ private class Pose(val at: GroundPoint, val heading: Float)
 private class SceneCamera(private val pose: Pose, size: Size, topInset: Float) {
     private val headingSin = sin(Math.toRadians(pose.heading.toDouble())).toFloat()
     private val headingCos = cos(Math.toRadians(pose.heading.toDouble())).toFloat()
-    private val focal = minOf(size.height * 1.1f, size.width * 1.35f, (size.height * 0.8f - topInset) / (CAR_DROP + PITCH_SIN / PITCH_COS)).coerceAtLeast(1f)
+    // Khung dọc thì máy quay lên cao và cúi nhiều hơn, để mặt đường lấp đầy khung thay vì bầu trời.
+    private val upright = size.height > size.width * 1.2f
+    private val height = if (upright) 30f else 17f
+    private val pitch = Math.toRadians(if (upright) 28.0 else 15.0)
+    private val pitchSin = sin(pitch).toFloat()
+    private val pitchCos = cos(pitch).toFloat()
+    /** Tỷ lệ độ sâu của xe so với trục nhìn, để xe luôn nằm ở 80% chiều cao khung. */
+    private val carDrop = (height * pitchCos - BACK * pitchSin) / (BACK * pitchCos + height * pitchSin)
+    private val focal = minOf(size.height * 1.1f, size.width * 1.45f, (size.height * 0.8f - topInset) / (carDrop + pitchSin / pitchCos)).coerceAtLeast(1f)
     private val centerX = size.width / 2f
-    private val centerY = size.height * 0.8f - focal * CAR_DROP
+    private val centerY = size.height * 0.8f - focal * carDrop
 
-    val horizonY = centerY - focal * PITCH_SIN / PITCH_COS
+    val horizonY = centerY - focal * pitchSin / pitchCos
 
     /** x sang phải xe, y về phía trước xe. */
     fun local(p: GroundPoint): GroundPoint {
@@ -96,11 +110,11 @@ private class SceneCamera(private val pose: Pose, size: Size, topInset: Float) {
         return GroundPoint(dx * headingCos - dy * headingSin, dx * headingSin + dy * headingCos)
     }
 
-    fun depth(local: GroundPoint, z: Float = 0f): Float = (local.y + BACK) * PITCH_COS - (z - HEIGHT) * PITCH_SIN
+    fun depth(local: GroundPoint, z: Float = 0f): Float = (local.y + BACK) * pitchCos - (z - height) * pitchSin
 
     fun project(local: GroundPoint, z: Float = 0f): Offset {
         val d = depth(local, z).coerceAtLeast(NEAR * 0.5f)
-        val up = (local.y + BACK) * PITCH_SIN + (z - HEIGHT) * PITCH_COS
+        val up = (local.y + BACK) * pitchSin + (z - height) * pitchCos
         return Offset(centerX + focal * local.x / d, centerY - focal * up / d)
     }
 
@@ -108,12 +122,7 @@ private class SceneCamera(private val pose: Pose, size: Size, topInset: Float) {
 
     companion object {
         const val BACK = 30f
-        const val HEIGHT = 17f
         const val NEAR = 4f
-        const val PITCH_SIN = 0.2588f
-        const val PITCH_COS = 0.9659f
-        /** Tỷ lệ độ sâu của xe so với trục nhìn, để xe luôn nằm ở 80% chiều cao khung. */
-        const val CAR_DROP = (HEIGHT * PITCH_COS - BACK * PITCH_SIN) / (BACK * PITCH_COS + HEIGHT * PITCH_SIN)
         const val FAR = 480f
     }
 }
@@ -129,6 +138,7 @@ internal fun RoadScene3d(
     roadMap: RoadMap?,
     vehicle: DrivingVehicleType,
     night: Boolean,
+    speedKmh: Int,
     modifier: Modifier = Modifier,
     /** Phần trên bị bảng chỉ đường che, nên đường chân trời phải nằm thấp hơn. */
     topInset: Dp = 0.dp
@@ -141,17 +151,23 @@ internal fun RoadScene3d(
     val route = if (nav.isRouteActive) nav.routePolyline else emptyList()
     val heading = if (nav.isRouteActive || nav.isDemoSimulating || radar.headingDegrees == 0f) nav.currentHeadingDeg else radar.headingDegrees
     val ahead = remember(map, nav.currentLat, nav.currentLon, heading, route) { map.ahead(nav.currentLat, nav.currentLon, heading, route) }
-    val target = remember(map, ahead, nav.currentLat, nav.currentLon, heading) {
+    val target = remember(map, ahead, nav.currentLat, nav.currentLon, heading, speedKmh < 3) {
         val raw = map.toGround(nav.currentLat, nav.currentLon)
         val path = ahead?.path
         // Kéo xe về đúng tim đường khi GPS chỉ lệch ít.
-        if (path != null && path[0].distanceTo(raw) < 20f) {
+        val following = route.size >= 2
+        if (path != null && path[0].distanceTo(raw) < if (following) 32f else 20f) {
             val toward = pointAlong(path, 12f) ?: path[1]
-            Pose(pointAlong(path, 0f, if (ahead.way?.oneWay == false) ahead.way.widthMeters / 4f else 0f) ?: path[0], path[0].bearingTo(toward))
+            Pose(pointAlong(path, 0f, if (!following && ahead.way?.oneWay == false) ahead.way.widthMeters / 4f else 0f) ?: path[0], path[0].bearingTo(toward))
+        } else if (path != null && following && speedKmh < 3) {
+            // Xe chưa chạy nên chưa biết hướng: quay về phía tuyến để thấy ngay đường phải đi.
+            Pose(raw, raw.bearingTo(pointAlong(path, 12f) ?: path[1]))
         } else Pose(raw, heading)
     }
     val pose by rememberSmoothPose(map, target)
+    val roads = remember(map) { map.ways.map(::SceneRoad) }
     val routeGround = remember(map, route) { route.map { map.toGround(it.lat, it.lon) } }
+    val routeNear = remember(routeGround, ahead) { nearbyRoute(routeGround, ahead) }
     val markers = remember(map, ahead, radar.upcomingAlerts, radar.nearbyPoints) { placeMarkers(map, ahead, radar) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
 
@@ -159,8 +175,8 @@ internal fun RoadScene3d(
         Canvas(Modifier.fillMaxSize()) {
             val camera = SceneCamera(pose, this.size, topInset.toPx())
             drawSkyAndGround(camera, colors)
-            drawRoads(camera, map, ahead, colors)
-            drawRoute(camera, pose, routeGround, ahead, nav.isRouteActive)
+            drawRoads(camera, pose, roads, routeNear, colors)
+            drawRoute(camera, pose, routeNear)
             drawJunctions(camera, ahead)
             drawBuildings(camera, map, colors)
             drawRect(
@@ -168,7 +184,8 @@ internal fun RoadScene3d(
                 Offset(0f, camera.horizonY - 1f), Size(this.size.width, this.size.height * 0.13f)
             )
             markers.sortedByDescending { camera.local(it.at).y }.forEach { drawPole(camera, it) }
-            drawVehicle(camera, vehicle)
+            val spot = GroundPoint(0f, 0f)
+            drawVehicleFromBehind(vehicle, camera.project(spot), camera.pixelsPerMeter(spot))
         }
         if (viewport != IntSize.Zero) markers.filter { it.point.type != TrafficHazardType.TRAFFIC_LIGHT }.forEach { marker ->
             key(marker.point.id) {
@@ -186,11 +203,14 @@ internal fun RoadScene3d(
                         translationY = foot.y - SIGN_DP.toPx() + 2f
                         alpha = if (local.y < -4f || local.y > MARKER_FAR) 0f else 1f
                     }
-                ) { VnRoadSignGraphic(visual, badge, SIGN_DP) }
+                ) { VnRoadSignGraphic(visual, badge, SIGN_DP, junctionExits = marker.point.junctionExits) }
             }
         }
         // Tên đường cắt ngang ngay tại giao lộ sắp tới.
-        ahead?.junctions?.filter { it.isImportant && it.distanceMeters in 15..260 }?.take(1)?.forEach { next ->
+        // Bảng chỉ đường hoặc thẻ cảnh báo đang nói về chính giao lộ này thì không ghi thêm lần nữa.
+        ahead?.junctions?.firstOrNull { it.isImportant && it.distanceMeters in 15..260 }?.takeUnless { next ->
+            radar.activeProximityAlert?.id == next.junction.id || nav.turnsAt(next.distanceMeters)
+        }?.let { next ->
             key(next.junction.id) {
                 Text(
                     listOf(next.junction.label, next.crossRoadName).filter { it.isNotBlank() }.joinToString(" · "),
@@ -199,8 +219,8 @@ internal fun RoadScene3d(
                         val at = camera.project(camera.local(next.junction.center), 12f)
                         translationX = (at.x - size.width / 2f).coerceIn(8f, (viewport.width - size.width - 8f).coerceAtLeast(8f))
                         translationY = (at.y - size.height).coerceAtLeast(topInset.toPx() - 24.dp.toPx()).coerceAtLeast(0f)
-                    }.clip(RoundedCornerShape(12.dp)).background(Color(0xE60F172A)).padding(horizontal = 12.dp, vertical = 6.dp),
-                    fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1
+                    }.clip(RoundedCornerShape(50)).background(Color(0xCC0F172A)).padding(horizontal = 14.dp, vertical = 6.dp),
+                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1
                 )
             }
         }
@@ -212,6 +232,10 @@ internal fun RoadScene3d(
         )
     }
 }
+
+/** Lần rẽ sắp tới nằm ngay tại giao lộ cách xe [junctionMeters] mét. */
+internal fun DrivingNavigationSnapshot.turnsAt(junctionMeters: Int): Boolean =
+    isRouteActive && nextStep != null && abs(distanceToNextManeuverMeters - junctionMeters) <= 40
 
 /** GPS chỉ báo mỗi giây một lần, nên cho xe trượt dần tới vị trí mới. Nhảy xa thì đặt thẳng. */
 @Composable
@@ -264,7 +288,8 @@ private fun placeMarkers(map: RoadMap, ahead: RoadAhead?, radar: TrafficRadarSna
 
 private fun DrawScope.drawSkyAndGround(camera: SceneCamera, colors: SceneColors) {
     drawRect(Brush.verticalGradient(listOf(colors.sky, colors.haze), 0f, camera.horizonY.coerceAtLeast(1f)))
-    drawRect(colors.ground, Offset(0f, camera.horizonY), Size(size.width, size.height - camera.horizonY))
+    val far = camera.horizonY.coerceAtLeast(0f)
+    drawRect(Brush.verticalGradient(listOf(colors.groundFar, colors.ground), far, far + (size.height - far) * 0.5f), Offset(0f, camera.horizonY), Size(size.width, size.height - camera.horizonY))
 }
 
 /** Dải mặt đường nối các điểm; mọi mảnh cùng chiều quay để gộp chung một [Path] mà không bị thủng. */
@@ -279,11 +304,24 @@ private fun Path.addStrip(camera: SceneCamera, points: List<GroundPoint>, halfWi
         val nx = -(b.y - a.y) / length * halfWidth
         val ny = (b.x - a.x) / length * halfWidth
         addGround(camera, listOf(GroundPoint(a.x + nx, a.y + ny), GroundPoint(b.x + nx, b.y + ny), GroundPoint(b.x - nx, b.y - ny), GroundPoint(a.x - nx, a.y - ny)))
-        if (i > 0 && halfWidth > 1f && a.y in -20f..220f) addGround(camera, disc(a, halfWidth))
+        val turn = if (i == 0) 180f else angleBetween(local[i - 1].bearingTo(a), a.bearingTo(b))
+        if (halfWidth > 1f && a.y in -25f..220f) {
+            if (turn > 20f) addGround(camera, disc(a, halfWidth))
+            else if (turn > 0.2f) {
+                // Hai mảnh tam giác nhỏ là đủ lấp khe hở ở khúc cong nhẹ.
+                val p = local[i - 1]
+                val before = p.distanceTo(a).coerceAtLeast(0.01f)
+                val mx = -(a.y - p.y) / before * halfWidth
+                val my = (a.x - p.x) / before * halfWidth
+                addGround(camera, listOf(a, GroundPoint(a.x + nx, a.y + ny), GroundPoint(a.x + mx, a.y + my)))
+                addGround(camera, listOf(a, GroundPoint(a.x - nx, a.y - ny), GroundPoint(a.x - mx, a.y - my)))
+            }
+        }
+        if (halfWidth > 1f && i == local.lastIndex - 1 && b.y in -25f..220f) addGround(camera, disc(b, halfWidth))
     }
 }
 
-private fun disc(center: GroundPoint, radius: Float, corners: Int = 12): List<GroundPoint> = List(corners) {
+private fun disc(center: GroundPoint, radius: Float, corners: Int = 24): List<GroundPoint> = List(corners) {
     val angle = -2.0 * Math.PI * it / corners
     GroundPoint(center.x + (cos(angle) * radius).toFloat(), center.y + (sin(angle) * radius).toFloat())
 }
@@ -314,21 +352,50 @@ private fun Path.addPolygon(points: List<Offset>) {
     close()
 }
 
-private fun DrawScope.drawRoads(camera: SceneCamera, map: RoadMap, ahead: RoadAhead?, colors: SceneColors) {
-    val edges = Path()
+/** Đường đã bo góc sẵn, kèm vùng bao để bỏ qua nhanh những con đường ở xa. */
+private class SceneRoad(val way: RoadWay) {
+    val points = roundCorners(way.points, 6f)
+    private val center = GroundPoint(points.map { it.x }.average().toFloat(), points.map { it.y }.average().toFloat())
+    private val radius = points.maxOf { it.distanceTo(center) }
+    fun isNear(p: GroundPoint) = center.distanceTo(p) - radius < SceneCamera.FAR
+}
+
+/** Tuyến đường quanh xe, gồm cả một đoạn ngắn đã đi qua để mặt đường không bị cụt ngay sau xe. */
+private fun nearbyRoute(route: List<GroundPoint>, ahead: RoadAhead?): List<GroundPoint> {
+    if (route.size < 2) return emptyList()
+    val path = ahead?.path ?: route
+    val at = projectOnto(route, path[0]) ?: return path
+    val behind = mutableListOf<GroundPoint>()
+    var length = 0f
+    var last = path[0]
+    for (i in at.segment downTo 0) {
+        length += route[i].distanceTo(last)
+        last = route[i]
+        if (length > 0.5f) behind.add(0, last)
+        if (length > 60f) break
+    }
+    return roundCorners(behind + path, 9f)
+}
+
+private fun DrawScope.drawRoads(camera: SceneCamera, pose: Pose, roads: List<SceneRoad>, route: List<GroundPoint>, colors: SceneColors) {
+    val near = roads.filter { it.isNear(pose.at) }
+    val curbs = Path()
     val small = Path()
     val main = Path()
-    map.ways.forEach { way ->
-        edges.addStrip(camera, way.points, way.widthMeters / 2f + 0.5f)
-        (if (way.roadClass.rank >= RoadClass.TERTIARY.rank) main else small).addStrip(camera, way.points, way.widthMeters / 2f)
+    near.forEach { road ->
+        curbs.addStrip(camera, road.points, road.way.widthMeters / 2f + 1.3f)
+        (if (road.way.roadClass.rank >= RoadClass.TERTIARY.rank) main else small).addStrip(camera, road.points, road.way.widthMeters / 2f)
     }
-    drawPath(edges, colors.edge)
+    // Tuyến có thể đi qua hẻm mà bản đồ vùng này chưa tải, nên dưới tuyến luôn có mặt đường.
+    curbs.addStrip(camera, route, ROUTE_ROAD_HALF + 1.3f)
+    small.addStrip(camera, route, ROUTE_ROAD_HALF)
+    drawPath(curbs, colors.curb)
     drawPath(small, colors.road)
     drawPath(main, colors.mainRoad)
 
     val markings = Path()
-    map.ways.filter { it.lanes >= 2 && !it.roundabout }.forEach { markings.addDashes(camera, it) }
-    drawPath(markings, colors.marking.copy(alpha = 0.85f))
+    near.filter { it.way.lanes >= 2 && !it.way.roundabout }.forEach { markings.addDashes(camera, it.way) }
+    drawPath(markings, colors.marking.copy(alpha = 0.6f))
 }
 
 private fun Path.addDashes(camera: SceneCamera, way: RoadWay) {
@@ -348,18 +415,43 @@ private fun Path.addDashes(camera: SceneCamera, way: RoadWay) {
     }
 }
 
-private fun DrawScope.drawRoute(camera: SceneCamera, pose: Pose, route: List<GroundPoint>, ahead: RoadAhead?, active: Boolean) {
-    if (!active || route.size < 2) return
-    val path = ahead?.path ?: route
-    val strip = Path()
-    strip.addStrip(camera, listOf(pose.at) + path.drop(1), 2.1f)
-    drawPath(strip, RouteBlue)
+private fun DrawScope.drawRoute(camera: SceneCamera, pose: Pose, route: List<GroundPoint>) {
+    val at = projectOnto(route, pose.at) ?: return
+    val rest = listOf(at.point) + route.drop(at.segment + 1).dropWhile { it.distanceTo(at.point) < 0.3f }
+    // Xe chưa ở trên tuyến: chấm tròn dẫn từ xe ra tới đường, vì đoạn này không có trong lộ trình.
+    if (at.offset > 4f) {
+        val dots = Path()
+        val count = (at.offset / 3.5f).toInt()
+        for (i in 1 until count) {
+            val t = i / count.toFloat()
+            dots.addGround(camera, disc(camera.local(GroundPoint(pose.at.x + (at.point.x - pose.at.x) * t, pose.at.y + (at.point.y - pose.at.y) * t)), 0.7f))
+        }
+        drawPath(dots, RouteBlue)
+    }
+    drawPath(Path().apply { addStrip(camera, rest, 1.65f) }, RouteEdge)
+    val lit = Brush.verticalGradient(listOf(Color(0xFF7DB4FF), RouteBlue), camera.horizonY.coerceAtLeast(0f), size.height)
+    drawPath(Path().apply { addStrip(camera, rest, 1.3f) }, lit)
+
+    val arrows = Path()
+    var along = 14f
+    while (along < 130f) {
+        val tip = pointAlong(rest, along + 1.5f) ?: break
+        val left = pointAlong(rest, along, -0.8f) ?: break
+        val right = pointAlong(rest, along, 0.8f) ?: break
+        val notch = pointAlong(rest, along + 0.6f) ?: break
+        arrows.addGround(camera, listOf(tip, right, notch).map(camera::local))
+        arrows.addGround(camera, listOf(tip, notch, left).map(camera::local))
+        along += 12f
+    }
+    drawPath(arrows, Color.White.copy(alpha = 0.75f))
 }
 
 private fun DrawScope.drawJunctions(camera: SceneCamera, ahead: RoadAhead?) {
     ahead?.junctions?.filter { it.isImportant && it.distanceMeters <= 260 }?.take(2)?.forEach { next ->
-        val area = Path().apply { addGround(camera, disc(camera.local(next.junction.center), 12f, 28)) }
-        drawPath(area, JunctionAmber.copy(alpha = 0.5f))
+        val center = camera.local(next.junction.center)
+        listOf(13f to 0.10f, 10.5f to 0.14f, 8f to 0.18f).forEach { (radius, alpha) ->
+            drawPath(Path().apply { addGround(camera, disc(center, radius, 36)) }, JunctionAmber.copy(alpha = alpha))
+        }
     }
 }
 
@@ -374,17 +466,43 @@ private fun DrawScope.drawBuildings(camera: SceneCamera, map: RoadMap, colors: S
 
 private fun DrawScope.drawBuilding(camera: SceneCamera, building: Building, base: List<GroundPoint>, distance: Float, colors: SceneColors) {
     val height = building.heightMeters.coerceIn(3f, 24f)
-    val fade = ((distance - 120f) / 140f).coerceIn(0f, 1f)
-    val light = Path()
-    val dark = Path()
-    base.forEachIndexed { i, a ->
-        val b = base[(i + 1) % base.size]
-        val wall = if (abs(b.x - a.x) > abs(b.y - a.y)) light else dark
-        wall.addPolygon(listOf(camera.project(a), camera.project(b), camera.project(b, height), camera.project(a, height)))
+    val fade = ((distance - 90f) / 170f).coerceIn(0f, 1f)
+    val roof = base.map { camera.project(it, height) }
+    val feet = base.map { camera.project(it) }
+    val top = roof.minOf { it.y }
+    val bottom = feet.maxOf { it.y }
+    var turn = 0f
+    base.forEachIndexed { i, p -> base[(i + 1) % base.size].let { turn += p.x * it.y - it.x * p.y } }
+    // Tường tối dần xuống chân cho có khối; chỉ vẽ mặt tường quay về phía máy quay.
+    fun wallBrush(color: Color) = lerp(color, colors.haze, fade).let { Brush.verticalGradient(listOf(lerp(it, colors.roof, 0.35f), lerp(it, colors.ground, 0.35f)), top, bottom) }
+    val light = wallBrush(colors.wallLight)
+    val dark = wallBrush(colors.wallDark)
+    val windows = Path()
+    base.indices.sortedByDescending { base[it].y + base[(it + 1) % base.size].y }.forEach { i ->
+        val k = (i + 1) % base.size
+        val a = base[i]
+        val b = base[k]
+        val side = (a.x * (b.y - a.y) - (a.y + SceneCamera.BACK) * (b.x - a.x)) * if (turn > 0f) 1f else -1f
+        if (side >= 0f) return@forEach
+        val facesUs = abs(b.x - a.x) > abs(b.y - a.y)
+        drawPath(Path().apply { addPolygon(listOf(feet[i], feet[k], roof[k], roof[i])) }, if (facesUs) light else dark)
+        if (distance < 110f) windows.addWindows(camera, a, b, height)
     }
-    drawPath(dark, lerp(colors.wallDark, colors.haze, fade))
-    drawPath(light, lerp(colors.wallLight, colors.haze, fade))
-    drawPath(Path().apply { addPolygon(base.map { camera.project(it, height) }) }, lerp(colors.roof, colors.haze, fade))
+    drawPath(windows, colors.window.copy(alpha = colors.window.alpha * (1f - distance / 110f).coerceAtLeast(0f)))
+    val roofPath = Path().apply { addPolygon(roof) }
+    drawPath(roofPath, lerp(colors.roof, colors.haze, fade))
+    drawPath(roofPath, Color.White.copy(alpha = 0.10f * (1f - fade)), style = Stroke(1.5f, join = StrokeJoin.Round))
+}
+
+/** Hàng cửa sổ mờ cho mặt tường, chỉ để nhà bớt trơ; không phải số cửa thật. */
+private fun Path.addWindows(camera: SceneCamera, a: GroundPoint, b: GroundPoint, height: Float) {
+    val columns = (a.distanceTo(b) / 3.2f).toInt().coerceAtMost(8)
+    val floors = (height / 3.3f).toInt().coerceAtMost(6)
+    for (column in 0 until columns) for (floor in 0 until floors) {
+        fun at(u: Float) = ((column + u) / columns).let { GroundPoint(a.x + (b.x - a.x) * it, a.y + (b.y - a.y) * it) }
+        val low = floor * (height / floors) + 1f
+        addPolygon(listOf(camera.project(at(0.28f), low), camera.project(at(0.72f), low), camera.project(at(0.72f), low + 1.5f), camera.project(at(0.28f), low + 1.5f)))
+    }
 }
 
 private fun DrawScope.drawPole(camera: SceneCamera, marker: SceneMarker) {
@@ -395,7 +513,7 @@ private fun DrawScope.drawPole(camera: SceneCamera, marker: SceneMarker) {
     if (marker.point.type == TrafficHazardType.PEDESTRIAN_CROSSING && marker.pathHeading != null) drawCrosswalk(camera, marker)
     val isLight = marker.point.type == TrafficHazardType.TRAFFIC_LIGHT
     val top = camera.project(local, if (isLight) 5.2f else SIGN_POLE_METERS)
-    drawLine(Color(0xFF94A3B8), foot, top, strokeWidth = (unit * 0.28f).coerceIn(1.5f, 9f))
+    drawLine(Color(0xFF94A3B8), foot, top, strokeWidth = (unit * 0.24f).coerceIn(1.5f, 8f), cap = StrokeCap.Round)
     if (!isLight) return
     val boxWidth = (unit * 2.1f).coerceIn(9f, 60f)
     val boxHeight = boxWidth * 2.5f
@@ -421,92 +539,11 @@ private fun DrawScope.drawCrosswalk(camera: SceneCamera, marker: SceneMarker) {
     drawPath(stripes, Color.White.copy(alpha = 0.9f))
 }
 
-// region Xe nhìn từ phía sau
-
-private fun DrawScope.drawVehicle(camera: SceneCamera, vehicle: DrivingVehicleType) {
-    val shadowHalf = if (vehicle == DrivingVehicleType.MOTORBIKE) 1.1f else 2.7f
-    val shadow = Path().apply { addGround(camera, disc(GroundPoint(0f, 0f), 1f, 28).map { GroundPoint(it.x * shadowHalf, it.y * 5f) }) }
-    drawPath(shadow, Color.Black.copy(alpha = 0.28f))
-    when (vehicle) {
-        DrivingVehicleType.ARROW -> drawArrow(camera)
-        DrivingVehicleType.MOTORBIKE -> drawMotorbike(camera)
-        DrivingVehicleType.TRUCK -> {
-            drawWheels(camera, 2.2f, -4.4f)
-            drawBlock(camera, 2.2f, -4.6f, 4.8f, 0.7f, 1.5f, Color(0xFF334155))
-            drawBlock(camera, 2.2f, 2.6f, 4.8f, 1.5f, 5f, Color(0xFF2563EB))
-            drawBlock(camera, 2.3f, -4.8f, 2.4f, 1.4f, 6.2f, Color(0xFFF1F5F9))
-            drawTailLights(camera, 2.2f, -4.8f, 0.9f, 1.4f)
-        }
-        else -> {
-            val tall = vehicle == DrivingVehicleType.SUV
-            val roof = if (tall) 3.7f else 3.1f
-            drawWheels(camera, 1.95f, -3.9f)
-            drawBlock(camera, 1.95f, -4f, 4f, 0.5f, if (tall) 2.1f else 1.8f, Color(0xFF2563EB), taper = 0.94f)
-            drawBlock(camera, 1.75f, -3f, 1.7f, if (tall) 2.1f else 1.8f, roof, Color(0xFF1E3A5F), taper = 0.74f, topColor = Color(0xFF3B82F6))
-            drawTailLights(camera, 1.95f, -4f, 1.15f, 1.6f)
-            drawPlate(camera, -4f, 0.75f)
-        }
-    }
-}
-
-/** Khối hộp thon dần lên trên; chỉ vẽ các mặt thấy được từ phía sau. Kích thước lớn hơn xe thật để dễ nhìn. */
-private fun DrawScope.drawBlock(
-    camera: SceneCamera, half: Float, back: Float, front: Float, bottom: Float, top: Float, color: Color,
-    taper: Float = 1f, topColor: Color = lerp(color, Color.White, 0.22f)
-) {
-    fun corner(x: Float, y: Float, z: Float): Offset {
-        val k = if (z == top) taper else 1f
-        val middle = (back + front) / 2f
-        return camera.project(GroundPoint(x * k, middle + (y - middle) * k), z)
-    }
-    fun face(color: Color, points: List<Offset>) = drawPath(Path().apply { addPolygon(points) }, color)
-    face(topColor, listOf(corner(-half, back, top), corner(half, back, top), corner(half, front, top), corner(-half, front, top)))
-    face(color, listOf(corner(-half, back, bottom), corner(half, back, bottom), corner(half, back, top), corner(-half, back, top)))
-}
-
-private fun DrawScope.drawTailLights(camera: SceneCamera, half: Float, y: Float, bottom: Float, top: Float) {
-    listOf(-1f, 1f).forEach { side ->
-        val a = camera.project(GroundPoint(side * half * 0.95f, y), top)
-        val b = camera.project(GroundPoint(side * half * 0.55f, y), bottom)
-        drawRect(Color(0xFFEF4444), Offset(min(a.x, b.x), a.y), Size(abs(a.x - b.x), b.y - a.y))
-    }
-}
-
-private fun DrawScope.drawWheels(camera: SceneCamera, half: Float, back: Float) = listOf(-1f, 1f).forEach { side ->
-    val a = camera.project(GroundPoint(side * half, back), 0.9f)
-    val b = camera.project(GroundPoint(side * half * 0.66f, back), 0f)
-    drawRoundRect(Color(0xFF0B0F17), Offset(min(a.x, b.x), a.y), Size(abs(a.x - b.x), b.y - a.y), CornerRadius((b.y - a.y) * 0.25f))
-}
-
-private fun DrawScope.drawPlate(camera: SceneCamera, y: Float, z: Float) {
-    val a = camera.project(GroundPoint(-0.55f, y), z + 0.45f)
-    val b = camera.project(GroundPoint(0.55f, y), z)
-    drawRoundRect(Color(0xFFF8FAFC), a, Size(b.x - a.x, b.y - a.y), CornerRadius((b.y - a.y) * 0.15f))
-}
-
-private fun DrawScope.drawMotorbike(camera: SceneCamera) {
-    drawBlock(camera, 0.35f, -2f, 2f, 0f, 1.5f, Color(0xFF1F2937))
-    drawBlock(camera, 0.55f, -1.8f, 1.6f, 1.4f, 2.1f, Color(0xFFDC2626))
-    drawBlock(camera, 1.2f, 1.2f, 1.5f, 2.1f, 2.4f, Color(0xFF475569))
-    drawBlock(camera, 0.85f, -0.6f, 0.5f, 2f, 4f, Color(0xFF2563EB), taper = 0.85f)
-    val head = GroundPoint(0f, 0f)
-    drawCircle(Color(0xFFF8FAFC), camera.pixelsPerMeter(head) * 0.68f, camera.project(head, 4.7f))
-    drawTailLights(camera, 0.5f, -1.8f, 1.5f, 1.9f)
-}
-
-private fun DrawScope.drawArrow(camera: SceneCamera) {
-    fun shape(grow: Float) = Path().apply {
-        addPolygon(listOf(0f to 5f, 3.2f to -3.4f, 0f to -1.6f, -3.2f to -3.4f).map { (x, y) -> camera.project(GroundPoint(x * grow, y * grow), 0.6f) })
-    }
-    drawPath(shape(1.25f), Color.White)
-    drawPath(shape(1f), RouteBlue)
-}
-
-// endregion
-
 private val SIGN_DP = 72.dp
 private const val SIGN_METERS = 4.2f
 private const val SIGN_POLE_METERS = 3f
 private const val MARKER_FAR = 260f
+/** Nửa bề rộng mặt đường vẽ dưới tuyến khi không biết đường thật rộng bao nhiêu. */
+private const val ROUTE_ROAD_HALF = 2.1f
 private const val MAX_BUILDINGS = 70
 private const val POSE_STEPS = 30

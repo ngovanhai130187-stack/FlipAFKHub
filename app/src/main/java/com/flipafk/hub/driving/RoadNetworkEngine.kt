@@ -40,6 +40,8 @@ object RoadNetworkEngine {
             [out:json][timeout:15];
             way(around:$RADIUS_METERS,$lat,$lon)["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street)(_link)?$"];
             out body geom qt 600;
+            way(around:$ALLEY_RADIUS_METERS,$lat,$lon)["highway"="service"]["service"!~"parking_aisle|driveway|drive-through"];
+            out body geom qt 250;
             node(around:$RADIUS_METERS,$lat,$lon)["highway"="traffic_signals"];
             out body qt 100;
             way(around:$BUILDING_RADIUS_METERS,$lat,$lon)["building"];
@@ -67,6 +69,7 @@ object RoadNetworkEngine {
     }
 
     private const val RADIUS_METERS = 650
+    private const val ALLEY_RADIUS_METERS = 420
     private const val BUILDING_RADIUS_METERS = 380
     private const val REFETCH_METERS = 260.0
     private const val RETRY_MS = 20_000L

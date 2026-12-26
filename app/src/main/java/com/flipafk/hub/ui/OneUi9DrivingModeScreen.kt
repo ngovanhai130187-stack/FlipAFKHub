@@ -76,6 +76,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -88,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.data.QuickActionsController
@@ -112,7 +114,12 @@ import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.driving.Cute3dVehiclePreviewBadge
 import com.flipafk.hub.ui.driving.PhoneFuelCard
 import com.flipafk.hub.ui.driving.PhoneVoicePicker
+import com.flipafk.hub.ui.driving.PhoneAlertCard
+import com.flipafk.hub.ui.driving.PhoneSpeedCard
+import com.flipafk.hub.ui.driving.PhoneTripBar
+import com.flipafk.hub.ui.driving.PhoneTurnCard
 import com.flipafk.hub.ui.driving.RoadScene3d
+import com.flipafk.hub.ui.driving.turnsAt
 import com.flipafk.hub.ui.driving.VIETNAM_QCVN_ROAD_SIGNS
 import com.flipafk.hub.ui.driving.VnRoadSignGraphic
 import com.flipafk.hub.ui.driving.VnRoadSignItem
@@ -172,13 +179,13 @@ private data class DrivingHudProximityAlert(
     val id: String,
     val visualType: VnSignVisualType,
     val badgeText: String,
-    val code: String,
     val title: String,
     val subtitle: String,
     val distanceMeters: Int,
     val alertRadiusMeters: Int,
     val voicePrompt: String,
-    val isSimulatedTest: Boolean = false
+    val isSimulatedTest: Boolean = false,
+    val junctionExits: List<Float> = emptyList()
 )
 
 private data class DrivingQuickDestination(
@@ -220,6 +227,17 @@ fun OneUi9DrivingModeScreen(
     val navState by DrivingRouteEngine.state.collectAsState()
     val tileTick by DrivingMapTileCache.tileTick.collectAsState()
     val isFloatingHudRunning by DrivingHudOverlayController.isRunningFlow.collectAsState()
+    // Màn này đã có đủ tốc độ và cảnh báo, nên thanh nổi dành cho Google Maps tạm ẩn khi cả hai ở cùng màn hình.
+    if (targetDisplayId == Display.DEFAULT_DISPLAY) DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            DrivingHudOverlayController.setHidden(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            DrivingHudOverlayController.setHidden(false)
+        }
+    }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var destinationInput by remember { mutableStateOf("") }
@@ -583,22 +601,24 @@ fun OneUi9DrivingModeScreen(
         }
     }
 
-    val displayedProximityAlert: DrivingHudProximityAlert? = remember(manualPreviewAlert, liveRadarAlert, activeLimitKmh, vehicleType) {
-        manualPreviewAlert ?: liveRadarAlert?.let { pt ->
+    // Bảng chỉ đường đang nói về chính ngã rẽ này thì không hiện thêm thẻ giao lộ.
+    val shownRadarAlert = liveRadarAlert?.takeUnless { it.type == TrafficHazardType.JUNCTION && navState.turnsAt(it.distanceMeters) }
+    val displayedProximityAlert: DrivingHudProximityAlert? = remember(manualPreviewAlert, shownRadarAlert, activeLimitKmh, vehicleType) {
+        manualPreviewAlert ?: shownRadarAlert?.let { pt ->
             val (vis, badge) = mapHazardToVisual(pt.type, pt.speedLimitKmh)
             DrivingHudProximityAlert(
                 id = pt.id,
                 visualType = vis,
                 badgeText = badge,
-                code = pt.type.badgeCode,
                 title = pt.name,
+                junctionExits = pt.junctionExits,
                 subtitle = when {
                     pt.type == TrafficHazardType.NO_TRUCKS -> "Cảnh báo riêng cho Xe tải · Chú ý chuyển hướng"
                     pt.type == TrafficHazardType.NO_MOTORBIKES -> "Cảnh báo riêng cho Xe máy · Không đi vào"
                     pt.type == TrafficHazardType.NO_CARS -> "Cảnh báo riêng cho Ô tô · Chú ý lộ trình"
                     pt.type == TrafficHazardType.HEIGHT_WEIGHT_LIMIT -> "Kiểm tra chiều cao & tải trọng ${vehicleType.shortLabel}"
-                    pt.distanceMeters <= 40 -> "Tập trung lái ${vehicleType.shortLabel} · Chuẩn bị xử lý"
                     pt.type == TrafficHazardType.TRAFFIC_LIGHT -> "Tự nhìn màu đèn trên đường"
+                    pt.type == TrafficHazardType.JUNCTION -> "Đi chậm, nhìn các hướng"
                     pt.type == TrafficHazardType.NO_STOP_PARK -> "Không dừng hoặc đỗ xe đoạn này"
                     pt.type == TrafficHazardType.SPEED_CAMERA -> "Giữ tốc độ ≤ ${pt.speedLimitKmh ?: activeLimitKmh} km/h"
                     else -> pt.type.label
@@ -617,7 +637,6 @@ fun OneUi9DrivingModeScreen(
             id = "preview_${sign.code}_${System.currentTimeMillis()}",
             visualType = sign.visualType,
             badgeText = sign.badgeText,
-            code = sign.code,
             title = sign.name,
             subtitle = "${vehicleType.shortLabel} · ${sign.shortHint}",
             distanceMeters = distanceMeters,
@@ -853,14 +872,14 @@ fun OneUi9DrivingModeScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = textMain
                                 )
-                                Box(
+                                if (btCarConnected) Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (btCarConnected) Color(0xFF10B981) else Color(0xFF0284C7))
+                                        .background(Color(0xFF10B981))
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = if (btCarConnected) "BT Xe" else "Lái xe Pro",
+                                        text = "BT Xe",
                                         fontSize = 8.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
@@ -1063,14 +1082,7 @@ fun OneUi9DrivingModeScreen(
             // 1.8. BANNER CẢNH BÁO ĐIỂM GIAO THÔNG SẮP TỚI TRỰC QUAN TỪNG MÉT (VD: CÒN 30m BIỂN CẤM DỪNG P.130 / ĐÈN XANH ĐÈN ĐỎ!)
             if (displayedProximityAlert != null) {
                 item {
-                    ProTrafficProximityAlertBanner(
-                        alert = displayedProximityAlert,
-                        isCompactCover = isCompactCover,
-                        onSpeakReplay = { speakVietnamese(displayedProximityAlert.voicePrompt, true) },
-                        onDismissPreview = if (displayedProximityAlert.isSimulatedTest) {
-                            { manualPreviewAlert = null }
-                        } else null
-                    )
+                    ProximityAlertBanner(displayedProximityAlert, isCompactCover, isNight) { speakVietnamese(displayedProximityAlert.voicePrompt, true) }
                 }
             }
 
@@ -1299,8 +1311,8 @@ fun OneUi9DrivingModeScreen(
                                 id = "tap_${pt.id}_${System.currentTimeMillis()}",
                                 visualType = vis,
                                 badgeText = badge,
-                                code = pt.type.badgeCode,
                                 title = pt.name,
+                                junctionExits = pt.junctionExits,
                                 subtitle = "${vehicleType.shortLabel} · ${pt.type.label}",
                                 distanceMeters = pt.distanceMeters,
                                 alertRadiusMeters = VietnamTrafficRadarEngine.effectiveAlertRadiusMeters(pt.type, vehicleType),
@@ -2487,177 +2499,19 @@ fun OneUi9DrivingModeScreen(
     }
 }
 
-/**
- * Banner cảnh báo điểm giao thông sắp tới trực quan từng mét (VD: Còn 30m biển Cấm dừng P.130 / Đèn xanh đèn đỏ / Camera).
- */
 @Composable
-private fun ProTrafficProximityAlertBanner(
-    alert: DrivingHudProximityAlert,
-    isCompactCover: Boolean,
-    onSpeakReplay: () -> Unit,
-    onDismissPreview: (() -> Unit)? = null
-) {
-    val isCritical = alert.distanceMeters <= 40
-    val isNear = alert.distanceMeters in 41..100
-    val pulseTransition = rememberInfiniteTransition(label = "prox_alert_pulse")
-    val borderAlpha by pulseTransition.animateFloat(
-        initialValue = if (isCritical) 0.55f else 0.70f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isCritical) 480 else 950, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "prox_border_alpha"
-    )
-
-    val bgColors = when {
-        isCritical -> listOf(Color(0xF57F1D1D), Color(0xF5DC2626))
-        isNear -> listOf(Color(0xF578350F), Color(0xF5D97706))
-        else -> listOf(Color(0xF50C4A6E), Color(0xF50284C7))
-    }
-    val borderColor = when {
-        isCritical -> Color(0xFFFCA5A5).copy(alpha = borderAlpha)
-        isNear -> Color(0xFFFDE047).copy(alpha = borderAlpha)
-        else -> Color(0xFF7DD3FC).copy(alpha = 0.85f)
-    }
-    val progressFrac = (1f - (alert.distanceMeters.toFloat() / alert.alertRadiusMeters.coerceAtLeast(60).toFloat())).coerceIn(0.08f, 1f)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(if (isCompactCover) 18.dp else 20.dp))
-            .background(Brush.horizontalGradient(bgColors))
-            .border(1.8.dp, borderColor, RoundedCornerShape(if (isCompactCover) 18.dp else 20.dp))
-            .clickable(onClick = onSpeakReplay)
-            .padding(horizontal = if (isCompactCover) 9.dp else 12.dp, vertical = if (isCompactCover) 7.dp else 9.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(if (isCompactCover) 44.dp else 54.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0x28FFFFFF))
-                    .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                VnRoadSignGraphic(
-                    visualType = alert.visualType,
-                    badgeText = alert.badgeText,
-                    size = if (isCompactCover) 38.dp else 46.dp
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x40000000))
-                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
-                    ) {
-                        Text(
-                            text = if (isCritical) "CHÚ Ý · ${alert.code}" else alert.code,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White
-                        )
-                    }
-                    if (alert.isSimulatedTest) {
-                        Text(
-                            text = "Thử nghiệm",
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFE2E8F0)
-                        )
-                    }
-                }
-                Text(
-                    text = alert.title,
-                    fontSize = if (isCompactCover) 11.5.sp else 13.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = alert.subtitle,
-                    fontSize = if (isCompactCover) 9.5.sp else 10.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFFF1F5F9),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x52000000))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "${alert.distanceMeters}",
-                            fontSize = if (isCompactCover) 18.sp else 23.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White,
-                            lineHeight = if (isCompactCover) 18.sp else 23.sp
-                        )
-                        Text(
-                            text = "m",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFDE68A),
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.VolumeUp, "Đọc lại", Modifier.size(15.dp), tint = Color.White)
-                    if (onDismissPreview != null) {
-                        Icon(
-                            Icons.Outlined.Close,
-                            contentDescription = "Đóng thử nghiệm",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .size(15.dp)
-                                .clickable(onClick = onDismissPreview)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Thanh tiến trình khoảng cách tới điểm giao thông (càng gần càng đầy!)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(Color(0x38000000))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progressFrac)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(if (isCritical) Color(0xFFFEF08A) else Color.White)
-            )
-        }
-    }
-}
+private fun ProximityAlertBanner(alert: DrivingHudProximityAlert, isCompactCover: Boolean, isNight: Boolean, onSpeakReplay: () -> Unit) = PhoneAlertCard(
+    sign = alert.visualType,
+    badge = alert.badgeText,
+    junctionExits = alert.junctionExits,
+    title = alert.title,
+    subtitle = if (alert.isSimulatedTest) "Nghe thử · ${alert.subtitle}" else alert.subtitle,
+    distanceMeters = alert.distanceMeters,
+    progress = (1f - alert.distanceMeters.toFloat() / alert.alertRadiusMeters.coerceAtLeast(60)).coerceIn(0.05f, 1f),
+    night = isNight,
+    compact = isCompactCover,
+    onClick = onSpeakReplay
+)
 
 /**
  * Dải điểm giao thông & biển báo sắp tới ngay trong buồng lái — giúp tài xế chủ động tập trung xử lý từ xa!
@@ -2764,7 +2618,8 @@ private fun UpcomingTrafficTimelineCard(
                         VnRoadSignGraphic(
                             visualType = vis,
                             badgeText = badge,
-                            size = if (isCompactCover) 30.dp else 34.dp
+                            size = if (isCompactCover) 30.dp else 34.dp,
+                            junctionExits = pt.junctionExits
                         )
                         Column {
                             Text(
@@ -3002,7 +2857,11 @@ private fun LiveDrivingMapCard(
         ),
         label = "map_pulse_scale"
     )
-    val isDarkCanvas = mapStyle == DrivingMapStyle.DARK_NAV || mapStyle == DrivingMapStyle.GOOGLE_HYBRID
+    val roadMap by RoadNetworkEngine.map.collectAsState()
+    val showRoadScene = is3dPerspective && followMyLocation && hasRealLocationFix && (roadMap != null || navState.isRouteActive)
+    val isDarkCanvas = if (showRoadScene) isNight else mapStyle == DrivingMapStyle.DARK_NAV || mapStyle == DrivingMapStyle.GOOGLE_HYBRID
+    val density = LocalDensity.current
+    var topCardsHeight by remember { mutableStateOf(0.dp) }
     val mapRotation = if (headingUpMode) -smoothHeading else 0f
 
     val latestCamLat by rememberUpdatedState(cameraLat)
@@ -3099,9 +2958,7 @@ private fun LiveDrivingMapCard(
                 }
         ) {
             // 1. CANVAS BẢN ĐỒ GOOGLE MAPS RETINA (MƯỢT MÀ ZOOM 5..19.5 + TỰ ĐIỀN Ô CHA + VỊ TRÍ THẬT + GHIM ĐỎ!)
-            val roadMap by RoadNetworkEngine.map.collectAsState()
-            val showRoadScene = is3dPerspective && followMyLocation && hasRealLocationFix && (roadMap != null || navState.isRouteActive)
-            if (showRoadScene) RoadScene3d(navState, radarState, roadMap, vehicleType, isNight, Modifier.fillMaxSize(), topInset = if (isFullscreen) 130.dp else 70.dp)
+            if (showRoadScene) RoadScene3d(navState, radarState, roadMap, vehicleType, isNight, speedKmh, Modifier.fillMaxSize(), topInset = topCardsHeight)
             else DrivingMapCanvas(
                 modifier = Modifier.fillMaxSize(),
                 navState = navState,
@@ -3131,77 +2988,13 @@ private fun LiveDrivingMapCard(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
+                    .onSizeChanged { topCardsHeight = with(density) { it.height.toDp() } }
                     .then(topInsetPad)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (showTurnBanner && nextStep != null) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(
-                                    RoundedCornerShape(
-                                        topStart = 16.dp,
-                                        topEnd = 16.dp,
-                                        bottomStart = if (navState.followingStep != null) 4.dp else 16.dp,
-                                        bottomEnd = if (navState.followingStep != null) 4.dp else 16.dp
-                                    )
-                                )
-                                .background(Color(0xF50F9D58))
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0x2EFFFFFF)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(nextStep.maneuver.arrowSymbol, fontSize = 20.sp, fontWeight = FontWeight.Black, color = Color.White)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = DrivingRouteEngine.formatDistanceShort(navState.distanceToNextManeuverMeters),
-                                    fontSize = if (isCompactCover) 13.5.sp else 17.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = Color.White,
-                                    lineHeight = 18.sp
-                                )
-                                Text(
-                                    text = nextStep.shortHeadline(),
-                                    fontSize = if (isCompactCover) 10.5.sp else 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFE6F4EA),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        navState.followingStep?.let { follow ->
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
-                                    .background(Color(0xF20B8043))
-                                    .padding(horizontal = 10.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text("Sau đó", fontSize = 9.sp, color = Color(0xFFA7F3D0), fontWeight = FontWeight.SemiBold)
-                                Text(follow.maneuver.arrowSymbol, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                Text(
-                                    text = follow.shortHeadline(),
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    PhoneTurnCard(nextStep, navState.distanceToNextManeuverMeters, navState.followingStep, compact = isCompactCover || !isFullscreen)
                 } else {
                     // Thanh tìm kiếm trắng bo tròn giống hệt Google Maps!
                     Row(
@@ -3337,11 +3130,7 @@ private fun LiveDrivingMapCard(
 
                 // Trong chế độ bản đồ toàn màn hình, luôn nổi banner cảnh báo 30m biển cấm / đèn đỏ ngay phía trên!
                 if (isFullscreen && activeProximityAlert != null) {
-                    ProTrafficProximityAlertBanner(
-                        alert = activeProximityAlert,
-                        isCompactCover = isCompactCover,
-                        onSpeakReplay = onSpeakProximityAlert
-                    )
+                    ProximityAlertBanner(activeProximityAlert, isCompactCover, isDarkCanvas, onSpeakProximityAlert)
                 }
 
                 // Cảnh báo 1 chạm nếu chưa cấp quyền Vị trí hoặc GPS trên máy đang tắt!
@@ -3372,7 +3161,7 @@ private fun LiveDrivingMapCard(
             }
 
             // 3. CỘT NÚT TRÒN NỔI BÊN PHẢI GIỐNG GOOGLE MAPS (TOÀN MÀN HÌNH · LỚP BẢN ĐỒ · LA BÀN 3D · + / − · ĐỊNH VỊ VỊ TRÍ HIỆN TẠI!)
-            val fabSize = if (isCompactCover && !isFullscreen) 32.dp else 38.dp
+            val fabSize = if (isCompactCover && !isFullscreen) 32.dp else 46.dp
             val fabBg = if (isDarkCanvas) Color(0xEB1E293B) else Color(0xF5FFFFFF)
             val fabBorder = if (isDarkCanvas) Color(0x38FFFFFF) else Color(0x240F172A)
             val fabIconTint = if (isDarkCanvas) Color.White else Color(0xFF334155)
@@ -3380,7 +3169,7 @@ private fun LiveDrivingMapCard(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 8.dp, bottom = 10.dp),
+                    .padding(end = 10.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -3389,7 +3178,7 @@ private fun LiveDrivingMapCard(
                     modifier = Modifier
                         .size(fabSize)
                         .clip(CircleShape)
-                        .background(if (isFullscreen) Color(0xFF1A73E8) else fabBg)
+                        .background(fabBg)
                         .border(1.dp, fabBorder, CircleShape)
                         .clickable(onClick = onToggleFullscreen),
                     contentAlignment = Alignment.Center
@@ -3397,13 +3186,14 @@ private fun LiveDrivingMapCard(
                     Icon(
                         imageVector = if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                         contentDescription = if (isFullscreen) "Thu nhỏ bản đồ" else "Phóng to toàn màn hình",
-                        tint = if (isFullscreen) Color.White else fabIconTint,
+                        tint = fabIconTint,
                         modifier = Modifier.size(if (isCompactCover && !isFullscreen) 17.dp else 20.dp)
                     )
                 }
 
                 // Nút Lớp bản đồ (Mặc định / Giao thông / Vệ tinh / Ban đêm)
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                // Cảnh 3D tự bám xe và không dùng lớp bản đồ, nên ẩn các nút không có tác dụng.
+                if (!showRoadScene) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Box(
                         modifier = Modifier
                             .size(fabSize)
@@ -3437,7 +3227,7 @@ private fun LiveDrivingMapCard(
                     modifier = Modifier
                         .size(fabSize)
                         .clip(CircleShape)
-                        .background(if (is3dPerspective) Color(0xFF1A73E8) else fabBg)
+                        .background(if (is3dPerspective) Color(0xFF2F6FE4) else fabBg)
                         .border(1.dp, fabBorder, CircleShape)
                         .clickable(onClick = onToggleCompassAnd3d),
                     contentAlignment = Alignment.Center
@@ -3451,7 +3241,7 @@ private fun LiveDrivingMapCard(
                 }
 
                 // Cụm phóng to / thu nhỏ (+ / −) dọc gọn giống Google Maps
-                Column(
+                if (!showRoadScene) Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
                         .background(fabBg)
@@ -3483,7 +3273,7 @@ private fun LiveDrivingMapCard(
                 }
 
                 // Nút tròn Định vị vị trí hiện tại (Google Maps My Location FAB!)
-                Box(
+                if (!showRoadScene) Box(
                     modifier = Modifier
                         .size(if (isCompactCover && !isFullscreen) 36.dp else 44.dp)
                         .clip(CircleShape)
@@ -3509,54 +3299,14 @@ private fun LiveDrivingMapCard(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 8.dp, bottom = 10.dp, end = 64.dp),
+                    .padding(start = 10.dp, bottom = 12.dp, end = 72.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    // Cụm Phương tiện 3D + Tốc độ + Biển P.127 chuẩn Buồng lái Pro
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isOverSpeed) Color(0xE6B91C1C) else Color(0xF0FFFFFF))
-                            .border(1.dp, Color(0x280F172A), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Cute3dVehiclePreviewBadge(
-                            vehicleType = vehicleType,
-                            size = 24.dp,
-                            animateBounce = false
-                        )
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "$speedKmh",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Black,
-                                color = if (isOverSpeed) Color.White else Color(0xFF0F172A),
-                                lineHeight = 15.sp
-                            )
-                            Text(
-                                text = "km/h",
-                                fontSize = 7.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isOverSpeed) Color(0xFFFECACA) else Color(0xFF64748B)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .border(2.5.dp, Color(0xFFDC2626), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("$limitKmh", fontSize = 9.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF0F172A))
-                        }
-                    }
+                    PhoneSpeedCard(speedKmh, limitKmh, isOverSpeed, currentRoadLabel, isDarkCanvas, compact = !isFullscreen)
 
                     if (!navState.isRouteActive) {
                         Box(
@@ -3573,24 +3323,6 @@ private fun LiveDrivingMapCard(
                                 color = Color.White
                             )
                         }
-                    }
-                }
-
-                if (currentRoadLabel.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xD90F172A))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = currentRoadLabel,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }
@@ -3654,84 +3386,13 @@ private fun LiveDrivingMapCard(
         }
 
         // 6. THANH ETA & ĐIỀU KHIỂN LỘ TRÌNH ĐÁY BẢN ĐỒ GIỐNG HỆT GOOGLE MAPS (Bắt đầu / Toàn tuyến / Lộ trình / Dừng)
-        if (navState.isRouteActive) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (isDarkCanvas) Color(0xFF111827) else Color.White)
-                    .then(if (isFullscreen && !isCompactCover) Modifier.navigationBarsPadding() else Modifier)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                    Text(
-                        text = "${(navState.remainingDurationSec / 60).coerceAtLeast(1)} phút (${DrivingRouteEngine.formatDistanceShort(navState.remainingDistanceMeters)})",
-                        fontSize = if (isCompactCover) 12.sp else 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0F9D58),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = buildString {
-                            if (etaClockText.isNotBlank()) append("Đến $etaClockText · ")
-                            append(navState.destinationLabel.ifBlank { "Điểm đến" })
-                        },
-                        fontSize = 9.5.sp,
-                        color = if (isDarkCanvas) Color(0xFF94A3B8) else Color(0xFF475569),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (!followMyLocation) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xFF1A73E8))
-                                .clickable(onClick = onStartTurnByTurn)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text("Bắt đầu", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0x221A73E8))
-                                .clickable(onClick = onFitRouteOverview)
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
-                        ) {
-                            Text("Toàn tuyến", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A73E8))
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (showRouteSteps) Color(0xFF1A73E8) else Color(0x221A73E8))
-                            .clickable(onClick = onToggleSteps)
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = "Lộ trình",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (showRouteSteps) Color.White else Color(0xFF1A73E8)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFFEA4335))
-                            .clickable(onClick = onClearRoute)
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                    ) {
-                        Text("Dừng", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-            }
-        }
+        if (navState.isRouteActive) PhoneTripBar(
+            navState, etaClockText, followMyLocation, showRouteSteps, isDarkCanvas,
+            Modifier
+                .background(if (isDarkCanvas) Color(0xFF182338) else Color.White)
+                .then(if (isFullscreen && !isCompactCover) Modifier.navigationBarsPadding() else Modifier),
+            onStart = onStartTurnByTurn, onOverview = onFitRouteOverview, onSteps = onToggleSteps, onStop = onClearRoute
+        )
     }
 }
 

@@ -397,7 +397,7 @@ private fun HazardCard(alert: TrafficHazardPoint, modifier: Modifier) {
     val (visual, badge) = mapHazardToVisual(alert.type, alert.speedLimitKmh)
     DrivingCard(modifier, background = LocalDrivingColors.current.warning) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            VnRoadSignGraphic(visual, badge, 48.dp)
+            VnRoadSignGraphic(visual, badge, 48.dp, junctionExits = alert.junctionExits)
             Column {
                 Text("${alert.distanceMeters} m", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
                 Text(hazardTitle(alert), fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -526,7 +526,7 @@ private fun DrivingMapPanel(
 
     Box(modifier.clip(RoundedCornerShape(24.dp)).background(c.card).clipToBounds().onSizeChanged { viewport = it }) {
         if (roadView) RoadScene3d(
-            nav, radar, roadMap, vehicle, night,
+            nav, radar, roadMap, vehicle, night, state.speedKmh,
             Modifier.fillMaxSize().padding(bottom = if (nav.isRouteActive) 72.dp else 0.dp),
             topInset = if (nav.isRouteActive) 128.dp else 40.dp
         ) else Box(
@@ -581,7 +581,7 @@ private fun DrivingMapPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text(step.maneuver.arrowSymbol, fontSize = 48.sp, lineHeight = 50.sp, fontWeight = FontWeight.Black, color = Color.White)
+                ManeuverIcon(step.maneuver, 52.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
                         DrivingRouteEngine.formatDistanceShort(nav.distanceToNextManeuverMeters),
@@ -624,7 +624,7 @@ private fun DrivingMapPanel(
             coming.forEach { point ->
                 val (visual, badge) = mapHazardToVisual(point.type, point.speedLimitKmh)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VnRoadSignGraphic(visual, badge, 38.dp)
+                    VnRoadSignGraphic(visual, badge, 38.dp, junctionExits = point.junctionExits)
                     Text("${point.distanceMeters} m", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text)
                 }
             }

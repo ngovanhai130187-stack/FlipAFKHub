@@ -63,7 +63,9 @@ data class TrafficHazardPoint(
     val speedLimitKmh: Int? = null,
     val distanceMeters: Int = 0,
     /** "Ngã ba", "Ngã tư", "Vòng xuyến"… khi điểm này nằm tại một giao lộ có trong bản đồ. */
-    val junctionLabel: String = ""
+    val junctionLabel: String = "",
+    /** Góc các lối đi tiếp tại giao lộ, xem [JunctionAhead.exits]. */
+    val junctionExits: List<Float> = emptyList()
 )
 
 data class TrafficRadarSnapshot(
@@ -466,7 +468,8 @@ object VietnamTrafficRadarEngine {
                 lat = at.lat,
                 lon = at.lon,
                 distanceMeters = it.distanceMeters,
-                junctionLabel = it.junction.label
+                junctionLabel = it.junction.label,
+                junctionExits = it.exits
             )
         }
         val others = points.filter { point ->

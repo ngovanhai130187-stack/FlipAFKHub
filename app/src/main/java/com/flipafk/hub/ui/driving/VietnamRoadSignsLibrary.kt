@@ -703,7 +703,9 @@ fun VnRoadSignGraphic(
     visualType: VnSignVisualType,
     badgeText: String = "",
     size: Dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Góc các lối đi tiếp tại giao lộ thật; có thì hình trong biển vẽ đúng ngã ba, ngã tư đó. */
+    junctionExits: List<Float> = emptyList()
 ) {
     val red = Color(0xFFDC2626)
     val yellow = Color(0xFFFACC15)
@@ -877,8 +879,13 @@ fun VnRoadSignGraphic(
 
                 VnSignVisualType.WARN_CROSSROAD -> {
                     drawWarnTriangle()
-                    drawLine(dark, Offset(cx, h * 0.38f), Offset(cx, h * 0.75f), strokeWidth = w * 0.085f, cap = StrokeCap.Round)
-                    drawLine(dark, Offset(cx - w * 0.17f, h * 0.57f), Offset(cx + w * 0.17f, h * 0.57f), strokeWidth = w * 0.085f, cap = StrokeCap.Round)
+                    val middle = Offset(cx, h * 0.58f)
+                    drawLine(dark, middle, Offset(cx, h * 0.75f), strokeWidth = w * 0.085f, cap = StrokeCap.Round)
+                    junctionExits.ifEmpty { listOf(-90f, 0f, 90f) }.forEach { angle ->
+                        val rad = Math.toRadians(angle.toDouble())
+                        val end = middle + Offset(kotlin.math.sin(rad).toFloat(), -kotlin.math.cos(rad).toFloat()) * (w * 0.18f)
+                        drawLine(dark, middle, end, strokeWidth = w * 0.085f, cap = StrokeCap.Round)
+                    }
                 }
 
                 VnSignVisualType.WARN_ROUNDABOUT -> {

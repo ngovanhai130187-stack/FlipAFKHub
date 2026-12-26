@@ -57,6 +57,35 @@ class RoadNetworkTest {
     }
 
     @Test
+    fun alleyDoesNotTurnAThreeWayJunctionIntoAFourWayOne() {
+        val side = way(""""highway":"secondary"""", center, Triple(5, 10.001, 106.002))
+        val alley = way(""""highway":"service"""", center, Triple(4, 10.001, 105.998))
+        val next = map(main, side, alley).ahead(10.0, 106.0, 0f)!!.junctions.single()
+        assertEquals("Ngã ba", next.junction.label)
+        assertEquals(listOf(0f, 90f), next.exits)
+    }
+
+    @Test
+    fun leavingAnAlleyForAMainRoadIsAnnouncedEvenWhenTheRouteTurnsThere() {
+        val alley = way(""""highway":"service"""", center, Triple(4, 10.001, 105.998))
+        val route = listOf(RouteLatLng(10.001, 105.999), RouteLatLng(10.001, 106.0), RouteLatLng(10.003, 106.0))
+        val next = map(main, alley).ahead(10.001, 105.999, 90f, route)!!.junctions.single()
+        assertTrue(next.isImportant)
+        assertEquals(listOf(-90f, 90f), next.exits)
+        assertFalse(map(main, alley).ahead(10.0, 106.0, 0f)!!.junctions.single().isImportant)
+    }
+
+    @Test
+    fun roundedCornerStaysCloseToTheRealRoad() {
+        val corner = listOf(GroundPoint(0f, 0f), GroundPoint(0f, 50f), GroundPoint(50f, 50f))
+        val smooth = roundCorners(corner, 6f)
+        assertEquals(corner.first(), smooth.first())
+        assertEquals(corner.last(), smooth.last())
+        assertTrue(smooth.all { projectOnto(corner, it)!!.offset < 2f })
+        assertTrue((1 until smooth.lastIndex).all { angleBetween(smooth[it - 1].bearingTo(smooth[it]), smooth[it].bearingTo(smooth[it + 1])) < 30f })
+    }
+
+    @Test
     fun followsTheRouteThroughATurn() {
         val route = listOf(RouteLatLng(10.0, 106.0), RouteLatLng(10.001, 106.0), RouteLatLng(10.001, 106.002))
         val path = map(main, cross("secondary")).ahead(10.0, 106.0, 0f, route)!!.path

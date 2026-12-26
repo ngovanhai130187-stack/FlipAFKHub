@@ -10,7 +10,10 @@ import kotlin.math.sin
 /** Cấp đường theo thẻ `highway` của OpenStreetMap; [rank] càng lớn thì đường càng quan trọng. */
 enum class RoadClass(val rank: Int, val laneCount: Int) {
     MOTORWAY(7, 4), TRUNK(6, 4), PRIMARY(5, 4), SECONDARY(4, 3), TERTIARY(3, 2),
-    UNCLASSIFIED(2, 2), RESIDENTIAL(1, 2), LIVING_STREET(0, 1);
+    UNCLASSIFIED(2, 2), RESIDENTIAL(1, 2), LIVING_STREET(0, 1),
+
+    /** Hẻm và đường nội bộ. */
+    SERVICE(-1, 1);
 
     companion object {
         fun of(tag: String): RoadClass? = entries.firstOrNull { it.name.equals(tag.removeSuffix("_link"), ignoreCase = true) }
@@ -63,6 +66,10 @@ class RoadJunction(
 class Building(val outline: List<GroundPoint>, val heightMeters: Float)
 
 data class JunctionAhead(val junction: RoadJunction, val distanceMeters: Int, val heading: Float) {
+    /** Góc các lối đi tiếp so với hướng xe đang tới: âm là bên trái, dương là bên phải. */
+    val exits: List<Float> =
+        junction.arms.map { normalizeDegrees(it.bearing - heading + 180f) - 180f }.filter { abs(it) < 145f }.sorted()
+
     val crossRoadName: String =
         junction.crossingArms(heading).filter { it.name.isNotBlank() }.maxByOrNull { it.roadClass.rank }?.name.orEmpty()
 
@@ -126,7 +133,8 @@ class RoadMap(
             if (offset > MAX_MATCH_OFFSET) continue
             val turn = angleBetween(a.bearingTo(b), heading)
             val forward = way.oneWay || turn <= 90f
-            val cost = offset + (if (forward) turn else 180f - turn) * 0.35f
+            // GPS trong phố hay lệch vài mét, nên đường lớn được ưu tiên hơn con hẻm sát bên.
+            val cost = offset + (if (forward) turn else 180f - turn) * 0.35f + if (way.roadClass == RoadClass.SERVICE) 8f else 0f
             if (cost < bestCost) {
                 bestCost = cost
                 best = RoadMatch(way, i, p, forward)
@@ -157,7 +165,10 @@ class RoadMap(
                 .filter { (w, i, dir) -> i + dir in w.points.indices && !(dir < 0 && w.oneWay) && !(w === way && dir == -step) }
                 .map { it to angleBetween(it.first.points[it.second].bearingTo(it.first.points[it.second + it.third]), heading) }
                 .filter { it.second < MAX_STRAIGHT_TURN }
-                .minByOrNull { (exit, turn) -> turn - if (exit.first.name.isNotBlank() && exit.first.name == way.name) 25f else 0f }
+                .minByOrNull { (exit, turn) ->
+                    turn - (if (exit.first.name.isNotBlank() && exit.first.name == way.name) 25f else 0f) +
+                        if (exit.first.roadClass == RoadClass.SERVICE) 20f else 0f
+                }
                 ?.first ?: break
             way = exit.first
             step = exit.third
@@ -170,16 +181,27 @@ class RoadMap(
         val at = projectOnto(path, junction.center) ?: return@mapNotNull null
         val reach = if (junction.roundabout) 45f else 18f
         if (at.offset > reach || at.along < 6f) return@mapNotNull null
-        JunctionAhead(junction, at.along.toInt(), path[at.segment].bearingTo(path[at.segment + 1]))
+        // Lấy hướng ngay trước giao lộ, vì đoạn tại tâm có thể đã là đoạn sau khi rẽ.
+        val before = pointAlong(path, (at.along - 22f).coerceAtLeast(0f))
+        val entry = pointAlong(path, (at.along - 4f).coerceAtLeast(1f))
+        val heading = if (before != null && entry != null) before.bearingTo(entry) else path[at.segment].bearingTo(path[at.segment + 1])
+        JunctionAhead(junction, at.along.toInt(), heading)
     }.sortedBy { it.distanceMeters }
 
     private fun findJunctions(signals: List<GroundPoint>): List<RoadJunction> {
         class Node(val id: Long, val point: GroundPoint, val links: List<Pair<RoadWay, Int>>)
 
-        val nodes = waysByNode.mapNotNull { (id, links) ->
-            val degree = links.sumOf { (way, i) -> (if (i > 0) 1 else 0) + (if (i < way.points.lastIndex) 1 else 0) }
-            if (degree < 3) null else Node(id, links.first().let { it.first.points[it.second] }, links)
+        fun degree(links: List<Pair<RoadWay, Int>>) = links.sumOf { (way, i) -> (if (i > 0) 1 else 0) + (if (i < way.points.lastIndex) 1 else 0) }
+        // Hẻm không làm đổi "ngã ba" thành "ngã tư"; miệng hẻm chỉ là giao lộ riêng khi đứng xa các giao lộ khác.
+        val alleyMouths = mutableListOf<Node>()
+        val streets = waysByNode.mapNotNull { (id, links) ->
+            val point = links.first().let { it.first.points[it.second] }
+            val streetLinks = links.filter { it.first.roadClass != RoadClass.SERVICE }
+            if (degree(streetLinks) >= 3) return@mapNotNull Node(id, point, streetLinks)
+            if (degree(links) >= 3) alleyMouths.add(Node(id, point, links))
+            null
         }
+        val nodes = streets + alleyMouths.filter { mouth -> streets.none { it.point.distanceTo(mouth.point) <= MERGE_NODES_METERS } }
         // Đường đôi có nhiều nút cho cùng một ngã tư, nên gộp các nút sát nhau hoặc cùng một vòng xuyến.
         val group = IntArray(nodes.size) { it }
         fun root(i: Int): Int {
@@ -187,7 +209,7 @@ class RoadMap(
             while (group[r] != r) r = group[r]
             return r
         }
-        for (i in nodes.indices) for (j in i + 1 until nodes.size) {
+        for (i in streets.indices) for (j in i + 1 until streets.size) {
             val gap = nodes[i].point.distanceTo(nodes[j].point)
             if (gap > 160f) continue
             val sameRoundabout = nodes[i].links.any { (w, _) -> w.roundabout && nodes[j].links.any { it.first === w } }
@@ -330,6 +352,34 @@ internal fun projectOnto(path: List<GroundPoint>, p: GroundPoint): PathProjectio
     }
     return best
 }
+
+/** Bo tròn các góc gãy để đường và tuyến vẽ ra mềm hơn; [radius] nhỏ nên hình vẫn nằm trong lòng đường. */
+internal fun roundCorners(path: List<GroundPoint>, radius: Float): List<GroundPoint> {
+    if (path.size < 3) return path
+    val out = mutableListOf(path.first())
+    for (i in 1 until path.lastIndex) {
+        val corner = path[i]
+        val before = path[i - 1].distanceTo(corner)
+        val after = corner.distanceTo(path[i + 1])
+        val cut = minOf(radius, before / 2f, after / 2f)
+        if (cut < 0.3f || angleBetween(path[i - 1].bearingTo(corner), corner.bearingTo(path[i + 1])) < 8f) {
+            out.add(corner)
+            continue
+        }
+        val a = lerp(corner, path[i - 1], cut / before)
+        val b = lerp(corner, path[i + 1], cut / after)
+        for (step in 0..CORNER_STEPS) {
+            val t = step / CORNER_STEPS.toFloat()
+            out.add(lerp(lerp(a, corner, t), lerp(corner, b, t), t))
+        }
+    }
+    out.add(path.last())
+    return out
+}
+
+private const val CORNER_STEPS = 6
+
+private fun lerp(a: GroundPoint, b: GroundPoint, t: Float) = GroundPoint(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 
 /** Điểm cách đầu đường [meters] mét, lệch sang phải [right] mét. */
 internal fun pointAlong(path: List<GroundPoint>, meters: Float, right: Float = 0f): GroundPoint? {
