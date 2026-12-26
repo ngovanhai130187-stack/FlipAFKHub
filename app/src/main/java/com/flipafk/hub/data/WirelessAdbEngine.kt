@@ -41,6 +41,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import vn.chrelay.dexbpersonal2.Dexb2Container
+import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
 
 data class WirelessAdbUiState(
     val isPaired: Boolean = false,
@@ -638,18 +639,16 @@ object WirelessAdbEngine {
             clickSystemQuickTileDirect(listOf("MobileData", "cell", "mobiledata"))
     }
 
-    fun setHotspotEnabledDirect(enabled: Boolean): Boolean {
-        // Trên Samsung One UI: ưu tiên bấm Quick Tile Điểm truy cập di động ngầm (giữ đúng tên Wi-Fi & mật khẩu gốc của máy!)
-        if (!enabled) {
-            return execShellOk("cmd connectivity stop-tethering wifi") ||
-                execShellOk("cmd tethering stop wifi") ||
-                execShellOk("cmd wifi stop-softap") ||
-                clickSystemQuickTileDirect(listOf("Hotspot", "MobileAp", "WifiHotspot", "hotspot"))
-        }
-        return clickSystemQuickTileDirect(listOf("Hotspot", "MobileAp", "WifiHotspot", "hotspot")) ||
-            execShellOk("cmd connectivity start-tethering wifi") ||
-            execShellOk("cmd tethering start wifi") ||
-            execShellOk("cmd wifi start-softap Pixdesk_ZFlip5 wpa2 12345678")
+    /**
+     * Bật/tắt Điểm truy cập qua bộ điều khiển UID 2000, tự nối lại nếu vừa mất kết nối. Gọi ngoài luồng chính.
+     * Trả về null khi đã đổi trạng thái thật, ngược lại là lý do.
+     */
+    fun setHotspotEnabledDirect(enabled: Boolean): String? {
+        val shell = controller() ?: (if (ensureConnectedFast()) controller() else null)
+            ?: return "Chưa kết nối Gỡ lỗi không dây."
+        val reply = runCatching { shell.setHotspot(enabled) }
+            .getOrElse { return "Bộ điều khiển vừa ngắt (${it.javaClass.simpleName})." }
+        return if (reply == IDesktop.Stub.HOTSPOT_OK) null else reply.ifBlank { "Bộ điều khiển là bản cũ, hãy kết nối lại." }
     }
 
     fun setDarkModeEnabledDirect(enabled: Boolean): Boolean {

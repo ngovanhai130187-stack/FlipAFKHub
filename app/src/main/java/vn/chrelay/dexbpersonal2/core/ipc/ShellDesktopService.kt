@@ -16,6 +16,7 @@ import android.view.Display
 import android.view.KeyEvent
 import android.view.Surface
 import androidx.annotation.Keep
+import com.flipafk.hub.data.HotspotTethering
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.dex.DexDisplayTuning
 import org.json.JSONArray
@@ -971,6 +972,14 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             inputInjector.key(displayId, keyCode)
         }
     }
+
+    private val hotspot: HotspotTethering by lazy {
+        HotspotTethering(shellContext, "com.android.shell") { on ->
+            runCatching { execute(arrayOf("/system/bin/cmd", "wifi", "set-wifi-enabled", if (on) "enabled" else "disabled")) }
+        }
+    }
+
+    override fun setHotspot(enabled: Boolean): String = hotspot.set(enabled) ?: HOTSPOT_OK
 
     override fun exec(command: String): String {
         val process = ProcessBuilder("/system/bin/sh", "-c", command).redirectErrorStream(true).start()
