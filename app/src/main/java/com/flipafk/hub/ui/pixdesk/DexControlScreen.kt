@@ -161,7 +161,7 @@ fun DexControlScreen(
         onToggleDexQuickPanel = { if (!DexbRemote.key(KeyEvent.KEYCODE_NOTIFICATION)) openDex() },
         onToggleDexNotifications = { if (!DexbRemote.key(KeyEvent.KEYCODE_NOTIFICATION)) openDex() },
         onSendBackDex = {
-            displayProfile.externalDisplayId?.let { extId ->
+            if (!DexbRemote.key(KeyEvent.KEYCODE_BACK)) displayProfile.externalDisplayId?.let { extId ->
                 if (WirelessAdbEngine.isConnected()) {
                     WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, KeyEvent.KEYCODE_BACK)
                 } else {
@@ -171,7 +171,7 @@ fun DexControlScreen(
         },
         onSendRecentsDex = {
             val extId = displayProfile.externalDisplayId
-            if (extId != null) {
+            if (!DexbRemote.key(KeyEvent.KEYCODE_APP_SWITCH) && extId != null) {
                 if (WirelessAdbEngine.isConnected()) {
                     WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, KeyEvent.KEYCODE_APP_SWITCH)
                 } else {

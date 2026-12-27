@@ -109,12 +109,19 @@ class DrivingCopilot(
         lastNavCueSeq = DrivingRouteEngine.state.value.voiceCueSeq
         startTts()
         startLocation()
-        FuelPrices.refresh(context)
+        DrivingRefreshJobService.schedule(context)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { s ->
             s.launch {
                 while (true) {
                     tick()
                     delay(1_000L)
+                }
+            }
+            s.launch {
+                // Mỗi nguồn tự nhớ giờ kiểm tra gần nhất, nhịp này chỉ để không bỏ lỡ lúc GPS hoặc mạng vừa có.
+                while (true) {
+                    DrivingToday.refresh(context)
+                    delay(REFRESH_CHECK_MS)
                 }
             }
             s.launch { DrivingRouteEngine.state.collect(::speakNavigation) }
@@ -166,6 +173,25 @@ class DrivingCopilot(
         val amount = price.forZone(prefs.state.value.fuelZone2)
         val old = if (board.isOld(System.currentTimeMillis())) " Giá này có thể đã cũ." else ""
         reply("${price.name} giá ${formatDong(amount)} đồng một lít, cập nhật ngày ${board.priceDate.dayOfMonth} tháng ${board.priceDate.monthValue}.$old")
+    }
+
+    fun readNews() {
+        val now = System.currentTimeMillis()
+        DrivingNews.refresh(context)
+        val board = DrivingNews.board.value
+        val today = board.today(now)
+        when {
+            today.isNotEmpty() -> reply("Tin hôm nay. " + today.take(3).joinToString(" ") { "${it.source}: ${it.title.trimEnd('.')}." })
+            board.items.isNotEmpty() -> reply("Chưa có tin mới hôm nay. Tin gần nhất: ${board.items.first().title}.")
+            else -> reply("Chưa tải được tin tức.")
+        }
+    }
+
+    fun readWeather() {
+        DrivingWeather.refresh()
+        val w = DrivingWeather.report.value
+        if (w == null) reply("Chưa có dữ liệu thời tiết. Cần có mạng và vị trí GPS.")
+        else reply("${w.summary}, ${w.temperature} độ. Khả năng mưa trong 6 giờ tới là ${w.rainChance} phần trăm.")
     }
 
     fun readLatestMessage() {
@@ -462,6 +488,7 @@ class DrivingCopilot(
         @Volatile
         var isActive: Boolean = false
             private set
+        private const val REFRESH_CHECK_MS = 60_000L
 
         private const val GPS_STALE_MS = 5_000L
         private const val OVERSPEED_REPEAT_MS = 20_000L

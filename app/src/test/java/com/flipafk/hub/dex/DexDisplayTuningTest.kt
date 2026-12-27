@@ -13,8 +13,8 @@ class DexDisplayTuningTest {
     private val hd120 = DisplayModeSpec(4, 1280, 720, 120f)
 
     @Test
-    fun picksHighestRateUpTo120AtSameResolution() {
-        assertEquals(fhd120, DexDisplayTuning.pickHighRefreshMode(listOf(fhd60, fhd120, fhd144, hd120), fhd60))
+    fun picksHighestDeclaredRateAtSameResolution() {
+        assertEquals(fhd144, DexDisplayTuning.pickHighRefreshMode(listOf(fhd60, fhd120, fhd144, hd120), fhd60))
     }
 
     @Test

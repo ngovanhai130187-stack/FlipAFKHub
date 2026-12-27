@@ -171,10 +171,8 @@ class AppRepository(private val context: Context) {
             doubleTapToSleepEnabled = prefs.getBoolean(KEY_DOUBLE_TAP_SLEEP, true),
             coverAutoRotateEnabled = prefs.getBoolean(KEY_COVER_AUTO_ROT, true),
             coverRotationDegrees = prefs.getInt(KEY_COVER_ROT_DEG, 0),
-            autoStartDesktopOnPlug = prefs.getBoolean(KEY_AUTO_DEX, true),
             floatingWindowsEnabled = prefs.getBoolean(KEY_FLOATING_WIN, false),
-            turnOffPhoneScreenOnDex = prefs.getBoolean(KEY_OFF_SCREEN_DEX, true),
-            coverAsTouchpadOnDex = prefs.getBoolean(KEY_COVER_TOUCHPAD, true),
+            coverAsTouchpadOnDex = prefs.getBoolean(KEY_COVER_TOUCHPAD, false),
             wifiCastEnabled = prefs.getBoolean(KEY_WIFI_CAST, false),
             wirelessPinCode = prefs.getString(KEY_PIN_CODE, "597 822") ?: "597 822",
             desktopDpi = prefs.getInt(KEY_DESKTOP_DPI, 240).coerceIn(160, 360),
@@ -195,6 +193,11 @@ class AppRepository(private val context: Context) {
             drivingVehicleType = DrivingVehicleType.fromId(prefs.getString(KEY_DRIVING_VEHICLE_TYPE, null)),
             autoHideDexTaskbar = prefs.getBoolean(KEY_DEX_AUTO_HIDE_TASKBAR, false),
             dexResolutionPreset = prefs.getString(KEY_DEX_RES_PRESET, "auto") ?: "auto",
+            dexAspectPreset = prefs.getString(KEY_DEX_ASPECT, "auto") ?: "auto",
+            dexUiSizePercent = prefs.getInt(KEY_DEX_UI_SIZE, 100),
+            cursorStyleId = prefs.getInt(KEY_CURSOR_STYLE, 0),
+            directPowerEnabled = prefs.getBoolean(KEY_DIRECT_POWER, false),
+            directPowerLevel = prefs.getInt(KEY_DIRECT_POWER_LEVEL, 95).coerceIn(50, 100),
             deadInnerScreenLockEnabled = prefs.getBoolean(KEY_DEAD_INNER_LOCK, false),
             emergencyHardwareKeysEnabled = prefs.getBoolean(KEY_EMERGENCY_HW_KEYS, true),
             bootAutoStartCoverOs = prefs.getBoolean(KEY_BOOT_AUTO_START_COVER, true),
@@ -254,9 +257,7 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_DOUBLE_TAP_SLEEP, clamped.doubleTapToSleepEnabled)
             .putBoolean(KEY_COVER_AUTO_ROT, clamped.coverAutoRotateEnabled)
             .putInt(KEY_COVER_ROT_DEG, clamped.coverRotationDegrees)
-            .putBoolean(KEY_AUTO_DEX, clamped.autoStartDesktopOnPlug)
             .putBoolean(KEY_FLOATING_WIN, clamped.floatingWindowsEnabled)
-            .putBoolean(KEY_OFF_SCREEN_DEX, clamped.turnOffPhoneScreenOnDex)
             .putBoolean(KEY_COVER_TOUCHPAD, clamped.coverAsTouchpadOnDex)
             .putBoolean(KEY_WIFI_CAST, clamped.wifiCastEnabled)
             .putString(KEY_PIN_CODE, clamped.wirelessPinCode)
@@ -278,6 +279,11 @@ class AppRepository(private val context: Context) {
             .putString(KEY_DRIVING_VEHICLE_TYPE, clamped.drivingVehicleType.id)
             .putBoolean(KEY_DEX_AUTO_HIDE_TASKBAR, clamped.autoHideDexTaskbar)
             .putString(KEY_DEX_RES_PRESET, clamped.dexResolutionPreset)
+            .putString(KEY_DEX_ASPECT, clamped.dexAspectPreset)
+            .putInt(KEY_DEX_UI_SIZE, clamped.dexUiSizePercent)
+            .putInt(KEY_CURSOR_STYLE, clamped.cursorStyleId)
+            .putBoolean(KEY_DIRECT_POWER, clamped.directPowerEnabled)
+            .putInt(KEY_DIRECT_POWER_LEVEL, clamped.directPowerLevel)
             .putBoolean(KEY_DEAD_INNER_LOCK, clamped.deadInnerScreenLockEnabled)
             .putBoolean(KEY_EMERGENCY_HW_KEYS, clamped.emergencyHardwareKeysEnabled)
             .putBoolean(KEY_BOOT_AUTO_START_COVER, clamped.bootAutoStartCoverOs)
@@ -653,10 +659,8 @@ class AppRepository(private val context: Context) {
         private const val KEY_DOUBLE_TAP_SLEEP = "pix_double_tap_sleep"
         private const val KEY_COVER_AUTO_ROT = "pix_cover_auto_rot"
         private const val KEY_COVER_ROT_DEG = "pix_cover_rot_deg"
-        private const val KEY_AUTO_DEX = "pix_auto_dex"
         private const val KEY_FLOATING_WIN = "pix_floating_win"
-        private const val KEY_OFF_SCREEN_DEX = "pix_off_screen_dex"
-        private const val KEY_COVER_TOUCHPAD = "pix_cover_touchpad"
+        private const val KEY_COVER_TOUCHPAD = "pix_cover_touchpad_v2"
         private const val KEY_WIFI_CAST = "pix_wifi_cast"
         private const val KEY_PIN_CODE = "pix_pin_code"
         private const val KEY_DESKTOP_DPI = "pix_desktop_dpi"
@@ -684,6 +688,11 @@ class AppRepository(private val context: Context) {
 
         private const val KEY_V130_FRESH_THEME_MIGRATED = "pix_v130_fresh_theme_migrated"
         private const val KEY_DEX_AUTO_HIDE_TASKBAR = "pix_dex_auto_hide_taskbar"
+        private const val KEY_DEX_ASPECT = "pix_dex_aspect"
+        private const val KEY_DEX_UI_SIZE = "pix_dex_ui_size"
+        private const val KEY_CURSOR_STYLE = "pix_cursor_style"
+        private const val KEY_DIRECT_POWER = "pix_direct_power"
+        private const val KEY_DIRECT_POWER_LEVEL = "pix_direct_power_level"
         private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"
         private const val KEY_DEAD_INNER_LOCK = "pix_dead_inner_lock"
         private const val KEY_EMERGENCY_HW_KEYS = "pix_emergency_hw_keys"

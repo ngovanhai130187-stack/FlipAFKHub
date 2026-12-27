@@ -12,6 +12,7 @@ import android.view.Display
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.widget.PixdeskWidgets
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +39,7 @@ import vn.chrelay.dexbpersonal2.core.model.PrivilegeBackend
 import vn.chrelay.dexbpersonal2.core.model.VerifiedDexMode
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 data class DexbScreenSummary(
     val displayId: Int,
@@ -202,7 +205,11 @@ class DexbEngineManager private constructor(val appContext: Context) {
                 cancelControlCountdown()
                 _controlRequested.value = false
                 PixdeskWidgets.onDexRunningChanged(appContext, running)
-                if (running) startControlCountdown() else dismissControl()
+                when {
+                    !running -> dismissControl()
+                    // Chỉ tự chiếm màn điện thoại khi người dùng đã chọn dùng nó làm bàn di.
+                    AppRepository(appContext).loadPixdeskSettings().coverAsTouchpadOnDex -> startControlCountdown()
+                }
             }
         }
     }
@@ -392,7 +399,30 @@ class DexbEngineManager private constructor(val appContext: Context) {
 
     /** Gọi sau khi đổi "DPI màn rời" hoặc "Tự động vừa màn hình" để desktop đang chạy cập nhật ngay. */
     fun reapplyDesktopScale() {
-        scope.launch { container.dexControllerRepository.reapplyDesktopScale() }
+        scope.launch {
+            container.dexControllerRepository.applySessionOptions()
+            container.dexControllerRepository.reapplyDesktopScale()
+        }
+    }
+
+    /** Gọi sau khi đổi một mục trong cài đặt DeX; [onNotice] nhận lời nhắc khi phải mở lại DeX. */
+    fun applySessionOptions(onNotice: (String) -> Unit = {}) {
+        scope.launch {
+            val notice = container.dexControllerRepository.applySessionOptions().getOrDefault("")
+            if (notice.isNotBlank()) mainHandler.post { onNotice(notice) }
+        }
+    }
+
+    /** Khổ, mật độ và nhịp đang chạy thật trên desktop; chuỗi rỗng khi DeX chưa chạy. */
+    val appliedSummary: Flow<String> = container.dexControllerRepository.state.map { snap ->
+        val d = snap.diagnostics
+        if (!snap.isDesktopRunning || d.desktopWidth <= 0) "" else
+            "${d.desktopWidth}×${d.desktopHeight} · ${d.desktopDpi} dpi · ${d.outputHz.roundToInt()} Hz" +
+                if (d.directPowerActive) " · đang cấp điện thẳng" else ""
+    }.distinctUntilChanged()
+
+    fun refreshApplied() {
+        scope.launch { if (uiState.value.desktopDisplayId > 0) container.dexControllerRepository.refreshVerifiedState() }
     }
 
     /** Gọi sau khi đổi "Hướng màn rời". Nếu chưa mở desktop thì lần mở sau sẽ dùng hướng mới. */

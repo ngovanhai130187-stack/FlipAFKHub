@@ -43,12 +43,45 @@ object DexbRemote {
 
     fun text(value: String): Boolean = send { it.sendText(value) }
 
-    fun pointer(kind: RemoteInputKind, x: Float, y: Float, scrollX: Float = 0f, scrollY: Float = 0f): Boolean =
-        send { it.sendPointer(kind.code, x, y, scrollX, scrollY) }
+    /** Nhấp, kéo, thả. Các lần di còn chờ được gửi trước, nên điểm nhấp và kéo luôn đúng chỗ con trỏ đang đứng. */
+    fun pointer(kind: RemoteInputKind, x: Float, y: Float): Boolean {
+        val held = pendingMove.getAndSet(null)
+        val wheel = pendingScroll.getAndSet(null)
+        return send { desktop ->
+            held?.let { desktop.send(it) }
+            wheel?.let { desktop.send(it) }
+            desktop.sendPointer(kind.code, x, y, 0f, 0f)
+        }
+    }
 
     private class Move(val x: Float, val y: Float, val dragging: Boolean)
+    private class Scroll(val x: Float, val y: Float, val dx: Float, val dy: Float)
 
     private val pendingMove = AtomicReference<Move?>()
+    private val pendingScroll = AtomicReference<Scroll?>()
+
+    private fun IDesktop.send(move: Move): String {
+        val kind = if (move.dragging) RemoteInputKind.DRAG_MOVE else RemoteInputKind.MOVE
+        return sendPointer(kind.code, move.x, move.y, 0f, 0f)
+    }
+
+    private fun IDesktop.send(scroll: Scroll): String =
+        sendPointer(RemoteInputKind.SCROLL.code, scroll.x, scroll.y, scroll.dx, scroll.dy)
+
+    /** Cuộn. Các nấc tới trong lúc lệnh trước chưa xong được cộng dồn, để trang không cuộn tiếp sau khi đã nhấc tay. */
+    fun scroll(x: Float, y: Float, dx: Float, dy: Float): Boolean {
+        if (!isRunning) return false
+        while (true) {
+            val before = pendingScroll.get()
+            if (!pendingScroll.compareAndSet(before, Scroll(x, y, (before?.dx ?: 0f) + dx, (before?.dy ?: 0f) + dy))) continue
+            if (before != null) return true
+            return send { desktop -> pendingScroll.getAndSet(null)?.let { desktop.send(it) } ?: "" }
+        }
+    }
+
+    /** Hỏi xem chuột rời đã đi thẳng vào desktop chưa. Có gọi IPC nên không chạy trên Main Thread. */
+    fun mouseRouted(): Boolean =
+        controller?.remoteQuery { it.inputState() }?.getOrNull() == IDesktop.Stub.INPUT_ROUTED
 
     /**
      * Di con trỏ. Ngón tay sinh sự kiện nhanh hơn IPC nên chỉ vị trí mới nhất được gửi, để con trỏ không bị trễ dần.
@@ -57,9 +90,7 @@ object DexbRemote {
         if (!isRunning) return false
         if (pendingMove.getAndSet(Move(x, y, dragging)) != null) return true
         return send { desktop ->
-            val latest = pendingMove.getAndSet(null) ?: return@send ""
-            val kind = if (latest.dragging) RemoteInputKind.DRAG_MOVE else RemoteInputKind.MOVE
-            desktop.sendPointer(kind.code, latest.x, latest.y, 0f, 0f)
+            pendingMove.getAndSet(null)?.let { desktop.send(it) } ?: ""
         }
     }
 

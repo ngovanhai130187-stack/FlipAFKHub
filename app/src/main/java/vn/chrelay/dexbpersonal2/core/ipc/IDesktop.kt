@@ -80,6 +80,14 @@ interface IDesktop : IInterface {
     @Throws(RemoteException::class)
     fun setPointerVisible(visible: Boolean, scale: Float): String
 
+    /** Áp dụng [DesktopSessionOptions] cho phiên đang chạy và các phiên sau. */
+    @Throws(RemoteException::class)
+    fun setSessionOptions(options: String): String
+
+    /** [Stub.INPUT_ROUTED] khi chuột rời đã đi thẳng vào desktop, chuỗi rỗng khi chưa. */
+    @Throws(RemoteException::class)
+    fun inputState(): String
+
     /** Danh sách ứng dụng đang mở, đọc bằng [DesktopTask.decode]. */
     @Throws(RemoteException::class)
     fun listTasks(): String
@@ -243,6 +251,18 @@ interface IDesktop : IInterface {
                 }
                 TRANSACTION_setPointerVisible -> {
                     val result = setPointerVisible(data.readInt() != 0, data.readFloat())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_setSessionOptions -> {
+                    val result = setSessionOptions(data.readString().orEmpty())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_inputState -> {
+                    val result = inputState()
                     reply?.writeNoException()
                     reply?.writeString(result)
                     return true
@@ -424,6 +444,12 @@ interface IDesktop : IInterface {
                     it.writeFloat(scale)
                 }
 
+            override fun setSessionOptions(options: String): String = transactString(TRANSACTION_setSessionOptions) {
+                it.writeString(options)
+            }
+
+            override fun inputState(): String = transactString(TRANSACTION_inputState) { }
+
             override fun listTasks(): String = transactString(TRANSACTION_listTasks) { }
 
             override fun runTaskAction(taskId: Int, action: Int): String = transactString(TRANSACTION_runTaskAction) {
@@ -496,6 +522,9 @@ interface IDesktop : IInterface {
             const val TRANSACTION_exec = 23
             const val TRANSACTION_setHotspot = 24
             const val TRANSACTION_setSmoothWireless = 25
+            const val TRANSACTION_setSessionOptions = 26
+            const val TRANSACTION_inputState = 27
+            const val INPUT_ROUTED = "routed"
 
             const val HOTSPOT_OK = "OK"
 

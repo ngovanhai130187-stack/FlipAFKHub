@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.model.toSessionOptions
 import com.flipafk.hub.data.CoverTvCastManager
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CompletableDeferred
@@ -98,6 +99,8 @@ interface DexControllerRepository {
     suspend fun sessionLog(): String
     /** Áp dụng lại DPI (tự động hoặc chỉnh tay) cho desktop đang chạy. */
     suspend fun reapplyDesktopScale() = Unit
+    /** Gửi các mục cài đặt DeX hiện tại cho bộ điều khiển; trả về lời nhắc khi phải mở lại DeX mới đổi được. */
+    suspend fun applySessionOptions(): Result<String> = Result.success("")
     /** Xoay màn rời của phiên đang chạy theo mục "Hướng màn rời". */
     suspend fun reapplyOutputRotation(): Result<Unit> = Result.success(Unit)
     /** Màn rời không hiện desktop dù phiên đang chạy: mở lại bằng cách đưa hình còn lại và nhớ cho màn đó. */
@@ -356,6 +359,7 @@ class DexControllerRepositoryImpl(
             val rotationError = applyOutputRotation(svc, targetId).exceptionOrNull()?.message
             val wireless = displayInfo.connectionType == DisplayConnectionType.WIRELESS_SMART_VIEW
             if (wireless) CoverTvCastManager.stopAllScanning()
+            runCatching { svc.setSessionOptions(pixdeskSettings().toSessionOptions().encode()) }
             runCatching { svc.setSmoothWireless(preferencesDataStore.current().smoothWirelessEnabled) }
             val outcomeResult = openOnFirstWorkingRoute(
                 routes = DesktopRoute.order(
@@ -401,7 +405,10 @@ class DexControllerRepositoryImpl(
                 }
                 val diag = queryDiagnosticsSafe(svc, targetId)
                 if (_state.value.phoneScreenOffEnabled) {
-                    runCatching { svc.setPhoneScreenOff(true) }
+                    val refused = runCatching { svc.setPhoneScreenOff(true) }.getOrElse { it.message.orEmpty() }
+                    if (refused.isNotBlank()) {
+                        monitorRepository.recordEvent("DexController", DiagnosticSeverity.WARN, "Giữ màn điện thoại sáng", refused)
+                    }
                 }
                 runCatching { svc.setSoftKeyboard(_state.value.softKeyboardEnabled) }
 
@@ -669,7 +676,7 @@ class DexControllerRepositoryImpl(
         preferencesDataStore.setPhoneScreenOffEnabled(off)
         if (activeService == null) return@withContext Result.success(Unit)
         if (!_state.value.isDesktopRunning && off) {
-            _state.update { it.copy(phoneScreenOffEnabled = true, statusMessage = "Đã lưu: sẽ tự tắt màn hình điện thoại ngay khi One UI Desktop chạy.") }
+            _state.update { it.copy(phoneScreenOffEnabled = true, statusMessage = "Đã lưu: khi DeX chạy, màn điện thoại sẽ tắt sau vài giây không chạm.") }
             return@withContext Result.success(Unit)
         }
         _state.update { it.copy(phoneScreenOffEnabled = off) }
@@ -681,7 +688,7 @@ class DexControllerRepositoryImpl(
             ?: return@withContext Result.failure(IllegalStateException("Bộ điều khiển chưa kết nối."))
         val err = runCatching { svc.setPhoneScreenOff(off) }.getOrElse { it.message.orEmpty() }
         if (err.isBlank()) {
-            _state.update { it.copy(statusMessage = if (off) "Đã tắt tấm nền điện thoại" else "Đã bật lại màn hình điện thoại") }
+            _state.update { it.copy(statusMessage = if (off) "Màn điện thoại sẽ tắt sau vài giây không chạm. Bấm nút nguồn để bật lại." else "Đã bật lại màn hình điện thoại") }
             Result.success(Unit)
         } else {
             _state.update { it.copy(lastError = err, statusMessage = err) }
@@ -790,6 +797,11 @@ class DexControllerRepositoryImpl(
     }
 
     private fun pixdeskSettings() = AppRepository(context).loadPixdeskSettings()
+
+    override suspend fun applySessionOptions(): Result<String> = withContext(Dispatchers.IO) {
+        val svc = activeService ?: return@withContext Result.success("")
+        runCatching { svc.setSessionOptions(pixdeskSettings().toSessionOptions().encode()) }
+    }
 
     override suspend fun reapplyOutputRotation(): Result<Unit> = withContext(Dispatchers.IO) {
         val snap = _state.value

@@ -16,14 +16,17 @@ data class DisplayModeSpec(
  */
 object DexDisplayTuning {
 
+    /** Nhịp cao nhất của tấm nền Z Flip 5. */
     const val MAX_REFRESH_HZ = 120f
+    /** Nhịp cao nhất xin ở màn rời. */
+    const val MAX_OUTPUT_HZ = 165f
     const val MIN_MANUAL_DPI = 160
     const val MAX_MANUAL_DPI = 360
 
     private const val HZ_TOLERANCE = 0.5f
 
     /**
-     * Chọn chế độ có tần số quét cao nhất (tối đa 120 Hz) ở ĐÚNG độ phân giải đang dùng.
+     * Chọn chế độ có tần số quét cao nhất (tối đa 165 Hz) ở ĐÚNG độ phân giải đang dùng.
      * Trả về null nếu chế độ hiện tại đã là tốt nhất, để không đổi chế độ khi không cần.
      */
     fun pickHighRefreshMode(modes: List<DisplayModeSpec>, current: DisplayModeSpec): DisplayModeSpec? =
@@ -31,7 +34,7 @@ object DexDisplayTuning {
             .filter {
                 it.width == current.width &&
                     it.height == current.height &&
-                    it.refreshRate <= MAX_REFRESH_HZ + HZ_TOLERANCE
+                    it.refreshRate <= MAX_OUTPUT_HZ + HZ_TOLERANCE
             }
             .maxByOrNull { it.refreshRate }
             ?.takeIf { it.refreshRate > current.refreshRate + HZ_TOLERANCE }

@@ -65,6 +65,11 @@ class DesktopWindowOrchestrator(
     private val keepFullscreen: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var arrivalsReady = false
 
+    /** Mở app thành cửa sổ thay vì giữ chế độ toàn màn hình mà app nhớ từ điện thoại. */
+    @Volatile var floatingWindows = true
+    /** Ẩn thanh tác vụ khi có cửa sổ đang mở; rê chuột xuống đáy thì hiện lại. */
+    @Volatile var autoHideTaskbar = false
+
     init {
         val atmClass = Class.forName("android.app.ActivityTaskManager")
         atmService = atmClass.getMethod("getService").invoke(null)!!
@@ -99,6 +104,11 @@ class DesktopWindowOrchestrator(
         keyboardSetting = AtomicSessionSetting(runCommand, "secure", "show_ime_with_hard_keyboard")
         runCatching { navigationSetting.recover() }
         runCatching { keyboardSetting.recover() }
+    }
+
+    fun applyOptions(options: DesktopSessionOptions) {
+        floatingWindows = options.floatingWindows
+        autoHideTaskbar = options.autoHideTaskbar
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -156,7 +166,7 @@ class DesktopWindowOrchestrator(
             present.add(task.taskId)
             if (!knownTasks.add(task.taskId) || !arrivalsReady) continue
             val fullscreen = getWindowingModeMethod.invoke(task) as Int == 1
-            if (!fullscreen || packageName in ignoredPackages || packageName in keepFullscreen) continue
+            if (!floatingWindows || !fullscreen || packageName in ignoredPackages || packageName in keepFullscreen) continue
             runCatching { reopen(task.taskId, 5) }
                 .onFailure { Log.w(TAG, "Cannot reopen task ${task.taskId} as window", it) }
         }
@@ -247,7 +257,7 @@ class DesktopWindowOrchestrator(
             val size = Point()
             display.getRealSize(size)
             val fullBounds = Rect(0, 0, size.x, size.y)
-            var immersivePkg: String? = null
+            val immersive = sortedSetOf<String>()
             windowNewArrivals(tasks)
 
             for (task in tasks) {
@@ -258,6 +268,12 @@ class DesktopWindowOrchestrator(
                     if (winMode != 1) expandOverviewTask(task)
                     continue
                 }
+                if (autoHideTaskbar && visibleField.getBoolean(task) && top.packageName !in systemPackages &&
+                    top.className != PIXDESK_DESKTOP_CLASS
+                ) {
+                    immersive.add(top.packageName)
+                    continue
+                }
                 if (focusedField.getBoolean(task) &&
                     visibleField.getBoolean(task) &&
                     winMode == 5
@@ -266,12 +282,12 @@ class DesktopWindowOrchestrator(
                     val winConfig = config.javaClass.getField("windowConfiguration").get(config)!!
                     val bounds = winConfig.javaClass.getMethod("getBounds").invoke(winConfig) as Rect
                     if (fullBounds == bounds) {
-                        immersivePkg = top.packageName
+                        immersive.add(top.packageName)
                     }
                 }
             }
 
-            val policyValue = immersivePkg?.let { "immersive.navigation=$it" }
+            val policyValue = immersive.takeIf { it.isNotEmpty() }?.joinToString(",", "immersive.navigation=")
             navigationSetting.apply(policyValue, true)
             reportedUpdateError = false
         } catch (e: Exception) {
@@ -320,7 +336,7 @@ class DesktopWindowOrchestrator(
     }
 
     fun start() {
-        worker.scheduleWithFixedDelay({ pollWindows() }, 0L, 400L, TimeUnit.MILLISECONDS)
+        worker.scheduleWithFixedDelay({ pollWindows() }, 0L, POLL_MS, TimeUnit.MILLISECONDS)
     }
 
     @Synchronized
@@ -344,6 +360,8 @@ class DesktopWindowOrchestrator(
 
     companion object {
         private const val TAG = "Dexb2WindowOrch"
+        /** Mỗi nhịp là một lần hỏi hệ thống danh sách cửa sổ, nhanh hơn nữa chỉ làm nóng máy. */
+        private const val POLL_MS = 800L
         private const val PIXDESK_DESKTOP_CLASS = "com.flipafk.hub.dex.DexDesktopActivity"
         private val systemPackages = setOf("com.sec.android.app.launcher", "com.android.systemui", "android")
         /** Không tự thu về cửa sổ: hệ thống và các màn toàn màn hình của Pixdesk. */

@@ -1,5 +1,7 @@
 package com.flipafk.hub.ui.driving
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,9 +28,57 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.driving.DrivingPrefs
+import com.flipafk.hub.driving.DrivingNews
+import com.flipafk.hub.driving.DrivingToday
+import com.flipafk.hub.driving.DrivingWeather
+import com.flipafk.hub.driving.drivingTimeLabel
 import com.flipafk.hub.driving.FuelPrices
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import com.flipafk.hub.driving.formatDong
 import com.flipafk.hub.model.DrivingVehicleType
+
+/** Thời tiết và tin giao thông mới nhất trên màn lái xe của điện thoại. [PhoneFuelCard] lo việc làm mới. */
+@Composable
+internal fun PhoneTodayCard(card: Color, border: Color, text: Color, muted: Color) {
+    val context = LocalContext.current
+    val news by DrivingNews.board.collectAsState()
+    val weather by DrivingWeather.report.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    val now = System.currentTimeMillis()
+    val fresh = news.today(now).isNotEmpty()
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(card).border(1.dp, border, RoundedCornerShape(20.dp))
+            .clickable {
+                open = !open
+                if (news.items.isEmpty()) DrivingNews.refresh(context, force = true)
+            }.padding(13.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            weather?.let { "${it.short} · Mưa ${it.rainChance}%" } ?: "Tin đi đường",
+            fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = text, maxLines = 1
+        )
+        if (news.items.isEmpty()) {
+            Text(if (news.loading) "Đang tải tin…" else "Chưa tải được tin, chạm để thử lại", fontSize = 11.sp, color = muted)
+        } else if (!fresh) {
+            Text("Chưa có tin mới của hôm nay", fontSize = 11.sp, color = Color(0xFFD97706))
+        }
+        news.items.take(if (open) 8 else 2).forEach { item ->
+            Column(
+                Modifier.fillMaxWidth().clickable(enabled = open && item.link.startsWith("https://")) {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            ) {
+                Text(item.title, fontSize = 12.5.sp, lineHeight = 17.sp, color = text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("${item.source} · ${drivingTimeLabel(item.publishedAtMs, now)}", fontSize = 11.sp, color = muted, maxLines = 1)
+            }
+        }
+    }
+}
 
 /** Giá xăng dầu trên màn lái xe của điện thoại: một dòng, chạm để xem đủ các loại. */
 @Composable
@@ -38,7 +88,15 @@ internal fun PhoneFuelCard(vehicle: DrivingVehicleType, card: Color, inner: Colo
     val drivingPrefs = remember { DrivingPrefs.get(context) }
     val prefs by drivingPrefs.state.collectAsState()
     var open by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { FuelPrices.refresh(context) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                DrivingToday.refresh(context)
+                delay(60_000L)
+            }
+        }
+    }
 
     val main = fuel.mainFor(vehicle)
     val old = main != null && fuel.isOld(System.currentTimeMillis())

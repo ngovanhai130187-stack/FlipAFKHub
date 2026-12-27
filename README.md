@@ -6,7 +6,7 @@ Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với gia
 - mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
 - gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
 
-Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.14.0**.
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.15.0**.
 
 ## Tính năng
 
@@ -25,10 +25,13 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - Mở Samsung One UI Desktop qua cáp USB-C/HDMI hoặc TV Smart View/Miracast.
 - Lần lượt thử chạy thẳng trên màn rời, qua màn ảo do bộ điều khiển vẽ, rồi qua cửa sổ của Pixdesk; cách nào hỏng thì tự chuyển sang cách kế tiếp. One UI không mở được DeX thì dùng desktop của Pixdesk.
 - Samsung không hỗ trợ chính thức DeX trên Z Flip 5, nên phải kết nối Gỡ lỗi không dây (hoặc Shizuku) trước.
-- Có thể tự mở DeX khi cắm màn rời, và tắt màn hình điện thoại trong lúc dùng.
+- Có thể tự mở DeX khi cắm màn rời. Màn điện thoại có thể tự tắt sau 8 giây không chạm; chạm, gập máy hoặc bấm nút nguồn thì sáng lại.
+- Cài đặt riêng cho DeX: cửa sổ nổi, tự ẩn thanh tác vụ, độ phân giải, tỷ lệ khung hình, cỡ hiển thị, tần số quét tới 165 Hz, kiểu và cỡ con trỏ.
+- Sạc trực tiếp bỏ qua pin (thử nghiệm, tắt sẵn): cần bộ sạc PD từ 25 W; Pixdesk trả cài đặt sạc về như cũ khi tắt DeX.
 - Dùng điện thoại làm bàn di chuột và bàn phím cho desktop, xoay riêng màn rời, xếp 2, 3, 4 hoặc 6 cửa sổ.
 - Xem các ứng dụng đang mở trên DeX để đưa lên trước, thu nhỏ, phóng to hoặc đóng.
-- Màn lái xe riêng cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi và lệnh nói.
+- Màn lái xe riêng cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi, lệnh nói, tin giao thông, thời tiết, giá xăng và đồng hồ xe qua bộ OBD-II ELM327 Bluetooth (chỉ đọc).
+- Giá xăng và tin mới được tải lại vài giờ một lần khi có mạng, và thường xuyên hơn khi đang mở màn lái xe. Thời tiết lấy từ Open-Meteo theo vị trí đã làm tròn khoảng 1 km.
 - Khi có lỗi, sao chép hoặc chia sẻ nhật ký DeX ngay trong ứng dụng.
 - Ba thẻ chính: DeX, Kết nối và Cài đặt. Các trang phụ gồm Shizuku, Màn hình ngoài, Tự động hóa và Giám sát hệ thống.
 - Ô cài đặt nhanh `Desktop One UI` để bật/tắt DeX.
@@ -47,7 +50,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
 - **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
 
-Chế độ treo máy AFK của các bản cũ không còn trong V2.14.0.
+Chế độ treo máy AFK của các bản cũ không còn trong V2.15.0.
 
 ## Yêu cầu
 

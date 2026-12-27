@@ -62,6 +62,8 @@ class DesktopInputInjector(private val inputManager: InputManager) {
             RemoteInputKind.SCROLL -> mouse(id, MotionEvent.ACTION_SCROLL, now, x, y, 0, 0, scrollX, scrollY)
             RemoteInputKind.MOVE -> mouse(id, MotionEvent.ACTION_HOVER_MOVE, now, x, y, 0, 0)
             RemoteInputKind.DRAG_START -> {
+                // Lần kéo trước bị cắt ngang (mất kết nối, đóng bàn di): thả nó ra trước, kẻo desktop kẹt ở trạng thái đang giữ.
+                if (dragDownTime > 0L) touch(id, MotionEvent.ACTION_CANCEL, dragDownTime, now, x, y)
                 dragDownTime = now
                 touch(id, MotionEvent.ACTION_DOWN, now, now, x, y)
             }

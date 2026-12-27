@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +53,13 @@ import com.flipafk.hub.driving.DrivingMapStyle
 import com.flipafk.hub.driving.DrivingMapTileCache
 import com.flipafk.hub.driving.DrivingNavigationSnapshot
 import com.flipafk.hub.driving.DrivingNearbyPlace
+import com.flipafk.hub.driving.DrivingNews
+import com.flipafk.hub.driving.DrivingNewsBoard
+import com.flipafk.hub.driving.DrivingWeather
+import com.flipafk.hub.driving.DrivingWeatherReport
+import com.flipafk.hub.driving.ObdReader
+import com.flipafk.hub.driving.ObdState
+import com.flipafk.hub.driving.drivingTimeLabel
 import com.flipafk.hub.driving.DrivingPrefs
 import com.flipafk.hub.driving.DrivingPrefsState
 import com.flipafk.hub.driving.DrivingRouteEngine
@@ -99,6 +107,11 @@ interface DexDrivingActions {
     fun openNotificationAccess()
     fun chooseVoice(id: String)
     fun refreshFuelPrices()
+    fun refreshToday()
+    fun readNews()
+    fun openLink(url: String)
+    fun connectObd(address: String? = null)
+    fun openGemini()
     fun answerCall()
     fun endCall()
     fun call(contact: DrivingContact)
@@ -157,7 +170,7 @@ internal fun drivingColors(settings: PixdeskSettings, night: Boolean): DrivingCo
 
 private val LocalDrivingColors = staticCompositionLocalOf { NightColors }
 
-private enum class DrivingPanel { SEARCH, SETTINGS, FUEL }
+private enum class DrivingPanel { SEARCH, SETTINGS, FUEL, TODAY, CAR }
 
 @Composable
 fun DexDrivingScreen(copilot: DrivingCopilot, prefs: DrivingPrefs, actions: DexDrivingActions) {
@@ -171,6 +184,9 @@ fun DexDrivingScreen(copilot: DrivingCopilot, prefs: DrivingPrefs, actions: DexD
     val settings by AppRepository.settingsFlow.collectAsState()
     val roadMap by RoadNetworkEngine.map.collectAsState()
     val fuel by FuelPrices.board.collectAsState()
+    val news by DrivingNews.board.collectAsState()
+    val weather by DrivingWeather.report.collectAsState()
+    val obd by ObdReader.state.collectAsState()
 
     DexDrivingContent(
         state = state,
@@ -183,6 +199,9 @@ fun DexDrivingScreen(copilot: DrivingCopilot, prefs: DrivingPrefs, actions: DexD
         settings = settings,
         roadMap = roadMap,
         fuel = fuel,
+        news = news,
+        weather = weather,
+        obd = obd,
         onUpdatePrefs = prefs::update,
         onDismissBreak = copilot::dismissBreakReminder,
         actions = actions
@@ -201,6 +220,9 @@ internal fun DexDrivingContent(
     settings: PixdeskSettings,
     roadMap: RoadMap?,
     fuel: FuelPriceBoard,
+    news: DrivingNewsBoard,
+    weather: DrivingWeatherReport?,
+    obd: ObdState,
     onUpdatePrefs: ((DrivingPrefsState) -> DrivingPrefsState) -> Unit,
     onDismissBreak: () -> Unit,
     actions: DexDrivingActions
@@ -239,7 +261,7 @@ internal fun DexDrivingContent(
                 if (spec.stacked) {
                     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Notices(state, nav, onDismissBreak, actions)
-                        SpeedStrip(state, radar.activeProximityAlert, now)
+                        SpeedStrip(state, radar.activeProximityAlert, now, weather)
                         map(Modifier.weight(1f).fillMaxWidth())
                         CompactMusicCard(media, notificationAccess, actions)
                         if (call != null) calls(Modifier.fillMaxWidth()) else CompactContacts(prefs.contacts, canAdd = !state.isMoving, actions)
@@ -248,7 +270,7 @@ internal fun DexDrivingContent(
                 } else {
                     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SpeedColumn(state, radar.activeProximityAlert, now, Modifier.width(212.dp).fillMaxHeight()) {
+                            SpeedColumn(state, radar.activeProximityAlert, now, weather, Modifier.width(212.dp).fillMaxHeight()) {
                                 FuelCard(fuel, prefs, settings.drivingVehicleType, now) { panel = DrivingPanel.FUEL }
                             }
                             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -268,6 +290,8 @@ internal fun DexDrivingContent(
                     DrivingPanel.SEARCH -> SearchPanel(nav, actions) { panel = null }
                     DrivingPanel.SETTINGS -> SettingsPanel(state, prefs, settings, onUpdatePrefs, actions) { panel = null }
                     DrivingPanel.FUEL -> FuelPanel(fuel, prefs, now, onUpdatePrefs, actions) { panel = null }
+                    DrivingPanel.TODAY -> TodayPanel(news, weather, now, actions) { panel = null }
+                    DrivingPanel.CAR -> CarPanel(obd, actions) { panel = null }
                     null -> Unit
                 }
             }
@@ -344,12 +368,13 @@ private fun LimitSign(limitKmh: Int, size: Dp) {
 }
 
 @Composable
-private fun SpeedColumn(state: DrivingCopilotState, alert: TrafficHazardPoint?, now: Long, modifier: Modifier, fuel: @Composable () -> Unit) {
+private fun SpeedColumn(state: DrivingCopilotState, alert: TrafficHazardPoint?, now: Long, weather: DrivingWeatherReport?, modifier: Modifier, fuel: @Composable () -> Unit) {
     val c = LocalDrivingColors.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DrivingCard(Modifier.fillMaxWidth()) {
             Text(clockText(now), fontSize = 44.sp, fontWeight = FontWeight.Bold, color = c.text)
             Label(SimpleDateFormat("EEEE, d/M", Locale("vi", "VN")).format(Date(now)).replaceFirstChar { it.uppercase() })
+            if (weather != null) Label(weather.short + if (weather.wet) " · Mưa ${weather.rainChance}%" else "", color = c.text)
             Label("Đã lái ${durationText(state.drivenMinutes)}")
         }
         val over = state.isOverSpeed
@@ -372,7 +397,7 @@ private fun SpeedColumn(state: DrivingCopilotState, alert: TrafficHazardPoint?, 
 }
 
 @Composable
-private fun SpeedStrip(state: DrivingCopilotState, alert: TrafficHazardPoint?, now: Long) {
+private fun SpeedStrip(state: DrivingCopilotState, alert: TrafficHazardPoint?, now: Long, weather: DrivingWeatherReport?) {
     val c = LocalDrivingColors.current
     val over = state.isOverSpeed
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -387,7 +412,7 @@ private fun SpeedStrip(state: DrivingCopilotState, alert: TrafficHazardPoint?, n
         }
         if (alert != null) HazardCard(alert, Modifier.weight(1f)) else DrivingCard(Modifier.weight(1f)) {
             Text(clockText(now), fontSize = 32.sp, fontWeight = FontWeight.Bold, color = c.text)
-            Label("Đã lái ${durationText(state.drivenMinutes)}")
+            Label(weather?.short ?: "Đã lái ${durationText(state.drivenMinutes)}")
         }
     }
 }
@@ -838,6 +863,10 @@ private fun Dock(
         add(DockItem("Trạm xăng", Icons.Outlined.LocalGasStation) { actions.navigateTo(DrivingNearbyPlace.FUEL.query) })
         if (stacked && !moving) add(DockItem("Giá xăng", Icons.Outlined.Sell) { onOpen(DrivingPanel.FUEL) })
         add(DockItem("Bãi đỗ", Icons.Outlined.LocalParking) { actions.navigateTo(DrivingNearbyPlace.PARKING.query) })
+        // Đang chạy thì nghe tin thay vì đọc chữ.
+        add(DockItem("Tin mới", Icons.Outlined.Newspaper) { if (moving) actions.readNews() else onOpen(DrivingPanel.TODAY) })
+        add(DockItem("Gemini", Icons.Outlined.AutoAwesome, onClick = actions::openGemini))
+        if (!moving) add(DockItem("Đồng hồ xe", Icons.Outlined.Speed) { onOpen(DrivingPanel.CAR); actions.connectObd() })
         add(DockItem("Google Maps", Icons.Outlined.Map, onClick = actions::openGoogleMaps))
         if (!moving) {
             add(
@@ -861,7 +890,7 @@ private fun Dock(
                         val tint = if (item.highlighted) c.onAccent else c.text
                         Icon(item.icon, null, Modifier.size(if (stacked) 28.dp else 34.dp), tint = tint)
                         Text(
-                            item.label, fontSize = if (stacked) 12.sp else 15.sp, fontWeight = FontWeight.SemiBold, color = tint,
+                            item.label, fontSize = if (stacked) 12.sp else if (items.size > 10) 13.sp else 15.sp, fontWeight = FontWeight.SemiBold, color = tint,
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1003,6 +1032,82 @@ private fun FuelPanel(
             WideButton("Tới trạm gần nhất", Modifier.weight(1f), Icons.Outlined.LocalGasStation, c.accent, c.onAccent) {
                 actions.navigateTo(DrivingNearbyPlace.FUEL.query)
                 onClose()
+            }
+        }
+    }
+}
+
+/** Thời tiết quanh xe và tin giao thông mới nhất, mỗi tin kèm giờ đăng. */
+@Composable
+private fun TodayPanel(news: DrivingNewsBoard, weather: DrivingWeatherReport?, now: Long, actions: DexDrivingActions, onClose: () -> Unit) {
+    val c = LocalDrivingColors.current
+    PanelFrame("Hôm nay", onClose) {
+        if (weather == null) {
+            Label("Chưa có thời tiết: cần mạng và vị trí GPS.")
+        } else {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.button).padding(16.dp)) {
+                Text(weather.short, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = c.text)
+                Label("Cảm giác ${weather.feelsLike}° · Gió ${weather.windKmh} km/h · Mưa trong 6 giờ tới ${weather.rainChance}%")
+            }
+        }
+        if (news.items.isNotEmpty() && news.today(now).isEmpty()) Label("Chưa có tin mới của hôm nay", color = c.warningText)
+        news.items.take(12).forEach { item ->
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.button)
+                    .clickable { actions.openLink(item.link) }.padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(item.title, fontSize = 18.sp, lineHeight = 24.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Label("${item.source} · ${drivingTimeLabel(item.publishedAtMs, now)}")
+            }
+        }
+        if (news.checkedAtMs > 0) Label("Kiểm tra lúc ${drivingTimeLabel(news.checkedAtMs, now)}. Thời tiết: Open-Meteo.")
+        if (news.lastCheckFailed) Label("Lần tải vừa rồi không được. Hãy kiểm tra mạng.", color = c.warningText)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+            WideButton(if (news.loading) "Đang tải…" else "Cập nhật", Modifier.weight(1f), Icons.Outlined.Refresh, onClick = actions::refreshToday)
+            WideButton("Đọc to", Modifier.weight(1f), Icons.AutoMirrored.Outlined.VolumeUp, c.accent, c.onAccent, actions::readNews)
+        }
+    }
+}
+
+/** Đồng hồ và mã lỗi đọc từ xe qua bộ ELM327. */
+@Composable
+private fun CarPanel(obd: ObdState, actions: DexDrivingActions, onClose: () -> Unit) {
+    val c = LocalDrivingColors.current
+    PanelFrame("Đồng hồ xe", onClose) {
+        when (obd.status) {
+            ObdState.Status.ON -> {
+                Label("Đang nối ${obd.deviceName}")
+                listOf(
+                    "Vòng tua" to obd.rpm?.let { "$it v/ph" },
+                    "Tốc độ" to obd.speedKmh?.let { "$it km/h" },
+                    "Nước làm mát" to obd.coolantC?.let { "$it °C" },
+                    "Mức nhiên liệu" to obd.fuelPercent?.let { "$it%" },
+                    "Điện áp" to obd.volts?.let { "%.1f V".format(Locale.US, it) }
+                ).chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { (name, value) ->
+                            Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(c.button).padding(14.dp)) {
+                                Label(name)
+                                Text(value ?: "Xe không gửi", fontSize = if (value == null) 18.sp else 28.sp, fontWeight = FontWeight.Bold, color = c.text)
+                            }
+                        }
+                    }
+                }
+                val faults = obd.faults
+                Text(
+                    when {
+                        faults == null -> "Chưa đọc được mã lỗi"
+                        faults.isEmpty() -> "Không có mã lỗi"
+                        else -> "Mã lỗi: ${faults.joinToString(", ")}"
+                    },
+                    fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = if (faults.isNullOrEmpty()) c.text else c.danger
+                )
+            }
+            ObdState.Status.CONNECTING -> Label("Đang nối ${obd.deviceName}…")
+            ObdState.Status.OFF -> {
+                Text(obd.message.ifBlank { "Cần bộ OBD-II ELM327 Bluetooth đã ghép đôi với điện thoại." }, fontSize = 18.sp, color = c.text)
+                obd.devices.take(6).forEach { (address, name) -> WideButton(name, Modifier.fillMaxWidth()) { actions.connectObd(address) } }
+                WideButton("Thử lại", Modifier.fillMaxWidth(), Icons.Outlined.Refresh, c.accent, c.onAccent) { actions.connectObd() }
             }
         }
     }

@@ -21,11 +21,11 @@ class PhonePanelPowerController {
 
     @SuppressLint("PrivateApi")
     @Throws(Exception::class)
-    fun turnOff(displayManager: DisplayManager, externalDisplayId: Int) {
+    fun turnOff(displayManager: DisplayManager, externalDisplayId: Int, keepCover: Boolean = false) {
         val extDisplay = displayManager.getDisplay(externalDisplayId) ?: return
         val getType = Display::class.java.getMethod("getType")
         val extType = getType.invoke(extDisplay) as Int
-        if (extType != 2 && extType != 3) return
+        if (extType != 2 && extType != 3) throw IllegalStateException("Màn rời #$externalDisplayId không phải HDMI hoặc TV.")
 
         if (overrideMethod == null) {
             val smClass = Class.forName("android.os.ServiceManager")
@@ -46,7 +46,7 @@ class PhonePanelPowerController {
         for (disp in allDisplays) {
             val id = disp.displayId
             val type = getType.invoke(disp) as Int
-            if (type == 1 && !heldTokens.containsKey(id)) {
+            if (type == 1 && (!keepCover || id == Display.DEFAULT_DISPLAY) && !heldTokens.containsKey(id)) {
                 val token = Binder()
                 overrideMethod?.invoke(displayService, token, 1, id, 0) // Display.STATE_OFF = 1
                 heldTokens[id] = token
@@ -62,7 +62,8 @@ class PhonePanelPowerController {
         val iter = heldTokens.entries.iterator()
         while (iter.hasNext()) {
             val entry = iter.next()
-            overrideMethod?.invoke(displayService, entry.value, 0, entry.key, 0) // STATE_UNKNOWN = 0
+            // Một màn trả lại lỗi không được giữ các màn còn lại ở trạng thái tắt.
+            runCatching { overrideMethod?.invoke(displayService, entry.value, 0, entry.key, 0) } // STATE_UNKNOWN = 0
             iter.remove()
         }
     }

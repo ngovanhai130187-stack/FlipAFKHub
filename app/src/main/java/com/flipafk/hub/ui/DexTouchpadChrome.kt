@@ -101,7 +101,15 @@ internal fun BoxScope.DexPadToolbar(
         Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PadIcon(Icons.Outlined.Close, "Thoát bàn di chuột", onClick = onExit)
+        Row(
+            Modifier.clip(CircleShape).background(DexPad.Cell).clickable(role = Role.Button, onClick = onExit)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Outlined.Close, null, Modifier.size(18.dp), tint = DexPad.Text)
+            Text("Thoát", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = DexPad.Text)
+        }
         Spacer(Modifier.weight(1f))
         PadIcon(Icons.Outlined.Keyboard, "Bàn phím", if (keyboardActive) DexPad.Selected else DexPad.Icon, onKeyboard)
         PadIcon(Icons.Outlined.Info, "Cử chỉ và cài đặt bàn di", onClick = onGuide)

@@ -113,6 +113,7 @@ import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.driving.Cute3dVehiclePreviewBadge
 import com.flipafk.hub.ui.driving.PhoneFuelCard
+import com.flipafk.hub.ui.driving.PhoneTodayCard
 import com.flipafk.hub.ui.driving.PhoneVoicePicker
 import com.flipafk.hub.ui.driving.PhoneAlertCard
 import com.flipafk.hub.ui.driving.PhoneSpeedCard
@@ -1331,6 +1332,8 @@ fun OneUi9DrivingModeScreen(
                 item {
                     PhoneFuelCard(vehicleType, cardColor, cardElevated, borderCol, textMain, textSub, themeColors.accent, themeColors.onAccent)
                 }
+
+                item { PhoneTodayCard(cardColor, borderCol, textMain, textSub) }
 
                 // 3. CỤM ĐỒNG HỒ BUỒNG LÁI PRO + TỐC ĐỘ ĐI + BIỂN P.127 + PHÒNG TRƯNG BÀY PHƯƠNG TIỆN 3D NGỘ NGHĨNH!
                 item {

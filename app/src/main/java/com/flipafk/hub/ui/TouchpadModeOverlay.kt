@@ -1,5 +1,9 @@
 package com.flipafk.hub.ui
 
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import android.view.HapticFeedbackConstants
 import android.content.Context
 import android.os.Build
 import android.view.InputDevice
@@ -175,7 +179,20 @@ fun TouchpadModeOverlay(
     var cursorYNorm by remember { mutableFloatStateOf(0.5f) }
     var subtleStatusText by remember { mutableStateOf("") }
     var lastSingleTapTimeMs by remember { mutableLongStateOf(0L) }
-    val latestHasMouse by rememberUpdatedState(peripherals.hasMouse)
+    // Bộ điều khiển đã đưa chuột rời thẳng vào desktop thì bàn di không giành chuột nữa: hai bên cùng giữ làm con trỏ
+    // nhảy qua lại giữa điện thoại và TV.
+    var mouseRouted by remember { mutableStateOf(false) }
+    LaunchedEffect(dexRunning, peripherals.hasMouse) {
+        mouseRouted = false
+        if (!dexRunning || !peripherals.hasMouse) return@LaunchedEffect
+        repeat(4) {
+            mouseRouted = withContext(Dispatchers.IO) { DexbRemote.mouseRouted() }
+            if (mouseRouted) return@LaunchedEffect
+            delay(700L)
+        }
+    }
+    val captureMouse = peripherals.hasMouse && !mouseRouted
+    val latestHasMouse by rememberUpdatedState(captureMouse)
 
     // Ẩn tuyệt đối con trỏ chuột hệ thống trên màn hình điện thoại trong suốt phiên Samsung DeX!
     DisposableEffect(hostView) {
@@ -196,9 +213,11 @@ fun TouchpadModeOverlay(
     }
 
     // Tự động khóa chuột ngoài USB / Bluetooth sang 100% màn hình Samsung DeX ngay khi phát hiện!
-    LaunchedEffect(peripherals.hasMouse, captureHostView) {
-        if (peripherals.hasMouse) {
+    LaunchedEffect(captureMouse, captureHostView) {
+        if (captureMouse) {
             captureHostView?.ensurePointerCaptured()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { captureHostView?.releasePointerCapture() }
         }
     }
 
@@ -294,10 +313,7 @@ fun TouchpadModeOverlay(
             val sx = if (rotatePad90) rawDy else rawDx
             val sy = if (rotatePad90) -rawDx else rawDy
             val dir = if (naturalScrolling) 1f else -1f
-            val sent = DexbRemote.pointer(
-                RemoteInputKind.SCROLL, cursorXNorm, cursorYNorm,
-                scrollX = -sx * dir / WHEEL_STEP_PX, scrollY = sy * dir / WHEEL_STEP_PX
-            )
+            val sent = DexbRemote.scroll(cursorXNorm, cursorYNorm, -sx * dir / WHEEL_STEP_PX, sy * dir / WHEEL_STEP_PX)
             if (sent) return@performScroll
             val accOk = FlipControlAccessibilityService.scrollAtSystemCursor(sx * dir, sy * dir)
             if (!accOk && WirelessAdbEngine.isConnected()) {
@@ -379,7 +395,9 @@ fun TouchpadModeOverlay(
         }
     }
 
-    val chromeAlpha by animateFloatAsState(if (activeTouchPoint != null) 0.25f else 1f, label = "dex_pad_chrome")
+    // Đọc điểm chạm ở lúc vẽ chứ không ở lúc dựng giao diện, để mỗi lần nhích ngón tay không phải dựng lại cả màn này.
+    val touching by remember { derivedStateOf { activeTouchPoint != null } }
+    val chromeAlpha by animateFloatAsState(if (touching) 0.6f else 1f, label = "dex_pad_chrome")
 
     Box(Modifier.fillMaxSize().background(DexPad.Surface)) {
         Box(
@@ -398,6 +416,7 @@ fun TouchpadModeOverlay(
                         var scrollAccumX = 0f
                         var prevPinchSpan = 0f
                         var dragEngaged = false
+                        var restTravel = 0f
                         var lastPositions = mutableMapOf(firstDown.id to firstDown.position)
 
                         val liveDisp = ExternalDisplayManager.state.value.activeDisplay
@@ -422,11 +441,15 @@ fun TouchpadModeOverlay(
                                 val dist = hypot(delta.x, delta.y)
                                 totalTravel += dist
 
+                                // Giữ yên một lúc rồi mới kéo thì là kéo thả. Di chậm không tính, kẻo con trỏ cứ tự bôi đen.
+                                val heldMs = System.currentTimeMillis() - downTime
+                                if (heldMs < HOLD_TO_DRAG_MS) restTravel += dist
                                 val shouldStartDrag = !dragEngaged && dist > 1.2f && (
                                     (quickTapDragCandidate && totalTravel > 4f) ||
-                                        (totalTravel < 15f && (System.currentTimeMillis() - downTime) > 300L)
+                                        (heldMs >= HOLD_TO_DRAG_MS && restTravel < HOLD_SLOP_PX && totalTravel < 3 * HOLD_SLOP_PX)
                                     )
                                 if (shouldStartDrag) {
+                                    hostView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                     dragEngaged = true
                                     isHoldingDrag = true
                                     performDragHold(true)
@@ -553,7 +576,7 @@ fun TouchpadModeOverlay(
                                 (ev.source and InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE
                             if (isExtMouse) {
                                 hasTouchedOnce = true
-                                (v as? DexHardwareMouseCaptureView)?.ensurePointerCaptured()
+                                if (latestHasMouse) (v as? DexHardwareMouseCaptureView)?.ensurePointerCaptured()
                                 when (ev.actionMasked) {
                                     MotionEvent.ACTION_HOVER_ENTER -> {
                                         hoverPrevX = ev.x
@@ -581,7 +604,7 @@ fun TouchpadModeOverlay(
                             val isExtMouse = (ev.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE ||
                                 (ev.source and InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE
                             if (isExtMouse) {
-                                (v as? DexHardwareMouseCaptureView)?.ensurePointerCaptured()
+                                if (latestHasMouse) (v as? DexHardwareMouseCaptureView)?.ensurePointerCaptured()
                                 if (ev.actionMasked == MotionEvent.ACTION_SCROLL) {
                                     val vs = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
                                     val hs = ev.getAxisValue(MotionEvent.AXIS_HSCROLL)
@@ -688,8 +711,9 @@ fun TouchpadModeOverlay(
                 modifier = Modifier.fillMaxSize()
             )
 
-            activeTouchPoint?.let { point ->
+            run {
                 Canvas(Modifier.fillMaxSize()) {
+                    val point = activeTouchPoint ?: return@Canvas
                     drawCircle(
                         color = if (isHoldingDrag) DexPad.Selected.copy(alpha = 0.35f) else Color(0x24FFFFFF),
                         radius = if (isHoldingDrag) 34.dp.toPx() else 26.dp.toPx(),
@@ -824,13 +848,14 @@ fun TouchpadModeOverlay(
                 DexPadSheet(onDismiss = { showGestureGuideDialog = false }) {
                     DexPadTitle("Cử chỉ trên bàn di")
                     DexPadGesture("Chạm 1 ngón", "Nhấp chuột")
-                    DexPadGesture("Chạm đúp, giữ rồi kéo", "Kéo thả")
+                    DexPadGesture("Chạm đúp hoặc giữ yên, rồi kéo", "Kéo thả")
                     DexPadGesture("Chạm 2 ngón", "Nhấp chuột phải")
                     DexPadGesture("Vuốt 2 ngón", "Cuộn")
                     DexPadGesture("Chạm 3 ngón", "Quay lại")
                     DexPadGesture("Vuốt 3 ngón lên", "Đa nhiệm")
                     DexPadGesture("Vuốt 3 ngón xuống", "Màn hình chính")
                     DexPadGesture("Chạm 4 ngón", "Tất cả ứng dụng")
+                    DexPadGesture("Màn điện thoại tắt đen", "Chạm hoặc bấm nút nguồn")
 
                     Column {
                         DexPadTitle("Tốc độ con trỏ")
@@ -895,6 +920,9 @@ fun TouchpadModeOverlay(
     }
 
 }
+
+private const val HOLD_TO_DRAG_MS = 550L
+private const val HOLD_SLOP_PX = 8f
 
 /** Hỏi có giữ kích thước màn rời vừa đổi không; hết giờ thì tự trả về như cũ. */
 @Composable

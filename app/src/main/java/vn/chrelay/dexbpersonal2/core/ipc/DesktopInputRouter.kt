@@ -65,6 +65,10 @@ class DesktopInputRouter(
     @Synchronized
     fun routedDeviceNames(): List<String> = assignedDescriptors.values.toList()
 
+    /** Chuột đã đi thẳng vào desktop nên giao diện trên điện thoại không được giành lấy nó nữa. */
+    @Synchronized
+    fun routesMouse(): Boolean = assignedDescriptors.values.any { "Chuột" in it }
+
     override fun onInputDeviceAdded(deviceId: Int) = refresh()
     override fun onInputDeviceChanged(deviceId: Int) = refresh()
     override fun onInputDeviceRemoved(deviceId: Int) = refresh()
@@ -72,20 +76,18 @@ class DesktopInputRouter(
     @Synchronized
     private fun refresh() {
         if (!listening) return
-        val activeDescriptors = HashSet<String>()
         var hasAlphaKeyboard = false
 
         for (deviceId in inputManager.inputDeviceIds) {
             val device = inputManager.getInputDevice(deviceId) ?: continue
             if (!device.isExternal || device.isVirtual) continue
-            val isMouse = device.supportsSource(InputDevice.SOURCE_MOUSE)
+            val isMouse = device.supportsSource(InputDevice.SOURCE_MOUSE) || device.supportsSource(InputDevice.SOURCE_TOUCHPAD)
             val isAlphaKeyboard = device.supportsSource(InputDevice.SOURCE_KEYBOARD) &&
                 device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
             if (!isMouse && !isAlphaKeyboard) continue
             if (isAlphaKeyboard) hasAlphaKeyboard = true
 
             val descriptor = device.descriptor
-            activeDescriptors.add(descriptor)
             if (assignedDescriptors.containsKey(descriptor)) continue
 
             try {
@@ -106,12 +108,8 @@ class DesktopInputRouter(
             hadKeyboard = hasAlphaKeyboard
             onKeyboardPresenceChanged(hasAlphaKeyboard)
         }
-
-        for (descriptor in ArrayList(assignedDescriptors.keys)) {
-            if (!activeDescriptors.contains(descriptor)) {
-                release(descriptor)
-            }
-        }
+        // Chuột Bluetooth ngủ rồi thức lại liên tục. Giữ nguyên liên kết tới hết phiên để nó về đúng desktop ngay,
+        // thay vì gỡ rồi gắn lại làm con trỏ nhảy về điện thoại vài giây.
     }
 
     private fun release(descriptor: String) {

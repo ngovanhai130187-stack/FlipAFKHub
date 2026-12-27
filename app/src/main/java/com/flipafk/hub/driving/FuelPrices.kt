@@ -57,6 +57,20 @@ data class FuelPriceBoard(
 
 fun formatDong(value: Int): String = String.format(Locale.US, "%,d", value).replace(',', '.')
 
+internal fun httpGet(url: String, accept: String = "application/json"): String {
+    val conn = URL(url).openConnection() as HttpURLConnection
+    try {
+        conn.connectTimeout = 8_000
+        conn.readTimeout = 12_000
+        conn.setRequestProperty("Accept", accept)
+        conn.setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.1")
+        check(conn.responseCode == 200)
+        return conn.inputStream.bufferedReader().use { it.readText() }
+    } finally {
+        conn.disconnect()
+    }
+}
+
 /** Giá xăng dầu Petrolimex công bố; hỏi cổng của Petrolimex trước, VietFuel API (nguồn mở) khi cổng không trả lời. */
 object FuelPrices {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,32 +78,24 @@ object FuelPrices {
     val board: StateFlow<FuelPriceBoard> = _board.asStateFlow()
 
     fun refresh(context: Context, force: Boolean = false) {
-        val prefs = context.applicationContext.getSharedPreferences("pixdesk_fuel", Context.MODE_PRIVATE)
-        if (_board.value.prices.isEmpty()) prefs.getString("board", null)?.let { saved -> decode(saved)?.let { _board.value = it } }
-        val current = _board.value
-        if (current.loading || (!force && System.currentTimeMillis() - current.checkedAtMs < CHECK_EVERY_MS)) return
-        _board.value = current.copy(loading = true)
-        scope.launch {
-            val fresh = SOURCES.firstNotNullOfOrNull { (url, source, parse) ->
-                runCatching { parse(download(url))?.copy(source = source, checkedAtMs = System.currentTimeMillis()) }.getOrNull()
-            }
-            _board.value = fresh ?: _board.value.copy(loading = false, lastCheckFailed = true)
-            if (fresh != null) prefs.edit().putString("board", encode(fresh)).apply()
-        }
+        val app = context.applicationContext
+        scope.launch { update(app, force) }
     }
 
-    private fun download(url: String): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 12_000
-            conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("User-Agent", "Pixdesk-Driving-VN/1.1")
-            check(conn.responseCode == 200)
-            return conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
+    /** Có gọi mạng nên không chạy trên Main Thread. */
+    fun update(context: Context, force: Boolean = false) {
+        val prefs = context.getSharedPreferences("pixdesk_fuel", Context.MODE_PRIVATE)
+        synchronized(this) {
+            if (_board.value.prices.isEmpty()) prefs.getString("board", null)?.let { saved -> decode(saved)?.let { _board.value = it } }
+            val current = _board.value
+            if (current.loading || (!force && System.currentTimeMillis() - current.checkedAtMs < CHECK_EVERY_MS)) return
+            _board.value = current.copy(loading = true)
         }
+        val fresh = SOURCES.firstNotNullOfOrNull { (url, source, parse) ->
+            runCatching { parse(httpGet(url))?.copy(source = source, checkedAtMs = System.currentTimeMillis()) }.getOrNull()
+        }
+        _board.value = fresh ?: _board.value.copy(loading = false, lastCheckFailed = true)
+        if (fresh != null) prefs.edit().putString("board", encode(fresh)).apply()
     }
 
     internal fun parsePetrolimex(json: String): FuelPriceBoard? {

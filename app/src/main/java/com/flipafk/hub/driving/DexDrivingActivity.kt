@@ -1,5 +1,8 @@
 package com.flipafk.hub.driving
 
+import android.os.Build
+import android.graphics.Rect
+import android.app.ActivityOptions
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -52,6 +55,9 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
     private val contactPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.data?.let(::saveContact)
     }
+    private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) ObdReader.connect(this) else copilot.reply("Hãy cấp quyền Thiết bị ở gần để đọc thông tin xe.")
+    }
     private var pendingCall: DrivingContact? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +84,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     override fun onStop() {
         copilot.stop()
+        ObdReader.stop()
         super.onStop()
     }
 
@@ -191,6 +198,36 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     override fun refreshFuelPrices() = FuelPrices.refresh(applicationContext, force = true)
 
+    override fun refreshToday() = DrivingToday.refresh(applicationContext, force = true)
+
+    override fun readNews() = copilot.readNews()
+
+    override fun openLink(url: String) {
+        if (!url.startsWith("https://")) return
+        if (!startHere(Intent(Intent.ACTION_VIEW, Uri.parse(url)))) copilot.reply("Không mở được bài này.")
+    }
+
+    override fun connectObd(address: String?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+            bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            ObdReader.connect(this, address)
+        }
+    }
+
+    /** Mở Gemini thành cửa sổ nhỏ ở góc phải khi màn hình cho phép, để bản đồ vẫn hiện. */
+    override fun openGemini() {
+        val intent = packageManager.getLaunchIntentForPackage(GEMINI)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent == null) {
+            copilot.reply("Máy chưa cài ứng dụng Gemini.")
+            return
+        }
+        val screen = resources.displayMetrics
+        val area = Rect((screen.widthPixels * 0.64f).toInt(), (screen.heightPixels * 0.06f).toInt(), (screen.widthPixels * 0.98f).toInt(), (screen.heightPixels * 0.8f).toInt())
+        val options = ActivityOptions.makeBasic().setLaunchBounds(area).toBundle()
+        if (runCatching { startActivity(intent, options) }.isFailure && !startHere(intent)) copilot.reply("Không mở được Gemini.")
+    }
+
     override fun openNotificationAccess() = quickActions.openNotificationListenerSettings()
 
     override fun answerCall() {
@@ -286,6 +323,9 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
             DrivingVoiceCommand.RejectCall -> endCall()
             DrivingVoiceCommand.ReadMessage -> copilot.readLatestMessage()
             DrivingVoiceCommand.ReadFuelPrice -> copilot.readFuelPrice()
+            DrivingVoiceCommand.ReadNews -> copilot.readNews()
+            DrivingVoiceCommand.ReadWeather -> copilot.readWeather()
+            DrivingVoiceCommand.OpenGemini -> openGemini()
             is DrivingVoiceCommand.Unknown -> copilot.reply("Tôi chưa hiểu: ${command.heard}.")
         }
     }
@@ -305,6 +345,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
     }
 
     private companion object {
+        const val GEMINI = "com.google.android.apps.bard"
         const val GOOGLE_MAPS = "com.google.android.apps.maps"
         val MUSIC_APPS = listOf(
             "com.spotify.music",

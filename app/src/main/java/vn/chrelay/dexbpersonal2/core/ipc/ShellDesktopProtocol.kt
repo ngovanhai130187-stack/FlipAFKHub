@@ -173,7 +173,12 @@ object ShellDesktopProtocol {
                 routedInputs = routedList,
                 launcherComponent = obj.optString("launcherComponent", ""),
                 freeformFlagsApplied = obj.optBoolean("freeformFlagsApplied", false),
-                note = obj.optString("note", "")
+                note = obj.optString("note", ""),
+                desktopWidth = obj.optInt("desktopWidth", 0),
+                desktopHeight = obj.optInt("desktopHeight", 0),
+                desktopDpi = obj.optInt("desktopDpi", 0),
+                outputHz = obj.optDouble("outputHz", 0.0).toFloat(),
+                directPowerActive = obj.optBoolean("directPower", false)
             )
         }.getOrDefault(DexSessionDiagnostics(note = rawJson.take(240)))
     }

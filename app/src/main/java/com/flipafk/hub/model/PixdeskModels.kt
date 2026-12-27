@@ -1,5 +1,6 @@
 package com.flipafk.hub.model
 
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopSessionOptions
 import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 
@@ -126,15 +127,13 @@ enum class DockPinMode(val id: String, val label: String) {
 }
 
 enum class PointerSizePreset(val id: String, val label: String, val scale: Float) {
-    SMALL("small", "Nhỏ", 0.8f),
-    MEDIUM("medium", "Vừa", 1.0f),
-    LARGE("large", "Lớn", 1.3f);
+    TINY("tiny", "50%", 0.5f),
+    SMALL("small", "75%", 0.75f),
+    MEDIUM("medium", "100%", 1.0f),
+    LARGE("large", "130%", 1.3f),
+    HUGE("huge", "180%", 1.8f);
 
-    fun next(): PointerSizePreset = when (this) {
-        SMALL -> MEDIUM
-        MEDIUM -> LARGE
-        LARGE -> SMALL
-    }
+    fun next(): PointerSizePreset = entries[(ordinal + 1) % entries.size]
 
     companion object {
         fun fromId(id: String?): PointerSizePreset =
@@ -267,16 +266,14 @@ data class PixdeskSettings(
     val coverRotationDegrees: Int = 0,               // Góc xoay thủ công màn ngoài (0, 90, 180, 270)
 
     // Cài đặt Desktop / DeX & Chuột (Ảnh 1, 2, 4, 5 mới)
-    val autoStartDesktopOnPlug: Boolean = true,      // Tự bật khi cắm màn hình
     val floatingWindowsEnabled: Boolean = true,      // Cửa sổ nổi
-    val turnOffPhoneScreenOnDex: Boolean = true,     // Tắt màn điện thoại sau 5s khi dùng desktop -> chuyển bàn di chuột
-    val coverAsTouchpadOnDex: Boolean = true,        // Màn ngoài làm bàn di chuột khi kết nối DeX
+    val coverAsTouchpadOnDex: Boolean = false,       // Tự mở bàn di chuột trên điện thoại khi DeX chạy
     val wifiCastEnabled: Boolean = false,            // Phát desktop qua Wi-Fi
     val wirelessPinCode: String = "597 822",         // Mã kết nối 6 số
     val desktopDpi: Int = 248,                       // DPI trên Desktop
     val pointerSize: PointerSizePreset = PointerSizePreset.MEDIUM,
     val splitLayout: SplitLayoutPreset = SplitLayoutPreset.TWO,
-    val boost120Hz: Boolean = true,                  // Ép xung 120 Hz khi màn rời hỗ trợ
+    val boost120Hz: Boolean = true,                  // Tần số quét cao nhất màn rời khai báo
     val desktopRotationDegrees: Int = 0,             // Hướng màn rời: 0 / 90 / 180 / 270 (0 = hướng gốc)
     val autoFitDesktopScreen: Boolean = true,        // Tự động vừa màn hình
 
@@ -294,12 +291,30 @@ data class PixdeskSettings(
 
     // Nâng cấp toàn diện V1.1.1: Full Cover OS Mode + One UI 9 DeX Blur/Auto-Hide/2K
     val autoHideDexTaskbar: Boolean = false,
-    val dexResolutionPreset: String = "auto",
+    val dexResolutionPreset: String = "auto",        // Số dòng của desktop: auto / 720 / 900 / 1080 / 1440
+    val dexAspectPreset: String = "auto",            // Tỷ lệ desktop: auto / 16:9 / 16:10 / 21:9 / 4:3
+    val dexUiSizePercent: Int = 100,                 // Cỡ hiển thị khi DPI tự động
+    val cursorStyleId: Int = 0,
+    val directPowerEnabled: Boolean = false,         // Cấp điện thẳng, ngừng sạc pin khi đủ ngưỡng
+    val directPowerLevel: Int = 95,
     val deadInnerScreenLockEnabled: Boolean = false,
     val emergencyHardwareKeysEnabled: Boolean = true,
     val bootAutoStartCoverOs: Boolean = true,
     val coverSunlightHighContrast: Boolean = false,
     val coverCutoutMode: String = "safe_area"
+)
+
+/** Phần cài đặt mà bộ điều khiển DeX tự áp dụng. */
+fun PixdeskSettings.toSessionOptions() = DesktopSessionOptions(
+    floatingWindows = floatingWindowsEnabled,
+    autoHideTaskbar = autoHideDexTaskbar,
+    highRefresh = boost120Hz,
+    aspect = dexAspectPreset.split(':').mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 2 }?.let { it[0] / it[1] } ?: 0f,
+    lines = dexResolutionPreset.toIntOrNull() ?: 0,
+    uiScalePercent = dexUiSizePercent,
+    cursorStyle = cursorStyleId,
+    directPowerLevel = if (directPowerEnabled) directPowerLevel else 0,
+    keepCoverOn = coverAsTouchpadOnDex
 )
 
 @Immutable

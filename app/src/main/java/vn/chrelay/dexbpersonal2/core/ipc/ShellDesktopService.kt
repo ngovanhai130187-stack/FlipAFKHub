@@ -19,6 +19,7 @@ import androidx.annotation.Keep
 import com.flipafk.hub.data.HotspotTethering
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.dex.DexDisplayTuning
+import com.flipafk.hub.dex.DisplayModeSpec
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -79,6 +80,12 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
     }
 
+    /** Cấp điện thẳng cho máy, ngừng sạc pin; đây là cài đặt mà Game Booster của Samsung dùng. */
+    private val directPowerSetting = TemporarySetting("system", "pass_through", "1")
+    @Volatile private var directPowerActive = false
+
+    @Volatile private var options = DesktopSessionOptions()
+
     @Volatile private var virtualDisplay: VirtualDisplay? = null
     private var virtualOutputId: Int = -1
     @Volatile private var directOutputId: Int = -1
@@ -128,7 +135,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     init {
-        (sessionSettings + virtualSettings + refreshSettings).forEach { it.recover() }
+        (sessionSettings + virtualSettings + refreshSettings + directPowerSetting).forEach { it.recover() }
     }
 
     private fun failMessage(e: Exception): String {
@@ -237,6 +244,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     private fun recoverDesktopFlags() {
+        stopDirectPower()
         (sessionSettings + virtualSettings + refreshSettings).forEach { it.recover() }
         freeformFlagsActive = false
     }
@@ -356,6 +364,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             lock.acquire()
             wakeLock = lock
         }.onFailure { log.add("Không giữ được màn hình sáng: ${describe(it)}") }
+        startTicker()
         log.add("Chuột/bàn phím đã chuyển sang desktop: ${inputRouter?.routedDeviceNames().orEmpty()}")
     }
 
@@ -365,6 +374,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     private fun releaseInputAndWindowHooks() {
+        ticker?.shutdownNow()
+        ticker = null
         runCatching { inputRouter?.close() }
         inputRouter = null
         runCatching { windowOrchestrator?.close() }
@@ -376,7 +387,10 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         releaseInputAndWindowHooks()
         val orch = DesktopWindowOrchestrator(::runShell, display)
         windowOrchestrator = orch
+        orch.applyOptions(options)
         runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
+        // Bật trước phần chuột: bản One UI không cho gắn chuột vẫn phải có quản lý cửa sổ.
+        orch.start()
 
         val inputManager = shellCtx.getSystemService(InputManager::class.java)
         val router = DesktopInputRouter(inputManager, display) { hasHwKeyboard ->
@@ -384,7 +398,6 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
         inputRouter = router
         router.start()
-        orch.start()
     }
 
     @Synchronized
@@ -472,11 +485,127 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val display = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)
             ?: throw IllegalStateException("Màn hình ngoài (#$displayId) đã ngắt.")
         val mode = display.mode
-        return DesktopDumps.desktopSize(mode.physicalWidth, mode.physicalHeight)
+        return DesktopDumps.chosenSize(mode.physicalWidth, mode.physicalHeight, options.aspect, desktopLines(DesktopDumps.DEX_MAX_LINES))
     }
 
     private fun outputRefreshRate(displayId: Int): Float =
         shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.refreshRate ?: 60f
+
+    private fun desktopLines(automatic: Int): Int = options.lines.takeIf { it > 0 } ?: automatic
+
+    private var raisedOutputId = -1
+
+    /** Đưa màn rời lên tần số cao nhất mà nó khai báo ở đúng độ phân giải đang dùng, rồi kiểm tra xem có đổi thật không. */
+    private fun raiseOutputRefresh(displayId: Int) {
+        if (!options.highRefresh || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || isWirelessDisplay(displayId)) return
+        if (thermalStatus() >= PowerManager.THERMAL_STATUS_MODERATE) {
+            log.add("Máy đang nóng nên giữ tần số quét thường.")
+            return
+        }
+        val display = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return
+        fun spec(mode: Display.Mode) = DisplayModeSpec(mode.modeId, mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
+        val best = DexDisplayTuning.pickHighRefreshMode(display.supportedModes.map(::spec), spec(display.mode)) ?: return
+        val wanted = display.supportedModes.firstOrNull { it.modeId == best.modeId } ?: return
+        runCatching {
+            Display::class.java.getMethod("setUserPreferredDisplayMode", Display.Mode::class.java).invoke(display, wanted)
+        }.onFailure {
+            log.add("Không đổi được tần số quét: ${describe(it)}")
+            return
+        }
+        raisedOutputId = displayId
+        val deadline = SystemClock.elapsedRealtime() + 1_500L
+        while (SystemClock.elapsedRealtime() < deadline && outputRefreshRate(displayId) < best.refreshRate - 1f) SystemClock.sleep(100L)
+        log.add("Xin ${best.refreshRate}Hz cho màn rời, đang chạy ${outputRefreshRate(displayId)}Hz.")
+    }
+
+    private fun restoreOutputRefresh() {
+        val displayId = raisedOutputId
+        if (displayId <= 0) return
+        raisedOutputId = -1
+        runCatching {
+            val display = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return
+            Display::class.java.getMethod("clearUserPreferredDisplayMode").invoke(display)
+        }.onFailure { log.add("Không trả lại được tần số quét: ${describe(it)}") }
+    }
+
+    private fun thermalStatus(): Int = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) shellContext.getSystemService(PowerManager::class.java).currentThermalStatus else 0
+    }.getOrDefault(0)
+
+    private var ticker: ScheduledExecutorService? = null
+    @Volatile private var coolingDown = false
+
+    /** Việc định kỳ của phiên: ẩn con trỏ không dùng, giảm nhịp hình khi máy nóng, cấp điện thẳng khi pin đủ. */
+    private fun startTicker() {
+        ticker?.shutdownNow()
+        coolingDown = false
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        ticker = executor
+        executor.scheduleWithFixedDelay({
+            runCatching {
+                synchronized(cursorLock) { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) cursor?.hideWhenIdle() }
+            }
+        }, 3L, 3L, TimeUnit.SECONDS)
+        executor.scheduleWithFixedDelay({
+            runCatching { checkPowerAndHeat() }.onFailure { Log.w(TAG, "Session ticker", it) }
+        }, 5L, 30L, TimeUnit.SECONDS)
+    }
+
+    @Synchronized
+    private fun checkPowerAndHeat() {
+        val outputId = if (virtualDisplay != null) virtualOutputId else directOutputId
+        if (outputId <= 0) return
+        val heat = thermalStatus()
+        val hot = if (coolingDown) heat >= PowerManager.THERMAL_STATUS_LIGHT else heat >= PowerManager.THERMAL_STATUS_MODERATE
+        if (hot != coolingDown) {
+            coolingDown = hot
+            if (hot) {
+                log.add("Máy nóng (mức $heat): hạ nhịp hình về 60Hz cho mát.")
+                refreshSettings.forEach { it.apply("60.0") }
+            } else {
+                holdSteadyRefresh(outputId)
+            }
+        }
+        val threshold = options.directPowerLevel
+        val reading = if (threshold > 0) {
+            PowerReading.parse(runCatching { execute(arrayOf("/system/bin/dumpsys", "battery")).second }.getOrDefault(""))
+        } else {
+            null
+        }
+        val wanted = wantsDirectPower(reading, threshold, directPowerActive)
+        if (wanted == directPowerActive) return
+        if (wanted) {
+            directPowerSetting.apply()
+            directPowerActive = true
+            log.add("Pin ${reading?.level}%: đã xin cấp điện thẳng, ngừng sạc pin.")
+        } else {
+            stopDirectPower()
+        }
+    }
+
+    private fun stopDirectPower() {
+        if (directPowerActive) log.add("Đã trả việc sạc pin về bình thường.")
+        directPowerActive = false
+        directPowerSetting.recover()
+    }
+
+    @Synchronized
+    override fun setSessionOptions(options: String): String {
+        val before = this.options
+        val next = DesktopSessionOptions.decode(options)
+        this.options = next
+        windowOrchestrator?.applyOptions(next)
+        if (before.cursorStyle != next.cursorStyle) {
+            synchronized(cursorLock) { if (cursor != null) setPointerVisible(true, cursorScale) }
+        }
+        if (before.keepCoverOn != next.keepCoverOn && phoneMonitor != null) setPhoneScreenOff(true)
+        if (next.directPowerLevel == 0 && directPowerActive) stopDirectPower()
+        val running = virtualDisplay != null || directOutputId > 0
+        val needsReopen = before.aspect != next.aspect || before.lines != next.lines || before.highRefresh != next.highRefresh
+        return if (running && needsReopen) REOPEN_NEEDED else ""
+    }
+
+    override fun inputState(): String = if (inputRouter?.routesMouse() == true) INPUT_ROUTED else ""
 
     private fun holdSteadyRefresh(outputId: Int) {
         val output = outputRefreshRate(outputId)
@@ -486,7 +615,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     private fun desktopMaxLines(displayId: Int): Int =
-        if (smoothWireless && isWirelessDisplay(displayId)) DesktopDumps.SMOOTH_MAX_LINES else DesktopDumps.DEX_MAX_LINES
+        desktopLines(if (smoothWireless && isWirelessDisplay(displayId)) DesktopDumps.SMOOTH_MAX_LINES else DesktopDumps.DEX_MAX_LINES)
 
     override fun setSmoothWireless(enabled: Boolean) {
         smoothWireless = enabled
@@ -494,13 +623,17 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     /** Khổ màn ảo theo hướng đang đặt cho màn rời: xoay 90/270 độ thì đổi chiều. */
     private fun virtualDesktopSize(displayId: Int): Pair<Int, Int> {
-        val maxLines = desktopMaxLines(displayId)
-        val size = physicalSize(displayId).let { DesktopDumps.desktopSize(it.width, it.height, maxLines) }
-        val (width, height) = if (isSideways(displayId)) size.height to size.width else size.width to size.height
-        val logical = OutputLayers.readGeometry(displayId) ?: return width to height
-        if (DesktopDumps.sameShape(logical.width, logical.height, width, height)) return width to height
-        // Không chỉnh được khung của màn rời: vẽ theo đúng khung đó để ít viền đen nhất.
-        return DesktopDumps.desktopSize(logical.width, logical.height, maxLines).let { it.width to it.height }
+        val mode = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.mode
+            ?: throw IllegalStateException("Màn hình ngoài (#$displayId) đã ngắt.")
+        val sideways = isSideways(displayId)
+        val panelWidth = if (sideways) mode.physicalHeight else mode.physicalWidth
+        val panelHeight = if (sideways) mode.physicalWidth else mode.physicalHeight
+        val logical = OutputLayers.readGeometry(displayId)
+        // Không chỉnh được khung của màn rời thì vẽ theo đúng khung đó để ít viền đen nhất.
+        val framed = logical != null && !DesktopDumps.sameShape(logical.width, logical.height, panelWidth, panelHeight)
+        val width = if (framed) logical!!.width else panelWidth
+        val height = if (framed) logical!!.height else panelHeight
+        return DesktopDumps.chosenSize(width, height, options.aspect, desktopMaxLines(displayId)).let { it.width to it.height }
     }
 
     private fun isSideways(displayId: Int): Boolean {
@@ -562,14 +695,20 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     /** Mật độ tự động cho desktop cao [shortSide] dòng trên màn rời [displayId]. */
-    private fun automaticDpi(displayId: Int, shortSide: Int): Int =
+    private fun automaticDpi(displayId: Int, shortSide: Int): Int = sharpDpi(
         DesktopDumps.desktopDpi(
             runCatching {
                 runShell(arrayOf("/system/bin/settings", "get", "global", "screen_zoom_on_external_desktop_display"))
             }.getOrNull(),
             shortSide,
             wirelessTv = isWirelessDisplay(displayId)
-        )
+        ) * options.uiScalePercent / 100,
+        shortSide
+    )
+
+    /** Desktop vẽ nhiều hơn 1080 dòng thì tăng mật độ theo để chữ không bị nhỏ đi. */
+    private fun sharpDpi(dpi: Int, shortSide: Int): Int =
+        if (shortSide > DesktopDumps.DEX_MAX_LINES) dpi * shortSide / DesktopDumps.DEX_MAX_LINES else dpi
 
     private fun isWirelessDisplay(displayId: Int): Boolean = runCatching {
         runShell(arrayOf("/system/bin/cmd", "display", "get-displays", "--type", "WIFI", "--ids-only"))
@@ -580,9 +719,12 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private fun openDirect(displayId: Int) {
         val id = displayId.toString()
         ensureOutputFillsPanel(displayId)
+        raiseOutputRefresh(displayId)
         val size = physicalSize(displayId)
-        tryShell("/system/bin/wm", "density", automaticDpi(displayId, minOf(size.width, size.height)).toString(), "-d", id)
-        if (size.scaled) tryShell("/system/bin/wm", "size", "${size.width}x${size.height}", "-d", id)
+        directDpi = automaticDpi(displayId, minOf(size.width, size.height))
+        tryShell("/system/bin/wm", "density", directDpi.toString(), "-d", id)
+        val mode = shellContext.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.mode
+        if (mode != null && (mode.physicalWidth != size.width || mode.physicalHeight != size.height)) tryShell("/system/bin/wm", "size", "${size.width}x${size.height}", "-d", id)
         val home = if (enableSystemDecors(displayId)) {
             tryShell("/system/bin/wm", "set-display-windowing-mode", "-d", id, "0")
             bringUpDesktopHome(displayId)
@@ -604,7 +746,10 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         log.add(lastNote)
     }
 
+    private var directDpi = 0
+
     private fun resetDirectDisplay(displayId: Int) {
+        restoreOutputRefresh()
         val id = displayId.toString()
         runCatching { setSystemDecors(displayId, false) }
         tryShell("/system/bin/wm", "size", "reset", "-d", id)
@@ -615,6 +760,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     /** Đường 2 với hình do tiến trình này tự vẽ lên màn rời; không tạo được lớp hình thì nhờ cửa sổ của ứng dụng. */
     private fun openLayered(displayId: Int): String {
         ensureOutputFillsPanel(displayId)
+        raiseOutputRefresh(displayId)
         val (width, height) = virtualDesktopSize(displayId)
         val layer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { SurfaceLayerWindow(displayId, width, height, outputRefreshRate(displayId)) }
@@ -727,16 +873,18 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     // Con trỏ có khóa riêng: di chuột không được chờ các lệnh mở/đóng DeX đang giữ khóa của dịch vụ.
     private val cursorLock = Any()
     private var cursor: OutputCursor? = null
+    private var cursorScale = 1f
 
     override fun setPointerVisible(visible: Boolean, scale: Float): String = synchronized(cursorLock) {
         val outputId = if (virtualDisplay != null) virtualOutputId else directOutputId
         releaseCursor()
+        cursorScale = scale
         when {
             !visible -> ""
             outputId <= 0 -> "One UI Desktop chưa chạy."
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> "Bản Android này chưa vẽ được con trỏ riêng."
             else -> try {
-                cursor = OutputCursor(outputId, scale).also { it.moveTo(0.5f, 0.5f, desktopContentSize()) }
+                cursor = OutputCursor(outputId, scale, CursorStyle.fromId(options.cursorStyle)).also { it.moveTo(0.5f, 0.5f, desktopContentSize()) }
                 log.add("Đã hiện con trỏ trên màn #$outputId.")
                 ""
             } catch (e: Exception) {
@@ -792,7 +940,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                 }
                 layer.refreshPlacement()
             }.onFailure { Log.w(TAG, "Layer watcher", it) }
-        }, 0L, 500L, TimeUnit.MILLISECONDS)
+        }, 0L, 1_000L, TimeUnit.MILLISECONDS)
     }
 
     private fun closeLayer() {
@@ -802,6 +950,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         watcher = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching { layerWindow?.release() }
         layerWindow = null
+        restoreOutputRefresh()
         restoreOutputFrame()
     }
 
@@ -854,22 +1003,81 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         return "$header\n\n${log.text().ifBlank { "Chưa mở DeX lần nào từ khi kết nối." }}\n\nTask hiện tại:\n$tasks"
     }
 
+    private val panelLock = Any()
+    private val panelPolicy = PhonePanelPolicy()
+    @Volatile private var phoneMonitor: PhoneActivityMonitor? = null
+
+    /**
+     * Bật chế độ tự tắt màn điện thoại: màn tắt sau vài giây không chạm và sáng lại ngay khi có người chạm, bấm nút
+     * nguồn hoặc gập mở máy. Không nghe được nút nguồn thì không tắt, vì khi đó không có cách nào bật lại.
+     */
     @Synchronized
     override fun setPhoneScreenOff(off: Boolean): String {
-        return try {
-            val activeOut = if (virtualDisplay != null) virtualOutputId else directOutputId
-            if (off && activeOut > 0) {
-                val shellCtx = context.createPackageContext("com.android.shell", 0)
-                val dm = shellCtx.getSystemService(DisplayManager::class.java)
-                phonePanel.turnOff(dm, activeOut)
-            } else {
-                phonePanel.release()
-            }
-            ""
-        } catch (e: Exception) {
-            if (off) runCatching { phonePanel.release() }
-            "Không tắt được tấm nền điện thoại trên bản One UI này: ${e.message}"
+        stopPhoneMonitor()
+        val outputId = if (virtualDisplay != null) virtualOutputId else directOutputId
+        if (!off || outputId <= 0) return ""
+        val nodes = PhoneInputNode.parse(runCatching { execute(arrayOf("/system/bin/getevent", "-pl")).second }.getOrDefault(""))
+        val monitor = PhoneActivityMonitor(
+            nodes,
+            onEvent = { onPhoneActivity(it, outputId) },
+            onTick = { onPanelTick(outputId) },
+            onLost = ::stopPhoneMonitor
+        )
+        synchronized(panelLock) { panelPolicy.start(SystemClock.elapsedRealtime()) }
+        if (!monitor.start()) {
+            log.add("Không nghe được nút nguồn nên không tắt màn điện thoại.")
+            return "Bản One UI này không cho Pixdesk nghe nút nguồn, nên màn điện thoại được giữ sáng để bạn không bị kẹt."
         }
+        phoneMonitor = monitor
+        return ""
+    }
+
+    private fun stopPhoneMonitor() {
+        phoneMonitor?.stop()
+        phoneMonitor = null
+        synchronized(panelLock) {
+            panelPolicy.start(SystemClock.elapsedRealtime())
+            phonePanel.release()
+        }
+    }
+
+    private fun onPanelTick(outputId: Int) = synchronized(panelLock) {
+        // Rút cáp hoặc mất TV mà phiên chưa kịp đóng: trả màn điện thoại lại ngay.
+        if (phoneMonitor != null && shellContext.getSystemService(DisplayManager::class.java).getDisplay(outputId) == null) {
+            stopPhoneMonitor()
+            return
+        }
+        if (phoneMonitor == null || panelPolicy.onTick(SystemClock.elapsedRealtime()) != PhonePanelPolicy.Action.TURN_OFF) return
+        turnPanelOff(outputId)
+    }
+
+    private fun turnPanelOff(outputId: Int) {
+        // Máy đang khóa thì phải để màn sáng cho người dùng mở khóa.
+        val locked = shellContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
+        val failure = if (locked) null else runCatching {
+            phonePanel.turnOff(shellContext.getSystemService(DisplayManager::class.java), outputId, options.keepCoverOn)
+        }.exceptionOrNull()
+        if (locked || failure != null) {
+            runCatching { phonePanel.release() }
+            panelPolicy.onTurnOffFailed(SystemClock.elapsedRealtime())
+            if (failure != null) log.add("Không tắt được màn điện thoại: ${describe(failure)}")
+        }
+    }
+
+    private fun onPhoneActivity(kind: PhoneActivityMonitor.Kind, outputId: Int) {
+        val woke = synchronized(panelLock) {
+            val turnOn = panelPolicy.onActivity(
+                SystemClock.elapsedRealtime(), touch = kind == PhoneActivityMonitor.Kind.TOUCH
+            ) == PhonePanelPolicy.Action.TURN_ON
+            if (turnOn) phonePanel.release()
+            turnOn
+        }
+        if (kind != PhoneActivityMonitor.Kind.POWER) return
+        // Nút nguồn cũng làm cả máy ngủ, kéo theo desktop: đánh thức lại, rồi màn đang sáng thì chuyển sang tắt.
+        commandTimer.schedule({
+            runCatching { inputInjector.key(Display.DEFAULT_DISPLAY, KeyEvent.KEYCODE_WAKEUP) }
+            if (!woke) synchronized(panelLock) { if (phoneMonitor != null && panelPolicy.turnOffNow(SystemClock.elapsedRealtime())) turnPanelOff(outputId) }
+        }, POWER_SETTLE_MS, TimeUnit.MILLISECONDS)
     }
 
     @Synchronized
@@ -917,6 +1125,16 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             put("launcherComponent", resolvedLauncherCache ?: ShellDesktopProtocol.DEFAULT_SECONDARY_LAUNCHER)
             put("freeformFlagsApplied", freeformFlagsActive)
             put("note", lastNote)
+            val size = virtualSize ?: directOutputId.takeIf { it > 0 }?.let { id ->
+                runCatching { physicalSize(id).let { Triple(it.width, it.height, directDpi) } }.getOrNull()
+            }
+            if (size != null) {
+                put("desktopWidth", size.first)
+                put("desktopHeight", size.second)
+                put("desktopDpi", size.third)
+                put("outputHz", outputRefreshRate(if (vd != null) virtualOutputId else directOutputId).toDouble())
+            }
+            put("directPower", directPowerActive)
         }
         return json.toString()
     }
@@ -931,7 +1149,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                 // Lớp hình có kích thước cố định nên chỉ đổi mật độ; dpi = 0 nghĩa là về mặc định của DeX.
                 val (currentWidth, currentHeight, _) = virtualSize ?: return "Lỗi: Màn ảo chưa sẵn sàng."
                 val newDpi = if (dpi > 0) {
-                    DesktopDumps.scaledDpi(dpi, minOf(currentWidth, currentHeight))
+                    minOf(currentWidth, currentHeight).let { sharpDpi(DesktopDumps.scaledDpi(dpi, it), it) }
                 } else {
                     automaticDpi(virtualOutputId, minOf(currentWidth, currentHeight))
                 }
@@ -942,7 +1160,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             // Khổ desktop đã chọn lúc mở (tối đa 1080 dòng) nên ở đây chỉ đổi mật độ, để icon không bị nhỏ đi trên màn 4K.
             val size = physicalSize(targetId)
             val shortSide = minOf(size.width, size.height)
-            val newDpi = if (dpi > 0) DesktopDumps.scaledDpi(dpi, shortSide) else automaticDpi(targetId, shortSide)
+            val newDpi = if (dpi > 0) sharpDpi(DesktopDumps.scaledDpi(dpi, shortSide), shortSide) else automaticDpi(targetId, shortSide)
+            directDpi = newDpi
             runShell(arrayOf("/system/bin/wm", "density", newDpi.toString(), "-d", targetId.toString()))
             "Đã áp dụng ${newDpi}dpi trên màn hình #$targetId."
         } catch (e: Exception) {
@@ -1073,6 +1292,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         private const val TAG = "Dexb2ShellService"
         /** Binder chỉ chở được dưới 1 MB; các nơi gọi vốn cũng chỉ đọc 32 KB đầu. */
         private const val EXEC_OUTPUT_LIMIT = 32 * 1024
+        private const val POWER_SETTLE_MS = 600L
+        const val REOPEN_NEEDED = "Tắt rồi bật lại DeX để đổi theo cài đặt mới."
         private const val ACTION_MAIN = "android.intent.action.MAIN"
         private const val CATEGORY_SECONDARY_HOME = "android.intent.category.SECONDARY_HOME"
         private const val PIXDESK_PACKAGE = "com.flipafk.hub"

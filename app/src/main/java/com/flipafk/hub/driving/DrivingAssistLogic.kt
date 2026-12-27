@@ -43,6 +43,9 @@ sealed interface DrivingVoiceCommand {
     data object RejectCall : DrivingVoiceCommand
     data object ReadMessage : DrivingVoiceCommand
     data object ReadFuelPrice : DrivingVoiceCommand
+    data object ReadNews : DrivingVoiceCommand
+    data object ReadWeather : DrivingVoiceCommand
+    data object OpenGemini : DrivingVoiceCommand
     data class Unknown(val heard: String) : DrivingVoiceCommand
 
     companion object {
@@ -62,6 +65,9 @@ sealed interface DrivingVoiceCommand {
         private val REJECT = Regex("(khong|dung) (nghe|bat|tra loi)( may| dien thoai| cuoc goi|$)|tu choi|(cup|tat|gac) may")
         private val ANSWER = Regex("(nghe|bat) may|(tra loi|nghe|nhan) (cuoc goi|dien thoai)")
         private val FUEL_PRICE = Regex("gia (xang|dau)|(xang|dau) (hom nay )?(bao nhieu|gia)")
+        private val NEWS = Regex("tin tuc|doc bao|tin (moi|giao thong|hom nay)\\b")
+        private val WEATHER = Regex("thoi tiet|troi (co )?mua|co mua khong")
+        private val GEMINI = Regex("gemini|ge mi ni")
         private val READ_MESSAGE = Regex("doc (cac )?(tin|thong bao)")
         private val CALL = Regex("^(hay )?goi (dien )?(thoai )?(cho |den |toi )?(.+)$")
         private val NEARBY = listOf(
@@ -88,6 +94,9 @@ sealed interface DrivingVoiceCommand {
                 f.isBlank() -> Unknown(text)
                 has(REJECT) -> RejectCall
                 has(ANSWER) -> AnswerCall
+                has(NEWS) -> ReadNews
+                has(WEATHER) -> ReadWeather
+                has(GEMINI) -> OpenGemini
                 has(READ_MESSAGE) -> ReadMessage
                 has(FUEL_PRICE) -> ReadFuelPrice
                 has(STOP_NAV) -> StopNavigation

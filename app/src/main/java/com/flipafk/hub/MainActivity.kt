@@ -1,5 +1,6 @@
 package com.flipafk.hub
 
+import com.flipafk.hub.driving.DrivingRefreshJobService
 import android.Manifest
 import android.app.ActivityOptions
 import android.content.Context
@@ -149,6 +150,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DrivingRefreshJobService.schedule(applicationContext)
         runCatching { enableEdgeToEdge() }
 
         forceInnerUiState.value = intent?.getBooleanExtra(EXTRA_FORCE_INNER, false) == true

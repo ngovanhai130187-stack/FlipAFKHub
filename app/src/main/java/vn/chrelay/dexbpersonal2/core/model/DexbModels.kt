@@ -110,7 +110,12 @@ data class DexSessionDiagnostics(
     val routedInputs: List<String> = emptyList(),
     val launcherComponent: String = "",
     val freeformFlagsApplied: Boolean = false,
-    val note: String = ""
+    val note: String = "",
+    val desktopWidth: Int = 0,
+    val desktopHeight: Int = 0,
+    val desktopDpi: Int = 0,
+    val outputHz: Float = 0f,
+    val directPowerActive: Boolean = false
 )
 
 data class SystemHealthSnapshot(
