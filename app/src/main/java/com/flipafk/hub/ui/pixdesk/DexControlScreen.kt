@@ -32,14 +32,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.flipafk.hub.data.CoverAppLauncher
-import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.model.*
-import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.TouchpadModeOverlay
 import kotlinx.coroutines.flow.drop
@@ -110,7 +107,6 @@ fun DexControlCountdownBar(seconds: Int, onStay: () -> Unit, modifier: Modifier 
 fun DexControlScreen(
     displayProfile: DisplayProfile,
     settings: PixdeskSettings,
-    quickApps: List<AppItem>,
     quickActions: QuickActionsController,
     onUpdateSettings: (PixdeskSettings) -> Unit,
     onOpenWirelessAdb: () -> Unit,
@@ -148,7 +144,6 @@ fun DexControlScreen(
         connectedTargetName = displayProfile.externalDisplayName ?: "Màn hình rời DeX",
         targetMouseDisplayId = dexbUi.desktopDisplayId.takeIf { it > 0 }
             ?: displayProfile.externalDisplayId ?: android.view.Display.DEFAULT_DISPLAY,
-        pinnedApps = quickApps,
         pointerScale = settings.pointerSize.scale,
         initialSensitivity = settings.touchSensitivity,
         onSensitivityChanged = { onUpdateSettings(settings.copy(touchSensitivity = it)) },
@@ -176,26 +171,6 @@ fun DexControlScreen(
                     WirelessAdbEngine.sendKeyEventOnDisplayAsync(extId, KeyEvent.KEYCODE_APP_SWITCH)
                 } else {
                     FlipControlAccessibilityService.performRecents(extId)
-                }
-            }
-        },
-        onLaunchAppExternal = { app ->
-            val extId = displayProfile.externalDisplayId
-            if (extId == null) {
-                Toast.makeText(context, "Chưa phát hiện màn hình rời Samsung DeX.", Toast.LENGTH_SHORT).show()
-            } else {
-                CoverAppLauncher.launchAppOnExternalDisplay(
-                    context = context,
-                    packageName = app.packageName,
-                    externalDisplayId = extId,
-                    placement = CoverWorkspaceService.activeDexPlacement,
-                    activityName = app.activityName
-                ) { res ->
-                    if (res.launched && res.landedOnTargetDisplay) {
-                        CoverSessionStore.recordSession(WindowSessionCard(app.packageName, app.label, "Độc lập trên DeX"))
-                    } else if (!res.message.isNullOrBlank()) {
-                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-                    }
                 }
             }
         },

@@ -37,17 +37,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.flipafk.hub.data.AppRepository
-import com.flipafk.hub.data.DexWindowPlacement
 import com.flipafk.hub.data.WirelessAdbEngine
-import com.flipafk.hub.dex.DexAppCompatibilityFilter
 import com.flipafk.hub.dex.DexPeripheralManager
 import com.flipafk.hub.dex.ExternalDisplayManager
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.driving.DexDrivingLauncher
-import com.flipafk.hub.model.AppItem
+import com.flipafk.hub.remote.RemoteControlActivity
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
+import com.flipafk.hub.ui.ai.DexLilyActivity
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -113,7 +112,6 @@ private class DexHardwareMouseCaptureView(
 fun TouchpadModeOverlay(
     connectedTargetName: String,
     targetMouseDisplayId: Int,
-    pinnedApps: List<AppItem> = emptyList(),
     pointerScale: Float = 1.0f,
     initialSensitivity: Float = 1.45f,
     onSensitivityChanged: (Float) -> Unit = {},
@@ -127,7 +125,6 @@ fun TouchpadModeOverlay(
     onToggleDexNotifications: () -> Unit = {},
     onSendBackDex: () -> Unit = {},
     onSendRecentsDex: () -> Unit = {},
-    onLaunchAppExternal: (AppItem) -> Unit = {},
     onOpenDexSettings: () -> Unit = {},
     onOpenBluetoothSettings: () -> Unit = {},
     onExitMouseMode: () -> Unit
@@ -141,21 +138,9 @@ fun TouchpadModeOverlay(
     }
     val peripherals by DexPeripheralManager.state.collectAsState()
     val extDisplaySnap by ExternalDisplayManager.state.collectAsState()
-    val compatRev by DexAppCompatibilityFilter.revisionFlow.collectAsState()
     val appSettings by AppRepository.settingsFlow.collectAsState()
     val floatingKbActive by FlipControlAccessibilityService.floatingKeyboardActiveFlow.collectAsState()
     val appRepo = remember(context) { AppRepository(context.applicationContext) }
-    var selectedPlacement by remember { mutableStateOf(CoverWorkspaceService.activeDexPlacement) }
-
-    val compatibleQuickApps = remember(pinnedApps, targetMouseDisplayId, compatRev, appSettings.hiddenPackages) {
-        DexAppCompatibilityFilter.filterAppsForExternalDex(
-            context = context,
-            apps = pinnedApps,
-            externalDisplayId = targetMouseDisplayId,
-            hiddenPackages = appSettings.hiddenPackages
-        )
-    }
-
     val dexbEngine = remember(context) { DexbEngineManager.get(context) }
     val dexbUi by dexbEngine.uiState.collectAsState()
     val dexRunning = dexbUi.desktopDisplayId > 0
@@ -181,18 +166,23 @@ fun TouchpadModeOverlay(
     var lastSingleTapTimeMs by remember { mutableLongStateOf(0L) }
     // Bộ điều khiển đã đưa chuột rời thẳng vào desktop thì bàn di không giành chuột nữa: hai bên cùng giữ làm con trỏ
     // nhảy qua lại giữa điện thoại và TV.
-    var mouseRouted by remember { mutableStateOf(false) }
+    // `null` là chưa biết: lúc đó cũng không giành, và giữ kết quả cũ khi chuột không dây ngủ rồi thức lại.
+    var mouseRouted by remember(dexRunning) { mutableStateOf<Boolean?>(if (dexRunning) null else false) }
     LaunchedEffect(dexRunning, peripherals.hasMouse) {
-        mouseRouted = false
         if (!dexRunning || !peripherals.hasMouse) return@LaunchedEffect
-        repeat(4) {
-            mouseRouted = withContext(Dispatchers.IO) { DexbRemote.mouseRouted() }
-            if (mouseRouted) return@LaunchedEffect
-            delay(700L)
+        var asked = 0
+        while (mouseRouted != true) {
+            val answer = withContext(Dispatchers.IO) { DexbRemote.mouseRouted() }
+            asked++
+            if (answer == true) mouseRouted = true else if (asked >= ROUTE_TRIES) mouseRouted = false
+            delay(if (asked < ROUTE_TRIES) 700L else 3_000L)
         }
     }
-    val captureMouse = peripherals.hasMouse && !mouseRouted
+    val captureMouse = peripherals.hasMouse && mouseRouted == false
     val latestHasMouse by rememberUpdatedState(captureMouse)
+    val latestPeripheralMouse by rememberUpdatedState(peripherals.hasMouse)
+    // Chuột rời đã có con trỏ của hệ thống; con trỏ của bàn di chỉ hiện khi có người chạm bàn di.
+    val padCursor = hasTouchedOnce || !peripherals.hasMouse || captureMouse
 
     // Ẩn tuyệt đối con trỏ chuột hệ thống trên màn hình điện thoại trong suốt phiên Samsung DeX!
     DisposableEffect(hostView) {
@@ -365,11 +355,12 @@ fun TouchpadModeOverlay(
         }
     }
 
-    DisposableEffect(pointerScale, dexRunning) {
-        if (dexRunning) {
+    DisposableEffect(pointerScale, dexRunning, padCursor) {
+        if (dexRunning && padCursor) {
             DexbRemote.showPointer(true, pointerScale) { shown ->
                 nativeCursor = shown
-                if (shown) DexbRemote.move(cursorXNorm, cursorYNorm, dragging = false)
+                // Có chuột rời thì không gửi vị trí giả, kẻo con trỏ thật bị kéo về giữa màn.
+                if (shown && !latestPeripheralMouse) DexbRemote.move(cursorXNorm, cursorYNorm, dragging = false)
             }
         }
         onDispose {
@@ -378,8 +369,8 @@ fun TouchpadModeOverlay(
         }
     }
 
-    DisposableEffect(pointerScale, targetMouseDisplayId, nativeCursor) {
-        if (!nativeCursor && targetMouseDisplayId != android.view.Display.DEFAULT_DISPLAY) {
+    DisposableEffect(pointerScale, targetMouseDisplayId, nativeCursor, padCursor) {
+        if (!nativeCursor && padCursor && targetMouseDisplayId != android.view.Display.DEFAULT_DISPLAY) {
             CoverWorkspaceService.setOverlayMouseVisible(true, pointerScale, targetMouseDisplayId)
             if (!CoverWorkspaceService.isOverlayCursorActive) {
                 FlipControlAccessibilityService.setSystemMouseVisible(true, pointerScale, targetMouseDisplayId)
@@ -629,8 +620,16 @@ fun TouchpadModeOverlay(
                                 pointerCaptureActive = true
                                 when (ev.actionMasked) {
                                     MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE -> {
-                                        val dx = ev.x * sensitivity * 1.45f
-                                        val dy = ev.y * sensitivity * 1.45f
+                                        // Chuột gửi nhanh hơn nhịp màn hình nên Android gộp nhiều lần di vào một sự kiện;
+                                        // bỏ phần gộp là con trỏ nhảy cóc.
+                                        var movedX = ev.x
+                                        var movedY = ev.y
+                                        for (i in 0 until ev.historySize) {
+                                            movedX += ev.getHistoricalX(i)
+                                            movedY += ev.getHistoricalY(i)
+                                        }
+                                        val dx = movedX * sensitivity * 1.45f
+                                        val dy = movedY * sensitivity * 1.45f
                                         if (dx != 0f || dy != 0f) {
                                             if (capturedPrimaryDown) {
                                                 capturedTravel += hypot(dx, dy)
@@ -781,60 +780,47 @@ fun TouchpadModeOverlay(
         DexPadChrome(quarterTurn = rotatePad90, alpha = { 1f }) {
             if (showQuickDockSheet) {
                 DexPadSheet(onDismiss = { showQuickDockSheet = false }) {
-                    if (compatibleQuickApps.isNotEmpty()) {
-                        DexPadTitle("Mở trên DeX")
-                        DexPadApps(compatibleQuickApps) { app ->
-                            onLaunchAppExternal(app)
-                            subtleStatusText = "Đang mở ${app.label}"
-                            showQuickDockSheet = false
-                        }
-                    }
                     if (dexRunning) {
-                        DexRunningApps()
-                        OtherOutputButton(dexbEngine)
+                        DexPadTitle("Chia màn hình DeX")
+                        DexPadChoices(
+                            options = listOf(2 to "2", 3 to "3", 4 to "4", 0 to "Thôi chia"),
+                            selected = null
+                        ) { count ->
+                            showQuickDockSheet = false
+                            dexbEngine.splitDesktop(count) { message ->
+                                if (message.isNotBlank()) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }
 
                     Column {
-                        DexPadRow("Tất cả ứng dụng") {
+                        DexPadRow("Tất cả ứng dụng trên DeX") {
                             showQuickDockSheet = false
                             onToggleDexStartMenu()
                         }
-                        DexPadRow("CH Play") {
-                            showQuickDockSheet = false
-                            val store = context.packageManager.getLaunchIntentForPackage("com.android.vending")?.component
-                            val sent = dexRunning && store != null && dexbEngine.launchOnDesktop(
-                                dexbUi.desktopDisplayId, store.flattenToString(), fullscreen = false
-                            ) { result ->
-                                result.exceptionOrNull()?.message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
-                            }
-                            if (!sent) onToggleDexStartMenu()
-                        }
-                        DexPadRow("Lái xe") {
+                        DexPadRow("Lái xe trên DeX") {
                             showQuickDockSheet = false
                             DexDrivingLauncher.open(context) { error ->
                                 if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
                             }
+                        }
+                        DexPadRow("Lily trên DeX") {
+                            showQuickDockSheet = false
+                            DexDrivingLauncher.open(context, DexLilyActivity::class.java, fullscreen = false) { error ->
+                                if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        DexPadRow("Điều khiển TV, máy lạnh") {
+                            showQuickDockSheet = false
+                            RemoteControlActivity.open(context)
                         }
                         DexPadRow("Thông báo và cài đặt nhanh") {
                             showQuickDockSheet = false
                             onToggleDexQuickPanel()
                         }
                     }
+                    if (dexRunning) OtherOutputButton(dexbEngine)
 
-                    DexPadTitle("Mở ứng dụng ở dạng")
-                    val isPort = extDisplaySnap.activeDisplay.isPortrait
-                    DexPadChoices(
-                        options = listOf(
-                            DexWindowPlacement.FLOATING to "Cửa sổ",
-                            DexWindowPlacement.LEFT_HALF to if (isPort) "Nửa trên" else "Nửa trái",
-                            DexWindowPlacement.RIGHT_HALF to if (isPort) "Nửa dưới" else "Nửa phải",
-                            DexWindowPlacement.FULLSCREEN to "Đầy màn"
-                        ),
-                        selected = selectedPlacement
-                    ) { mode ->
-                        selectedPlacement = mode
-                        CoverWorkspaceService.activeDexPlacement = mode
-                    }
                     if (dexRunning) {
                         DexDisplaySizeRow(appSettings) { next ->
                             appRepo.savePixdeskSettings(next)
@@ -921,6 +907,8 @@ fun TouchpadModeOverlay(
 
 }
 
+/** Số lần hỏi bộ điều khiển đã nhận chuột chưa trước khi bàn di tự bắt chuột. */
+private const val ROUTE_TRIES = 4
 private const val HOLD_TO_DRAG_MS = 550L
 private const val HOLD_SLOP_PX = 8f
 

@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.flipafk.hub.dexb.DexOnly
 import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.dexb.rememberMovesToDex
 import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.R
 import com.flipafk.hub.data.FeatureRequests
@@ -144,6 +146,9 @@ fun PixdeskApp(
         showLilyAiBox = request.feature == PixdeskFeature.LILY
         FeatureRequests.consume(request)
     }
+    // DeX đang chạy thì Lái xe và Lily chỉ chạy trên màn rời, không dựng thêm một bản ở điện thoại.
+    val drivingMoves = rememberMovesToDex(showDrivingMode, driving = true, displayProfile.displayId) { showDrivingMode = false }
+    val lilyMoves = rememberMovesToDex(showLilyAiBox, driving = false, displayProfile.displayId) { showLilyAiBox = false }
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var showCoverAppsDialog by remember { mutableStateOf(false) }
@@ -310,7 +315,9 @@ fun PixdeskApp(
                 DexWindowPlacement.FULLSCREEN
             }
 
-            if (targetingExternalDex && extId != null) {
+            if (DexOnly.launch(context, item, displayProfile.displayId)) {
+                Unit
+            } else if (targetingExternalDex && extId != null) {
                 isMouseModeActive = true
                 CoverAppLauncher.launchAppOnExternalDisplay(
                     context = context,
@@ -409,8 +416,8 @@ fun PixdeskApp(
                     targetState = when {
                         isMouseModeActive -> "MOUSE"
                         showDexbOneUiScreen -> "DEXB_ONEUI"
-                        showLilyAiBox -> "LILY_AI"
-                        showDrivingMode -> "DRIVING"
+                        showLilyAiBox && !lilyMoves -> "LILY_AI"
+                        showDrivingMode && !drivingMoves -> "DRIVING"
                         showFullControlScreen -> "FULL_SETTINGS"
                         else -> "MAIN_TABS"
                     },
@@ -457,7 +464,6 @@ fun PixdeskApp(
                         "MOUSE" -> DexControlScreen(
                             displayProfile = displayProfile,
                             settings = settings,
-                            quickApps = (pinnedApps + allApps).distinctBy { it.packageName }.take(16),
                             quickActions = quickActions,
                             onUpdateSettings = ::updateSettings,
                             onOpenWirelessAdb = { showWirelessAdbDialog = true },

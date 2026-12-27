@@ -196,6 +196,8 @@ class AppRepository(private val context: Context) {
             dexAspectPreset = prefs.getString(KEY_DEX_ASPECT, "auto") ?: "auto",
             dexUiSizePercent = prefs.getInt(KEY_DEX_UI_SIZE, 100),
             cursorStyleId = prefs.getInt(KEY_CURSOR_STYLE, 0),
+            dexOnlyMode = prefs.getBoolean(KEY_DEX_ONLY, true),
+            dexWindowControls = prefs.getBoolean(KEY_WINDOW_CONTROLS, true),
             directPowerEnabled = prefs.getBoolean(KEY_DIRECT_POWER, false),
             directPowerLevel = prefs.getInt(KEY_DIRECT_POWER_LEVEL, 95).coerceIn(50, 100),
             deadInnerScreenLockEnabled = prefs.getBoolean(KEY_DEAD_INNER_LOCK, false),
@@ -282,6 +284,8 @@ class AppRepository(private val context: Context) {
             .putString(KEY_DEX_ASPECT, clamped.dexAspectPreset)
             .putInt(KEY_DEX_UI_SIZE, clamped.dexUiSizePercent)
             .putInt(KEY_CURSOR_STYLE, clamped.cursorStyleId)
+            .putBoolean(KEY_DEX_ONLY, clamped.dexOnlyMode)
+            .putBoolean(KEY_WINDOW_CONTROLS, clamped.dexWindowControls)
             .putBoolean(KEY_DIRECT_POWER, clamped.directPowerEnabled)
             .putInt(KEY_DIRECT_POWER_LEVEL, clamped.directPowerLevel)
             .putBoolean(KEY_DEAD_INNER_LOCK, clamped.deadInnerScreenLockEnabled)
@@ -691,6 +695,8 @@ class AppRepository(private val context: Context) {
         private const val KEY_DEX_ASPECT = "pix_dex_aspect"
         private const val KEY_DEX_UI_SIZE = "pix_dex_ui_size"
         private const val KEY_CURSOR_STYLE = "pix_cursor_style"
+        private const val KEY_DEX_ONLY = "pix_dex_only"
+        private const val KEY_WINDOW_CONTROLS = "pix_dex_window_controls"
         private const val KEY_DIRECT_POWER = "pix_direct_power"
         private const val KEY_DIRECT_POWER_LEVEL = "pix_direct_power_level"
         private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"

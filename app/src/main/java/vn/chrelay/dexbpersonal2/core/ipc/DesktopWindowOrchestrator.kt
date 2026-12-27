@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import androidx.annotation.Keep
@@ -64,6 +65,9 @@ class DesktopWindowOrchestrator(
     private val knownTasks = HashSet<Int>()
     private val keepFullscreen: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var arrivalsReady = false
+    /** Số ô đang chia (0 là không chia) và ứng dụng ở từng ô. Chỉ đụng tới khi giữ khóa của lớp này. */
+    private var tileCount = 0
+    private var tiles: List<Int> = emptyList()
 
     /** Mở app thành cửa sổ thay vì giữ chế độ toàn màn hình mà app nhớ từ điện thoại. */
     @Volatile var floatingWindows = true
@@ -181,8 +185,99 @@ class DesktopWindowOrchestrator(
             packageName = packageOf(task)!!,
             visible = visibleField.getBoolean(task),
             focused = focusedField.getBoolean(task),
-            fullscreen = getWindowingModeMethod.invoke(task) as Int == 1
+            fullscreen = getWindowingModeMethod.invoke(task) as Int == 1,
+            bounds = runCatching { boundsOf(task) }.getOrNull()?.let { PixelBox(it.left, it.top, it.right, it.bottom) }
+                ?: PixelBox(0, 0, 0, 0)
         )
+    }
+
+    private fun boundsOf(task: ActivityManager.RunningTaskInfo): Rect {
+        val config = task.javaClass.getField("configuration").get(task)!!
+        val winConfig = config.javaClass.getField("windowConfiguration").get(config)!!
+        return winConfig.javaClass.getMethod("getBounds").invoke(winConfig) as Rect
+    }
+
+    /** Chia desktop thành [count] ô từ các ứng dụng đang mở, mới dùng nhất trước; dưới 2 là thôi chia. */
+    @Synchronized
+    fun arrange(count: Int): String {
+        if (count < 2) {
+            tileCount = 0
+            tiles = emptyList()
+            return ""
+        }
+        val open = appTaskInfos()
+        tileCount = count.coerceAtMost(DesktopTiling.MAX_WINDOWS)
+        // Cửa sổ đang ẩn cũng được đưa vào nếu còn ô trống.
+        val order = open.filter { visibleField.getBoolean(it) } + open.filterNot { visibleField.getBoolean(it) }
+        tiles = order.map { it.taskId }.take(tileCount)
+        if (tiles.isEmpty()) return ""
+        order.filter { it.taskId in tiles && getWindowingModeMethod.invoke(it) as Int == 1 }
+            .forEach { task -> runCatching { reopen(task.taskId, 5) } }
+        return layTiles()
+    }
+
+    /** Xếp [tiles] vào ô. Hỏi lại danh sách vì token đổi khi cửa sổ được mở lại. */
+    private fun layTiles(): String {
+        val byId = appTaskInfos().associateBy { it.taskId }
+        val shown = tiles.filter { it in byId }
+        if (shown.isEmpty()) return ""
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        display.getRealMetrics(metrics)
+        fun px(dp: Int) = (dp * metrics.density).toInt()
+        val cells = DesktopTiling.cells(
+            metrics.widthPixels, metrics.heightPixels, tileCount,
+            bar = px(DesktopTiling.BAR_DP), taskbar = if (autoHideTaskbar) 0 else px(TASKBAR_DP), gap = px(6)
+        )
+        // Ô đầu nằm trên cùng nên được đưa lên sau chót.
+        val pairs = shown.zip(cells)
+        placeWindows(pairs.asReversed().map { (id, cell) -> byId.getValue(id) to cell }, raise = true)
+        SystemClock.sleep(250L)
+        val after = appTaskInfos().associateBy { it.taskId }
+        var refused = 0
+        for ((id, cell) in pairs) {
+            val now = after[id]?.let { runCatching { boundsOf(it) }.getOrNull() } ?: continue
+            if (kotlin.math.abs(now.left - cell.left) <= 2 && kotlin.math.abs(now.top - cell.top) <= 2) continue
+            val out = runCommand(arrayOf("/system/bin/am", "task", "resize", "$id", "${cell.left}", "${cell.top}", "${cell.right}", "${cell.bottom}"))
+            if ("rror" in out || "xception" in out) refused++
+        }
+        return if (refused > 0) "$refused ứng dụng không cho đổi kích thước cửa sổ." else ""
+    }
+
+    private fun placeWindows(windows: List<Pair<ActivityManager.RunningTaskInfo, PixelBox>>, raise: Boolean) {
+        val wct = wctClass.getConstructor().newInstance()
+        val setMode = wctClass.getMethod("setWindowingMode", windowTokenClass, Int::class.javaPrimitiveType)
+        val setBounds = wctClass.getMethod("setBounds", windowTokenClass, Rect::class.java)
+        val reorder = wctClass.getMethod("reorder", windowTokenClass, Boolean::class.javaPrimitiveType)
+        for ((task, box) in windows) {
+            val token = tokenField.get(task)
+            setMode.invoke(wct, token, 5)
+            setBounds.invoke(wct, token, Rect(box.left, box.top, box.right, box.bottom))
+            if (raise) reorder.invoke(wct, token, true)
+        }
+        applyTransactionMethod.invoke(organizer, wct)
+    }
+
+    /** Người dùng kéo cửa sổ tới chỗ khác; cửa sổ đang toàn màn hình thì không dời. */
+    @Synchronized
+    fun move(taskId: Int, box: PixelBox): String {
+        if (box.isEmpty) return "Khung cửa sổ không hợp lệ."
+        val task = appTaskInfos().firstOrNull { it.taskId == taskId } ?: return "Ứng dụng này đã đóng."
+        placeWindows(listOf(task to box), raise = false)
+        return ""
+    }
+
+    /** Khi đang chia ô: ứng dụng mới mở vào ô, ứng dụng đóng thì các ô còn lại giữ nguyên. */
+    private fun keepTiled() {
+        if (tileCount < 2) return
+        val visible = appTaskInfos().filter { visibleField.getBoolean(it) }
+        // Đang phóng to một ứng dụng (hoặc màn lái xe đang mở) thì các cửa sổ khác chỉ tạm khuất.
+        if (visible.isEmpty() || visible.any { getWindowingModeMethod.invoke(it) as Int == 1 }) return
+        val next = DesktopTiling.assign(tiles, visible.map { it.taskId }, tileCount)
+        if (next.toSet() == tiles.toSet()) return
+        val arrived = next.any { it !in tiles }
+        tiles = next
+        if (arrived) layTiles()
     }
 
     private fun packageOf(task: ActivityManager.RunningTaskInfo): String? =
@@ -204,7 +299,10 @@ class DesktopWindowOrchestrator(
         } ?: return "Không có ứng dụng nào đang mở trên DeX."
         when (action) {
             DesktopTaskAction.FOCUS -> reopen(task.taskId, null)
-            DesktopTaskAction.WINDOW -> reopen(task.taskId, 5)
+            DesktopTaskAction.WINDOW -> {
+                reopen(task.taskId, 5)
+                synchronized(this) { if (task.taskId in tiles) layTiles() }
+            }
             DesktopTaskAction.MAXIMIZE -> {
                 expandOverviewTask(task)
                 reopen(task.taskId, null)
@@ -278,10 +376,7 @@ class DesktopWindowOrchestrator(
                     visibleField.getBoolean(task) &&
                     winMode == 5
                 ) {
-                    val config = task.javaClass.getField("configuration").get(task)!!
-                    val winConfig = config.javaClass.getField("windowConfiguration").get(config)!!
-                    val bounds = winConfig.javaClass.getMethod("getBounds").invoke(winConfig) as Rect
-                    if (fullBounds == bounds) {
+                    if (fullBounds == boundsOf(task)) {
                         immersive.add(top.packageName)
                     }
                 }
@@ -289,6 +384,7 @@ class DesktopWindowOrchestrator(
 
             val policyValue = immersive.takeIf { it.isNotEmpty() }?.joinToString(",", "immersive.navigation=")
             navigationSetting.apply(policyValue, true)
+            keepTiled()
             reportedUpdateError = false
         } catch (e: Exception) {
             if (!reportedUpdateError) {
@@ -362,6 +458,7 @@ class DesktopWindowOrchestrator(
         private const val TAG = "Dexb2WindowOrch"
         /** Mỗi nhịp là một lần hỏi hệ thống danh sách cửa sổ, nhanh hơn nữa chỉ làm nóng máy. */
         private const val POLL_MS = 800L
+        private const val TASKBAR_DP = 56
         private const val PIXDESK_DESKTOP_CLASS = "com.flipafk.hub.dex.DexDesktopActivity"
         private val systemPackages = setOf("com.sec.android.app.launcher", "com.android.systemui", "android")
         /** Không tự thu về cửa sổ: hệ thống và các màn toàn màn hình của Pixdesk. */

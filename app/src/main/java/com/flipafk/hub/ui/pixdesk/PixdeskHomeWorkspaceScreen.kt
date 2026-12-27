@@ -36,6 +36,7 @@ import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.remote.RemoteControlActivity
 
 /**
  * Trang chủ Pixdesk: trạng thái, các tính năng chính và nút nhanh, vừa trong một màn hình. Cài đặt nằm ở trang riêng.
@@ -111,7 +112,8 @@ fun PixdeskHomeWorkspaceScreen(
                     onOpenDexbOneUi
                 ),
                 PixHomeFeature(Icons.Outlined.DirectionsCar, "Lái xe", "", onOpenDrivingMode),
-                PixHomeFeature(Icons.Outlined.AutoAwesome, "Lily AI", "", onOpenLilyAi)
+                PixHomeFeature(Icons.Outlined.AutoAwesome, "Lily AI", "", onOpenLilyAi),
+                PixHomeFeature(Icons.Outlined.SettingsRemote, "Điều khiển", "TV, máy lạnh") { RemoteControlActivity.open(context) }
             ),
             notice = notice,
             pinnedApps = pinnedApps,
@@ -298,6 +300,15 @@ fun PixdeskHomeWorkspaceScreen(
                         onClick = onOpenLilyAi
                     )
                 }
+                PixFeatureTile(
+                    icon = Icons.Outlined.SettingsRemote,
+                    title = "Điều khiển TV, máy lạnh",
+                    slot = 1,
+                    subtitle = "Samsung, LG, Android TV, Broadlink",
+                    palette = palette,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { RemoteControlActivity.open(context) }
+                )
             }
         }
 

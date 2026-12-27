@@ -3,10 +3,8 @@ package com.flipafk.hub.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,12 +46,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,7 +58,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.flipafk.hub.model.AppItem
 
 /** Màu của bàn di DeX: xám than phẳng, chữ trắng, một màu nhấn. */
 internal object DexPad {
@@ -70,7 +65,6 @@ internal object DexPad {
     val Sheet = Color(0xFF252528)
     val Cell = Color(0xFF343438)
     val Selected = Color(0xFF3E7BFA)
-    val Focused = Color(0xFF2C3F66)
     val Text = Color(0xFFF2F2F4)
     val Muted = Color(0xFFA6A6AD)
     val Icon = Color(0xFFDCDCE0)
@@ -242,30 +236,6 @@ internal fun <T> DexPadChoices(options: List<Pair<T, String>>, selected: T?, onS
                 contentAlignment = Alignment.Center
             ) {
                 Text(label, fontSize = 13.sp, color = DexPad.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-/** Dãy ứng dụng ghim, chạm để mở trên DeX. */
-@Composable
-internal fun DexPadApps(apps: List<AppItem>, onOpen: (AppItem) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        apps.forEach { app ->
-            val bitmap = remember(app.packageName, app.iconImageBitmap, app.iconBitmap) {
-                app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-            }
-            Column(
-                Modifier.width(66.dp).clip(RoundedCornerShape(14.dp)).clickable { onOpen(app) }.padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                if (bitmap != null) {
-                    Image(bitmap, null, Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)), contentScale = ContentScale.Fit)
-                } else {
-                    Icon(Icons.Outlined.Apps, null, Modifier.size(44.dp).padding(8.dp), tint = DexPad.Icon)
-                }
-                Text(app.label, fontSize = 12.sp, color = DexPad.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

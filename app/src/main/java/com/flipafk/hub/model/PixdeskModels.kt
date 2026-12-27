@@ -295,6 +295,8 @@ data class PixdeskSettings(
     val dexAspectPreset: String = "auto",            // Tỷ lệ desktop: auto / 16:9 / 16:10 / 21:9 / 4:3
     val dexUiSizePercent: Int = 100,                 // Cỡ hiển thị khi DPI tự động
     val cursorStyleId: Int = 0,
+    val dexOnlyMode: Boolean = true,                 // DeX chạy thì app mở trên màn rời, điện thoại chỉ điều khiển
+    val dexWindowControls: Boolean = true,           // Nút cửa sổ và thẻ Pixdesk ngay trên desktop
     val directPowerEnabled: Boolean = false,         // Cấp điện thẳng, ngừng sạc pin khi đủ ngưỡng
     val directPowerLevel: Int = 95,
     val deadInnerScreenLockEnabled: Boolean = false,

@@ -916,6 +916,18 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         "Không làm được: ${describe(e)}"
     }
 
+    override fun arrangeWindows(count: Int): String = windowCommand("Chia $count cửa sổ") { it.arrange(count) }
+
+    override fun moveWindow(taskId: Int, left: Int, top: Int, right: Int, bottom: Int): String =
+        windowCommand("Dời cửa sổ") { it.move(taskId, PixelBox(left, top, right, bottom)) }
+
+    private fun windowCommand(what: String, command: (DesktopWindowOrchestrator) -> String): String = try {
+        windowOrchestrator?.let(command) ?: "One UI Desktop chưa chạy."
+    } catch (e: Exception) {
+        log.add("$what thất bại: ${describe(e)}")
+        "Không làm được: ${describe(e)}"
+    }
+
     /** Màn ảo luôn mở khóa nên phải gỡ hình khỏi màn rời khi điện thoại khóa. */
     private fun startWatcher() {
         val layer = layerWindow ?: return

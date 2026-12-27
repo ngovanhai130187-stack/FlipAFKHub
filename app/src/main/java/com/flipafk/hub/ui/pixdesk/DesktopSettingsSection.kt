@@ -1,0 +1,276 @@
+package com.flipafk.hub.ui.pixdesk
+
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.flipafk.hub.dexb.DexOnly
+import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.driving.DexDrivingActivity
+import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.PixdeskSettings
+import com.flipafk.hub.model.PointerSizePreset
+import com.flipafk.hub.model.SplitLayoutPreset
+import com.flipafk.hub.remote.RemoteControlActivity
+import com.flipafk.hub.ui.ai.DexLilyActivity
+import vn.chrelay.dexbpersonal2.core.ipc.CursorStyle
+import com.flipafk.hub.dex.DexDisplayTuning
+
+/** Mọi cài đặt của desktop trong một danh sách, nằm ngay ở trang Cài đặt chung. */
+@Composable
+fun DesktopSettingsSection(
+    settings: PixdeskSettings,
+    displayProfile: DisplayProfile,
+    palette: AppllamaPalette,
+    onUpdateSettings: (PixdeskSettings) -> Unit,
+    onOpenAirMouse: () -> Unit,
+    onOpenTvCast: () -> Unit
+) {
+    val context = LocalContext.current
+    val engine = remember(context) { DexbEngineManager.get(context) }
+    val dex by engine.uiState.collectAsState()
+    val applied by engine.appliedSummary.collectAsState("")
+    LaunchedEffect(dex.desktopDisplayId, settings) { engine.refreshApplied() }
+    fun toast(text: String) {
+        if (text.isNotBlank()) Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    }
+    // Lưu trước rồi mới gửi cho DeX đang chạy, vì bộ điều khiển đọc lại từ phần đã lưu.
+    fun update(next: PixdeskSettings) {
+        onUpdateSettings(next)
+        engine.applySessionOptions(::toast)
+    }
+    fun rescale(next: PixdeskSettings) {
+        onUpdateSettings(next)
+        engine.reapplyDesktopScale()
+    }
+    fun openHereOrOnDex(activity: Class<*>) {
+        if (dex.desktopDisplayId > 0) DexOnly.openFeature(context, activity) { error -> error?.let(::toast) }
+        else context.startActivity(Intent(context, activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    PixSectionTitle("Desktop", palette)
+    PixCard(palette) {
+        ActionRow(Icons.Outlined.Cast, "Kết nối màn hình hoặc TV", null, palette, onOpenTvCast)
+        RowLine(palette)
+        ActionRow(Icons.Outlined.Mouse, "Dùng điện thoại làm chuột", null, palette, onOpenAirMouse)
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.Smartphone, "Chỉ chạy trên DeX",
+            "Ứng dụng, Lái xe và Lily mở trên màn rời, điện thoại tự thành bàn điều khiển", settings.dexOnlyMode, palette
+        ) { onUpdateSettings(settings.copy(dexOnlyMode = it)) }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.Bolt, "Tự bật khi cắm màn hình", "Sau khi khởi động lại máy, cần có Wi-Fi", dex.autoOpenDexEnabled, palette
+        ) { engine.setAutoOpenDex(it) }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.WebAsset, "Cửa sổ nổi", "App mở thành cửa sổ, kéo và đổi cỡ được", settings.floatingWindowsEnabled, palette
+        ) { update(settings.copy(floatingWindowsEnabled = it)) }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.OpenInFull, "Nút trên cửa sổ",
+            "Đóng, phóng to, thu nhỏ, hạ xuống ở góc trên bên trái và thẻ Pixdesk ở mép trái", settings.dexWindowControls, palette
+        ) { onUpdateSettings(settings.copy(dexWindowControls = it)) }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.CallToAction, "Tự ẩn thanh tác vụ", "Đưa chuột xuống đáy để hiện lại", settings.autoHideDexTaskbar, palette
+        ) { update(settings.copy(autoHideDexTaskbar = it)) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.GridView, "Chia màn hình", "2, 3, 4 hoặc 6 cửa sổ cạnh nhau",
+            SplitLayoutPreset.entries.map { it to it.label } + (null to "Thôi chia"), settings.splitLayout, palette
+        ) { layout ->
+            if (layout == null) {
+                engine.splitDesktop(0, ::toast)
+            } else {
+                onUpdateSettings(settings.copy(splitLayout = layout))
+                engine.arrangeSplitLayout(layout, ::toast)
+            }
+        }
+        RowLine(palette)
+        ActionRow(Icons.Outlined.DirectionsCar, "Chế độ lái xe", "Bản đồ, tốc độ, thời tiết, giá xăng, lỗi xe OBD", palette) {
+            openHereOrOnDex(DexDrivingActivity::class.java)
+        }
+        RowLine(palette)
+        ActionRow(Icons.Outlined.AutoAwesome, "Lily AI", "Hỏi đáp và nói chuyện", palette) { openHereOrOnDex(DexLilyActivity::class.java) }
+        RowLine(palette)
+        ActionRow(Icons.Outlined.SettingsRemote, "Điều khiển TV, máy lạnh", "Samsung, LG, Android TV và bộ phát Broadlink", palette) {
+            RemoteControlActivity.open(context)
+        }
+        RowLine(palette)
+        ActionRow(Icons.Outlined.Image, "Hình nền", null, palette) {
+            val pick = Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(pick) }.isFailure) toast("Máy không mở được phần chọn hình nền.")
+        }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.MobileOff, "Tắt màn điện thoại khi dùng desktop",
+            "Tắt sau 8 giây không chạm. Chạm, gập máy hoặc bấm nút nguồn để sáng lại", dex.phoneScreenOffEnabled, palette
+        ) { engine.setPhoneScreenOff(it) }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.TouchApp, "Màn ngoài làm bàn di chuột", "Màn ngoài luôn sáng khi dùng desktop", settings.coverAsTouchpadOnDex, palette
+        ) { update(settings.copy(coverAsTouchpadOnDex = it)) }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.BatteryChargingFull, "Sạc trực tiếp, bỏ qua pin",
+            "Thử nghiệm. Cần sạc PD từ 25 W; sạc yếu hơn có thể làm sạc chập chờn", settings.directPowerEnabled, palette
+        ) { update(settings.copy(directPowerEnabled = it)) }
+        if (settings.directPowerEnabled) {
+            RowLine(palette)
+            ChoiceRow(
+                Icons.Outlined.Tune, "Ngưỡng pin dùng điện trực tiếp", null,
+                listOf(50, 60, 70, 80, 85, 90, 95, 100).map { it to "$it%" }, settings.directPowerLevel, palette
+            ) { update(settings.copy(directPowerLevel = it)) }
+        }
+        RowLine(palette)
+        ToggleRow(Icons.Outlined.Keyboard, "Bàn phím ảo trên desktop", null, dex.softKeyboardEnabled, palette) { engine.setSoftKeyboard(it, ::toast) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.FormatSize, "DPI trên desktop", null,
+            listOf<Pair<Int?, String>>(null to "Tự động") + listOf(160, 180, 200, 220, 248, 280, 320, 360).map { it to "$it dpi" },
+            settings.desktopDpi.takeIf { !settings.autoFitDesktopScreen }, palette,
+            shown = if (settings.autoFitDesktopScreen) "Tự động" else "${settings.desktopDpi} dpi"
+        ) { dpi ->
+            rescale(if (dpi == null) settings.copy(autoFitDesktopScreen = true) else settings.copy(desktopDpi = dpi, autoFitDesktopScreen = false))
+        }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.Mouse, "Kích thước con trỏ", null, PointerSizePreset.entries.map { it to it.label }, settings.pointerSize, palette
+        ) { onUpdateSettings(settings.copy(pointerSize = it)) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.Mouse, "Kiểu con trỏ chuột", null, CursorStyle.entries.map { it to it.label },
+            CursorStyle.fromId(settings.cursorStyleId), palette
+        ) { update(settings.copy(cursorStyleId = it.id)) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.Speed, "Độ nhạy bàn di", null,
+            listOf(0.6f, 0.8f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f).map { it to "%.2fx".format(it) }, settings.touchSensitivity, palette,
+            shown = "%.2fx".format(settings.touchSensitivity)
+        ) { onUpdateSettings(settings.copy(touchSensitivity = it)) }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.DesktopWindows, "Tần số quét cao", "Chọn mức cao nhất màn rời hỗ trợ, tự hạ khi máy nóng", settings.boost120Hz, palette
+        ) { update(settings.copy(boost120Hz = it)) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.ScreenRotation, "Hướng màn hình", null,
+            listOf(0, 90, 180, 270).map { it to DexDisplayTuning.rotationLabel(it) }, settings.desktopRotationDegrees, palette
+        ) {
+            onUpdateSettings(settings.copy(desktopRotationDegrees = it))
+            engine.reapplyOutputRotation(::toast)
+        }
+        RowLine(palette)
+        ToggleRow(
+            Icons.Outlined.FitScreen, "Tự động vừa màn hình",
+            if (settings.autoFitDesktopScreen) "Theo màn rời ${displayProfile.externalResolutionText}" else null, settings.autoFitDesktopScreen, palette
+        ) { rescale(settings.copy(autoFitDesktopScreen = it)) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.AspectRatio, "Tỷ lệ khung hình", null,
+            listOf("auto" to "Tự động", "16:9" to "16:9", "16:10" to "16:10", "21:9" to "21:9", "4:3" to "4:3"), settings.dexAspectPreset, palette
+        ) { update(settings.copy(dexAspectPreset = it)) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.Hd, "Độ phân giải desktop", null,
+            listOf("auto" to "Tự động", "720" to "720", "900" to "900", "1080" to "1080", "1440" to "1440"), settings.dexResolutionPreset, palette
+        ) { update(settings.copy(dexResolutionPreset = it)) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.FormatSize, "Cỡ hiển thị", null, listOf(85 to "Nhỏ", 100 to "Vừa", 120 to "Lớn"), settings.dexUiSizePercent, palette
+        ) { rescale(settings.copy(dexUiSizePercent = it, autoFitDesktopScreen = true)) }
+        if (applied.isNotEmpty()) {
+            Text("Đang áp dụng: $applied", Modifier.padding(vertical = 12.dp), fontSize = 12.sp, color = palette.labelTertiary)
+        }
+    }
+}
+
+@Composable
+private fun DesktopRow(
+    icon: ImageVector, title: String, palette: AppllamaPalette, onClick: () -> Unit, role: Role = Role.Button,
+    trailing: (@Composable () -> Unit)? = null, detail: @Composable () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = role, onClick = onClick).heightIn(min = 60.dp).padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(palette.accent),
+            contentAlignment = Alignment.Center
+        ) { Icon(icon, null, Modifier.size(21.dp), tint = palette.accentInk) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, color = palette.labelPrimary)
+            detail()
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun Detail(text: String?, palette: AppllamaPalette) {
+    if (text != null) Text(text, fontSize = 13.sp, lineHeight = 18.sp, color = palette.labelSecondary)
+}
+
+@Composable
+private fun ActionRow(icon: ImageVector, title: String, subtitle: String?, palette: AppllamaPalette, onClick: () -> Unit) =
+    DesktopRow(icon, title, palette, onClick) { Detail(subtitle, palette) }
+
+@Composable
+private fun ToggleRow(
+    icon: ImageVector, title: String, subtitle: String?, checked: Boolean, palette: AppllamaPalette, onChange: (Boolean) -> Unit
+) = DesktopRow(
+    icon, title, palette, { onChange(!checked) }, Role.Switch,
+    trailing = { Switch(checked = checked, onCheckedChange = onChange) }
+) { Detail(subtitle, palette) }
+
+/** Chạm để chọn trong danh sách nhỏ; giá trị đang dùng hiện dưới tên. */
+@Composable
+private fun <T> ChoiceRow(
+    icon: ImageVector, title: String, subtitle: String?, options: List<Pair<T, String>>, selected: T, palette: AppllamaPalette,
+    shown: String = options.firstOrNull { it.first == selected }?.second.orEmpty(), onSelect: (T) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    DesktopRow(icon, title, palette, { open = true }) {
+        Detail(subtitle, palette)
+        Text(shown, fontSize = 13.sp, color = palette.accent)
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (value, label) ->
+                DropdownMenuItem(
+                    text = { Text(label, fontWeight = if (value == selected) FontWeight.SemiBold else FontWeight.Normal) },
+                    trailingIcon = if (value == selected) ({ Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) }) else null,
+                    onClick = {
+                        open = false
+                        onSelect(value)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowLine(palette: AppllamaPalette) {
+    if (!palette.isMinimal) HorizontalDivider(Modifier.padding(start = 54.dp), thickness = 0.7.dp, color = palette.hairline)
+}

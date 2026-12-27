@@ -62,7 +62,6 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     LOOK("Theme và giao diện", "Màu, hình nền, biểu tượng", Icons.Outlined.Palette),
     WIDGET("Widget", "Lối tắt ở màn hình chính và màn ngoài", Icons.Outlined.Widgets),
     COVER("Màn hình ngoài", "Khi gập máy, cỡ và khung hình", Icons.Outlined.Smartphone),
-    DEX("DeX và màn hình rời", "Tự mở, độ phân giải, con trỏ", Icons.Outlined.DesktopWindows),
     KEYBOARD("Bàn phím", "Tiếng Việt, chiều cao, bàn phím DeX", Icons.Outlined.Keyboard),
     ACCESS("Quyền và màn trong", "Trợ năng, gỡ lỗi Wi-Fi, khoá màn trong", Icons.Outlined.AdminPanelSettings),
     SYSTEM("Cập nhật và hệ thống", "Phiên bản, cài từ tệp, tắt hẳn", Icons.Outlined.SystemUpdate)
@@ -130,17 +129,19 @@ fun PixdeskFullControlScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         when (page) {
-                            null -> PixCard(palette) {
-                                SettingsPage.entries.forEachIndexed { index, entry ->
-                                    if (index > 0) PixDivider(palette)
-                                    SettingsPageRow(entry, palette) { page = entry }
+                            null -> {
+                                PixCard(palette) {
+                                    SettingsPage.entries.forEachIndexed { index, entry ->
+                                        if (index > 0) PixDivider(palette)
+                                        SettingsPageRow(entry, palette) { page = entry }
+                                    }
                                 }
+                                DesktopSettingsSection(settings, displayProfile, palette, onUpdateSettings, onOpenAirMouse, onOpenTvCast)
                             }
                             SettingsPage.COVER -> CoverSettings(
                                 settings, totalInstalledApps, palette, onUpdateSettings, onSetAutoRotate,
                                 onToggleAdvancedCoverBar, onOpenCoverAppsPicker, onRepairCoverGeometry
                             )
-                            SettingsPage.DEX -> DexSettings(settings, displayProfile, palette, onUpdateSettings, onOpenAirMouse, onOpenTvCast)
                             SettingsPage.LOOK -> LookSettings(
                                 settings, palette, onUpdateSettings, onOpenWallpaper, onOpenHiddenApps, onToggleVirtualNavBar
                             )
@@ -328,165 +329,6 @@ private fun CoverSettings(
             PixSwitchRow("An toàn cho app ngân hàng", "Tự ẩn lớp phủ khi mở ngân hàng hoặc game", settings.bankingSafeModeEnabled, palette) {
                 onUpdateSettings(settings.copy(bankingSafeModeEnabled = it))
             }
-        }
-    }
-}
-
-@Composable
-private fun DexSettings(
-    settings: PixdeskSettings,
-    displayProfile: DisplayProfile,
-    palette: AppllamaPalette,
-    onUpdateSettings: (PixdeskSettings) -> Unit,
-    onOpenAirMouse: () -> Unit,
-    onOpenTvCast: () -> Unit
-) {
-    val context = LocalContext.current
-    val engine = remember(context) { DexbEngineManager.get(context) }
-    val dex by engine.uiState.collectAsState()
-    val setDpi: (Int) -> Unit = { dpi ->
-        onUpdateSettings(settings.copy(desktopDpi = dpi.coerceIn(160, 360), autoFitDesktopScreen = false))
-        engine.reapplyDesktopScale()
-    }
-    PixCard(palette) {
-        PixNavRow(Icons.Outlined.Cast, "Kết nối màn hình hoặc TV", null, palette, onClick = onOpenTvCast)
-        PixDivider(palette)
-        PixNavRow(Icons.Outlined.SettingsRemote, "Dùng điện thoại làm chuột", null, palette, onClick = onOpenAirMouse)
-    }
-    val applied by engine.appliedSummary.collectAsState("")
-    LaunchedEffect(dex.desktopDisplayId, settings) { engine.refreshApplied() }
-    fun toast(text: String) {
-        if (text.isNotBlank()) Toast.makeText(context, text, Toast.LENGTH_LONG).show()
-    }
-    // Lưu trước rồi mới gửi cho DeX đang chạy, vì bộ điều khiển đọc lại từ phần đã lưu.
-    fun update(next: PixdeskSettings) {
-        onUpdateSettings(next)
-        engine.applySessionOptions(::toast)
-    }
-
-    PixSectionTitle("Khi dùng DeX", palette)
-    PixCard(palette) {
-        PixSwitchRow("Tự bật khi cắm màn hình", "Sau khi khởi động lại máy, cần có Wi-Fi", dex.autoOpenDexEnabled, palette) { engine.setAutoOpenDex(it) }
-        PixDivider(palette)
-        PixSwitchRow(
-            "Tắt màn điện thoại",
-            "Tắt sau 8 giây không chạm. Chạm, gập máy hoặc bấm nút nguồn để sáng lại",
-            dex.phoneScreenOffEnabled, palette
-        ) { engine.setPhoneScreenOff(it) }
-        PixDivider(palette)
-        PixSwitchRow("Tự mở bàn di chuột trên điện thoại", "Khi bật, màn ngoài luôn sáng", settings.coverAsTouchpadOnDex, palette) {
-            update(settings.copy(coverAsTouchpadOnDex = it))
-        }
-        PixDivider(palette)
-        PixSwitchRow("Bàn phím ảo trên desktop", null, dex.softKeyboardEnabled, palette) { engine.setSoftKeyboard(it, ::toast) }
-    }
-    PixSectionTitle("Cửa sổ", palette)
-    PixCard(palette) {
-        PixSwitchRow("Cửa sổ nổi", "App mở dạng cửa sổ thay vì toàn màn hình", settings.floatingWindowsEnabled, palette) {
-            update(settings.copy(floatingWindowsEnabled = it))
-        }
-        PixDivider(palette)
-        PixSwitchRow("Tự ẩn thanh tác vụ", "Đưa chuột xuống đáy để hiện lại", settings.autoHideDexTaskbar, palette) {
-            update(settings.copy(autoHideDexTaskbar = it))
-        }
-        PixDivider(palette)
-        PixNavRow(null, "Chia màn hình", settings.splitLayout.label, palette) {
-            val next = settings.splitLayout.next()
-            onUpdateSettings(settings.copy(splitLayout = next))
-            engine.arrangeSplitLayout(next, ::toast)
-        }
-        PixDivider(palette)
-        PixNavRow(null, "Hình nền", null, palette) {
-            val pick = Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { context.startActivity(pick) }.isFailure) toast("Máy không mở được phần chọn hình nền.")
-        }
-    }
-    PixSectionTitle("Hình ảnh", palette)
-    PixCard(palette) {
-        PixSwitchRow(
-            "Tần số quét cao", "Chọn mức cao nhất màn rời hỗ trợ, tự hạ khi máy nóng", settings.boost120Hz, palette
-        ) { update(settings.copy(boost120Hz = it)) }
-        PixDivider(palette)
-        PixChoiceRow(
-            "Độ phân giải", listOf("auto" to "Tự động", "720" to "720", "900" to "900", "1080" to "1080", "1440" to "1440"),
-            settings.dexResolutionPreset, palette
-        ) { update(settings.copy(dexResolutionPreset = it)) }
-        PixDivider(palette)
-        PixChoiceRow(
-            "Tỷ lệ khung hình", listOf("auto" to "Tự động", "16:9" to "16:9", "16:10" to "16:10", "21:9" to "21:9", "4:3" to "4:3"),
-            settings.dexAspectPreset, palette
-        ) { update(settings.copy(dexAspectPreset = it)) }
-        PixDivider(palette)
-        PixNavRow(null, "Hướng màn rời", DexDisplayTuning.rotationLabel(settings.desktopRotationDegrees), palette) {
-            onUpdateSettings(settings.copy(desktopRotationDegrees = (settings.desktopRotationDegrees + 90) % 360))
-            engine.reapplyOutputRotation(::toast)
-        }
-        PixDivider(palette)
-        PixSwitchRow(
-            title = "Tự vừa màn hình",
-            subtitle = if (settings.autoFitDesktopScreen) "Theo màn rời ${displayProfile.externalResolutionText}" else null,
-            checked = settings.autoFitDesktopScreen,
-            palette = palette
-        ) {
-            onUpdateSettings(settings.copy(autoFitDesktopScreen = it))
-            engine.reapplyDesktopScale()
-        }
-        PixDivider(palette)
-        PixChoiceRow("Cỡ hiển thị", listOf(85 to "Nhỏ", 100 to "Vừa", 120 to "Lớn"), settings.dexUiSizePercent, palette) {
-            onUpdateSettings(settings.copy(dexUiSizePercent = it, autoFitDesktopScreen = true))
-            engine.reapplyDesktopScale()
-        }
-        PixDivider(palette)
-        PixStepperRow(
-            title = "DPI",
-            value = if (settings.autoFitDesktopScreen) "Tự động" else "${settings.desktopDpi} dpi",
-            palette = palette,
-            onMinus = { setDpi(settings.desktopDpi - 12) },
-            onPlus = { setDpi(settings.desktopDpi + 12) }
-        )
-        if (applied.isNotEmpty()) {
-            PixDivider(palette)
-            PixNavRow(null, "Đang chạy", applied, palette) { engine.refreshApplied() }
-        }
-    }
-    PixSectionTitle("Con trỏ của bàn di", palette)
-    PixCard(palette) {
-        PixNavRow(null, "Kích thước", settings.pointerSize.label, palette) {
-            onUpdateSettings(settings.copy(pointerSize = settings.pointerSize.next()))
-        }
-        PixDivider(palette)
-        val cursor = CursorStyle.fromId(settings.cursorStyleId)
-        PixNavRow(null, "Kiểu", cursor.label, palette) {
-            update(settings.copy(cursorStyleId = CursorStyle.entries[(cursor.ordinal + 1) % CursorStyle.entries.size].id))
-        }
-        PixDivider(palette)
-        PixStepperRow(
-            title = "Độ nhạy",
-            value = "%.2fx".format(settings.touchSensitivity),
-            palette = palette,
-            onMinus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity - 0.15f).coerceIn(0.6f, 3.0f))) },
-            onPlus = { onUpdateSettings(settings.copy(touchSensitivity = (settings.touchSensitivity + 0.15f).coerceIn(0.6f, 3.0f))) }
-        )
-    }
-    PixSectionTitle("Pin", palette)
-    PixCard(palette) {
-        PixSwitchRow(
-            "Sạc trực tiếp, bỏ qua pin",
-            "Thử nghiệm. Cần sạc PD từ 25 W; sạc yếu hơn có thể làm sạc chập chờn",
-            settings.directPowerEnabled, palette
-        ) { update(settings.copy(directPowerEnabled = it)) }
-        if (settings.directPowerEnabled) {
-            PixDivider(palette)
-            PixStepperRow(
-                "Dùng điện trực tiếp từ", "${settings.directPowerLevel}%", palette,
-                onMinus = { update(settings.copy(directPowerLevel = (settings.directPowerLevel - 5).coerceIn(50, 100))) },
-                onPlus = { update(settings.copy(directPowerLevel = (settings.directPowerLevel + 5).coerceIn(50, 100))) }
-            )
-        }
-    }
-    PixCard(palette) {
-        PixNavRow(null, "Chế độ lái xe", null, palette) {
-            context.startActivity(Intent(context, DexDrivingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 }

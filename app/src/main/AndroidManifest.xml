@@ -33,6 +33,9 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
+    <!-- Máy có cổng hồng ngoại thì phát thẳng tới máy lạnh, TV; Z Flip 5 không có -->
+    <uses-permission android:name="android.permission.TRANSMIT_IR" />
+    <uses-feature android:name="android.hardware.consumerir" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -130,6 +133,40 @@
             android:taskAffinity=".dex_driving"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Lily trong cửa sổ riêng cho DeX -->
+        <activity
+            android:name=".ui.ai.DexLilyActivity"
+            android:exported="true"
+            android:label="Lily AI"
+            android:launchMode="singleTask"
+            android:taskAffinity=".dex_lily"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Pixdesk.Fullscreen"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Điều khiển TV và máy lạnh, chạy được ở màn ngoài, màn trong và DeX -->
+        <activity
+            android:name=".remote.RemoteControlActivity"
+            android:exported="true"
+            android:label="Điều khiển TV"
+            android:launchMode="singleTask"
+            android:taskAffinity=".remote"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Pixdesk.Fullscreen"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -1,0 +1,35 @@
+package com.flipafk.hub.dexb
+
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopTask
+import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
+
+/** Chỗ đặt dải nút của từng cửa sổ trên desktop. Không đụng tới Android nên test được. */
+object DexWindowBarLayout {
+
+    /** [box] là chỗ của dải nút; [compact] khi ứng dụng phủ kín màn hình nên dải nút phải tự thu nhỏ. */
+    data class Bar(val task: DesktopTask, val box: PixelBox, val compact: Boolean)
+
+    private const val MAX_BARS = 6
+
+    /**
+     * [tasks] có cửa sổ trên cùng đứng trước. Dải nút nằm sát góc trái, ngay trên cửa sổ; hết chỗ thì nằm trong cửa sổ.
+     * Cửa sổ bị cửa sổ khác che mất góc đó thì không có nút, để không bấm nhầm.
+     */
+    fun place(tasks: List<DesktopTask>, screenW: Int, screenH: Int, barW: Int, barH: Int): List<Bar> {
+        val bars = ArrayList<Bar>()
+        val above = ArrayList<PixelBox>()
+        for (task in tasks) {
+            if (!task.visible || task.bounds.isEmpty) continue
+            val window = task.bounds
+            val covers = task.fullscreen ||
+                (window.left <= 0 && window.top <= 0 && window.right >= screenW && window.bottom >= screenH - barH * 2)
+            val x = window.left.coerceIn(0, (screenW - barW).coerceAtLeast(0))
+            val y = if (covers) 0 else (window.top - barH).takeIf { it >= 0 } ?: window.top.coerceIn(0, (screenH - barH).coerceAtLeast(0))
+            val box = PixelBox(x, y, x + barW, y + barH)
+            if (above.none { it.overlaps(box) } && bars.none { it.box.overlaps(box) }) bars.add(Bar(task, box, covers))
+            if (covers || bars.size >= MAX_BARS) break
+            above.add(window)
+        }
+        return bars
+    }
+}

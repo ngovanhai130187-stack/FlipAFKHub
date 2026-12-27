@@ -88,6 +88,17 @@ interface IDesktop : IInterface {
     @Throws(RemoteException::class)
     fun inputState(): String
 
+    /**
+     * Chia desktop thành [count] ô (2 đến 4) và giữ như vậy khi mở thêm ứng dụng; 0 là thôi chia.
+     * Trả về chuỗi rỗng khi làm được.
+     */
+    @Throws(RemoteException::class)
+    fun arrangeWindows(count: Int): String
+
+    /** Đặt cửa sổ [taskId] vào khung cho trước, dùng khi kéo cửa sổ. */
+    @Throws(RemoteException::class)
+    fun moveWindow(taskId: Int, left: Int, top: Int, right: Int, bottom: Int): String
+
     /** Danh sách ứng dụng đang mở, đọc bằng [DesktopTask.decode]. */
     @Throws(RemoteException::class)
     fun listTasks(): String
@@ -257,6 +268,18 @@ interface IDesktop : IInterface {
                 }
                 TRANSACTION_setSessionOptions -> {
                     val result = setSessionOptions(data.readString().orEmpty())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_arrangeWindows -> {
+                    val result = arrangeWindows(data.readInt())
+                    reply?.writeNoException()
+                    reply?.writeString(result)
+                    return true
+                }
+                TRANSACTION_moveWindow -> {
+                    val result = moveWindow(data.readInt(), data.readInt(), data.readInt(), data.readInt(), data.readInt())
                     reply?.writeNoException()
                     reply?.writeString(result)
                     return true
@@ -450,6 +473,13 @@ interface IDesktop : IInterface {
 
             override fun inputState(): String = transactString(TRANSACTION_inputState) { }
 
+            override fun arrangeWindows(count: Int): String = transactString(TRANSACTION_arrangeWindows) { it.writeInt(count) }
+
+            override fun moveWindow(taskId: Int, left: Int, top: Int, right: Int, bottom: Int): String =
+                transactString(TRANSACTION_moveWindow) { data ->
+                    intArrayOf(taskId, left, top, right, bottom).forEach(data::writeInt)
+                }
+
             override fun listTasks(): String = transactString(TRANSACTION_listTasks) { }
 
             override fun runTaskAction(taskId: Int, action: Int): String = transactString(TRANSACTION_runTaskAction) {
@@ -524,6 +554,8 @@ interface IDesktop : IInterface {
             const val TRANSACTION_setSmoothWireless = 25
             const val TRANSACTION_setSessionOptions = 26
             const val TRANSACTION_inputState = 27
+            const val TRANSACTION_arrangeWindows = 28
+            const val TRANSACTION_moveWindow = 29
             const val INPUT_ROUTED = "routed"
 
             const val HOTSPOT_OK = "OK"

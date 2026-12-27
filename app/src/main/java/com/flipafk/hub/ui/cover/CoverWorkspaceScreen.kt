@@ -93,7 +93,9 @@ import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import com.flipafk.hub.dexb.DexOnly
 import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.dexb.rememberMovesToDex
 import com.flipafk.hub.ui.pixdesk.DexControlCountdownBar
 import com.flipafk.hub.ui.pixdesk.DexControlHost
 import com.flipafk.hub.ui.pixdesk.DexControlScreen
@@ -208,6 +210,12 @@ fun CoverWorkspaceScreen(
     // DeX chạy được 5 giây thì màn ngoài cũng tự thành phần điều khiển, giống màn trong.
     DexControlHost(dexbEngine, isCoverDexTouchpadOpen, onClose = { isCoverDexTouchpadOpen = false }) {
         isCoverDexTouchpadOpen = true
+    }
+
+    // DeX đang chạy thì Lái xe và Lily chỉ chạy trên màn rời. Gọi Lily bằng phím âm lượng vẫn ở điện thoại.
+    val drivingMoves = rememberMovesToDex(isCoverDrivingModeOpen, driving = true, displayProfile.displayId) { isCoverDrivingModeOpen = false }
+    val lilyMoves = rememberMovesToDex(isCoverLilyAiOpen && !launchAlilyInLiveVoice, driving = false, displayProfile.displayId) {
+        isCoverLilyAiOpen = false
     }
 
     val closeCoverPages = {
@@ -339,6 +347,7 @@ fun CoverWorkspaceScreen(
     }
 
     fun launchOnFlex(app: AppItem) {
+        if (DexOnly.launch(context, app, targetCoverDisplayId)) return
         val res = CoverAppLauncher.launchAppDetailed(
             context = context,
             packageName = app.packageName,
@@ -461,7 +470,6 @@ fun CoverWorkspaceScreen(
                 DexControlScreen(
                     displayProfile = displayProfile,
                     settings = settings,
-                    quickApps = allApps.sortedByDescending { it.isPinned }.take(16),
                     quickActions = quickActions,
                     onUpdateSettings = ::updateSettings,
                     onOpenWirelessAdb = { showCoverWirelessAdbDialog = true },
@@ -1313,7 +1321,7 @@ fun CoverWorkspaceScreen(
 
                 // CHẾ ĐỘ HỖ TRỢ LÁI XE PRO (GOOGLE MAPS 3D · 46 BIỂN BÁO VN · CẢNH BÁO 30m) TRÊN MÀN HÌNH NGOÀI FLEX WINDOW
                 AnimatedVisibility(
-                    visible = isCoverDrivingModeOpen,
+                    visible = isCoverDrivingModeOpen && !drivingMoves,
                     enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
                     exit = slideOutVertically(tween(170), targetOffsetY = { it / 2 }) + fadeOut(tween(150))
                 ) {
@@ -1333,7 +1341,7 @@ fun CoverWorkspaceScreen(
 
                 // CHATBOT & GỌI THOẠI LILY AI BOX TRÊN MÀN HÌNH NGOÀI FLEX WINDOW!
                 AnimatedVisibility(
-                    visible = isCoverLilyAiOpen,
+                    visible = isCoverLilyAiOpen && !lilyMoves,
                     enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
                     exit = slideOutVertically(tween(170), targetOffsetY = { it / 2 }) + fadeOut(tween(150))
                 ) {

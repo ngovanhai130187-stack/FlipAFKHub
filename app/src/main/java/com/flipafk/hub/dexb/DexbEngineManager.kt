@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopTiling
 import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.model.AdbConnectionState
 import vn.chrelay.dexbpersonal2.core.model.DisplayConnectionType
@@ -200,15 +202,17 @@ class DexbEngineManager private constructor(val appContext: Context) {
     }
 
     init {
+        mainHandler.post { DexDesktopControls(appContext, this).start() }
         scope.launch {
             uiState.map { it.desktopDisplayId > 0 }.distinctUntilChanged().collect { running ->
                 cancelControlCountdown()
                 _controlRequested.value = false
                 PixdeskWidgets.onDexRunningChanged(appContext, running)
+                // Chỉ tự chiếm màn điện thoại khi người dùng đã chọn dùng nó làm bàn điều khiển.
+                val settings = AppRepository(appContext).loadPixdeskSettings()
                 when {
                     !running -> dismissControl()
-                    // Chỉ tự chiếm màn điện thoại khi người dùng đã chọn dùng nó làm bàn di.
-                    AppRepository(appContext).loadPixdeskSettings().coverAsTouchpadOnDex -> startControlCountdown()
+                    settings.dexOnlyMode || settings.coverAsTouchpadOnDex -> startControlCountdown()
                 }
             }
         }
@@ -441,7 +445,19 @@ class DexbEngineManager private constructor(val appContext: Context) {
             onDone("Đã chọn ${layout.label}. Mở desktop trên màn rời rồi chạm lại để xếp cửa sổ.")
             return
         }
-        DexFreeformWindowManager.arrangeSplitLayoutAsync(appContext, desktopId, layout) { _, msg -> onDone(msg) }
+        if (layout.windowCount > DesktopTiling.MAX_WINDOWS) {
+            DexFreeformWindowManager.arrangeSplitLayoutAsync(appContext, desktopId, layout) { _, msg -> onDone(msg) }
+            return
+        }
+        splitDesktop(layout.windowCount, onDone)
+    }
+
+    /** Chia desktop thành [count] ô (0 là thôi chia); [onDone] nhận lời nhắc, rỗng khi không có gì cần nói. */
+    fun splitDesktop(count: Int, onDone: (String) -> Unit) {
+        scope.launch {
+            val message = withContext(Dispatchers.IO) { DexbRemote.arrange(count) }
+            mainHandler.post { onDone(message) }
+        }
     }
 
     fun requestAddQuickTile(activity: Activity) {

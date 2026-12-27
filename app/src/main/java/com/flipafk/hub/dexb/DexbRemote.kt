@@ -7,6 +7,7 @@ import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTask
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTaskAction
 import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
+import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
 import vn.chrelay.dexbpersonal2.core.ipc.RemoteInputKind
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
@@ -79,9 +80,9 @@ object DexbRemote {
         }
     }
 
-    /** Hỏi xem chuột rời đã đi thẳng vào desktop chưa. Có gọi IPC nên không chạy trên Main Thread. */
-    fun mouseRouted(): Boolean =
-        controller?.remoteQuery { it.inputState() }?.getOrNull() == IDesktop.Stub.INPUT_ROUTED
+    /** Hỏi xem chuột rời đã đi thẳng vào desktop chưa; `null` khi chưa hỏi được. Có gọi IPC nên không chạy trên Main Thread. */
+    fun mouseRouted(): Boolean? =
+        controller?.remoteQuery { it.inputState() }?.getOrNull()?.let { it == IDesktop.Stub.INPUT_ROUTED }
 
     /**
      * Di con trỏ. Ngón tay sinh sự kiện nhanh hơn IPC nên chỉ vị trí mới nhất được gửi, để con trỏ không bị trễ dần.
@@ -106,6 +107,22 @@ object DexbRemote {
     fun taskAction(taskId: Int, action: DesktopTaskAction): String {
         val target = controller ?: return "DeX chưa chạy."
         return target.remoteControl { it.runTaskAction(taskId, action.code) }.exceptionOrNull()?.message.orEmpty()
+    }
+
+    /** Chia desktop thành [count] ô, 0 là thôi chia. Trả về chuỗi rỗng khi làm được. Không chạy trên Main Thread. */
+    fun arrange(count: Int): String {
+        val target = controller ?: return "DeX chưa chạy."
+        target.remoteControl { it.arrangeWindows(count) }.exceptionOrNull()?.message?.let { return it }
+        if (count < 2) return ""
+        val open = tasks().size
+        return if (open >= count) "" else "Mới có $open ứng dụng đang mở. Mở thêm, Pixdesk sẽ xếp vào ô còn trống."
+    }
+
+    /** Đặt cửa sổ vào khung mới. Không chạy trên Main Thread. */
+    fun moveWindow(taskId: Int, box: PixelBox): String {
+        val target = controller ?: return "DeX chưa chạy."
+        return target.remoteControl { it.moveWindow(taskId, box.left, box.top, box.right, box.bottom) }
+            .exceptionOrNull()?.message.orEmpty()
     }
 
     /** Trả về `false` ngay khi DeX chưa chạy, để nơi gọi dùng cách khác. */

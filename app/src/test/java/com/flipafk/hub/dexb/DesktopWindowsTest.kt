@@ -1,0 +1,73 @@
+package com.flipafk.hub.dexb
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopTask
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopTiling
+import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
+
+class DesktopWindowsTest {
+
+    private fun task(id: Int, box: PixelBox, fullscreen: Boolean = false) = DesktopTask(id, "app.$id", true, id == 1, fullscreen, box)
+
+    @Test
+    fun cellsNeverOverlapAndLeaveRoomForBars() {
+        for ((w, h) in listOf(1920 to 1080, 1080 to 1920, 2560 to 1080)) for (count in 1..4) {
+            val cells = DesktopTiling.cells(w, h, count, bar = 50, taskbar = 80, gap = 8)
+            assertEquals(count, cells.size)
+            cells.forEachIndexed { i, cell ->
+                assertFalse(cell.isEmpty)
+                assertTrue(cell.left >= 0 && cell.top >= 50 && cell.right <= w && cell.bottom <= h - 80)
+                cells.drop(i + 1).forEach { other ->
+                    assertFalse(cell.overlaps(PixelBox(other.left, other.top - 50, other.right, other.bottom)))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun windowsKeepTheirPlace() {
+        assertEquals(listOf(1, 2), DesktopTiling.assign(listOf(1, 2), listOf(2, 1), 2))
+        assertEquals(listOf(1, 3), DesktopTiling.assign(listOf(1, 2), listOf(3, 1), 2))
+        // Hết ô: cửa sổ mới thay cửa sổ nằm dưới cùng.
+        assertEquals(listOf(3, 2), DesktopTiling.assign(listOf(1, 2), listOf(3, 2, 1), 2))
+        assertEquals(listOf(5), DesktopTiling.assign(emptyList(), listOf(5), 4))
+    }
+
+    @Test
+    fun taskListKeepsBoundsAndReadsOldForm() {
+        val tasks = listOf(task(7, PixelBox(0, 50, 960, 1000)), task(8, PixelBox(0, 0, 0, 0), fullscreen = true))
+        assertEquals(tasks, DesktopTask.decode(DesktopTask.encode(tasks)))
+        assertEquals(listOf(DesktopTask(9, "a.b", true, false, true)), DesktopTask.decode("9 a.b 1 0 1"))
+    }
+
+    @Test
+    fun barSitsAboveTopLeftCorner() {
+        val bars = DexWindowBarLayout.place(listOf(task(1, PixelBox(960, 100, 1900, 1000))), 1920, 1080, 200, 40)
+        assertEquals(PixelBox(960, 60, 1160, 100), bars.single().box)
+        assertFalse(bars.single().compact)
+    }
+
+    @Test
+    fun coveredWindowsHaveNoBar() {
+        val top = task(1, PixelBox(0, 40, 1000, 900))
+        val hidden = task(2, PixelBox(100, 200, 900, 800))
+        val beside = task(3, PixelBox(1100, 40, 1900, 900))
+        assertEquals(listOf(1, 3), DexWindowBarLayout.place(listOf(top, hidden, beside), 1920, 1080, 200, 40).map { it.task.taskId })
+        val full = task(4, PixelBox(0, 0, 1920, 1080), fullscreen = true)
+        val bars = DexWindowBarLayout.place(listOf(full, top), 1920, 1080, 200, 40)
+        assertEquals(4, bars.single().task.taskId)
+        assertTrue(bars.single().compact)
+    }
+
+    @Test
+    fun phoneOnlyStepsAsideWhileDesktopRuns() {
+        assertTrue(DexOnly.applies(enabled = true, desktopDisplayId = 5, hostDisplayId = 0))
+        assertTrue(DexOnly.applies(enabled = true, desktopDisplayId = 5, hostDisplayId = 1))
+        assertFalse(DexOnly.applies(enabled = true, desktopDisplayId = 0, hostDisplayId = 0))
+        assertFalse(DexOnly.applies(enabled = true, desktopDisplayId = 5, hostDisplayId = 5))
+        assertFalse(DexOnly.applies(enabled = false, desktopDisplayId = 5, hostDisplayId = 0))
+    }
+}
