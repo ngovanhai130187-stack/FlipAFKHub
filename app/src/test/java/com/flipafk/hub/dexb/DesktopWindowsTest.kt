@@ -96,6 +96,24 @@ class DesktopWindowsTest {
     }
 
     @Test
+    fun taskListCarriesActivity() {
+        val tasks = listOf(task(7, PixelBox(0, 50, 960, 1000)).copy(activity = "com.a.Main"))
+        assertEquals(tasks, DesktopTask.decode(DesktopTask.encode(tasks)))
+    }
+
+    @Test
+    fun navButtonsAreRecognisedOnlyAsOneGroup() {
+        assertTrue(DexWindowBarLayout.isNavButton("com.sec.android.app.launcher:id/home", null))
+        assertTrue(DexWindowBarLayout.isNavButton(null, "Quay lại"))
+        assertFalse(DexWindowBarLayout.isNavButton("com.sec.android.app.launcher:id/icon", "YouTube"))
+        val back = PixelBox(120, 1000, 170, 1070)
+        val home = PixelBox(60, 1000, 110, 1070)
+        assertEquals(PixelBox(60, 1000, 170, 1070), DexWindowBarLayout.navArea(listOf(back, home), 1920))
+        assertEquals(null, DexWindowBarLayout.navArea(listOf(home), 1920))
+        assertEquals(null, DexWindowBarLayout.navArea(listOf(home, PixelBox(1800, 1000, 1850, 1070)), 1920))
+    }
+
+    @Test
     fun phoneOnlyStepsAsideWhileDesktopRuns() {
         assertTrue(DexOnly.applies(enabled = true, desktopDisplayId = 5, hostDisplayId = 0))
         assertTrue(DexOnly.applies(enabled = true, desktopDisplayId = 5, hostDisplayId = 1))

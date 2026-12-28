@@ -35,6 +35,7 @@
 
     <!-- Máy có cổng hồng ngoại thì phát thẳng tới máy lạnh, TV; Z Flip 5 không có -->
     <uses-permission android:name="android.permission.TRANSMIT_IR" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-feature android:name="android.hardware.consumerir" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -139,6 +140,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Đổi hình nền desktop, mở từ nút ba chấm trên DeX; quyền DUMP để ngoài Pixdesk chỉ adb shell mở được -->
+        <activity
+            android:name=".dex.DexWallpaperActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:label="Hình nền desktop"
+            android:launchMode="singleTask"
+            android:taskAffinity=".dex_wallpaper"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Pixdesk.Fullscreen"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode" />
 
         <!-- Lily trong cửa sổ riêng cho DeX -->
         <activity

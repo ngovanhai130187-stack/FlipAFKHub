@@ -6,7 +6,7 @@ Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với gia
 - mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
 - gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
 
-Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.17.0**.
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.18.0**.
 
 ## Tính năng
 
@@ -29,7 +29,8 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - Cài đặt riêng cho DeX: cửa sổ nổi, tự ẩn thanh tác vụ, độ phân giải, tỷ lệ khung hình, cỡ hiển thị, tần số quét tới 165 Hz, kiểu và cỡ con trỏ.
 - Sạc trực tiếp bỏ qua pin (thử nghiệm, tắt sẵn): cần bộ sạc PD từ 25 W; Pixdesk trả cài đặt sạc về như cũ khi tắt DeX.
 - Dùng điện thoại làm bàn di chuột và bàn phím cho desktop, xoay riêng màn rời, xếp 2, 3, 4 hoặc 6 cửa sổ.
-- Mỗi cửa sổ trên desktop có nút đóng, phóng to, thu nhỏ, hạ xuống và chia màn hình ở góc trên bên trái. Nút Lily AI và Lái xe nằm ở góc phải bên dưới desktop, nút ba chấm mở điều khiển TV và chia màn hình.
+- Mỗi cửa sổ trên desktop có nút đóng, phóng to, thu nhỏ, hạ xuống và chia màn hình ở góc trên bên trái. Nút Lily AI và Lái xe nằm ở góc phải bên dưới desktop, nút ba chấm mở điều khiển TV, đổi hình nền và chia màn hình. Góc trái bên dưới có nút ứng dụng đang mở, Home và Quay lại.
+- Bỏ quên DeX 15 phút thì cả máy tự ngủ (đổi được ở mục Cho máy nghỉ khi bỏ quên DeX). Đang phát nhạc, phim hoặc lái xe thì không ngủ.
 - Khi DeX chạy, ứng dụng, Lái xe và Lily chỉ mở trên màn rời, điện thoại thành bàn điều khiển (tắt được ở mục Chỉ chạy trên DeX). Ứng dụng ngân hàng vẫn mở trên điện thoại.
 - Màn lái xe riêng cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi, lệnh nói, tin giao thông, thời tiết, giá xăng và đồng hồ xe qua bộ OBD-II ELM327 Bluetooth (chỉ đọc).
 - Giá xăng và tin mới được tải lại vài giờ một lần khi có mạng, và thường xuyên hơn khi đang mở màn lái xe. Thời tiết lấy từ Open-Meteo theo vị trí đã làm tròn khoảng 1 km.
@@ -52,7 +53,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
 - **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
 
-Chế độ treo máy AFK của các bản cũ không còn trong V2.17.0.
+Chế độ treo máy AFK của các bản cũ không còn trong V2.18.0.
 
 ## Yêu cầu
 

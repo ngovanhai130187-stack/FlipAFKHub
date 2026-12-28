@@ -35,6 +35,7 @@ import com.flipafk.hub.remote.RemoteControlActivity
 import com.flipafk.hub.ui.ai.DexLilyActivity
 import vn.chrelay.dexbpersonal2.core.ipc.CursorStyle
 import com.flipafk.hub.dex.DexDisplayTuning
+import com.flipafk.hub.dex.DexWallpaperActivity
 
 /** Mọi cài đặt của desktop trong một danh sách, nằm ngay ở trang Cài đặt chung. */
 @Composable
@@ -89,7 +90,7 @@ fun DesktopSettingsSection(
         RowLine(palette)
         ToggleRow(
             Icons.Outlined.OpenInFull, "Nút trên cửa sổ",
-            "Đóng, phóng to, thu nhỏ, hạ xuống ở góc trên bên trái; Lily AI và Lái xe ở góc phải bên dưới", settings.dexWindowControls, palette
+            "Đóng, phóng to, thu nhỏ, hạ xuống ở góc trên bên trái; Lily AI, Lái xe ở góc phải dưới; Quay lại, Home, đa nhiệm ở góc trái dưới", settings.dexWindowControls, palette
         ) { onUpdateSettings(settings.copy(dexWindowControls = it)) }
         RowLine(palette)
         ToggleRow(
@@ -118,15 +119,19 @@ fun DesktopSettingsSection(
             RemoteControlActivity.open(context)
         }
         RowLine(palette)
-        ActionRow(Icons.Outlined.Image, "Hình nền", null, palette) {
-            val pick = Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { context.startActivity(pick) }.isFailure) toast("Máy không mở được phần chọn hình nền.")
+        ActionRow(Icons.Outlined.Image, "Hình nền desktop", "Chọn ảnh, dùng chung với màn hình chính của điện thoại", palette) {
+            openHereOrOnDex(DexWallpaperActivity::class.java)
         }
         RowLine(palette)
         ToggleRow(
             Icons.Outlined.MobileOff, "Tắt màn điện thoại khi dùng desktop",
             "Tắt sau 8 giây không chạm. Chạm, gập máy hoặc bấm nút nguồn để sáng lại", dex.phoneScreenOffEnabled, palette
         ) { engine.setPhoneScreenOff(it) }
+        RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.Bedtime, "Cho máy nghỉ khi bỏ quên DeX", "Không chạm, không phát nhạc hay phim thì cả máy ngủ để đỡ nóng",
+            listOf(0 to "Không bao giờ", 5 to "5 phút", 15 to "15 phút", 30 to "30 phút", 60 to "60 phút"), settings.dexRestMinutes, palette
+        ) { update(settings.copy(dexRestMinutes = it)) }
         RowLine(palette)
         ToggleRow(
             Icons.Outlined.TouchApp, "Màn ngoài làm bàn di chuột", "Màn ngoài luôn sáng khi dùng desktop", settings.coverAsTouchpadOnDex, palette

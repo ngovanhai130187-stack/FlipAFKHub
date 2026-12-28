@@ -525,8 +525,18 @@ fun OneUi9DrivingModeScreen(
     }
 
     // Lắng nghe định vị đa tầng (Fused + GPS + Network + getCurrentLocation) chuẩn xác như Google Maps!
-    DisposableEffect(context, gpsActive, hasLocationPermission, isLocationServiceEnabled) {
-        if (!gpsActive || !hasLocationPermission) {
+    // Rời màn lái xe hoặc tắt màn hình thì ngừng GPS, trừ khi đang dẫn đường.
+    var screenStarted by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            screenStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val gpsWanted = gpsActive && (screenStarted || navState.isRouteActive)
+    DisposableEffect(context, gpsWanted, hasLocationPermission, isLocationServiceEnabled) {
+        if (!gpsWanted || !hasLocationPermission) {
             onDispose { }
         } else {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager

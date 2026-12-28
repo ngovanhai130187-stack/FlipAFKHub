@@ -100,12 +100,17 @@ object DeviceFoldStateMachine {
         }
     }
 
+    private val displayChanges = DisplayChangeFilter()
+
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = evaluateNow("display_added_$displayId")
-        override fun onDisplayRemoved(displayId: Int) = evaluateNow("display_removed_$displayId")
+        override fun onDisplayRemoved(displayId: Int) {
+            displayChanges.forget(displayId)
+            evaluateNow("display_removed_$displayId")
+        }
         override fun onDisplayChanged(displayId: Int) {
             // KHÔNG debounce khi Display #0 (màn trong) thay đổi -> phát hiện mở gập < 16ms!
-            evaluateNow("display_changed_$displayId")
+            if (displayChanges.changed(displayManager, displayId)) evaluateNow("display_changed_$displayId")
         }
     }
 

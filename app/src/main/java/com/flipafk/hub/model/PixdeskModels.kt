@@ -299,6 +299,8 @@ data class PixdeskSettings(
     val dexWindowControls: Boolean = true,           // Nút cửa sổ và thẻ Pixdesk ngay trên desktop
     val directPowerEnabled: Boolean = false,         // Cấp điện thẳng, ngừng sạc pin khi đủ ngưỡng
     val directPowerLevel: Int = 95,
+    /** Số phút không dùng DeX thì cho điện thoại nghỉ, 0 là không bao giờ. */
+    val dexRestMinutes: Int = 15,
     val deadInnerScreenLockEnabled: Boolean = false,
     val emergencyHardwareKeysEnabled: Boolean = true,
     val bootAutoStartCoverOs: Boolean = true,
@@ -316,6 +318,7 @@ fun PixdeskSettings.toSessionOptions() = DesktopSessionOptions(
     uiScalePercent = dexUiSizePercent,
     cursorStyle = cursorStyleId,
     directPowerLevel = if (directPowerEnabled) directPowerLevel else 0,
+    restMinutes = dexRestMinutes,
     keepCoverOn = coverAsTouchpadOnDex
 )
 

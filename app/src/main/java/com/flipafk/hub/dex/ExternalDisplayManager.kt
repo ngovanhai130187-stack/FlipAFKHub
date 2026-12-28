@@ -1,5 +1,6 @@
 package com.flipafk.hub.dex
 
+import com.flipafk.hub.fold.DisplayChangeFilter
 import android.content.Context
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -147,11 +148,16 @@ object ExternalDisplayManager {
     @Volatile private var overriddenDisplayId: Int? = null
     @Volatile private var mirrorDisplay0Enabled: Boolean = false
 
+    private val displayChanges = DisplayChangeFilter()
+
     private val displayListener: DisplayManager.DisplayListener by lazy {
         object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) = refreshNow("added_$displayId")
-            override fun onDisplayChanged(displayId: Int) = refreshNow("changed_$displayId")
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayChanges.changed(displayManager, displayId)) refreshNow("changed_$displayId")
+            }
             override fun onDisplayRemoved(displayId: Int) {
+                displayChanges.forget(displayId)
                 if (overriddenDisplayId == displayId) {
                     revertGeometryImmediately("display_removed_$displayId")
                 }

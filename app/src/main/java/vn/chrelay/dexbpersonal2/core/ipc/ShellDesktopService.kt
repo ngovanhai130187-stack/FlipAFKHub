@@ -357,15 +357,47 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             .onFailure { log.add("Không gắn được chuột/cửa sổ vào desktop: ${describe(it)}") }
         if (!pixdeskFallback && Build.VERSION.SDK_INT >= 36) runCatching { ensureDesk(display.displayId) }
         runCatching {
-            @Suppress("DEPRECATION")
-            val lock = shellContext.getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "pixdesk:dex")
-            lock.setReferenceCounted(false)
-            lock.acquire()
-            wakeLock = lock
+            holdAwake()
         }.onFailure { log.add("Không giữ được màn hình sáng: ${describe(it)}") }
         startTicker()
         log.add("Chuột/bàn phím đã chuyển sang desktop: ${inputRouter?.routedDeviceNames().orEmpty()}")
+    }
+
+    private fun holdAwake() {
+        if (wakeLock?.isHeld == true) return
+        @Suppress("DEPRECATION")
+        wakeLock = shellContext.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "pixdesk:dex")
+            .apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+    }
+
+    private val isAwake: Boolean
+        get() = runCatching { shellContext.getSystemService(PowerManager::class.java).isInteractive }.getOrDefault(true)
+
+    @Volatile private var lastRemoteInputMs = 0L
+    private var restTicks = 0
+
+    /** Bỏ quên DeX thì cho cả máy ngủ như bình thường; người dùng đánh thức máy thì giữ sáng lại. */
+    @Synchronized
+    private fun checkRest() {
+        if (virtualDisplay == null && directOutputId <= 0) return
+        if (wakeLock?.isHeld != true) {
+            if (isAwake) holdAwake()
+            return
+        }
+        if (options.restMinutes <= 0 || ++restTicks % REST_CHECK_TICKS != 0 || !isAwake) return
+        val dumped = SessionRest.idleMs(runCatching { execute(arrayOf("/system/bin/dumpsys", "power")).second }.getOrDefault(""))
+        val idle = dumped?.let { if (lastRemoteInputMs > 0) minOf(it, SystemClock.uptimeMillis() - lastRemoteInputMs) else it }
+        val playing = runCatching { shellContext.getSystemService(android.media.AudioManager::class.java).isMusicActive }.getOrDefault(true)
+        val driving = windowOrchestrator?.appTasks().orEmpty()
+            .any { it.visible && it.activity in DesktopWindowOrchestrator.filledScreens }
+        if (!SessionRest.shouldRest(idle, options.restMinutes, playing, driving)) return
+        log.add("Không dùng DeX ${options.restMinutes} phút: cho máy nghỉ. Bấm nút nguồn để dùng tiếp.")
+        runCatching { wakeLock?.release() }
+        inputInjector.key(Display.DEFAULT_DISPLAY, KeyEvent.KEYCODE_SLEEP)
     }
 
     private fun releaseWakeLock() {
@@ -385,7 +417,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     @Throws(Exception::class)
     private fun attachInputAndWindowHooks(shellCtx: Context, display: Display) {
         releaseInputAndWindowHooks()
-        val orch = DesktopWindowOrchestrator(::runShell, display)
+        val orch = DesktopWindowOrchestrator(::runShell, display) { isAwake }
         windowOrchestrator = orch
         orch.applyOptions(options)
         runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
@@ -549,6 +581,9 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         executor.scheduleWithFixedDelay({
             runCatching { checkPowerAndHeat() }.onFailure { Log.w(TAG, "Session ticker", it) }
         }, 5L, 30L, TimeUnit.SECONDS)
+        executor.scheduleWithFixedDelay({
+            runCatching { checkRest() }.onFailure { Log.w(TAG, "Rest check", it) }
+        }, REST_TICK_S, REST_TICK_S, TimeUnit.SECONDS)
     }
 
     @Synchronized
@@ -943,6 +978,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                 val unlocked = !keyguard.isDeviceLocked
                 layer.setVisible(unlocked)
                 synchronized(cursorLock) { cursor?.setVisible(unlocked) }
+                if (!isAwake) return@runCatching
                 // Gập, mở hoặc xoay máy có thể làm One UI đổi khung của màn rời giữa phiên.
                 val frame = OutputLayers.readGeometry(outputId)
                 if (frame != null && frame != checkedFrame && frameFixesLeft > 0) {
@@ -1215,6 +1251,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     override fun sendPointer(kind: Int, xNorm: Float, yNorm: Float, scrollX: Float, scrollY: Float): String =
         remoteCommand {
+            lastRemoteInputMs = SystemClock.uptimeMillis()
             val action = RemoteInputKind.fromCode(kind) ?: throw IllegalArgumentException("Thao tác $kind không hỗ trợ.")
             synchronized(cursorLock) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) cursor?.moveTo(xNorm, yNorm, desktopContentSize())
@@ -1270,7 +1307,10 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     override fun launchApp(component: String, fullscreen: Boolean): String = remoteCommand {
-        if (fullscreen) windowOrchestrator?.keepFullscreen(component.substringBefore('/'))
+        // Màn lái xe phủ hết desktop nhưng vẫn là cửa sổ, để ứng dụng mở từ đó không đẩy nó đi.
+        val fills = options.floatingWindows && component.substringAfter('/') in DesktopWindowOrchestrator.filledScreens
+        val wholeScreen = fullscreen && !fills
+        if (wholeScreen) windowOrchestrator?.keepFullscreen(component.substringBefore('/'))
         runShell(
             arrayOf(
                 "/system/bin/am", "start",
@@ -1278,7 +1318,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                 "-a", "android.intent.action.MAIN",
                 "-c", "android.intent.category.LAUNCHER",
                 "-f", "0x10200000",
-                "--windowingMode", if (fullscreen) "1" else "5",
+                "--windowingMode", if (wholeScreen) "1" else "5",
                 "-n", component
             )
         )
@@ -1305,6 +1345,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         /** Binder chỉ chở được dưới 1 MB; các nơi gọi vốn cũng chỉ đọc 32 KB đầu. */
         private const val EXEC_OUTPUT_LIMIT = 32 * 1024
         private const val POWER_SETTLE_MS = 600L
+        private const val REST_TICK_S = 15L
+        private const val REST_CHECK_TICKS = 4
         const val REOPEN_NEEDED = "Tắt rồi bật lại DeX để đổi theo cài đặt mới."
         private const val ACTION_MAIN = "android.intent.action.MAIN"
         private const val CATEGORY_SECONDARY_HOME = "android.intent.category.SECONDARY_HOME"

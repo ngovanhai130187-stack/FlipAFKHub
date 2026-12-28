@@ -50,6 +50,10 @@ object DesktopTiling {
         return PixelBox(work.right - w, work.bottom - h, work.right, work.bottom)
     }
 
+    fun near(a: PixelBox, b: PixelBox, slack: Int = 2): Boolean =
+        kotlin.math.abs(a.left - b.left) <= slack && kotlin.math.abs(a.top - b.top) <= slack &&
+            kotlin.math.abs(a.right - b.right) <= slack && kotlin.math.abs(a.bottom - b.bottom) <= slack
+
     /** Cửa sổ đang phủ hết vùng đặt cửa sổ. */
     fun isMaximized(box: PixelBox, width: Int, height: Int, bar: Int): Boolean =
         !box.isEmpty && box.left <= 2 && box.right >= width - 2 && box.top <= bar + 2 && box.bottom >= height - bar * 2

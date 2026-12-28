@@ -1,5 +1,6 @@
 package com.flipafk.hub.service
 
+import com.flipafk.hub.fold.DisplayChangeFilter
 import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
@@ -128,6 +129,8 @@ class CoverWorkspaceService : Service() {
         }
     }
 
+    private val displayChanges = DisplayChangeFilter()
+
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
             DeviceFoldStateMachine.evaluateNow("svc_added_$displayId")
@@ -135,11 +138,13 @@ class CoverWorkspaceService : Service() {
             scheduleDisplaySync(force = true)
         }
         override fun onDisplayRemoved(displayId: Int) {
+            displayChanges.forget(displayId)
             DeviceFoldStateMachine.evaluateNow("svc_removed_$displayId")
             ExternalDisplayManager.refreshNow("svc_removed_$displayId")
             scheduleDisplaySync(force = true)
         }
         override fun onDisplayChanged(displayId: Int) {
+            if (!displayChanges.changed(displayManager, displayId)) return
             ExternalDisplayManager.refreshNow("svc_changed_$displayId")
             if (displayId == overlayCursorDisplayId && displayId != Display.DEFAULT_DISPLAY) {
                 syncOverlayCursorMetricsFor(displayId)

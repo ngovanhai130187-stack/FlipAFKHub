@@ -48,4 +48,17 @@ object DexWindowBarLayout {
         }
         return (right - gap - width).takeIf { it >= taskbar.left + gap }
     }
+
+    private val NAV_IDS = setOf("back", "home", "recent_apps", "back_button", "home_button", "recents_button", "recent_button", "recents", "overview_button")
+    private val NAV_LABELS = setOf("back", "home", "recents", "recent apps", "overview", "quay lại", "trang chủ", "màn hình chính", "gần đây", "ứng dụng gần đây", "các ứng dụng gần đây", "trở về")
+
+    fun isNavButton(viewId: String?, label: String?): Boolean =
+        viewId?.substringAfterLast('/')?.lowercase() in NAV_IDS || label?.trim()?.lowercase() in NAV_LABELS
+
+    /** Khung bao các nút điều hướng; `null` khi chưa thấy đủ, hoặc chúng nằm rải rác nên không chắc là một cụm. */
+    fun navArea(buttons: List<PixelBox>, taskbarWidth: Int): PixelBox? {
+        if (buttons.distinct().size < 2) return null
+        val area = PixelBox(buttons.minOf { it.left }, buttons.minOf { it.top }, buttons.maxOf { it.right }, buttons.maxOf { it.bottom })
+        return area.takeIf { it.width <= taskbarWidth / 4 }
+    }
 }

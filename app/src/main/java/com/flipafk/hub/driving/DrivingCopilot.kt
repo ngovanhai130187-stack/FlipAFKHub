@@ -47,10 +47,11 @@ data class DrivingCopilotState(
     val heard: String = "",
     val vietnameseVoiceMissing: Boolean = false,
     val voices: List<VoiceOption> = emptyList(),
-    val voiceId: String? = null
+    val voiceId: String? = null,
+    /** Xe đang chạy: khóa gõ chữ, người lái dùng giọng nói. */
+    val isMoving: Boolean = false
 ) {
     val isOverSpeed: Boolean get() = speedKmh >= limitKmh + 3
-    val isMoving: Boolean get() = speedKmh >= TYPING_LOCK_KMH
 
     companion object {
         /** Từ tốc độ này trở lên thì khóa gõ chữ, người lái dùng giọng nói. */
@@ -75,6 +76,7 @@ class DrivingCopilot(
     private val settings get() = AppRepository.settingsFlow.value
     private val prefs = DrivingPrefs.get(context)
     private val breakTimer = DriveBreakTimer()
+    private val motion = MotionGate(DrivingCopilotState.TYPING_LOCK_KMH)
 
     private var scope: CoroutineScope? = null
     private var locationManager: LocationManager? = null
@@ -223,7 +225,7 @@ class DrivingCopilot(
         bestLocation = location
         val ageMs = (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L
         val fresh = ageMs < GPS_STALE_MS
-        gpsSpeedKmh = if (fresh && location.hasSpeed()) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
+        gpsSpeedKmh = if (fresh && location.hasSpeed() && (!location.hasAccuracy() || location.accuracy <= SPEED_ACCURACY_M)) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
         if (fresh) lastFixAtMs = SystemClock.elapsedRealtime()
         val bearing = if (location.hasBearing()) location.bearing else null
         VietnamTrafficRadarEngine.updateLocation(location.latitude, location.longitude, bearing)
@@ -253,11 +255,13 @@ class DrivingCopilot(
             else -> 0
         }
         val roadLimit = radar.detectedRoadMaxSpeedKmh
+        val moving = motion.onTick(now, speed)
         val breakNow = breakTimer.onTick(now, speed >= 5)
         _state.update {
             it.copy(
                 hasFreshGps = fresh || nav.isDemoSimulating,
                 speedKmh = speed,
+                isMoving = moving,
                 limitKmh = roadLimit ?: settings.drivingSpeedLimitKmh,
                 limitFromMap = roadLimit != null,
                 drivenMinutes = (breakTimer.drivenMs / 60_000L).toInt(),
@@ -488,6 +492,8 @@ class DrivingCopilot(
         @Volatile
         var isActive: Boolean = false
             private set
+        /** Vị trí mờ hơn mức này (thường là trong nhà) thì tốc độ đi kèm không đáng tin. */
+        private const val SPEED_ACCURACY_M = 40f
         private const val REFRESH_CHECK_MS = 60_000L
 
         private const val GPS_STALE_MS = 5_000L

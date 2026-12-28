@@ -2,7 +2,6 @@ package com.flipafk.hub.driving
 
 import android.os.Build
 import android.graphics.Rect
-import android.app.ActivityOptions
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -11,17 +10,30 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.DisplayMetrics
+import android.view.Display
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.DexbRemote
@@ -30,6 +42,7 @@ import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.driving.DexDrivingActions
 import com.flipafk.hub.ui.driving.DexDrivingScreen
 import com.flipafk.hub.ui.openDeviceLocationSettings
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopTiling
 
 /**
  * Màn lái xe cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi và lệnh nói trên một màn hình, nút lớn, ít thao tác.
@@ -44,9 +57,10 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         copilot.restartLocation()
+        if (!granted(Manifest.permission.ACCESS_COARSE_LOCATION) && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) explainRefused("vị trí")
     }
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) copilot.startListening() else copilot.reply("Hãy cấp quyền micro để ra lệnh bằng giọng nói.")
+        if (granted) copilot.startListening() else explainRefused("micro")
     }
     private val callPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         pendingCall?.let { placeCall(it, direct = granted) }
@@ -56,9 +70,20 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
         result.data?.data?.let(::saveContact)
     }
     private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) ObdReader.connect(this) else copilot.reply("Hãy cấp quyền Thiết bị ở gần để đọc thông tin xe.")
+        if (granted) ObdReader.connect(this) else explainRefused("Thiết bị ở gần")
     }
     private var pendingCall: DrivingContact? = null
+    private var askedAtMs = 0L
+
+    /** Đã từ chối hai lần thì Android tự đóng hộp xin quyền ngay lập tức; khi đó phải bật trong Cài đặt. */
+    private fun explainRefused(name: String) {
+        if (SystemClock.elapsedRealtime() - askedAtMs > INSTANT_REFUSAL_MS) {
+            copilot.reply("Chưa có quyền $name nên chưa dùng được.")
+            return
+        }
+        copilot.reply("Quyền $name đang bị tắt. Hãy bật trong mục Quyền.")
+        startHere(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,9 +96,17 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
-        setContent { DexDrivingScreen(copilot = copilot, prefs = prefs, actions = this) }
+        setContent {
+            Box(Modifier.fillMaxSize().background(Color(0xFF05080F)).windowInsetsPadding(WindowInsets.systemBars)) {
+                DexDrivingScreen(copilot = copilot, prefs = prefs, actions = this@DexDrivingActivity)
+            }
+        }
 
-        if (savedInstanceState == null && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) requestLocation()
+        if (savedInstanceState == null && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            requestLocation()
+            // Tự hỏi lúc mở màn thì không tự nhảy sang Cài đặt khi bị từ chối.
+            askedAtMs = 0L
+        }
     }
 
     override fun onStart() {
@@ -101,7 +134,11 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
     private fun hideSystemBars() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
+            // Trong cửa sổ thì chừa thanh tiêu đề của One UI, nếu không nó nằm đè lên màn lái xe.
+            hide(
+                if (isInMultiWindowMode) WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+                else WindowInsetsCompat.Type.systemBars()
+            )
         }
     }
 
@@ -114,8 +151,9 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     override fun requestLocation() {
         if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            openDeviceLocationSettings(this)
+            if (!startHere(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))) openDeviceLocationSettings(this)
         } else {
+            askedAtMs = SystemClock.elapsedRealtime()
             locationPermission.launch(
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
             )
@@ -123,8 +161,12 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
     }
 
     override fun listen() {
-        if (granted(Manifest.permission.RECORD_AUDIO)) copilot.startListening()
-        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        if (granted(Manifest.permission.RECORD_AUDIO)) {
+            copilot.startListening()
+        } else {
+            askedAtMs = SystemClock.elapsedRealtime()
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     override fun updateSettings(transform: (PixdeskSettings) -> PixdeskSettings) {
@@ -209,6 +251,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     override fun connectObd(address: String?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+            askedAtMs = SystemClock.elapsedRealtime()
             bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
         } else {
             ObdReader.connect(this, address)
@@ -222,13 +265,12 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
             copilot.reply("Máy chưa cài ứng dụng Gemini.")
             return
         }
-        val screen = resources.displayMetrics
-        val area = Rect((screen.widthPixels * 0.64f).toInt(), (screen.heightPixels * 0.06f).toInt(), (screen.widthPixels * 0.98f).toInt(), (screen.heightPixels * 0.8f).toInt())
-        val options = ActivityOptions.makeBasic().setLaunchBounds(area).toBundle()
-        if (runCatching { startActivity(intent, options) }.isFailure && !startHere(intent)) copilot.reply("Không mở được Gemini.")
+        if (!startHere(intent, widthPart = 0.36f)) copilot.reply("Không mở được Gemini.")
     }
 
-    override fun openNotificationAccess() = quickActions.openNotificationListenerSettings()
+    override fun openNotificationAccess() {
+        if (!startHere(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) quickActions.openNotificationListenerSettings()
+    }
 
     override fun answerCall() {
         if (!DrivingInbox.answerCall(this)) copilot.reply("Không nghe được từ đây. Hãy nghe trên điện thoại.")
@@ -280,15 +322,32 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
         }
     }
 
+    /** Cửa sổ sát mép phải của desktop, để bản đồ bên trái vẫn thấy được; `null` khi đang chạy trên điện thoại. */
+    private fun besideMap(widthPart: Float): Bundle? {
+        val here = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else null) ?: return null
+        if (here.displayId == Display.DEFAULT_DISPLAY) return null
+        val screen = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        here.getRealMetrics(screen)
+        val work = DesktopTiling.work(
+            screen.widthPixels, screen.heightPixels,
+            (DesktopTiling.BAR_DP * screen.density).toInt(), (DesktopTiling.TASKBAR_DP * screen.density).toInt()
+        )
+        val left = work.right - (work.width * widthPart).toInt()
+        return CoverAppLauncher.buildDesktopOptions(here.displayId, Rect(left, work.top, work.right, work.bottom), true).toBundle()
+    }
+
     /** Mở app ngay trên màn đang hiện; nếu One UI từ chối thì nhờ bộ điều khiển DeX mở. */
-    private fun startHere(intent: Intent): Boolean {
+    private fun startHere(intent: Intent, widthPart: Float = 0.5f): Boolean {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val beside = besideMap(widthPart)
+        if (beside != null && runCatching { startActivity(intent, beside) }.isSuccess) return true
         if (runCatching { startActivity(intent) }.isSuccess) return true
         val component = intent.component ?: intent.`package`
             ?.let { packageManager.getLaunchIntentForPackage(it)?.component } ?: return false
         if (!DexbRemote.isRunning) return false
         return DexbEngineManager.get(applicationContext)
-            .launchOnDesktop(DexbRemote.desktopDisplayId, component.flattenToString(), fullscreen = true) { result ->
+            .launchOnDesktop(DexbRemote.desktopDisplayId, component.flattenToString(), fullscreen = false) { result ->
                 if (result.isFailure) copilot.reply("Không mở được ứng dụng trên màn rời.")
             }
     }
@@ -345,6 +404,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
     }
 
     private companion object {
+        const val INSTANT_REFUSAL_MS = 700L
         const val GEMINI = "com.google.android.apps.bard"
         const val GOOGLE_MAPS = "com.google.android.apps.maps"
         val MUSIC_APPS = listOf(

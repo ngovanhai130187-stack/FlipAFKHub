@@ -1,6 +1,8 @@
 package com.flipafk.hub.service
 
 import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
+import com.flipafk.hub.dexb.DexWindowBarLayout
+import com.flipafk.hub.fold.DisplayChangeFilter
 import android.view.accessibility.AccessibilityWindowInfo
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -269,16 +271,20 @@ class FlipControlAccessibilityService : AccessibilityService() {
         }
     }
 
+    private val displayChanges = DisplayChangeFilter()
+
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
             DeviceFoldStateMachine.evaluateNow("a11y_added_$displayId")
             scheduleOverlaySync(force = true)
         }
         override fun onDisplayRemoved(displayId: Int) {
+            displayChanges.forget(displayId)
             DeviceFoldStateMachine.evaluateNow("a11y_removed_$displayId")
             scheduleOverlaySync(force = true)
         }
         override fun onDisplayChanged(displayId: Int) {
+            if (!displayChanges.changed(displayManager, displayId)) return
             if (isMouseOverlayVisible && displayId == cursorDisplayId) {
                 refreshCursorDisplayMetrics(cursorDisplayId)
             }
@@ -3117,6 +3123,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             .filter { it.bottom >= screen.heightPixels - 2 && it.height() in 1..limit && it.width() >= screen.widthPixels / 2 }
             .maxByOrNull { it.width() } ?: return null
         val items = ArrayList<PixelBox>()
+        val nav = ArrayList<PixelBox>()
         fun take(rect: Rect) {
             if (Rect.intersects(rect, strip) && rect.width() < screen.widthPixels / 2) items.add(PixelBox(rect.left, rect.top, rect.right, rect.bottom))
         }
@@ -3129,17 +3136,29 @@ class FlipControlAccessibilityService : AccessibilityService() {
             while (queue.isNotEmpty() && visited++ < TASKBAR_MAX_NODES) {
                 val node = queue.removeFirst()
                 val solid = node.isClickable || !node.text.isNullOrEmpty() || !node.contentDescription.isNullOrEmpty()
-                if (solid && node.isVisibleToUser) take(Rect().also(node::getBoundsInScreen))
+                if (solid && node.isVisibleToUser) {
+                    val box = Rect().also(node::getBoundsInScreen)
+                    take(box)
+                    if (node.isClickable && Rect.intersects(box, strip) &&
+                        DexWindowBarLayout.isNavButton(node.viewIdResourceName, node.contentDescription?.toString())
+                    ) nav.add(PixelBox(box.left, box.top, box.right, box.bottom))
+                }
                 for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
             }
         }
         // Không đọc được gì trên thanh thì không biết chỗ nào trống.
         if (items.isEmpty()) return null
-        return DexTaskbar(this, PixelBox(strip.left, strip.top, strip.right, strip.bottom), items)
+        return DexTaskbar(this, PixelBox(strip.left, strip.top, strip.right, strip.bottom), items, DexWindowBarLayout.navArea(nav, strip.width()))
     }
 
     /** [service] là nơi duy nhất vẽ được lên trên thanh tác vụ. */
-    class DexTaskbar(val service: FlipControlAccessibilityService, val box: PixelBox, val occupied: List<PixelBox>)
+    class DexTaskbar(
+        val service: FlipControlAccessibilityService,
+        val box: PixelBox,
+        val occupied: List<PixelBox>,
+        /** Chỗ của nút Quay lại, Home, đa nhiệm do One UI vẽ. */
+        val nav: PixelBox?
+    )
 
     companion object {
         private const val TASKBAR_MAX_DP = 96

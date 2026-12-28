@@ -18,7 +18,9 @@ data class DesktopSessionOptions(
     /** Mức pin bắt đầu cấp điện thẳng, 0 là không dùng. */
     val directPowerLevel: Int = 0,
     /** Màn ngoài đang làm bàn di chuột: chỉ tắt màn trong. */
-    val keepCoverOn: Boolean = false
+    val keepCoverOn: Boolean = false,
+    /** Số phút không dùng thì cho máy nghỉ, 0 là không bao giờ. */
+    val restMinutes: Int = 0
 ) {
     fun encode(): String = JSONObject()
         .put("floating", floatingWindows)
@@ -30,6 +32,7 @@ data class DesktopSessionOptions(
         .put("cursor", cursorStyle)
         .put("directPower", directPowerLevel)
         .put("keepCover", keepCoverOn)
+        .put("rest", restMinutes)
         .toString()
 
     companion object {
@@ -45,7 +48,8 @@ data class DesktopSessionOptions(
                 uiScalePercent = o.optInt("uiScale", 100).coerceIn(70, 150),
                 cursorStyle = o.optInt("cursor", 0),
                 directPowerLevel = o.optInt("directPower", 0).takeIf { it in 20..100 } ?: 0,
-                keepCoverOn = o.optBoolean("keepCover", false)
+                keepCoverOn = o.optBoolean("keepCover", false),
+                restMinutes = o.optInt("rest", 0).coerceIn(0, 240)
             )
         }
     }

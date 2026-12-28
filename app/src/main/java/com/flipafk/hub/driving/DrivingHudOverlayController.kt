@@ -1,5 +1,8 @@
 package com.flipafk.hub.driving
 
+import android.content.IntentFilter
+import android.content.Intent
+import android.content.BroadcastReceiver
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -72,6 +75,24 @@ object DrivingHudOverlayController {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
+    private var screenReceiver: BroadcastReceiver? = null
+
+    /** Tắt màn hình mà không dẫn đường thì ngừng GPS, vì thanh nổi không ai nhìn thấy. */
+    private fun watchScreen(ctx: Context) {
+        if (screenReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> if (!DrivingRouteEngine.state.value.isRouteActive) stopGpsListener()
+                    Intent.ACTION_SCREEN_ON -> if (locationListener == null) startGpsListener(ctx)
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        runCatching { ContextCompat.registerReceiver(ctx, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
+            .onSuccess { screenReceiver = receiver }
+    }
+
     /** Màn lái xe của Pixdesk đang hiện: ẩn thanh nổi và để màn đó tự đọc cảnh báo. */
     @Volatile private var hidden = false
     @Volatile private var currentSpeedKmh = 0
@@ -110,6 +131,7 @@ object DrivingHudOverlayController {
             vehicleBadge?.text = vehicleGlyph(activeVehicleType)
             initTts(ctx)
             startGpsListener(ctx)
+            watchScreen(ctx)
             observeStreams()
             _isRunning.value = true
         }
@@ -145,6 +167,8 @@ object DrivingHudOverlayController {
             navJob?.cancel()
             navJob = null
             stopGpsListener()
+            screenReceiver?.let { r -> runCatching { appCtx?.unregisterReceiver(r) } }
+            screenReceiver = null
             runCatching {
                 tts?.stop()
                 tts?.shutdown()
