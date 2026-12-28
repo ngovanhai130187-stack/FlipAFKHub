@@ -20,7 +20,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.OrientationEventListener
 import android.view.PointerIcon
-import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -65,6 +64,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.cover.AppDisplayProfileStore
 import com.flipafk.hub.cover.CoverActivity
+import com.flipafk.hub.cover.CoverScreenRotator
 import com.flipafk.hub.cover.CoverComposePresentation
 import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
@@ -126,7 +126,10 @@ class MainActivity : ComponentActivity() {
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = scheduleDisplayRefresh(force = true)
         override fun onDisplayRemoved(displayId: Int) = scheduleDisplayRefresh(force = true)
-        override fun onDisplayChanged(displayId: Int) = scheduleDisplayRefresh(force = false)
+        override fun onDisplayChanged(displayId: Int) {
+            refreshCoverUiRotation()
+            scheduleDisplayRefresh(force = false)
+        }
     }
 
     private fun scheduleDisplayRefresh(force: Boolean) {
@@ -178,6 +181,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             SystemAutoRotate.coverPolicyFlow.collect { applyMainCoverOrientation(it.autoSensor, it.manualDegrees) }
         }
+        lifecycleScope.launch { CoverScreenRotator.handles.collect { refreshCoverUiRotation() } }
         orientationListener = object : OrientationEventListener(this) {
             override fun onOrientationChanged(orientation: Int) {
                 if (!coverAutoRotateOn || orientation == ORIENTATION_UNKNOWN) return
@@ -186,13 +190,7 @@ class MainActivity : ComponentActivity() {
                 val now = System.currentTimeMillis()
                 // Chống rung xoay bất chợt khi đang cầm điện thoại mở ứng dụng
                 if (now - lastCoverRotateAtMs < 680L) return
-                val snapped = when {
-                    orientation >= 340 || orientation <= 20 -> 0
-                    orientation in 70..110 -> 270
-                    orientation in 160..200 -> 180
-                    orientation in 250..290 -> 90
-                    else -> lastCoverSensorDeg
-                }
+                val snapped = SystemAutoRotate.snap(orientation, lastCoverSensorDeg)
                 if (snapped != lastCoverSensorDeg) {
                     lastCoverSensorDeg = snapped
                     lastCoverRotateAtMs = now
@@ -573,18 +571,18 @@ class MainActivity : ComponentActivity() {
         updateMainCoverRotation(if (autoSensor) lastCoverSensorDeg else coverManualRotDeg)
     }
 
+    private fun refreshCoverUiRotation() {
+        if (displayProfileState.value?.isCompactCover == true) {
+            updateMainCoverRotation(if (coverAutoRotateOn) lastCoverSensorDeg else coverManualRotDeg)
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun updateMainCoverRotation(desiredDeg: Int) {
-        val sysRot = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.rotation else windowManager.defaultDisplay?.rotation
-        }.getOrNull() ?: Surface.ROTATION_0
-        val sysDeg = when (sysRot) {
-            Surface.ROTATION_90 -> 90
-            Surface.ROTATION_180 -> 180
-            Surface.ROTATION_270 -> 270
-            else -> 0
-        }
-        coverFallbackRotation.intValue = SystemAutoRotate.remainingRotation(desiredDeg, sysDeg)
+        val here = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+        }.getOrNull()
+        coverFallbackRotation.intValue = CoverScreenRotator.uiRotation(desiredDeg, here)
     }
 
     /**
@@ -613,9 +611,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshDisplayAndRouting(force: Boolean = false) {
         // Hệ thống có thể xoay 180° mà không báo đổi cấu hình -> luôn tính lại phần app cần tự xoay.
-        if (displayProfileState.value?.isCompactCover == true) {
-            updateMainCoverRotation(if (coverAutoRotateOn) lastCoverSensorDeg else coverManualRotDeg)
-        }
+        refreshCoverUiRotation()
         val topologySig = displayManager.displays.joinToString("|") { "${it.displayId}:${it.state}" }
         if (!force && topologySig == lastDisplayTopologySig && displayProfileState.value != null) {
             return

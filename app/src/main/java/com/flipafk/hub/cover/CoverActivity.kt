@@ -95,7 +95,10 @@ class CoverActivity : ComponentActivity() {
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = scheduleProfileRefresh(force = true)
         override fun onDisplayRemoved(displayId: Int) = scheduleProfileRefresh(force = true)
-        override fun onDisplayChanged(displayId: Int) = scheduleProfileRefresh(force = false)
+        override fun onDisplayChanged(displayId: Int) {
+            updateUiRotation()
+            scheduleProfileRefresh(force = false)
+        }
     }
 
     private fun scheduleProfileRefresh(force: Boolean) {
@@ -170,6 +173,7 @@ class CoverActivity : ComponentActivity() {
             lifecycleScope.launch {
                 SystemAutoRotate.coverPolicyFlow.collect { applyCoverOrientationPolicy(it.autoSensor, it.manualDegrees) }
             }
+            lifecycleScope.launch { CoverScreenRotator.handles.collect { updateUiRotation() } }
         }
 
         useRotationAwareFling()
@@ -212,21 +216,11 @@ class CoverActivity : ComponentActivity() {
                 val now = System.currentTimeMillis()
                 // Tăng ngưỡng ổn định lên 680ms chống rung lắc/nhảy xoay liên tục khi cầm máy nghiêng!
                 if (now - lastSensorUpdateMs < 680L) return
-                val snapped = when {
-                    orientation >= 340 || orientation <= 20 -> 0
-                    orientation in 70..110 -> 270
-                    orientation in 160..200 -> 180
-                    orientation in 250..290 -> 90
-                    else -> lastSensorDeg
-                }
+                val snapped = SystemAutoRotate.snap(orientation, lastSensorDeg)
                 if (snapped != lastSensorDeg) {
                     lastSensorDeg = snapped
                     lastSensorUpdateMs = now
-                    mainHandler.post {
-                        if (autoRotateSensorEnabled) {
-                            fallbackRotationState.intValue = snapped
-                        }
-                    }
+                    mainHandler.post { updateUiRotation() }
                 }
             }
         }
@@ -236,10 +230,14 @@ class CoverActivity : ComponentActivity() {
         autoRotateSensorEnabled = autoSensor
         manualRotationDeg = if (autoSensor) 0 else ((manualDeg % 360) + 360) % 360
         syncCoverSensorState()
-        val desired = if (autoSensor) lastSensorDeg else manualRotationDeg
-        mainHandler.post {
-            fallbackRotationState.intValue = desired
-        }
+        mainHandler.post { updateUiRotation() }
+    }
+
+    /** Phần còn phải tự xoay sau khi cả màn ngoài đã xoay. */
+    @Suppress("DEPRECATION")
+    private fun updateUiRotation() {
+        val here = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) runCatching { display }.getOrNull() else windowManager.defaultDisplay
+        fallbackRotationState.intValue = CoverScreenRotator.uiRotation(if (autoRotateSensorEnabled) lastSensorDeg else manualRotationDeg, here)
     }
 
     override fun onNewIntent(intent: Intent) {

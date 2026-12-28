@@ -6,14 +6,14 @@ Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với gia
 - mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
 - gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
 
-Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.18.0**.
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.18.1**.
 
 ## Tính năng
 
 ### Màn hình ngoài
 
 - Ba trang: Ứng dụng, Đa nhiệm và Trạng thái. Lưới ứng dụng có 3, 4 hoặc 5 cột.
-- Tự mở Pixdesk khi gập máy, tự xoay 4 chiều, chạm đúp để tắt màn hình.
+- Tự mở Pixdesk khi gập máy, tự xoay 4 chiều, chạm đúp để tắt màn hình. Ứng dụng mở trên màn ngoài cũng xoay theo cách cầm máy khi đã kết nối Gỡ lỗi không dây.
 - Tắt màn lúc đang dùng ứng dụng nào thì bật lại vẫn ở ứng dụng đó.
 - Kéo từ cạnh trên xuống để mở bảng điều khiển nhanh, kể cả khi đang ở ứng dụng khác.
 - Chế độ an toàn cho ứng dụng ngân hàng: tự ẩn các lớp phủ của Pixdesk khi mở ứng dụng ngân hàng.
@@ -53,7 +53,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
 - **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
 
-Chế độ treo máy AFK của các bản cũ không còn trong V2.18.0.
+Chế độ treo máy AFK của các bản cũ không còn trong V2.18.1.
 
 ## Yêu cầu
 

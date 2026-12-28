@@ -64,6 +64,7 @@ class CoverComposePresentation(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fallbackRotationState = mutableIntStateOf(0)
     private var autoRotateSensorEnabled = true
+    private var manualRotationDeg = 0
     private var lastSensorDeg = 0
     private var lastSensorUpdateMs = 0L
     private var orientationListener: OrientationEventListener? = null
@@ -83,13 +84,18 @@ class CoverComposePresentation(
 
     private fun applyOrientationPolicy(autoSensor: Boolean, manualDegrees: Int) {
         autoRotateSensorEnabled = autoSensor
+        manualRotationDeg = manualDegrees
         if (autoSensor) {
             runCatching { orientationListener?.enable() }
-            mainHandler.post { fallbackRotationState.intValue = lastSensorDeg }
+            mainHandler.post { updateUiRotation() }
         } else {
             runCatching { orientationListener?.disable() }
-            mainHandler.post { fallbackRotationState.intValue = manualDegrees }
+            mainHandler.post { updateUiRotation() }
         }
+    }
+
+    private fun updateUiRotation() {
+        fallbackRotationState.intValue = CoverScreenRotator.uiRotation(if (autoRotateSensorEnabled) lastSensorDeg else manualRotationDeg, coverDisplay)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,11 +122,7 @@ class CoverComposePresentation(
                 if (snapped != lastSensorDeg) {
                     lastSensorDeg = snapped
                     lastSensorUpdateMs = now
-                    mainHandler.post {
-                        if (autoRotateSensorEnabled) {
-                            fallbackRotationState.intValue = snapped
-                        }
-                    }
+                    mainHandler.post { updateUiRotation() }
                 }
             }
         }
@@ -214,6 +216,7 @@ class CoverComposePresentation(
             SystemAutoRotate.start(hostContext)
             rotationPolicyJob?.cancel()
             rotationPolicyJob = lifecycleScope.launch {
+                launch { CoverScreenRotator.handles.collect { updateUiRotation() } }
                 SystemAutoRotate.coverPolicyFlow.collect { applyOrientationPolicy(it.autoSensor, it.manualDegrees) }
             }
         }

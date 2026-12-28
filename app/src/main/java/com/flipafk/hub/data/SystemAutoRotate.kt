@@ -68,6 +68,15 @@ object SystemAutoRotate {
     fun remainingRotation(desiredDegrees: Int, systemDegrees: Int): Int =
         normalizeDegrees(desiredDegrees - systemDegrees)
 
+    /** Hướng giao diện ứng với góc cầm máy [orientation]; nằm giữa hai hướng thì giữ [current]. */
+    fun snap(orientation: Int, current: Int): Int = when {
+        orientation >= 340 || orientation in 0..20 -> 0
+        orientation in 70..110 -> 270
+        orientation in 160..200 -> 180
+        orientation in 250..290 -> 90
+        else -> current
+    }
+
     fun normalizeDegrees(degrees: Int): Int = ((degrees % 360) + 360) % 360
 }
 

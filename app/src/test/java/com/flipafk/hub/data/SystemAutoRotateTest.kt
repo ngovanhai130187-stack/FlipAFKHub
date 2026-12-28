@@ -29,4 +29,13 @@ class SystemAutoRotateTest {
         assertEquals(270, SystemAutoRotate.remainingRotation(0, 90))
         assertEquals(180, SystemAutoRotate.remainingRotation(90, 270))
     }
+
+    @Test
+    fun snap_keepsDirectionBetweenTwoSides() {
+        assertEquals(180, SystemAutoRotate.snap(175, 0))
+        assertEquals(270, SystemAutoRotate.snap(90, 0))
+        assertEquals(90, SystemAutoRotate.snap(270, 0))
+        assertEquals(0, SystemAutoRotate.snap(350, 180))
+        assertEquals(180, SystemAutoRotate.snap(135, 180))
+    }
 }

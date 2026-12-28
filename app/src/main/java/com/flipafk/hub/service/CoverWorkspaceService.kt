@@ -38,6 +38,7 @@ import java.lang.ref.WeakReference
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverComposePresentation
+import com.flipafk.hub.cover.CoverScreenRotator
 import com.flipafk.hub.cover.CoverTaskGuard
 import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
@@ -206,6 +207,7 @@ class CoverWorkspaceService : Service() {
         super.onCreate()
         serviceInstanceRef = WeakReference(this)
         com.flipafk.hub.cover.CoverHomeGuard.start(this)
+        CoverScreenRotator.start(applicationContext)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         appRepository = AppRepository(applicationContext)
         runCatching { appRepository.loadPixdeskSettings() }
@@ -305,6 +307,7 @@ class CoverWorkspaceService : Service() {
     }
 
     override fun onDestroy() {
+        CoverScreenRotator.stop(applicationContext)
         DeviceFoldStateMachine.unregisterRestoreInnerCallback(serviceRestoreInnerCallback)
         ExternalDisplayManager.revertGeometryImmediately("service_destroy")
         mainHandler.removeCallbacksAndMessages(null)
@@ -331,6 +334,7 @@ class CoverWorkspaceService : Service() {
     }
 
     private fun stopCoverWorkspace() {
+        CoverScreenRotator.stop(applicationContext)
         if (listenerRegistered) {
             runCatching { displayManager.unregisterDisplayListener(displayListener) }
             listenerRegistered = false
@@ -369,6 +373,10 @@ class CoverWorkspaceService : Service() {
         val defaultDisp = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
         val isNowFoldedAwake = cover != null && (defaultDisp == null || defaultDisp.state != Display.STATE_ON)
 
+        CoverScreenRotator.onCover(
+            applicationContext, cover?.displayId.takeIf { isNowFoldedAwake },
+            unfolded = defaultDisp?.state == Display.STATE_ON
+        )
         if (!isNowFoldedAwake) {
             dismissCoverPresentation()
         } else {

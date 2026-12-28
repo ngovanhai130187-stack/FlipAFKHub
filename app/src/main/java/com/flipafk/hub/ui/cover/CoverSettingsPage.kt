@@ -313,7 +313,7 @@ private fun ScreenGroup(
         }
     }
     PixCard(palette) {
-        PixSwitchRow("Tự xoay màn hình", "Chung với nút Tự xoay của máy", settings.coverAutoRotateEnabled, palette) {
+        PixSwitchRow("Tự xoay màn hình", "Chung với nút Tự xoay của máy. Ứng dụng khác xoay theo khi đã kết nối Gỡ lỗi không dây", settings.coverAutoRotateEnabled, palette) {
             quickActions.setAutoRotateDirect(it)
         }
         PixDivider(palette)
