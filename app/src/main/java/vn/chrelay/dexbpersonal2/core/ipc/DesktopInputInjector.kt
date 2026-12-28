@@ -77,6 +77,11 @@ class DesktopInputInjector(private val inputManager: InputManager) {
         }
     }
 
+    /** Rê chuột tới điểm [x], [y] tính bằng điểm ảnh, rồi rời đi khi [enter] là `false`. */
+    @Synchronized
+    fun hover(displayId: Int, x: Float, y: Float, enter: Boolean): Boolean =
+        mouse(displayId, if (enter) MotionEvent.ACTION_HOVER_MOVE else MotionEvent.ACTION_HOVER_EXIT, SystemClock.uptimeMillis(), x, y, 0, 0)
+
     @Synchronized
     fun key(displayId: Int, keyCode: Int): Boolean {
         val now = SystemClock.uptimeMillis()

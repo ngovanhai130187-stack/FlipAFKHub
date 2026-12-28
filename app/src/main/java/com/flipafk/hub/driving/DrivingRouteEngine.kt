@@ -3,6 +3,9 @@ package com.flipafk.hub.driving
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Paint
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Canvas
 import android.location.Geocoder
 import android.util.LruCache
 import kotlinx.coroutines.CoroutineScope
@@ -1096,6 +1099,25 @@ object DrivingRouteEngine {
 object DrivingMapTileCache {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cache = object : LruCache<String, Bitmap>(140) {}
+    /** Ô bản đồ không có chỗ trong suốt: 16 bit mỗi điểm chỉ tốn nửa bộ nhớ. */
+    private val opaqueTile = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+    /** Đảo sáng tối, xoay màu 180° để nước vẫn xanh và cây vẫn lục, rồi hạ sáng cho đỡ chói ban đêm. */
+    private val nightFilter = ColorMatrixColorFilter(
+        floatArrayOf(
+            0.49f, -1.22f, -0.12f, 0f, 225f,
+            -0.36f, -0.37f, -0.12f, 0f, 228f,
+            -0.36f, -1.22f, 0.73f, 0f, 235f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+
+    private fun nightTile(day: Bitmap): Bitmap {
+        val night = Bitmap.createBitmap(day.width, day.height, Bitmap.Config.RGB_565)
+        Canvas(night).drawBitmap(day, 0f, 0f, Paint().apply { colorFilter = nightFilter })
+        day.recycle()
+        return night
+    }
+
     private val inFlight = HashSet<String>()
     private val _tileTick = MutableStateFlow(0L)
     val tileTick: StateFlow<Long> = _tileTick.asStateFlow()
@@ -1175,8 +1197,7 @@ object DrivingMapTileCache {
             val urls = when (style) {
                 DrivingMapStyle.GOOGLE_ROAD -> listOf(
                     "https://mt$server.google.com/vt/lyrs=m&hl=vi&gl=vn&scale=2&x=$wrappedX&y=$y&z=$clampedZ",
-                    "https://mt$server.google.com/vt/lyrs=m&hl=vi&x=$wrappedX&y=$y&z=$clampedZ",
-                    "https://a.basemaps.cartocdn.com/rastertiles/voyager/$clampedZ/$wrappedX/$y.png"
+                    "https://mt$server.google.com/vt/lyrs=m&hl=vi&x=$wrappedX&y=$y&z=$clampedZ"
                 )
                 DrivingMapStyle.GOOGLE_TRAFFIC -> listOf(
                     "https://mt$server.google.com/vt/lyrs=m,traffic&hl=vi&gl=vn&scale=2&x=$wrappedX&y=$y&z=$clampedZ",
@@ -1187,8 +1208,7 @@ object DrivingMapTileCache {
                     "https://mt$server.google.com/vt/lyrs=y&hl=vi&x=$wrappedX&y=$y&z=$clampedZ"
                 )
                 DrivingMapStyle.DARK_NAV -> listOf(
-                    "https://a.basemaps.cartocdn.com/dark_all/$clampedZ/$wrappedX/$y@2x.png",
-                    "https://b.basemaps.cartocdn.com/dark_all/$clampedZ/$wrappedX/$y.png",
+                    // Bản đồ tối của CARTO nay đòi khóa API, nên dùng bản đồ thường rồi đổi sang màu ban đêm.
                     "https://mt$server.google.com/vt/lyrs=m&hl=vi&scale=2&x=$wrappedX&y=$y&z=$clampedZ"
                 )
             }
@@ -1201,7 +1221,7 @@ object DrivingMapTileCache {
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15; SM-F731B) AppleWebKit/537.36 PixdeskMaps/1.0.9")
                     }
                     if (conn.responseCode == 200) {
-                        val decoded = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                        val decoded = conn.inputStream.use { BitmapFactory.decodeStream(it, null, opaqueTile) }
                         conn.disconnect()
                         decoded
                     } else {
@@ -1211,6 +1231,7 @@ object DrivingMapTileCache {
                 }.getOrNull()
                 if (bmp != null) break
             }
+            if (style == DrivingMapStyle.DARK_NAV) bmp = bmp?.let { day -> runCatching { nightTile(day) }.getOrNull() }
             if (bmp != null) {
                 cache.put(key, bmp)
                 _tileTick.value = _tileTick.value + 1L

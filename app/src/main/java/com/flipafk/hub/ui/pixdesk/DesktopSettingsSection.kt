@@ -90,7 +90,7 @@ fun DesktopSettingsSection(
         RowLine(palette)
         ToggleRow(
             Icons.Outlined.OpenInFull, "Nút trên cửa sổ",
-            "Đóng, phóng to, thu nhỏ, hạ xuống ở góc trên bên trái; Lily AI, Lái xe ở góc phải dưới; Quay lại, Home, đa nhiệm ở góc trái dưới", settings.dexWindowControls, palette
+            "Nút xanh, vàng, đỏ trong góc phải trên của cửa sổ, hiện khi đưa chuột tới; Lily AI, Lái xe ở góc phải dưới; nút Quay lại, Home, đa nhiệm của One UI chạy trên DeX", settings.dexWindowControls, palette
         ) { onUpdateSettings(settings.copy(dexWindowControls = it)) }
         RowLine(palette)
         ToggleRow(

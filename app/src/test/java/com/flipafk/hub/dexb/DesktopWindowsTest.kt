@@ -13,15 +13,15 @@ class DesktopWindowsTest {
     private fun task(id: Int, box: PixelBox, fullscreen: Boolean = false) = DesktopTask(id, "app.$id", true, id == 1, fullscreen, box)
 
     @Test
-    fun cellsNeverOverlapAndLeaveRoomForBars() {
+    fun cellsNeverOverlapAndLeaveRoomForTaskbar() {
         for ((w, h) in listOf(1920 to 1080, 1080 to 1920, 2560 to 1080)) for (count in 1..4) {
-            val cells = DesktopTiling.cells(w, h, count, bar = 50, taskbar = 80, gap = 8)
+            val cells = DesktopTiling.cells(w, h, count, taskbar = 80, gap = 8)
             assertEquals(count, cells.size)
             cells.forEachIndexed { i, cell ->
                 assertFalse(cell.isEmpty)
-                assertTrue(cell.left >= 0 && cell.top >= 50 && cell.right <= w && cell.bottom <= h - 80)
+                assertTrue(cell.left >= 0 && cell.top >= 0 && cell.right <= w && cell.bottom <= h - 80)
                 cells.drop(i + 1).forEach { other ->
-                    assertFalse(cell.overlaps(PixelBox(other.left, other.top - 50, other.right, other.bottom)))
+                    assertFalse(cell.overlaps(other))
                 }
             }
         }
@@ -44,9 +44,9 @@ class DesktopWindowsTest {
     }
 
     @Test
-    fun barSitsAboveTopLeftCorner() {
-        val bars = DexWindowBarLayout.place(listOf(task(1, PixelBox(960, 100, 1900, 1000))), 1920, 1080, 200, 40)
-        assertEquals(PixelBox(960, 60, 1160, 100), bars.single().box)
+    fun buttonsSitInsideTopRightCorner() {
+        val bars = DexWindowBarLayout.place(listOf(task(1, PixelBox(960, 100, 1900, 1000))), 1920, 1080, 200, 40, 80)
+        assertEquals(PixelBox(1700, 100, 1900, 140), bars.single().box)
         assertFalse(bars.single().compact)
     }
 
@@ -55,29 +55,33 @@ class DesktopWindowsTest {
         val top = task(1, PixelBox(0, 40, 1000, 900))
         val hidden = task(2, PixelBox(100, 200, 900, 800))
         val beside = task(3, PixelBox(1100, 40, 1900, 900))
-        assertEquals(listOf(1, 3), DexWindowBarLayout.place(listOf(top, hidden, beside), 1920, 1080, 200, 40).map { it.task.taskId })
+        assertEquals(listOf(1, 3), DexWindowBarLayout.place(listOf(top, hidden, beside), 1920, 1080, 200, 40, 80).map { it.task.taskId })
         val full = task(4, PixelBox(0, 0, 1920, 1080), fullscreen = true)
-        val bars = DexWindowBarLayout.place(listOf(full, top), 1920, 1080, 200, 40)
+        val bars = DexWindowBarLayout.place(listOf(full, top), 1920, 1080, 200, 40, 80)
         assertEquals(4, bars.single().task.taskId)
         assertTrue(bars.single().compact)
     }
 
     @Test
     fun maximizedWindowFillsWorkAreaAndCanBeRestored() {
-        val work = DesktopTiling.work(1920, 1080, bar = 50, taskbar = 87)
-        assertTrue(DesktopTiling.isMaximized(work, 1920, 1080, 50))
-        val bar = DexWindowBarLayout.place(listOf(task(1, work)), 1920, 1080, 310, 50).single()
+        val work = DesktopTiling.work(1920, 1080, taskbar = 87)
+        assertTrue(DesktopTiling.isMaximized(work, 1920, 1080, 87))
+        val bar = DexWindowBarLayout.place(listOf(task(1, work)), 1920, 1080, 310, 50, 87).single()
         assertTrue(bar.maximized)
         assertFalse(bar.compact)
         assertEquals(0, bar.box.top)
-        val normal = DexWindowBarLayout.place(listOf(task(1, DesktopTiling.initial(work, 0))), 1920, 1080, 310, 50).single()
+        val normal = DexWindowBarLayout.place(listOf(task(1, DesktopTiling.initial(work, 0))), 1920, 1080, 310, 50, 87).single()
         assertFalse(normal.maximized)
+        // Thanh tác vụ tự ẩn: cửa sổ phóng to phủ cả màn nhưng vẫn là cửa sổ.
+        val whole = DexWindowBarLayout.place(listOf(task(1, PixelBox(0, 0, 1920, 1080))), 1920, 1080, 310, 50, 0).single()
+        assertTrue(whole.maximized)
+        assertFalse(whole.compact)
     }
 
     @Test
     fun newWindowsStayInsideWorkArea() {
-        val work = DesktopTiling.work(1920, 1080, bar = 50, taskbar = 87)
-        assertEquals(PixelBox(0, 50, 900, 850), DesktopTiling.fit(PixelBox(-200, 0, 700, 800), work))
+        val work = DesktopTiling.work(1920, 1080, taskbar = 87)
+        assertEquals(PixelBox(0, 0, 900, 800), DesktopTiling.fit(PixelBox(-200, 0, 700, 800), work))
         assertEquals(work, DesktopTiling.fit(PixelBox(-50, -50, 3000, 3000), work))
         val boxes = (0..3).map { DesktopTiling.initial(work, it) } + DesktopTiling.side(work, 680)
         boxes.forEach { assertEquals(it, DesktopTiling.fit(it, work)) }
@@ -103,14 +107,15 @@ class DesktopWindowsTest {
 
     @Test
     fun navButtonsAreRecognisedOnlyAsOneGroup() {
-        assertTrue(DexWindowBarLayout.isNavButton("com.sec.android.app.launcher:id/home", null))
-        assertTrue(DexWindowBarLayout.isNavButton(null, "Quay lại"))
-        assertFalse(DexWindowBarLayout.isNavButton("com.sec.android.app.launcher:id/icon", "YouTube"))
+        assertEquals(NavButton.HOME, NavButton.of("com.sec.android.app.launcher:id/home", null))
+        assertEquals(NavButton.BACK, NavButton.of(null, "Quay lại"))
+        assertEquals(NavButton.RECENTS, NavButton.of("x:id/recent_apps", "Ứng dụng gần đây"))
+        assertEquals(null, NavButton.of("com.sec.android.app.launcher:id/icon", "YouTube"))
         val back = PixelBox(120, 1000, 170, 1070)
         val home = PixelBox(60, 1000, 110, 1070)
-        assertEquals(PixelBox(60, 1000, 170, 1070), DexWindowBarLayout.navArea(listOf(back, home), 1920))
-        assertEquals(null, DexWindowBarLayout.navArea(listOf(home), 1920))
-        assertEquals(null, DexWindowBarLayout.navArea(listOf(home, PixelBox(1800, 1000, 1850, 1070)), 1920))
+        assertTrue(NavButton.isGroup(listOf(back, home), 1920))
+        assertFalse(NavButton.isGroup(listOf(home), 1920))
+        assertFalse(NavButton.isGroup(listOf(home, PixelBox(1800, 1000, 1850, 1070)), 1920))
     }
 
     @Test

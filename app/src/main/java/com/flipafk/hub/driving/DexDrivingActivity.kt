@@ -16,6 +16,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -24,7 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,9 +33,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.QuickActionsController
+import com.flipafk.hub.dexb.DexOnly
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.model.PixdeskSettings
@@ -42,6 +45,9 @@ import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.driving.DexDrivingActions
 import com.flipafk.hub.ui.driving.DexDrivingScreen
 import com.flipafk.hub.ui.openDeviceLocationSettings
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTiling
 
 /**
@@ -87,6 +93,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (moveToDesktop(DexbEngineManager.get(applicationContext).uiState.value.desktopDisplayId)) return
         repository = AppRepository(applicationContext)
         repository.loadPixdeskSettings()
         quickActions = QuickActionsController(applicationContext)
@@ -96,8 +103,13 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
+        // Mở trên điện thoại trước rồi mới bật DeX: chuyển sang màn rời ngay khi desktop sẵn sàng.
+        lifecycleScope.launch {
+            DexbEngineManager.get(applicationContext).uiState.map { it.desktopDisplayId }.distinctUntilChanged()
+                .collect { moveToDesktop(it) }
+        }
         setContent {
-            Box(Modifier.fillMaxSize().background(Color(0xFF05080F)).windowInsetsPadding(WindowInsets.systemBars)) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF05080F)).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 DexDrivingScreen(copilot = copilot, prefs = prefs, actions = this@DexDrivingActivity)
             }
         }
@@ -111,13 +123,16 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     override fun onStart() {
         super.onStart()
+        if (!::copilot.isInitialized) return
         copilot.start()
         PixdeskNotificationListenerService.refreshNow()
     }
 
     override fun onStop() {
-        copilot.stop()
-        ObdReader.stop()
+        if (::copilot.isInitialized) {
+            copilot.stop()
+            ObdReader.stop()
+        }
         super.onStop()
     }
 
@@ -131,7 +146,29 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
         hideSystemBars()
     }
 
+    /** Đang nằm trên màn trong hoặc màn ngoài của điện thoại, không phải màn rời. */
+    private val onPhone: Boolean
+        get() {
+            @Suppress("DEPRECATION")
+            val here = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+            return (here?.displayId ?: Display.DEFAULT_DISPLAY) <= COVER_DISPLAY
+        }
+
+    /** DeX đang chạy thì màn này chỉ chạy trên màn rời: đóng bản trên điện thoại rồi mở lại ở đó. */
+    private fun moveToDesktop(desktopDisplayId: Int): Boolean {
+        if (isFinishing || !onPhone || !DexbRemote.isRunning) return false
+        if (!DexOnly.applies(AppRepository.settingsFlow.value.dexOnlyMode, desktopDisplayId, Display.DEFAULT_DISPLAY)) return false
+        val app = applicationContext
+        finishAndRemoveTask()
+        DexOnly.openFeature(app, DexDrivingActivity::class.java) { error ->
+            Toast.makeText(app, error ?: "Lái xe đang mở trên màn hình DeX.", Toast.LENGTH_LONG).show()
+        }
+        return true
+    }
+
     private fun hideSystemBars() {
+        // Trên điện thoại giữ thanh hệ thống để luôn thoát ra được, và nút của màn lái xe không nằm đè lên chúng.
+        if (onPhone) return
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             // Trong cửa sổ thì chừa thanh tiêu đề của One UI, nếu không nó nằm đè lên màn lái xe.
@@ -147,7 +184,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     // region DexDrivingActions
 
-    override fun exit() = finish()
+    override fun exit() = finishAndRemoveTask()
 
     override fun requestLocation() {
         if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
@@ -330,8 +367,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
         @Suppress("DEPRECATION")
         here.getRealMetrics(screen)
         val work = DesktopTiling.work(
-            screen.widthPixels, screen.heightPixels,
-            (DesktopTiling.BAR_DP * screen.density).toInt(), (DesktopTiling.TASKBAR_DP * screen.density).toInt()
+            screen.widthPixels, screen.heightPixels, (DesktopTiling.TASKBAR_DP * screen.density).toInt()
         )
         val left = work.right - (work.width * widthPart).toInt()
         return CoverAppLauncher.buildDesktopOptions(here.displayId, Rect(left, work.top, work.right, work.bottom), true).toBundle()
@@ -404,6 +440,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
     }
 
     private companion object {
+        const val COVER_DISPLAY = 1
         const val INSTANT_REFUSAL_MS = 700L
         const val GEMINI = "com.google.android.apps.bard"
         const val GOOGLE_MAPS = "com.google.android.apps.maps"

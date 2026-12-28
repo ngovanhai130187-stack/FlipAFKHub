@@ -164,6 +164,30 @@ class DesktopWindowOrchestrator(
         return getTasksMethod.invoke(atmService, 64, false, false, displayId) as List<ActivityManager.RunningTaskInfo>
     }
 
+    private fun tasksOf(className: String, display: Int): List<ActivityManager.RunningTaskInfo> {
+        @Suppress("UNCHECKED_CAST")
+        val all = getTasksMethod.invoke(atmService, 64, false, false, display) as List<ActivityManager.RunningTaskInfo>
+        return all.filter { (it.baseActivity ?: it.topActivity)?.className == className }
+    }
+
+    /** Đóng bản [className] đang nằm ở màn khác, ví dụ trên điện thoại. */
+    fun removeElsewhere(className: String) {
+        runCatching {
+            tasksOf(className, Display.INVALID_DISPLAY)
+                .filter { taskDisplayField.getInt(it) != displayId }
+                .forEach { remove(it.taskId) }
+        }.onFailure { Log.w(TAG, "Cannot clear $className on other displays", it) }
+    }
+
+    fun awaitOnDesktop(className: String, timeoutMs: Long): Boolean {
+        val until = SystemClock.uptimeMillis() + timeoutMs
+        while (true) {
+            if (tasksOf(className, displayId).any { taskDisplayField.getInt(it) == displayId }) return true
+            if (SystemClock.uptimeMillis() >= until) return false
+            SystemClock.sleep(100L)
+        }
+    }
+
     fun currentTopComponent(): String {
         return runCatching {
             firstVisible()?.topActivity?.flattenToShortString().orEmpty()
@@ -260,12 +284,14 @@ class DesktopWindowOrchestrator(
 
     private fun workArea(): PixelBox = metrics().let {
         DesktopTiling.work(
-            it.widthPixels, it.heightPixels, dp(DesktopTiling.BAR_DP), if (autoHideTaskbar) 0 else dp(DesktopTiling.TASKBAR_DP)
+            it.widthPixels, it.heightPixels, taskbarPx()
         )
     }
 
+    private fun taskbarPx() = if (autoHideTaskbar) 0 else dp(DesktopTiling.TASKBAR_DP)
+
     private fun isMaximized(box: PixelBox): Boolean =
-        metrics().let { DesktopTiling.isMaximized(box, it.widthPixels, it.heightPixels, dp(DesktopTiling.BAR_DP)) }
+        metrics().let { DesktopTiling.isMaximized(box, it.widthPixels, it.heightPixels, taskbarPx()) }
 
     /**
      * Hiện ứng dụng thành cửa sổ đúng khung [box] và nằm trên cùng. Đổi thẳng khung cửa sổ nên không phải mở lại ứng dụng;
@@ -330,7 +356,7 @@ class DesktopWindowOrchestrator(
         fun px(dp: Int) = (dp * metrics.density).toInt()
         val cells = DesktopTiling.cells(
             metrics.widthPixels, metrics.heightPixels, tileCount,
-            bar = px(DesktopTiling.BAR_DP), taskbar = if (autoHideTaskbar) 0 else px(DesktopTiling.TASKBAR_DP), gap = px(6)
+            taskbar = taskbarPx(), gap = px(6)
         )
         // Ô đầu nằm trên cùng nên được đưa lên sau chót.
         val pairs = shown.zip(cells)
@@ -607,6 +633,8 @@ class DesktopWindowOrchestrator(
         private val sidePanels = setOf("com.flipafk.hub.ui.ai.DexLilyActivity", "com.flipafk.hub.remote.RemoteControlActivity")
         /** Phủ hết chỗ trên thanh tác vụ. Vẫn là cửa sổ, để ứng dụng mở từ đó hiện lên trên thay vì làm nó biến mất. */
         val filledScreens = setOf("com.flipafk.hub.driving.DexDrivingActivity")
+        /** Các màn của Pixdesk chỉ có một bản, khi DeX chạy phải nằm trên desktop. */
+        val pixdeskScreens = filledScreens + sidePanels + "com.flipafk.hub.dex.DexWallpaperActivity"
         /** Không tự thu về cửa sổ: hệ thống và các màn toàn màn hình của Pixdesk. */
         private val ignoredPackages = systemPackages + "com.flipafk.hub"
     }

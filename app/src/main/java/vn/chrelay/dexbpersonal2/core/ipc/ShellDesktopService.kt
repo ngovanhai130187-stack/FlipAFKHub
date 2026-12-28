@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import android.view.Surface
 import androidx.annotation.Keep
 import com.flipafk.hub.data.HotspotTethering
+import com.flipafk.hub.dexb.NavButton
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.dex.DexDisplayTuning
 import com.flipafk.hub.dex.DisplayModeSpec
@@ -96,6 +97,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private var wakeLock: PowerManager.WakeLock? = null
     private var inputRouter: DesktopInputRouter? = null
     private var windowOrchestrator: DesktopWindowOrchestrator? = null
+    @Volatile private var navKeys: NavKeyCatcher? = null
     private var softKeyboardPref: Boolean? = null
     @Volatile private var ownerBinder: IBinder? = null
     private var freeformFlagsActive: Boolean = false
@@ -412,6 +414,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         inputRouter = null
         runCatching { windowOrchestrator?.close() }
         windowOrchestrator = null
+        runCatching { navKeys?.close() }
+        navKeys = null
     }
 
     @Throws(Exception::class)
@@ -421,6 +425,12 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         windowOrchestrator = orch
         orch.applyOptions(options)
         runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
+        val id = display.displayId
+        navKeys = NavKeyCatcher(
+            shellCtx, display, log::add,
+            probe = { x, y, enter -> inputInjector.hover(id, x, y, enter) },
+            onPress = { button -> onNavPress(id, button) }
+        )
         // Bật trước phần chuột: bản One UI không cho gắn chuột vẫn phải có quản lý cửa sổ.
         orch.start()
 
@@ -1273,6 +1283,26 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
     }
 
+    override fun coverNavKeys(wanted: Boolean): String =
+        navKeys?.cover(wanted)?.let { "${it.left} ${it.top} ${it.right} ${it.bottom}" }.orEmpty()
+
+    /** Quay lại đi thẳng vào desktop; Home và đa nhiệm do Pixdesk xử lý để cùng một cách với các nút khác. */
+    private fun onNavPress(displayId: Int, button: NavButton) {
+        lastRemoteInputMs = SystemClock.uptimeMillis()
+        runCatching {
+            if (button == NavButton.BACK) {
+                inputInjector.key(displayId, KeyEvent.KEYCODE_BACK)
+            } else {
+                runShell(
+                    arrayOf(
+                        "/system/bin/cmd", "activity", "broadcast", "-a", ACTION_NAV,
+                        "-f", "0x10000000", "--es", EXTRA_NAV, button.name, "-p", PIXDESK_PACKAGE
+                    )
+                )
+            }
+        }.onFailure { log.add("Nút ${button.name} không gửi được: ${describe(it)}") }
+    }
+
     private val hotspot: HotspotTethering by lazy {
         HotspotTethering(shellContext, "com.android.shell") { on ->
             runCatching { execute(arrayOf("/system/bin/cmd", "wifi", "set-wifi-enabled", if (on) "enabled" else "disabled")) }
@@ -1311,17 +1341,36 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val fills = options.floatingWindows && component.substringAfter('/') in DesktopWindowOrchestrator.filledScreens
         val wholeScreen = fullscreen && !fills
         if (wholeScreen) windowOrchestrator?.keepFullscreen(component.substringBefore('/'))
-        runShell(
-            arrayOf(
+        val displayId = requireDesktopDisplay().displayId
+        fun start(windowingMode: String?) = runShell(
+            listOfNotNull(
                 "/system/bin/am", "start",
-                "--display", requireDesktopDisplay().displayId.toString(),
+                "--display", displayId.toString(),
                 "-a", "android.intent.action.MAIN",
                 "-c", "android.intent.category.LAUNCHER",
                 "-f", "0x10200000",
-                "--windowingMode", if (wholeScreen) "1" else "5",
+                windowingMode?.let { "--windowingMode" }, windowingMode,
                 "-n", component
-            )
+            ).toTypedArray()
         )
+        val mode = if (wholeScreen) "1" else "5"
+        val own = component.substringAfter('/')
+        val windows = windowOrchestrator
+        if (windows == null || own !in DesktopWindowOrchestrator.pixdeskScreens) {
+            start(mode)
+            return@remoteCommand true
+        }
+        // Mỗi màn này chỉ có một bản. Bản cũ còn trên điện thoại thì One UI kéo nó lên ngay tại đó thay vì mở trên desktop.
+        windows.removeElsewhere(own)
+        val first = runCatching { start(mode) }
+        if (first.isSuccess && windows.awaitOnDesktop(own, 4_000L)) return@remoteCommand true
+        log.add("$own chưa lên desktop, thử lại: ${first.exceptionOrNull()?.let(::describe) ?: "mở nhầm màn"}")
+        windows.removeElsewhere(own)
+        start(null)
+        if (!windows.awaitOnDesktop(own, 4_000L)) {
+            windows.removeElsewhere(own)
+            throw IllegalStateException("One UI không mở được màn này trên DeX.")
+        }
         true
     }
 
@@ -1347,6 +1396,9 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         private const val POWER_SETTLE_MS = 600L
         private const val REST_TICK_S = 15L
         private const val REST_CHECK_TICKS = 4
+        /** Pixdesk nhận nút Home và đa nhiệm của thanh tác vụ qua đây. */
+        const val ACTION_NAV = "com.flipafk.hub.action.DEX_NAV"
+        const val EXTRA_NAV = "button"
         const val REOPEN_NEEDED = "Tắt rồi bật lại DeX để đổi theo cài đặt mới."
         private const val ACTION_MAIN = "android.intent.action.MAIN"
         private const val CATEGORY_SECONDARY_HOME = "android.intent.category.SECONDARY_HOME"

@@ -15,14 +15,11 @@ object DesktopTiling {
 
     const val MAX_WINDOWS = 4
 
-    /** Chiều cao dải nút của Pixdesk ở trên mỗi cửa sổ, tính bằng dp. Hai phía cùng dùng nên phải khớp nhau. */
-    const val BAR_DP = 32
-
-    /** Chiều cao thanh tác vụ của One UI Desktop, tính bằng dp. */
+    /** Chiều cao thanh tác vụ của One UI Desktop, tính bằng dp. Hai phía cùng dùng nên phải khớp nhau. */
     const val TASKBAR_DP = 56
 
-    /** Vùng đặt cửa sổ: chừa [bar] ở đầu cho dải nút và [taskbar] ở đáy. */
-    fun work(width: Int, height: Int, bar: Int, taskbar: Int) = PixelBox(0, bar, width, height - taskbar)
+    /** Vùng đặt cửa sổ: chừa [taskbar] ở đáy. Nút cửa sổ nằm trong cửa sổ nên không chừa ở đầu. */
+    fun work(width: Int, height: Int, taskbar: Int) = PixelBox(0, 0, width, height - taskbar)
 
     /** Đưa cửa sổ vào trọn trong [work]: lớn quá thì thu lại, lệch ra ngoài thì kéo vào. */
     fun fit(box: PixelBox, work: PixelBox): PixelBox {
@@ -55,14 +52,14 @@ object DesktopTiling {
             kotlin.math.abs(a.right - b.right) <= slack && kotlin.math.abs(a.bottom - b.bottom) <= slack
 
     /** Cửa sổ đang phủ hết vùng đặt cửa sổ. */
-    fun isMaximized(box: PixelBox, width: Int, height: Int, bar: Int): Boolean =
-        !box.isEmpty && box.left <= 2 && box.right >= width - 2 && box.top <= bar + 2 && box.bottom >= height - bar * 2
+    fun isMaximized(box: PixelBox, width: Int, height: Int, taskbar: Int): Boolean =
+        !box.isEmpty && box.left <= 2 && box.right >= width - 2 && box.top <= 2 && box.bottom >= height - taskbar - 2
 
     /**
-     * Các ô của desktop [width]×[height], chừa [taskbar] ở đáy và [bar] ở đầu mỗi ô cho nút cửa sổ.
+     * Các ô của desktop [width]×[height], chừa [taskbar] ở đáy.
      * Ba ô: một ô lớn và hai ô nhỏ. Màn dọc thì xếp theo chiều cao.
      */
-    fun cells(width: Int, height: Int, count: Int, bar: Int, taskbar: Int, gap: Int): List<PixelBox> {
+    fun cells(width: Int, height: Int, count: Int, taskbar: Int, gap: Int): List<PixelBox> {
         val usable = height - taskbar
         if (width <= 0 || usable <= 0 || count <= 0) return emptyList()
         val wide = width >= usable
@@ -94,7 +91,7 @@ object DesktopTiling {
             )
         }
         val half = gap.coerceAtLeast(0) / 2
-        return raw.map { PixelBox(it.left + half, it.top + bar + half, it.right - half, it.bottom - half) }
+        return raw.map { PixelBox(it.left + half, it.top + half, it.right - half, it.bottom - half) }
     }
 
     /**
