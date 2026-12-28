@@ -424,6 +424,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        @Suppress("DEPRECATION")
+        runCatching { lastDisplayId = windowManager.defaultDisplay.displayId }
         // Không gọi lại configureCoverWindowEdgeToEdge trên mỗi onResume -> loại bỏ hoàn toàn hiện tượng giật/chớp khung khi mở & thoát app!
         CoverAppLauncher.registerForegroundActivity(this)
         runCatching { vn.chrelay.dexbpersonal2.Dexb2Container.get(applicationContext).registerForegroundActivity(this) }
@@ -792,6 +794,10 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Màn mà màn chính Pixdesk hiện lần gần nhất. */
+        @Volatile var lastDisplayId = Display.DEFAULT_DISPLAY
+            private set
+
         const val EXTRA_FORCE_INNER = "extra_force_inner"
         const val ACTION_DEXB_TILE = "com.flipafk.hub.action.DEXB_TILE"
         const val ACTION_OPEN_DEXB_PANEL = "com.flipafk.hub.action.OPEN_DEXB_PANEL"

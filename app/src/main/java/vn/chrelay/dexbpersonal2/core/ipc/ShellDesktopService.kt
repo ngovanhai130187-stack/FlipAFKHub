@@ -1349,13 +1349,22 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         inputInjector.text(requireDesktopDisplay().displayId, text)
     }
 
+    /** Lỗi của `am start` rất dài và bằng tiếng Anh: ghi vào nhật ký, chỉ đưa ra lý do người dùng hiểu được. */
+    private fun launchShell(command: Array<String>): String = try {
+        runShell(command)
+    } catch (e: Exception) {
+        log.add("Không mở được ứng dụng: ${describe(e)}")
+        val closed = virtualDisplay == null && directOutputId <= 0
+        throw IllegalStateException(if (closed) "DeX vừa đóng. Hãy mở lại DeX rồi thử lại." else "One UI không mở được ứng dụng này trên DeX.")
+    }
+
     override fun launchApp(component: String, fullscreen: Boolean): String = remoteCommand {
         // Màn lái xe phủ hết desktop nhưng vẫn là cửa sổ, để ứng dụng mở từ đó không đẩy nó đi.
         val fills = options.floatingWindows && component.substringAfter('/') in DesktopWindowOrchestrator.filledScreens
         val wholeScreen = fullscreen && !fills
         if (wholeScreen) windowOrchestrator?.keepFullscreen(component.substringBefore('/'))
         val displayId = requireDesktopDisplay().displayId
-        fun start(windowingMode: String?) = runShell(
+        fun start(windowingMode: String?) = launchShell(
             listOfNotNull(
                 "/system/bin/am", "start",
                 "--display", displayId.toString(),

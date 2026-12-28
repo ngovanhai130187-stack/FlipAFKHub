@@ -115,6 +115,8 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
 
     /** Vuốt Pixdesk khỏi đa nhiệm: đóng phiên DeX, nhưng vẫn chờ cắm màn nếu người dùng bật tự động. */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // Android gọi hàm này cho mọi cửa sổ của Pixdesk vừa đóng, kể cả Lily và Lái xe.
+        if (!closesSession(rootIntent?.component?.className, MainActivity.lastDisplayId)) return
         val container = Dexb2Container.get(applicationContext)
         serviceScope.launch {
             val keepWatching = container.preferencesDataStore.current().autoOpenDexEnabled ||
@@ -135,5 +137,12 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
     companion object {
         const val CHANNEL_ID = "dexb2_monitor"
         private const val NOTIF_ID = 409
+
+        /** Màn ngoài của Z Flip. */
+        private const val COVER_DISPLAY = 1
+
+        /** Chỉ vuốt bỏ màn chính Pixdesk trên điện thoại mới là muốn dừng DeX. */
+        internal fun closesSession(closedActivity: String?, mainDisplayId: Int): Boolean =
+            closedActivity == MainActivity::class.java.name && mainDisplayId <= COVER_DISPLAY
     }
 }
