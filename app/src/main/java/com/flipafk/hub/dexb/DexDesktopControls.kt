@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -26,6 +27,7 @@ import android.widget.Toast
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.driving.DexDrivingActivity
 import com.flipafk.hub.remote.RemoteControlActivity
+import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.ai.DexLilyActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +49,7 @@ import kotlin.math.roundToInt
 
 /**
  * Nút của Pixdesk ngay trên desktop: mỗi cửa sổ có một dải nút ở góc trái trên (đóng, phóng to hoặc thu nhỏ,
- * hạ xuống, chia màn hình, kéo để dời), và một thẻ ở mép trái màn hình để mở Lái xe, Lily, điều khiển TV.
+ * hạ xuống, chia màn hình, kéo để dời), và nút Lily AI, Lái xe ở góc phải bên dưới.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class DexDesktopControls(private val context: Context, private val engine: DexbEngineManager) {
@@ -137,8 +139,8 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             val wanted = placed.associateBy { it.task.taskId }
             bars.keys.filterNot { it in wanted }.forEach { id -> bars.remove(id)?.detach() }
             for (bar in placed) bars.getOrPut(bar.task.taskId) { BarView() }.show(bar)
-            // Đang xem toàn màn hình thì thẻ ở mép cũng tránh đi.
-            dock.setShown(placed.none { it.compact })
+            // Đang xem toàn màn hình thì nút ở góc cũng tránh đi.
+            dock.update(placed.none { it.compact })
         }
 
         fun refreshSoon() {
@@ -244,7 +246,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             private fun draw() {
                 val now = bar ?: return
                 val folded = now.compact && !splitOpen && SystemClock.uptimeMillis() > fullUntil
-                val key = "$folded $splitOpen ${now.task.fullscreen}"
+                val key = "$folded $splitOpen ${now.maximized}"
                 if (key != drawn) {
                     drawn = key
                     fill(now, folded)
@@ -289,7 +291,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                 } else {
                     listOf(
                         glyph(Symbol.CLOSE, "Đóng ứng dụng") { act(task(), DesktopTaskAction.CLOSE) },
-                        if (now.task.fullscreen) {
+                        if (now.maximized) {
                             glyph(Symbol.RESTORE, "Thu nhỏ thành cửa sổ") { act(task(), DesktopTaskAction.WINDOW) }
                         } else {
                             glyph(Symbol.MAXIMIZE, "Phóng to") { act(task(), DesktopTaskAction.MAXIMIZE) }
@@ -361,11 +363,24 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             }
         }
 
-        /** Thẻ ở mép trái desktop: bấm để mở các phần riêng của Pixdesk. */
+        /**
+         * Nút Lily AI và Lái xe ở góc phải bên dưới. Nằm ngay trên thanh tác vụ khi đọc được chỗ trống ở đó,
+         * nếu không thì nằm sát phía trên thanh để không che đồng hồ và biểu tượng của One UI.
+         */
         private inner class DockView {
-            private val root = LinearLayout(ui).apply { orientation = LinearLayout.VERTICAL }
+            private val root = LinearLayout(ui).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+            }
+            private var manager: WindowManager? = null
+            private var owner: FlipControlAccessibilityService? = null
             private var lp: WindowManager.LayoutParams? = null
             private var open = false
+            private var spot = Spot(null, 0, 0, labels = true)
+            private var drawn = ""
+            private var checkedAt = 0L
+            /** Hệ thống đặt nhầm màn khi vẽ qua Trợ năng: không thử lại trong phiên này. */
+            private var strayed = false
 
             init {
                 root.setOnTouchListener { _, event ->
@@ -374,53 +389,155 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                 }
             }
 
-            fun setShown(shown: Boolean) {
-                if (!shown) detach() else if (lp == null) draw()
+            suspend fun update(shown: Boolean) {
+                if (!shown) {
+                    detach()
+                    return
+                }
+                val now = SystemClock.uptimeMillis()
+                val lost = owner != null && owner !== FlipControlAccessibilityService.current
+                if (lp == null || lost || now - checkedAt > DOCK_CHECK_MS) {
+                    checkedAt = now
+                    val next = findSpot()
+                    if (surface !== this@Surface) return
+                    if (lost || next.service !== spot.service) detach()
+                    spot = next
+                }
+                draw()
             }
+
+            private suspend fun findSpot(): Spot {
+                val gap = px(8)
+                val taskbar = if (strayed) null else withContext(Dispatchers.Default) { FlipControlAccessibilityService.taskbar(display.displayId) }
+                if (taskbar != null) for (labels in listOf(true, false)) {
+                    val x = DexWindowBarLayout.freeSlot(taskbar.box, taskbar.occupied, px(dockWidth(labels)), gap) ?: continue
+                    val bottom = metrics.heightPixels - taskbar.box.bottom + (taskbar.box.height - px(DOCK_H_DP)).coerceAtLeast(0) / 2
+                    return Spot(taskbar.service, x, bottom, labels)
+                }
+                val hidden = AppRepository.settingsFlow.value.autoHideDexTaskbar
+                return Spot(
+                    null, metrics.widthPixels - px(dockWidth(true)) - gap, (if (hidden) 0 else px(DesktopTiling.TASKBAR_DP)) + gap, labels = true
+                )
+            }
+
+            private fun dockWidth(labels: Boolean) = if (labels) 252 else 132
 
             private fun setOpen(next: Boolean) {
                 open = next
-                detach()
                 draw()
             }
 
             private fun draw() {
+                val key = "$open ${spot.labels}"
+                if (key != drawn) {
+                    drawn = key
+                    fill()
+                }
+                // Bảng chọn rộng hơn nút thu gọn nên phải lùi vào để không tràn khỏi mép phải.
+                val x = if (open) spot.x.coerceAtMost(metrics.widthPixels - px(dockWidth(true)) - px(8)).coerceAtLeast(0) else spot.x
+                val old = lp
+                if (old == null) {
+                    attach(x)
+                } else if (old.x != x || old.y != spot.bottom) {
+                    old.x = x
+                    old.y = spot.bottom
+                    runCatching { manager?.updateViewLayout(root, old) }
+                }
+            }
+
+            private fun attach(x: Int) {
+                val service = spot.service
+                val fresh = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.BOTTOM or Gravity.START
+                    this.x = x
+                    y = spot.bottom
+                    if (service != null) type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                }
+                val target = if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) windows else runCatching {
+                    service.createDisplayContext(display)
+                        .createWindowContext(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
+                        .getSystemService(WindowManager::class.java)
+                }.getOrNull()
+                val added = target != null && runCatching { target.addView(root, fresh) }
+                    .onFailure { Log.w(TAG, "Cannot add dock", it) }.isSuccess
+                if (!added) {
+                    if (service != null) strayed = true
+                    return
+                }
+                manager = target
+                owner = service
+                lp = fresh
+                if (service != null) root.post {
+                    // Có máy gắn lớp Trợ năng về màn điện thoại: gỡ ngay và dùng chỗ phía trên thanh tác vụ.
+                    if (lp === fresh && root.display?.displayId != display.displayId) {
+                        strayed = true
+                        detach()
+                    }
+                }
+            }
+
+            private fun fill() {
                 root.removeAllViews()
                 if (open) {
-                    root.background = plate(14)
-                    root.setPadding(px(6), px(6), px(6), px(6))
-                    row("Lái xe") { launch(DexDrivingActivity::class.java, fullscreen = true) }
-                    row("Lily AI") { launch(DexLilyActivity::class.java, fullscreen = false) }
-                    row("Điều khiển TV, máy lạnh") { launch(RemoteControlActivity::class.java, fullscreen = false) }
+                    val panel = LinearLayout(ui).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = plate(16)
+                        setPadding(px(6), px(6), px(6), px(6))
+                    }
+                    panel.addView(row("Điều khiển TV, máy lạnh") { launch(RemoteControlActivity::class.java, fullscreen = false) }, wide())
                     val split = LinearLayout(ui).apply { orientation = LinearLayout.HORIZONTAL }
                     split.addView(TextView(ui).apply { text = "Chia"; setTextColor(INK); textSize = 14f; gravity = Gravity.CENTER_VERTICAL; setPadding(px(10), 0, 0, 0) }, cell())
                     (2..DesktopTiling.MAX_WINDOWS).forEach { count ->
                         split.addView(label("$count") { setOpen(false); arrange(count) }.apply { contentDescription = "Chia $count màn hình" }, cell())
                     }
                     split.addView(label("Thôi") { setOpen(false); arrange(0) }, cell())
-                    root.addView(split, LinearLayout.LayoutParams(px(236), px(44)))
-                } else {
-                    root.background = null
-                    root.setPadding(0, 0, 0, 0)
-                    val tab = glyph(Symbol.DOCK, "Mở Pixdesk") { setOpen(true) }
-                    tab.background = plate(8)
-                    root.addView(tab, LinearLayout.LayoutParams(px(20), px(72)))
+                    panel.addView(split, wide())
+                    root.addView(panel, LinearLayout.LayoutParams(px(dockWidth(true)), LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(8) })
                 }
-                root.alpha = if (open) 1f else 0.6f
-                val fresh = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
-                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                val pill = LinearLayout(ui).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    background = plate(DOCK_H_DP / 2, ACCENT)
                 }
-                if (add(root, fresh)) lp = fresh
+                pill.addView(button(Symbol.LILY, "Lily AI") { launch(DexLilyActivity::class.java, fullscreen = false) }, cell())
+                pill.addView(button(Symbol.CAR, "Lái xe") { launch(DexDrivingActivity::class.java, fullscreen = true) }, cell())
+                pill.addView(
+                    glyph(Symbol.MORE, "Thêm") { setOpen(!open) },
+                    LinearLayout.LayoutParams(px(40), LinearLayout.LayoutParams.MATCH_PARENT)
+                )
+                root.addView(pill, LinearLayout.LayoutParams(px(dockWidth(spot.labels)), px(DOCK_H_DP)))
             }
 
             private fun cell() = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
 
-            private fun row(text: String, onClick: () -> Unit) {
-                val view = label(text) { setOpen(false); onClick() }.apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(px(10), 0, px(10), 0)
+            private fun wide() = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(44))
+
+            private fun button(symbol: Symbol, text: String, onClick: () -> Unit) = LinearLayout(ui).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                contentDescription = text
+                tooltipText = text
+                isClickable = true
+                background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), null, plate(DOCK_H_DP / 2, Color.WHITE))
+                addView(GlyphView(ui, symbol), LinearLayout.LayoutParams(px(24), px(24)))
+                if (spot.labels) addView(
+                    TextView(ui).apply {
+                        this.text = text
+                        setTextColor(INK)
+                        textSize = 15f
+                        maxLines = 1
+                        setPadding(px(6), 0, 0, 0)
+                    }
+                )
+                setOnClickListener {
+                    open = false
+                    draw()
+                    onClick()
                 }
-                root.addView(view, LinearLayout.LayoutParams(px(236), px(44)))
+            }
+
+            private fun row(text: String, onClick: () -> Unit) = label(text) { setOpen(false); onClick() }.apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(10), 0, px(10), 0)
             }
 
             private fun launch(activity: Class<*>, fullscreen: Boolean) {
@@ -432,13 +549,18 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             }
 
             fun detach() {
-                if (lp != null) runCatching { windows.removeViewImmediate(root) }
+                if (lp != null) runCatching { manager?.removeViewImmediate(root) }
                 lp = null
+                manager = null
+                owner = null
             }
         }
     }
 
-    private enum class Symbol { CLOSE, MAXIMIZE, RESTORE, MINIMIZE, SPLIT, GRIP, FOLDED, DOCK }
+    /** Chỗ đặt nút: [service] khác rỗng là nằm trên thanh tác vụ; [bottom] tính từ đáy màn hình. */
+    private class Spot(val service: FlipControlAccessibilityService?, val x: Int, val bottom: Int, val labels: Boolean)
+
+    private enum class Symbol { CLOSE, MAXIMIZE, RESTORE, MINIMIZE, SPLIT, GRIP, FOLDED, LILY, CAR, MORE }
 
     /** Biểu tượng vẽ bằng nét, để không phải đổi tài nguyên theo mật độ của từng màn rời. */
     private class GlyphView(context: Context, private val symbol: Symbol) : View(context) {
@@ -475,7 +597,28 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                     canvas.drawPoint(x * r * 0.7f, (y - 0.5f) * r * 0.8f, paint)
                 }
                 Symbol.FOLDED -> canvas.drawLine(-r * 1.6f, 0f, r * 1.6f, 0f, paint)
-                Symbol.DOCK -> canvas.drawLine(0f, -r * 2f, 0f, r * 2f, paint)
+                Symbol.LILY -> {
+                    // Ngôi sao bốn cánh, giống biểu tượng Lily trên điện thoại.
+                    val star = Path()
+                    star.moveTo(0f, -r * 1.3f)
+                    star.quadTo(r * 0.2f, -r * 0.2f, r * 1.3f, 0f)
+                    star.quadTo(r * 0.2f, r * 0.2f, 0f, r * 1.3f)
+                    star.quadTo(-r * 0.2f, r * 0.2f, -r * 1.3f, 0f)
+                    star.quadTo(-r * 0.2f, -r * 0.2f, 0f, -r * 1.3f)
+                    star.close()
+                    paint.style = Paint.Style.FILL_AND_STROKE
+                    canvas.drawPath(star, paint)
+                    paint.style = Paint.Style.STROKE
+                }
+                Symbol.CAR -> {
+                    canvas.drawRoundRect(-r * 1.3f, -r * 0.1f, r * 1.3f, r * 0.8f, unit * 2, unit * 2, paint)
+                    canvas.drawLine(-r * 1.05f, -r * 0.1f, -r * 0.7f, -r, paint)
+                    canvas.drawLine(-r * 0.7f, -r, r * 0.7f, -r, paint)
+                    canvas.drawLine(r * 0.7f, -r, r * 1.05f, -r * 0.1f, paint)
+                    canvas.drawLine(-r * 0.9f, r * 0.85f, -r * 0.9f, r * 1.25f, paint)
+                    canvas.drawLine(r * 0.9f, r * 0.85f, r * 0.9f, r * 1.25f, paint)
+                }
+                Symbol.MORE -> for (x in -1..1) canvas.drawCircle(x * r * 0.9f, 0f, unit * 0.9f, paint)
             }
         }
     }
@@ -486,6 +629,9 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
         const val RETRY_MS = 3_000L
         const val FULL_BAR_MS = 4_000L
         const val BUTTON_W_DP = 40
+        const val DOCK_H_DP = 44
+        const val DOCK_CHECK_MS = 5_000L
+        val ACCENT = 0xFF2F6BFF.toInt()
         val PLATE = 0xF0252528.toInt()
         val INK = 0xFFF2F2F4.toInt()
     }

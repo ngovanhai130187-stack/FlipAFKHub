@@ -1,13 +1,14 @@
 package com.flipafk.hub.dexb
 
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTask
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopTiling
 import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
 
 /** Chỗ đặt dải nút của từng cửa sổ trên desktop. Không đụng tới Android nên test được. */
 object DexWindowBarLayout {
 
     /** [box] là chỗ của dải nút; [compact] khi ứng dụng phủ kín màn hình nên dải nút phải tự thu nhỏ. */
-    data class Bar(val task: DesktopTask, val box: PixelBox, val compact: Boolean)
+    data class Bar(val task: DesktopTask, val box: PixelBox, val compact: Boolean, val maximized: Boolean = compact)
 
     private const val MAX_BARS = 6
 
@@ -26,10 +27,25 @@ object DexWindowBarLayout {
             val x = window.left.coerceIn(0, (screenW - barW).coerceAtLeast(0))
             val y = if (covers) 0 else (window.top - barH).takeIf { it >= 0 } ?: window.top.coerceIn(0, (screenH - barH).coerceAtLeast(0))
             val box = PixelBox(x, y, x + barW, y + barH)
-            if (above.none { it.overlaps(box) } && bars.none { it.box.overlaps(box) }) bars.add(Bar(task, box, covers))
+            if (above.none { it.overlaps(box) } && bars.none { it.box.overlaps(box) }) bars.add(
+                Bar(task, box, covers, covers || DesktopTiling.isMaximized(window, screenW, screenH, barH))
+            )
             if (covers || bars.size >= MAX_BARS) break
             above.add(window)
         }
         return bars
+    }
+
+    /**
+     * Mép trái của khoảng trống gần góc phải nhất trên thanh tác vụ mà đặt vừa [width]; `null` khi không còn chỗ.
+     * [occupied] là các biểu tượng và đồng hồ đang nằm trên thanh.
+     */
+    fun freeSlot(taskbar: PixelBox, occupied: List<PixelBox>, width: Int, gap: Int): Int? {
+        var right = taskbar.right
+        for (item in occupied.filter { it.overlaps(taskbar) }.sortedByDescending { it.right }) {
+            if (right - item.right >= width + gap * 2) break
+            right = minOf(right, item.left)
+        }
+        return (right - gap - width).takeIf { it >= taskbar.left + gap }
     }
 }

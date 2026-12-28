@@ -89,7 +89,7 @@ fun DesktopSettingsSection(
         RowLine(palette)
         ToggleRow(
             Icons.Outlined.OpenInFull, "Nút trên cửa sổ",
-            "Đóng, phóng to, thu nhỏ, hạ xuống ở góc trên bên trái và thẻ Pixdesk ở mép trái", settings.dexWindowControls, palette
+            "Đóng, phóng to, thu nhỏ, hạ xuống ở góc trên bên trái; Lily AI và Lái xe ở góc phải bên dưới", settings.dexWindowControls, palette
         ) { onUpdateSettings(settings.copy(dexWindowControls = it)) }
         RowLine(palette)
         ToggleRow(

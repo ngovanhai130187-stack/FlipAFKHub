@@ -18,6 +18,42 @@ object DesktopTiling {
     /** Chiều cao dải nút của Pixdesk ở trên mỗi cửa sổ, tính bằng dp. Hai phía cùng dùng nên phải khớp nhau. */
     const val BAR_DP = 32
 
+    /** Chiều cao thanh tác vụ của One UI Desktop, tính bằng dp. */
+    const val TASKBAR_DP = 56
+
+    /** Vùng đặt cửa sổ: chừa [bar] ở đầu cho dải nút và [taskbar] ở đáy. */
+    fun work(width: Int, height: Int, bar: Int, taskbar: Int) = PixelBox(0, bar, width, height - taskbar)
+
+    /** Đưa cửa sổ vào trọn trong [work]: lớn quá thì thu lại, lệch ra ngoài thì kéo vào. */
+    fun fit(box: PixelBox, work: PixelBox): PixelBox {
+        val w = box.width.coerceIn(1, work.width)
+        val h = box.height.coerceIn(1, work.height)
+        val x = box.left.coerceIn(work.left, work.right - w)
+        val y = box.top.coerceIn(work.top, work.bottom - h)
+        return PixelBox(x, y, x + w, y + h)
+    }
+
+    /** Khung cho cửa sổ chưa từng mở, [index] làm các cửa sổ lệch nhau để không đè kín lên nhau. */
+    fun initial(work: PixelBox, index: Int): PixelBox {
+        val w = work.width * 62 / 100
+        val h = work.height * 80 / 100
+        val step = index.mod(4) - 1
+        val x = work.left + (work.width - w) / 2 + step * work.width / 24
+        val y = work.top + (work.height - h) / 2 + step * work.height / 24
+        return fit(PixelBox(x, y, x + w, y + h), work)
+    }
+
+    /** Khung hẹp sát mép phải, cho Lily và điều khiển TV. */
+    fun side(work: PixelBox, width: Int): PixelBox {
+        val w = width.coerceAtMost(work.width)
+        val h = work.height * 86 / 100
+        return PixelBox(work.right - w, work.bottom - h, work.right, work.bottom)
+    }
+
+    /** Cửa sổ đang phủ hết vùng đặt cửa sổ. */
+    fun isMaximized(box: PixelBox, width: Int, height: Int, bar: Int): Boolean =
+        !box.isEmpty && box.left <= 2 && box.right >= width - 2 && box.top <= bar + 2 && box.bottom >= height - bar * 2
+
     /**
      * Các ô của desktop [width]×[height], chừa [taskbar] ở đáy và [bar] ở đầu mỗi ô cho nút cửa sổ.
      * Ba ô: một ô lớn và hai ô nhỏ. Màn dọc thì xếp theo chiều cao.

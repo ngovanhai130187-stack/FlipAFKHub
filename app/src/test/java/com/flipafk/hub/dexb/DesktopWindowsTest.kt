@@ -63,6 +63,39 @@ class DesktopWindowsTest {
     }
 
     @Test
+    fun maximizedWindowFillsWorkAreaAndCanBeRestored() {
+        val work = DesktopTiling.work(1920, 1080, bar = 50, taskbar = 87)
+        assertTrue(DesktopTiling.isMaximized(work, 1920, 1080, 50))
+        val bar = DexWindowBarLayout.place(listOf(task(1, work)), 1920, 1080, 310, 50).single()
+        assertTrue(bar.maximized)
+        assertFalse(bar.compact)
+        assertEquals(0, bar.box.top)
+        val normal = DexWindowBarLayout.place(listOf(task(1, DesktopTiling.initial(work, 0))), 1920, 1080, 310, 50).single()
+        assertFalse(normal.maximized)
+    }
+
+    @Test
+    fun newWindowsStayInsideWorkArea() {
+        val work = DesktopTiling.work(1920, 1080, bar = 50, taskbar = 87)
+        assertEquals(PixelBox(0, 50, 900, 850), DesktopTiling.fit(PixelBox(-200, 0, 700, 800), work))
+        assertEquals(work, DesktopTiling.fit(PixelBox(-50, -50, 3000, 3000), work))
+        val boxes = (0..3).map { DesktopTiling.initial(work, it) } + DesktopTiling.side(work, 680)
+        boxes.forEach { assertEquals(it, DesktopTiling.fit(it, work)) }
+        assertEquals(4, boxes.take(4).toSet().size)
+    }
+
+    @Test
+    fun dockUsesFreeSpaceNearestRightCorner() {
+        val taskbar = PixelBox(0, 993, 1920, 1080)
+        val apps = PixelBox(700, 1000, 1200, 1070)
+        val clock = PixelBox(1600, 1000, 1910, 1070)
+        assertEquals(1600 - 12 - 360, DexWindowBarLayout.freeSlot(taskbar, listOf(apps, clock), 360, 12)!!)
+        // Giữa ứng dụng và đồng hồ không đủ chỗ thì sang bên trái các ứng dụng.
+        assertEquals(700 - 12 - 450, DexWindowBarLayout.freeSlot(taskbar, listOf(apps, clock), 450, 12)!!)
+        assertEquals(null, DexWindowBarLayout.freeSlot(taskbar, listOf(PixelBox(0, 1000, 1900, 1070)), 380, 12))
+    }
+
+    @Test
     fun phoneOnlyStepsAsideWhileDesktopRuns() {
         assertTrue(DexOnly.applies(enabled = true, desktopDisplayId = 5, hostDisplayId = 0))
         assertTrue(DexOnly.applies(enabled = true, desktopDisplayId = 5, hostDisplayId = 1))
