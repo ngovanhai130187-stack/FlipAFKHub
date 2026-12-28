@@ -369,7 +369,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         if (wakeLock?.isHeld == true) return
         @Suppress("DEPRECATION")
         wakeLock = shellContext.getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "pixdesk:dex")
+            .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, WAKE_TAG)
             .apply {
                 setReferenceCounted(false)
                 acquire()
@@ -380,24 +380,36 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         get() = runCatching { shellContext.getSystemService(PowerManager::class.java).isInteractive }.getOrDefault(true)
 
     @Volatile private var lastRemoteInputMs = 0L
-    private var restTicks = 0
+    private var nextRestCheckMs = 0L
+
+    /** Mục "Thời gian chờ màn hình" trong Cài đặt của điện thoại. */
+    private fun phoneTimeoutMs(): Long? = runCatching {
+        execute(arrayOf("/system/bin/settings", "get", "system", "screen_off_timeout")).second.trim().toLong()
+    }.getOrNull()
 
     /** Bỏ quên DeX thì cho cả máy ngủ như bình thường; người dùng đánh thức máy thì giữ sáng lại. */
     @Synchronized
     private fun checkRest() {
-        if (virtualDisplay == null && directOutputId <= 0) return
+        if (virtualDisplay == null && directOutputId <= 0) {
+            releaseWakeLock()
+            return
+        }
         if (wakeLock?.isHeld != true) {
             if (isAwake) holdAwake()
             return
         }
-        if (options.restMinutes <= 0 || ++restTicks % REST_CHECK_TICKS != 0 || !isAwake) return
-        val dumped = SessionRest.idleMs(runCatching { execute(arrayOf("/system/bin/dumpsys", "power")).second }.getOrDefault(""))
-        val idle = dumped?.let { if (lastRemoteInputMs > 0) minOf(it, SystemClock.uptimeMillis() - lastRemoteInputMs) else it }
+        val now = SystemClock.uptimeMillis()
+        if (options.restMinutes == 0 || now < nextRestCheckMs || !isAwake) return
+        val limit = SessionRest.limitMs(options.restMinutes, if (options.restMinutes < 0) phoneTimeoutMs() else null) ?: return
+        val dump = runCatching { execute(arrayOf("/system/bin/dumpsys", "power")).second }.getOrDefault("")
+        val dumped = SessionRest.idleMs(dump)
+        val idle = dumped?.let { if (lastRemoteInputMs > 0) minOf(it, now - lastRemoteInputMs) else it }
+        // Hỏi lại đúng lúc có thể hết giờ, không hỏi liên tục cho đỡ tốn pin.
+        nextRestCheckMs = now + (limit - (idle ?: 0L)).coerceIn(0L, REST_CHECK_MAX_MS)
         val playing = runCatching { shellContext.getSystemService(android.media.AudioManager::class.java).isMusicActive }.getOrDefault(true)
-        val driving = windowOrchestrator?.appTasks().orEmpty()
-            .any { it.visible && it.activity in DesktopWindowOrchestrator.filledScreens }
-        if (!SessionRest.shouldRest(idle, options.restMinutes, playing, driving)) return
-        log.add("Không dùng DeX ${options.restMinutes} phút: cho máy nghỉ. Bấm nút nguồn để dùng tiếp.")
+        if (!SessionRest.shouldRest(idle, limit, playing, SessionRest.screenHeldByApp(dump, WAKE_TAG))) return
+        nextRestCheckMs = 0L
+        log.add("Không dùng DeX ${limit / 1000} giây: cho máy nghỉ. Bấm nút nguồn để dùng tiếp.")
         runCatching { wakeLock?.release() }
         inputInjector.key(Display.DEFAULT_DISPLAY, KeyEvent.KEYCODE_SLEEP)
     }
@@ -643,6 +655,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         if (before.cursorStyle != next.cursorStyle) {
             synchronized(cursorLock) { if (cursor != null) setPointerVisible(true, cursorScale) }
         }
+        if (before.restMinutes != next.restMinutes) nextRestCheckMs = 0L
         if (before.keepCoverOn != next.keepCoverOn && phoneMonitor != null) setPhoneScreenOff(true)
         if (next.directPowerLevel == 0 && directPowerActive) stopDirectPower()
         val running = virtualDisplay != null || directOutputId > 0
@@ -1379,6 +1392,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         runCatching { setPhoneScreenOff(false) }
         closeDirect()
         closePresentation(-1)
+        // Phiên mở dở rồi hỏng cũng không được để máy thức mãi.
+        releaseWakeLock()
         outputRotation.restore()
         recoverDesktopFlags()
     }
@@ -1395,7 +1410,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         private const val EXEC_OUTPUT_LIMIT = 32 * 1024
         private const val POWER_SETTLE_MS = 600L
         private const val REST_TICK_S = 15L
-        private const val REST_CHECK_TICKS = 4
+        private const val REST_CHECK_MAX_MS = 60_000L
+        private const val WAKE_TAG = "pixdesk:dex"
         /** Pixdesk nhận nút Home và đa nhiệm của thanh tác vụ qua đây. */
         const val ACTION_NAV = "com.flipafk.hub.action.DEX_NAV"
         const val EXTRA_NAV = "button"

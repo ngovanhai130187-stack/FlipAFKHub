@@ -19,7 +19,7 @@ data class DesktopSessionOptions(
     val directPowerLevel: Int = 0,
     /** Màn ngoài đang làm bàn di chuột: chỉ tắt màn trong. */
     val keepCoverOn: Boolean = false,
-    /** Số phút không dùng thì cho máy nghỉ, 0 là không bao giờ. */
+    /** Số phút không dùng thì cho máy nghỉ, 0 là không bao giờ, [REST_LIKE_PHONE] là theo cài đặt điện thoại. */
     val restMinutes: Int = 0
 ) {
     fun encode(): String = JSONObject()
@@ -36,6 +36,8 @@ data class DesktopSessionOptions(
         .toString()
 
     companion object {
+        const val REST_LIKE_PHONE = -1
+
         fun decode(text: String): DesktopSessionOptions {
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return DesktopSessionOptions()
             val d = DesktopSessionOptions()
@@ -49,7 +51,7 @@ data class DesktopSessionOptions(
                 cursorStyle = o.optInt("cursor", 0),
                 directPowerLevel = o.optInt("directPower", 0).takeIf { it in 20..100 } ?: 0,
                 keepCoverOn = o.optBoolean("keepCover", false),
-                restMinutes = o.optInt("rest", 0).coerceIn(0, 240)
+                restMinutes = o.optInt("rest", 0).coerceIn(REST_LIKE_PHONE, 240)
             )
         }
     }

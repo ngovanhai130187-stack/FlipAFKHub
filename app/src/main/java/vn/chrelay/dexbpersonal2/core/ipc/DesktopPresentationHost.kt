@@ -196,6 +196,8 @@ class DesktopPresentationHost(
             mainHandler.post {
                 if (closed || rev != surfaceRevision) return@post
                 lastOutcome = parsed
+                // Desktop đã lên: từ đây bộ điều khiển giữ máy thức và cho nghỉ khi không dùng.
+                if (parsed is ShellPresentOutcome.VirtualActive) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 notifyWaiters(parsed)
                 if (parsed is ShellPresentOutcome.Error) {
                     runCatching { dismiss() }

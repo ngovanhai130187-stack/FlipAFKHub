@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
@@ -22,7 +21,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Display
 import android.view.KeyEvent
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -97,6 +95,7 @@ import com.flipafk.hub.driving.DexDrivingLauncher
 import com.flipafk.hub.driving.DrivingCopilot
 import com.flipafk.hub.driving.DrivingHudOverlayController
 import com.flipafk.hub.driving.DrivingMapStyle
+import com.flipafk.hub.driving.KeepAwakeWhileDriving
 import com.flipafk.hub.driving.DrivingMapTileCache
 import com.flipafk.hub.driving.DrivingNavigationSnapshot
 import com.flipafk.hub.driving.DrivingRouteEngine
@@ -703,15 +702,9 @@ fun OneUi9DrivingModeScreen(
     val textMain = themeColors.text
     val textSub = themeColors.muted
 
-    // Giữ màn hình luôn sáng khi ở Chế độ Lái xe — TUYỆT ĐỐI KHÔNG tự ý bật Không làm phiền (DND)!
+    // Giữ màn hình sáng khi xe đang chạy — TUYỆT ĐỐI KHÔNG tự ý bật Không làm phiền (DND)!
     // Người dùng chỉ bật/tắt Không làm phiền thủ công bằng nút DND trên thanh tiêu đề nếu muốn.
-    DisposableEffect(context) {
-        val activity = context.findHostActivity()
-        runCatching { activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-        onDispose {
-            runCatching { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-        }
-    }
+    KeepAwakeWhileDriving(if (gpsActive) gpsSpeedKmh else 0, navState.isRouteActive || navState.isDemoSimulating)
 
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -4038,13 +4031,4 @@ private fun openPhoneDialer(context: Context, displayId: Int) {
     runCatching {
         if (bundle != null) context.startActivity(dial, bundle) else context.startActivity(dial)
     }
-}
-
-private fun Context.findHostActivity(): Activity? {
-    var cur: Context? = this
-    while (cur is ContextWrapper) {
-        if (cur is Activity) return cur
-        cur = cur.baseContext
-    }
-    return null
 }

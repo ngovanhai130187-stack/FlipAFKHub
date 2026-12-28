@@ -13,7 +13,7 @@ import android.view.WindowManager
  * Cửa sổ đen nằm dưới lớp hình desktop trên màn rời.
  *
  * Màn rời không có cửa sổ nào thì Android nối thẳng nó vào hình của điện thoại (hay gặp trên TV không dây),
- * khi đó lớp hình đặt trên màn rời sẽ không hiện. Cửa sổ này giữ màn rời ở nội dung riêng và giữ màn hình sáng.
+ * khi đó lớp hình đặt trên màn rời sẽ không hiện. Cửa sổ này giữ màn rời ở nội dung riêng. Việc giữ máy thức do bộ điều khiển lo, để máy vẫn nghỉ được khi bỏ quên.
  */
 class OutputBackdrop private constructor(context: Context, display: Display, overlay: Boolean) :
     Presentation(context, display, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen) {
@@ -25,8 +25,7 @@ class OutputBackdrop private constructor(context: Context, display: Display, ove
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window?.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         )
         setContentView(View(context).apply { setBackgroundColor(Color.BLACK) })

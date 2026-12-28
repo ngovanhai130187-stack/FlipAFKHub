@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import vn.chrelay.dexbpersonal2.core.ipc.DesktopSessionOptions
 
 /**
  * Kho dữ liệu Pixdesk v21 (One UI 9 DeX):
@@ -200,7 +201,10 @@ class AppRepository(private val context: Context) {
             dexWindowControls = prefs.getBoolean(KEY_WINDOW_CONTROLS, true),
             directPowerEnabled = prefs.getBoolean(KEY_DIRECT_POWER, false),
             directPowerLevel = prefs.getInt(KEY_DIRECT_POWER_LEVEL, 95).coerceIn(50, 100),
-            dexRestMinutes = prefs.getInt(KEY_DEX_REST_MINUTES, 15).coerceIn(0, 240),
+            // 15 phút là mặc định của bản cũ, không phải lựa chọn của người dùng: chuyển sang theo điện thoại.
+            dexRestMinutes = prefs.getInt(
+                KEY_DEX_REST, prefs.getInt(KEY_DEX_REST_OLD, 15).takeIf { it != 15 } ?: DesktopSessionOptions.REST_LIKE_PHONE
+            ).coerceIn(DesktopSessionOptions.REST_LIKE_PHONE, 240),
             deadInnerScreenLockEnabled = prefs.getBoolean(KEY_DEAD_INNER_LOCK, false),
             emergencyHardwareKeysEnabled = prefs.getBoolean(KEY_EMERGENCY_HW_KEYS, true),
             bootAutoStartCoverOs = prefs.getBoolean(KEY_BOOT_AUTO_START_COVER, true),
@@ -289,7 +293,7 @@ class AppRepository(private val context: Context) {
             .putBoolean(KEY_WINDOW_CONTROLS, clamped.dexWindowControls)
             .putBoolean(KEY_DIRECT_POWER, clamped.directPowerEnabled)
             .putInt(KEY_DIRECT_POWER_LEVEL, clamped.directPowerLevel)
-            .putInt(KEY_DEX_REST_MINUTES, clamped.dexRestMinutes)
+            .putInt(KEY_DEX_REST, clamped.dexRestMinutes)
             .putBoolean(KEY_DEAD_INNER_LOCK, clamped.deadInnerScreenLockEnabled)
             .putBoolean(KEY_EMERGENCY_HW_KEYS, clamped.emergencyHardwareKeysEnabled)
             .putBoolean(KEY_BOOT_AUTO_START_COVER, clamped.bootAutoStartCoverOs)
@@ -700,7 +704,8 @@ class AppRepository(private val context: Context) {
         private const val KEY_DEX_ONLY = "pix_dex_only"
         private const val KEY_WINDOW_CONTROLS = "pix_dex_window_controls"
         private const val KEY_DIRECT_POWER = "pix_direct_power"
-        private const val KEY_DEX_REST_MINUTES = "pix_dex_rest_minutes"
+        private const val KEY_DEX_REST_OLD = "pix_dex_rest_minutes"
+        private const val KEY_DEX_REST = "pix_dex_rest"
         private const val KEY_DIRECT_POWER_LEVEL = "pix_direct_power_level"
         private const val KEY_DEX_RES_PRESET = "pix_dex_res_preset"
         private const val KEY_DEAD_INNER_LOCK = "pix_dead_inner_lock"

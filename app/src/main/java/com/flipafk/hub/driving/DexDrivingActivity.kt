@@ -15,7 +15,6 @@ import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.KeyEvent
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,6 +26,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
@@ -101,7 +102,6 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
         copilot = DrivingCopilot(applicationContext, ::onVoiceCommand)
 
         enableEdgeToEdge()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
         // Mở trên điện thoại trước rồi mới bật DeX: chuyển sang màn rời ngay khi desktop sẵn sàng.
         lifecycleScope.launch {
@@ -109,6 +109,9 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
                 .collect { moveToDesktop(it) }
         }
         setContent {
+            val drive by copilot.state.collectAsState()
+            val route by DrivingRouteEngine.state.collectAsState()
+            KeepAwakeWhileDriving(drive.speedKmh, route.isRouteActive || route.isDemoSimulating)
             Box(Modifier.fillMaxSize().background(Color(0xFF05080F)).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 DexDrivingScreen(copilot = copilot, prefs = prefs, actions = this@DexDrivingActivity)
             }

@@ -129,8 +129,8 @@ fun DesktopSettingsSection(
         ) { engine.setPhoneScreenOff(it) }
         RowLine(palette)
         ChoiceRow(
-            Icons.Outlined.Bedtime, "Cho máy nghỉ khi bỏ quên DeX", "Không chạm, không phát nhạc hay phim thì cả máy ngủ để đỡ nóng",
-            listOf(0 to "Không bao giờ", 5 to "5 phút", 15 to "15 phút", 30 to "30 phút", 60 to "60 phút"), settings.dexRestMinutes, palette
+            Icons.Outlined.Bedtime, "Cho máy nghỉ khi bỏ quên DeX", "Hết thời gian chờ mà không dùng, không phát nhạc hay phim thì cả máy ngủ",
+            listOf(-1 to "Theo cài đặt điện thoại", 0 to "Không bao giờ", 5 to "5 phút", 15 to "15 phút", 30 to "30 phút", 60 to "60 phút"), settings.dexRestMinutes, palette
         ) { update(settings.copy(dexRestMinutes = it)) }
         RowLine(palette)
         ToggleRow(

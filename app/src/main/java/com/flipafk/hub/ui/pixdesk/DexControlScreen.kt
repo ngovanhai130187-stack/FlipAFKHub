@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -115,20 +113,12 @@ fun DexControlScreen(
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
-    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val dexbEngine = remember(context) { DexbEngineManager.get(context) }
     val dexbUi by dexbEngine.uiState.collectAsState()
     val wirelessAdbState by WirelessAdbEngine.state.collectAsState()
 
     if (LocalOnBackPressedDispatcherOwner.current != null) BackHandler(onBack = onExit)
-
-    // Điện thoại khóa thì desktop bị gỡ khỏi màn rời, nên giữ sáng suốt lúc điều khiển.
-    DisposableEffect(view) {
-        val before = view.keepScreenOn
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = before }
-    }
 
     // Desktop chưa chạy nên phím điều khiển không có nơi nhận: mở DeX, hoặc dẫn tới phần ghép đôi nếu chưa có bộ điều khiển.
     val openDex: () -> Unit = {
