@@ -109,7 +109,6 @@
             android:taskAffinity=".cover_workspace"
             android:resizeableActivity="true"
             android:showWhenLocked="true"
-            android:turnScreenOn="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|keyboardHidden" />
 
         <!-- Desktop dự phòng. Không khai SECONDARY_HOME để không tranh với màn hình chính DeX của Samsung; quyền DUMP để chỉ adb shell mở được từ ngoài. -->

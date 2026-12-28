@@ -1,6 +1,7 @@
 package com.flipafk.hub.ui.pixdesk
 
 import android.content.Intent
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.data.ScreenSleepCheck
 import com.flipafk.hub.dexb.DexOnly
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.driving.DexDrivingActivity
@@ -33,6 +35,9 @@ import com.flipafk.hub.model.PointerSizePreset
 import com.flipafk.hub.model.SplitLayoutPreset
 import com.flipafk.hub.remote.RemoteControlActivity
 import com.flipafk.hub.ui.ai.DexLilyActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import vn.chrelay.dexbpersonal2.core.ipc.CursorStyle
 import com.flipafk.hub.dex.DexDisplayTuning
 import com.flipafk.hub.dex.DexWallpaperActivity
@@ -129,12 +134,14 @@ fun DesktopSettingsSection(
         ) { engine.setPhoneScreenOff(it) }
         RowLine(palette)
         ChoiceRow(
-            Icons.Outlined.Bedtime, "Cho máy nghỉ khi bỏ quên DeX", "Hết thời gian chờ mà không dùng, không phát nhạc hay phim thì cả máy ngủ",
+            Icons.Outlined.Bedtime, "Cho máy nghỉ khi bỏ quên DeX", "Theo cài đặt điện thoại: màn tắt đúng thời gian sáng màn hình của máy",
             listOf(-1 to "Theo cài đặt điện thoại", 0 to "Không bao giờ", 5 to "5 phút", 15 to "15 phút", 30 to "30 phút", 60 to "60 phút"), settings.dexRestMinutes, palette
         ) { update(settings.copy(dexRestMinutes = it)) }
         RowLine(palette)
+        ScreenSleepRow(palette)
+        RowLine(palette)
         ToggleRow(
-            Icons.Outlined.TouchApp, "Màn ngoài làm bàn di chuột", "Màn ngoài luôn sáng khi dùng desktop", settings.coverAsTouchpadOnDex, palette
+            Icons.Outlined.TouchApp, "Màn ngoài làm bàn di chuột", "Điều khiển desktop ngay trên màn ngoài", settings.coverAsTouchpadOnDex, palette
         ) { update(settings.copy(coverAsTouchpadOnDex = it)) }
         RowLine(palette)
         ToggleRow(
@@ -241,6 +248,26 @@ private fun Detail(text: String?, palette: AppllamaPalette) {
 @Composable
 private fun ActionRow(icon: ImageVector, title: String, subtitle: String?, palette: AppllamaPalette, onClick: () -> Unit) =
     DesktopRow(icon, title, palette, onClick) { Detail(subtitle, palette) }
+
+/** Đang bật Tiết kiệm pin thì mở đúng chỗ để tắt, ngược lại mở cài đặt màn hình. */
+@Composable
+private fun ScreenSleepRow(palette: AppllamaPalette) {
+    val context = LocalContext.current
+    var check by remember { mutableStateOf<ScreenSleepCheck?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            check = withContext(Dispatchers.IO) { runCatching { ScreenSleepCheck.read(context) }.getOrNull() }
+            delay(SLEEP_CHECK_MS)
+        }
+    }
+    ActionRow(Icons.Outlined.LightMode, "Thời gian sáng màn hình", check?.summary() ?: "Đang kiểm tra…", palette) {
+        val screen = if (check?.powerSaving == true) Settings.ACTION_BATTERY_SAVER_SETTINGS else Settings.ACTION_DISPLAY_SETTINGS
+        runCatching { context.startActivity(Intent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { Toast.makeText(context, "Máy không mở được trang cài đặt này.", Toast.LENGTH_SHORT).show() }
+    }
+}
+
+private const val SLEEP_CHECK_MS = 10_000L
 
 @Composable
 private fun ToggleRow(

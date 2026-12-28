@@ -17,13 +17,16 @@ import kotlinx.coroutines.delay
  */
 class DriveAwakePolicy(
     private val stopGraceMs: Long = 5 * 60_000L,
-    private val routeGraceMs: Long = 30 * 60_000L
+    private val routeGraceMs: Long = 10 * 60_000L
 ) {
     private var lastMovingAtMs = -1L
+    private var movingSinceMs = -1L
     private var routeSinceMs = -1L
 
     fun onTick(nowMs: Long, moving: Boolean, routeActive: Boolean): Boolean {
-        if (moving) lastMovingAtMs = nowMs
+        // GPS trong nhà hay nhảy tốc độ trong chốc lát: phải chạy liên tục mới tính.
+        movingSinceMs = if (!moving) -1L else if (movingSinceMs < 0) nowMs else movingSinceMs
+        if (moving && nowMs - movingSinceMs >= STEADY_MS) lastMovingAtMs = nowMs
         routeSinceMs = if (!routeActive) -1L else if (routeSinceMs < 0) nowMs else routeSinceMs
         if (lastMovingAtMs >= 0 && nowMs - lastMovingAtMs < stopGraceMs) return true
         // Quên tắt dẫn đường ở nhà cũng không được giữ sáng mãi.
@@ -51,5 +54,6 @@ fun KeepAwakeWhileDriving(speedKmh: Int, routeActive: Boolean) {
     }
 }
 
-private const val MOVING_KMH = 5
+private const val MOVING_KMH = 10
+private const val STEADY_MS = 10_000L
 private const val TICK_MS = 15_000L

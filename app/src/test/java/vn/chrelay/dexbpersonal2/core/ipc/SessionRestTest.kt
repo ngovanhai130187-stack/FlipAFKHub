@@ -26,21 +26,31 @@ class SessionRestTest {
 
     @Test
     fun restsOnlyWhenTrulyUnused() {
-        val limit = SessionRest.limitMs(15, null)
+        val limit = SessionRest.limitMs(15)
         val long = 16 * 60_000L
         assertTrue(SessionRest.shouldRest(long, limit, playing = false, held = false))
         assertFalse(SessionRest.shouldRest(long, limit, playing = true, held = false))
         assertFalse(SessionRest.shouldRest(long, limit, playing = false, held = true))
-        assertFalse(SessionRest.shouldRest(long, SessionRest.limitMs(0, 30_000L), playing = false, held = false))
+        assertFalse(SessionRest.shouldRest(long, SessionRest.limitMs(0), playing = false, held = false))
         assertFalse(SessionRest.shouldRest(null, limit, playing = false, held = false))
         assertFalse(SessionRest.shouldRest(60_000L, limit, playing = false, held = false))
     }
 
     @Test
-    fun followsPhoneScreenTimeout() {
-        assertEquals(30_000L, SessionRest.limitMs(DesktopSessionOptions.REST_LIKE_PHONE, 30_000L))
-        assertEquals(300_000L, SessionRest.limitMs(DesktopSessionOptions.REST_LIKE_PHONE, null))
+    fun phoneSettingLeavesSleepToAndroid() {
+        assertEquals(null, SessionRest.limitMs(DesktopSessionOptions.REST_LIKE_PHONE))
         assertEquals(-1, DesktopSessionOptions.decode(DesktopSessionOptions(restMinutes = -1).encode()).restMinutes)
+    }
+
+    @Test
+    fun findsWhoKeepsScreenOn() {
+        val dump = """
+              SCREEN_BRIGHT_WAKE_LOCK        'WindowManager/displayId:0' ON_AFTER_RELEASE ACQ=-3s (uid=1000 pid=1500 ws=WorkSource{10345})
+              SCREEN_DIM_WAKE_LOCK           'pixdesk:dex' ACQ=-9s (uid=2000 pid=77)
+              SCREEN_BRIGHT_WAKE_LOCK        'old' DISABLED ACQ=-9s (uid=10999 pid=78)
+              PARTIAL_WAKE_LOCK              'audio' ACQ=-9s (uid=1041 pid=79)
+        """
+        assertEquals(setOf(10345, 2000), SessionRest.screenHolderUids(dump))
     }
 
     @Test

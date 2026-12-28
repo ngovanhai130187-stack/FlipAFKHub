@@ -365,7 +365,9 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         log.add("Chuột/bàn phím đã chuyển sang desktop: ${inputRouter?.routedDeviceNames().orEmpty()}")
     }
 
+    /** Theo cài đặt điện thoại thì không giữ gì cả: Android tự tắt màn đúng giờ và tự chờ khi ứng dụng đang phát phim. */
     private fun holdAwake() {
+        if (options.restMinutes < 0) return releaseWakeLock()
         if (wakeLock?.isHeld == true) return
         @Suppress("DEPRECATION")
         wakeLock = shellContext.getSystemService(PowerManager::class.java)
@@ -382,11 +384,6 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     @Volatile private var lastRemoteInputMs = 0L
     private var nextRestCheckMs = 0L
 
-    /** Mục "Thời gian chờ màn hình" trong Cài đặt của điện thoại. */
-    private fun phoneTimeoutMs(): Long? = runCatching {
-        execute(arrayOf("/system/bin/settings", "get", "system", "screen_off_timeout")).second.trim().toLong()
-    }.getOrNull()
-
     /** Bỏ quên DeX thì cho cả máy ngủ như bình thường; người dùng đánh thức máy thì giữ sáng lại. */
     @Synchronized
     private fun checkRest() {
@@ -394,20 +391,30 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             releaseWakeLock()
             return
         }
-        if (wakeLock?.isHeld != true) {
-            if (isAwake) holdAwake()
+        if (options.restMinutes < 0) {
+            releaseWakeLock()
             return
         }
         val now = SystemClock.uptimeMillis()
-        if (options.restMinutes == 0 || now < nextRestCheckMs || !isAwake) return
-        val limit = SessionRest.limitMs(options.restMinutes, if (options.restMinutes < 0) phoneTimeoutMs() else null) ?: return
+        if (!isAwake) return
+        val limit = SessionRest.limitMs(options.restMinutes)
+        if (limit == null) {
+            holdAwake()
+            return
+        }
+        if (wakeLock?.isHeld == true && now < nextRestCheckMs) return
         val dump = runCatching { execute(arrayOf("/system/bin/dumpsys", "power")).second }.getOrDefault("")
         val dumped = SessionRest.idleMs(dump)
         val idle = dumped?.let { if (lastRemoteInputMs > 0) minOf(it, now - lastRemoteInputMs) else it }
         // Hỏi lại đúng lúc có thể hết giờ, không hỏi liên tục cho đỡ tốn pin.
         nextRestCheckMs = now + (limit - (idle ?: 0L)).coerceIn(0L, REST_CHECK_MAX_MS)
         val playing = runCatching { shellContext.getSystemService(android.media.AudioManager::class.java).isMusicActive }.getOrDefault(true)
-        if (!SessionRest.shouldRest(idle, limit, playing, SessionRest.screenHeldByApp(dump, WAKE_TAG))) return
+        if (!SessionRest.shouldRest(idle, limit, playing, SessionRest.screenHeldByApp(dump, WAKE_TAG))) {
+            holdAwake()
+            return
+        }
+        // Đã nhả từ lần trước mà chưa ai dùng lại: để máy tự tắt, không giữ sáng thêm lần nữa.
+        if (wakeLock?.isHeld != true) return
         nextRestCheckMs = 0L
         log.add("Không dùng DeX ${limit / 1000} giây: cho máy nghỉ. Bấm nút nguồn để dùng tiếp.")
         runCatching { wakeLock?.release() }
@@ -655,7 +662,10 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         if (before.cursorStyle != next.cursorStyle) {
             synchronized(cursorLock) { if (cursor != null) setPointerVisible(true, cursorScale) }
         }
-        if (before.restMinutes != next.restMinutes) nextRestCheckMs = 0L
+        if (before.restMinutes != next.restMinutes) {
+            nextRestCheckMs = 0L
+            if (next.restMinutes < 0) releaseWakeLock()
+        }
         if (before.keepCoverOn != next.keepCoverOn && phoneMonitor != null) setPhoneScreenOff(true)
         if (next.directPowerLevel == 0 && directPowerActive) stopDirectPower()
         val running = virtualDisplay != null || directOutputId > 0
