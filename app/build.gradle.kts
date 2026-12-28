@@ -17,7 +17,7 @@ android {
         targetSdk = 35
         // Tự động tăng versionCode mỗi lượt build GitHub Actions để Android luôn cho phép "Cập nhật" đè không cần gỡ app cũ!
         versionCode = 10 + ciRunNumber
-        versionName = "V2.19.3"
+        versionName = "V2.19.4"
 
         vectorDrawables {
             useSupportLibrary = true

@@ -1,7 +1,6 @@
 package com.flipafk.hub.ui.pixdesk
 
 import android.content.Intent
-import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +36,7 @@ import com.flipafk.hub.remote.RemoteControlActivity
 import com.flipafk.hub.ui.ai.DexLilyActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.chrelay.dexbpersonal2.core.ipc.CursorStyle
 import com.flipafk.hub.dex.DexDisplayTuning
@@ -249,21 +249,38 @@ private fun Detail(text: String?, palette: AppllamaPalette) {
 private fun ActionRow(icon: ImageVector, title: String, subtitle: String?, palette: AppllamaPalette, onClick: () -> Unit) =
     DesktopRow(icon, title, palette, onClick) { Detail(subtitle, palette) }
 
-/** Đang bật Tiết kiệm pin thì mở đúng chỗ để tắt, ngược lại mở cài đặt màn hình. */
+/** Chọn thời gian sáng màn hình ngay tại đây, kể cả khi trang của Samsung đang bị khóa. */
 @Composable
 private fun ScreenSleepRow(palette: AppllamaPalette) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var check by remember { mutableStateOf<ScreenSleepCheck?>(null) }
+    suspend fun refresh() {
+        check = withContext(Dispatchers.IO) { runCatching { ScreenSleepCheck.read(context) }.getOrNull() }
+    }
     LaunchedEffect(Unit) {
         while (true) {
-            check = withContext(Dispatchers.IO) { runCatching { ScreenSleepCheck.read(context) }.getOrNull() }
+            refresh()
             delay(SLEEP_CHECK_MS)
         }
     }
-    ActionRow(Icons.Outlined.LightMode, "Thời gian sáng màn hình", check?.summary() ?: "Đang kiểm tra…", palette) {
-        val screen = if (check?.powerSaving == true) Settings.ACTION_BATTERY_SAVER_SETTINGS else Settings.ACTION_DISPLAY_SETTINGS
-        runCatching { context.startActivity(Intent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            .onFailure { Toast.makeText(context, "Máy không mở được trang cài đặt này.", Toast.LENGTH_SHORT).show() }
+    val now = check
+    ChoiceRow(
+        Icons.Outlined.LightMode, "Thời gian sáng màn hình", now?.summary() ?: "Đang kiểm tra…",
+        ScreenSleepCheck.CHOICES.map { it to ScreenSleepCheck.timeoutLabel(it) }, now?.timeoutMs ?: 0L, palette,
+        shown = when {
+            now == null -> ""
+            now.chargingKeepsOn -> "Đang luôn sáng khi sạc"
+            else -> ScreenSleepCheck.timeoutLabel(now.timeoutMs)
+        }
+    ) { wanted ->
+        scope.launch {
+            val error = withContext(Dispatchers.IO) { ScreenSleepCheck.apply(context, wanted) }
+            refresh()
+            Toast.makeText(
+                context, error.ifBlank { "Màn hình sẽ tắt sau ${ScreenSleepCheck.timeoutLabel(wanted)} không chạm." }, Toast.LENGTH_LONG
+            ).show()
+        }
     }
 }
 
