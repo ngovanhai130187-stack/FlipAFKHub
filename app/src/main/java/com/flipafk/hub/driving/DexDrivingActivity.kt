@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTiling
+import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
 
 /**
  * Màn lái xe cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi và lệnh nói trên một màn hình, nút lớn, ít thao tác.
@@ -94,6 +95,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) notePlacing(intent)
         if (moveToDesktop(DexbEngineManager.get(applicationContext).uiState.value.desktopDisplayId)) return
         repository = AppRepository(applicationContext)
         repository.loadPixdeskSettings()
@@ -123,6 +125,20 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
             askedAtMs = 0L
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        notePlacing(intent)
+    }
+
+    private fun notePlacing(intent: Intent?) {
+        if (intent?.getBooleanExtra(ShellDesktopProtocol.EXTRA_PLACED_BY_DEX, false) == true) placedAtMs = SystemClock.elapsedRealtime()
+    }
+
+    /** Bộ điều khiển vừa mở màn này và đang đưa nó lên desktop; tự đóng lúc này là phá ngang việc đó. */
+    private val beingPlaced get() = placedAtMs >= 0 && SystemClock.elapsedRealtime() - placedAtMs < PLACING_MS
+    private var placedAtMs = -1L
 
     override fun onStart() {
         super.onStart()
@@ -159,7 +175,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     /** DeX đang chạy thì màn này chỉ chạy trên màn rời: đóng bản trên điện thoại rồi mở lại ở đó. */
     private fun moveToDesktop(desktopDisplayId: Int): Boolean {
-        if (isFinishing || !onPhone || !DexbRemote.isRunning) return false
+        if (isFinishing || beingPlaced || !onPhone || !DexbRemote.isRunning) return false
         if (!DexOnly.applies(AppRepository.settingsFlow.value.dexOnlyMode, desktopDisplayId, Display.DEFAULT_DISPLAY)) return false
         val app = applicationContext
         finishAndRemoveTask()
@@ -444,6 +460,7 @@ class DexDrivingActivity : ComponentActivity(), DexDrivingActions {
 
     private companion object {
         const val COVER_DISPLAY = 1
+        const val PLACING_MS = 12_000L
         const val INSTANT_REFUSAL_MS = 700L
         const val GEMINI = "com.google.android.apps.bard"
         const val GOOGLE_MAPS = "com.google.android.apps.maps"

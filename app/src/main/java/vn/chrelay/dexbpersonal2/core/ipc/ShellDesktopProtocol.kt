@@ -29,6 +29,9 @@ sealed interface ShellPresentOutcome {
  */
 @Keep
 object ShellDesktopProtocol {
+    /** Có trong lệnh mở khi bộ điều khiển đang đưa một màn của Pixdesk lên desktop. */
+    const val EXTRA_PLACED_BY_DEX = "com.flipafk.hub.extra.PLACED_BY_DEX"
+
 
     const val DEFAULT_SECONDARY_LAUNCHER =
         "com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher"

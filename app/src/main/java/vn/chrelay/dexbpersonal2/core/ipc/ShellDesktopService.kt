@@ -1374,6 +1374,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val wholeScreen = fullscreen && !fills
         if (wholeScreen) windowOrchestrator?.keepFullscreen(component.substringBefore('/'))
         val displayId = requireDesktopDisplay().displayId
+        val own = component.substringAfter('/')
+        val windows = windowOrchestrator?.takeIf { own in DesktopWindowOrchestrator.pixdeskScreens }
         fun start(windowingMode: String?) = launchShell(
             listOfNotNull(
                 "/system/bin/am", "start",
@@ -1382,28 +1384,36 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                 "-c", "android.intent.category.LAUNCHER",
                 "-f", "0x10200000",
                 windowingMode?.let { "--windowingMode" }, windowingMode,
-                "-n", component
+                "-n", component,
+                // Báo cho màn của Pixdesk biết bộ điều khiển đang đặt chỗ cho nó, đừng tự chuyển màn.
+                *(if (windows != null) arrayOf("--ez", ShellDesktopProtocol.EXTRA_PLACED_BY_DEX, "true") else emptyArray())
             ).toTypedArray()
         )
         val mode = if (wholeScreen) "1" else "5"
-        val own = component.substringAfter('/')
-        val windows = windowOrchestrator
-        if (windows == null || own !in DesktopWindowOrchestrator.pixdeskScreens) {
+        if (windows == null) {
             start(mode)
             return@remoteCommand true
         }
+        // Hai lần bấm liền nhau mà chạy cùng lúc thì lần sau đóng mất bản lần trước đang đặt dở.
+        synchronized(ownScreenLock) { placeOwnScreen(windows, own, mode, ::start) }
+        true
+    }
+
+    private val ownScreenLock = Any()
+
+    private fun placeOwnScreen(windows: DesktopWindowOrchestrator, own: String, mode: String, start: (String?) -> String) {
         // Mỗi màn này chỉ có một bản. Bản cũ còn trên điện thoại thì One UI kéo nó lên ngay tại đó thay vì mở trên desktop.
         windows.removeElsewhere(own)
         val first = runCatching { start(mode) }
-        if (first.isSuccess && windows.awaitOnDesktop(own, 4_000L)) return@remoteCommand true
+        if (first.isSuccess && windows.awaitOnDesktop(own, 4_000L, log::add)) return
         log.add("$own chưa lên desktop, thử lại: ${first.exceptionOrNull()?.let(::describe) ?: "mở nhầm màn"}")
         windows.removeElsewhere(own)
         start(null)
-        if (!windows.awaitOnDesktop(own, 4_000L)) {
+        if (!windows.awaitOnDesktop(own, 4_000L, log::add)) {
             windows.removeElsewhere(own)
-            throw IllegalStateException("One UI không mở được màn này trên DeX.")
+            log.add("$own không lên được desktop #${requireDesktopDisplay().displayId}.")
+            throw IllegalStateException("One UI không mở được màn này trên DeX. Hãy gửi nhật ký DeX để biết lý do.")
         }
-        true
     }
 
     @Synchronized

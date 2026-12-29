@@ -179,12 +179,36 @@ class DesktopWindowOrchestrator(
         }.onFailure { Log.w(TAG, "Cannot clear $className on other displays", it) }
     }
 
-    fun awaitOnDesktop(className: String, timeoutMs: Long): Boolean {
+    /** Chờ [className] nằm yên trên desktop. Bị đặt nhầm lên màn khác thì kéo chính cửa sổ đó về, không phải mở lại. */
+    fun awaitOnDesktop(className: String, timeoutMs: Long, log: (String) -> Unit): Boolean {
         val until = SystemClock.uptimeMillis() + timeoutMs
+        val watch = LandingWatch()
         while (true) {
-            if (tasksOf(className, displayId).any { taskDisplayField.getInt(it) == displayId }) return true
+            val tasks = tasksOf(className, Display.INVALID_DISPLAY)
+            val stray = tasks.firstOrNull { taskDisplayField.getInt(it) != displayId }
+            when (watch.onSeen(SystemClock.uptimeMillis(), tasks.any { taskDisplayField.getInt(it) == displayId }, stray != null)) {
+                LandingWatch.Step.LANDED -> return true
+                LandingWatch.Step.PULL -> stray?.let {
+                    log("$className nằm ở màn #${taskDisplayField.getInt(it)}, kéo về màn #$displayId.")
+                    pullHere(it.taskId, watch.pulls, log)
+                }
+                LandingWatch.Step.WAIT -> Unit
+            }
             if (SystemClock.uptimeMillis() >= until) return false
             SystemClock.sleep(100L)
+        }
+    }
+
+    /** Lần đầu dời thẳng cửa sổ; các lần sau nhờ danh sách đa nhiệm mở nó trên desktop. */
+    private fun pullHere(taskId: Int, attempt: Int, log: (String) -> Unit) {
+        runCatching {
+            if (attempt > 1) return@runCatching reopen(taskId, null)
+            Class.forName("android.app.IActivityTaskManager")
+                .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .invoke(atmService, taskId, displayId)
+        }.onFailure {
+            val cause = (it as? java.lang.reflect.InvocationTargetException)?.targetException ?: it
+            log("Không kéo được cửa sổ về desktop: ${cause.javaClass.simpleName}: ${cause.message.orEmpty()}")
         }
     }
 
