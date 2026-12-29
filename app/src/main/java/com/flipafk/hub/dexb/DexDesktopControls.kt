@@ -245,7 +245,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
         }
 
         /** Một lớp nổi bám mép [edge] của màn; [show] với service khác rỗng là vẽ được lên trên thanh tác vụ. */
-        private inner class Floater(private val root: View, private val edge: Int = Gravity.BOTTOM) {
+        private inner class Floater(private val root: View, private val edge: Int = Gravity.BOTTOM, private val touchable: Boolean = true) {
             private var manager: WindowManager? = null
             private var owner: FlipControlAccessibilityService? = null
             private var lp: WindowManager.LayoutParams? = null
@@ -273,6 +273,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                     gravity = edge or Gravity.START
                     this.x = x
                     this.y = y
+                    if (!touchable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                     if (service != null) type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
                 }
                 val target = if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) windows else runCatching {
@@ -456,9 +457,13 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
 
         fun arrange(count: Int) = command { DexbRemote.arrange(count) }
 
-        private fun command(block: () -> String) {
+        private fun command(done: () -> Unit = {}, block: () -> String) {
             scope.launch {
-                val message = withContext(Dispatchers.IO) { block() }
+                val message = try {
+                    withContext(Dispatchers.IO) { block() }
+                } finally {
+                    done()
+                }
                 if (message.isNotBlank()) say(message)
                 refreshSoon()
             }
@@ -533,6 +538,21 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                 gravity = Gravity.CENTER_VERTICAL
             }
             private val floater = Floater(root, Gravity.TOP)
+            /** Khung cửa sổ sẽ nằm vào khi thả chuột, đi theo thanh lúc kéo. */
+            private val frame = Floater(
+                View(ui).apply {
+                    background = GradientDrawable().apply {
+                        setColor(FRAME_FILL)
+                        setStroke(px(2), ACCENT)
+                    }
+                },
+                Gravity.TOP, touchable = false
+            )
+            /**
+             * Gỡ thanh khi chuột còn nằm trên đó thì Android gửi thêm tín hiệu "chuột rời đi"; không chặn thì thanh tự gắn lại
+             * và nằm mãi trên desktop dù cửa sổ đã đóng.
+             */
+            private var gone = false
             private var layer: FlipControlAccessibilityService? = null
             private var bar: DexWindowBarLayout.Bar? = null
             private var shown = true
@@ -551,6 +571,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             }
 
             private fun hover(inside: Boolean) {
+                if (gone) return
                 if (inside) reveal() else hideAfter(HIDE_MS)
             }
 
@@ -563,6 +584,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
 
             private fun hideAfter(delayMs: Long) {
                 hiding?.cancel()
+                if (gone) return
                 hiding = scope.launch {
                     delay(delayMs)
                     while (dragging) delay(HIDE_MS)
@@ -572,6 +594,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             }
 
             private fun draw() {
+                if (gone) return
                 val now = bar ?: return
                 val key = "$shown ${now.maximized} ${now.task.activity}"
                 if (key != drawn) {
@@ -645,14 +668,18 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             private var grabX = 0f
             private var grabY = 0f
             private var moved = false
+            private var grabs = 0
 
             private fun drag(view: View, event: MotionEvent): Boolean {
+                if (gone) return false
                 val now = bar ?: return false
                 val dx = (event.rawX - grabX).roundToInt()
                 val dy = (event.rawY - grabY).roundToInt()
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         hiding?.cancel()
+                        grabs++
+                        frame.detach()
                         grabX = event.rawX
                         grabY = event.rawY
                         moved = false
@@ -661,15 +688,23 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                     MotionEvent.ACTION_MOVE -> {
                         if (!moved && kotlin.math.abs(dx) + kotlin.math.abs(dy) < px(DRAG_SLOP_DP)) return true
                         moved = true
-                        floater.show(layer, now.box.left + dx, (now.box.top + dy).coerceAtLeast(0), now.box.width, px(BAR_H_DP))
+                        val target = targetOf(now, dx, dy)
+                        val barH = px(BAR_H_DP)
+                        floater.show(layer, target.left, target.top, target.width, barH)
+                        frame.show(layer, target.left, target.top + barH, target.width, (target.height - barH).coerceAtLeast(1))
                     }
                     MotionEvent.ACTION_UP -> {
-                        dragging = false
                         hideAfter(FIRST_SHOW_MS)
-                        if (moved) drop(now, dx, dy) else view.performClick()
+                        if (moved) {
+                            drop(now, dx, dy)
+                        } else {
+                            dragging = false
+                            view.performClick()
+                        }
                     }
                     MotionEvent.ACTION_CANCEL -> {
                         dragging = false
+                        frame.detach()
                         hideAfter(HIDE_MS)
                         refreshSoon()
                     }
@@ -677,15 +712,26 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                 return true
             }
 
+            private fun targetOf(now: DexWindowBarLayout.Bar, dx: Int, dy: Int) = DexWindowBarLayout.dragged(
+                now.task.bounds, now.maximized, grabX.roundToInt(), dx, dy, metrics.widthPixels, metrics.heightPixels, px(80)
+            )
+
+            /** Thanh và khung ở nguyên chỗ thả tới khi cửa sổ tới nơi, để không nhảy về chỗ cũ rồi mới sang. */
             private fun drop(now: DexWindowBarLayout.Bar, dx: Int, dy: Int) {
-                val target = DexWindowBarLayout.dragged(
-                    now.task.bounds, now.maximized, grabX.roundToInt(), dx, dy, metrics.widthPixels, metrics.heightPixels, px(80)
-                )
-                command { DexbRemote.moveWindow(now.task.taskId, target) }
+                val target = targetOf(now, dx, dy)
+                val grab = grabs
+                command(done = {
+                    if (grab == grabs) {
+                        dragging = false
+                        frame.detach()
+                    }
+                }) { DexbRemote.moveWindow(now.task.taskId, target) }
             }
 
             fun detach() {
+                gone = true
                 hiding?.cancel()
+                frame.detach()
                 floater.detach()
             }
         }
@@ -930,6 +976,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
         const val DRAG_SLOP_DP = 6
         const val DOCK_H_DP = 44
         const val DOCK_CHECK_MS = 5_000L
+        val FRAME_FILL = 0x332F6BFF
         val ACCENT = 0xFF2F6BFF.toInt()
         val PLATE = 0xF0252528.toInt()
         val INK = 0xFFF2F2F4.toInt()
