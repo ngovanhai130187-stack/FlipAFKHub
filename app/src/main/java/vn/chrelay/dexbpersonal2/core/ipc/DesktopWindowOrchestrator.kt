@@ -206,16 +206,33 @@ class DesktopWindowOrchestrator(
             val stray = tasks.firstOrNull { taskDisplayField.getInt(it) != displayId }
             when (watch.onSeen(SystemClock.uptimeMillis(), tasks.any { taskDisplayField.getInt(it) == displayId }, stray != null)) {
                 LandingWatch.Step.LANDED -> return true
+                LandingWatch.Step.GONE -> {
+                    log("$className đã lên desktop rồi được đóng.")
+                    return true
+                }
                 LandingWatch.Step.PULL -> stray?.let {
                     log("$className nằm ở màn #${taskDisplayField.getInt(it)}, kéo về màn #$displayId.")
                     pullHere(it.taskId, watch.pulls, log)
                 }
                 LandingWatch.Step.WAIT -> Unit
             }
-            if (SystemClock.uptimeMillis() >= until) return false
+            if (SystemClock.uptimeMillis() >= until) {
+                // Danh sách cửa sổ có lúc chập chờn: đã thấy trên desktop và không nằm ở màn nào khác thì coi là đã mở.
+                if (!watch.seen || stray != null) return false
+                log("$className đã lên desktop nhưng danh sách cửa sổ chưa ổn định.")
+                return true
+            }
             SystemClock.sleep(100L)
         }
     }
+
+    /** Các cửa sổ mới dùng nhất ở mọi màn, ghi vào nhật ký khi một màn không lên được desktop. */
+    fun recentTasks(): String = runCatching {
+        @Suppress("UNCHECKED_CAST")
+        (getTasksMethod.invoke(atmService, 8, false, false, Display.INVALID_DISPLAY) as List<ActivityManager.RunningTaskInfo>).joinToString("; ") {
+            "#${taskDisplayField.getInt(it)} ${it.baseActivity?.flattenToShortString()} > ${it.topActivity?.flattenToShortString()}"
+        }
+    }.getOrElse { it.toString() }
 
     /** Lần đầu dời thẳng cửa sổ; các lần sau nhờ danh sách đa nhiệm mở nó trên desktop. */
     private fun pullHere(taskId: Int, attempt: Int, log: (String) -> Unit) {
@@ -338,8 +355,8 @@ class DesktopWindowOrchestrator(
         )
     }
 
-    /** Chỗ đặt cửa sổ mới: chừa dải nút ở đáy cả khi thanh tác vụ tự ẩn, vì nút Lily và ba nút điều hướng vẫn nằm đó. */
-    private fun restArea(): PixelBox = metrics().let { DesktopTiling.work(it.widthPixels, it.heightPixels, dp(DesktopTiling.TASKBAR_DP)) }
+    /** Chỗ đặt cửa sổ mới: chừa thêm dải ở đầu, vì nút Lily AI và Lái xe nằm ở góc phải trên. */
+    private fun restArea(): PixelBox = workArea().copy(top = dp(DesktopTiling.DOCK_DP))
 
     private fun taskbarPx() = if (autoHideTaskbar) 0 else dp(DesktopTiling.TASKBAR_DP)
 
@@ -409,7 +426,7 @@ class DesktopWindowOrchestrator(
         fun px(dp: Int) = (dp * metrics.density).toInt()
         val cells = DesktopTiling.cells(
             metrics.widthPixels, metrics.heightPixels, tileCount,
-            taskbar = px(DesktopTiling.TASKBAR_DP), gap = px(6)
+            taskbar = taskbarPx(), gap = px(6)
         )
         // Ô đầu nằm trên cùng nên được đưa lên sau chót.
         val pairs = shown.zip(cells)

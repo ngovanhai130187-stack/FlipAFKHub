@@ -45,7 +45,7 @@ class PhonePanelPolicy(private val idleMs: Long = IDLE_MS) {
 }
 
 /** Thiết bị nhập của điện thoại cần theo dõi, đọc từ `getevent -pl`. */
-data class PhoneInputNode(val path: String, val touch: Boolean, val power: Boolean, val fold: Boolean) {
+data class PhoneInputNode(val path: String, val touch: Boolean, val power: Boolean, val fold: Boolean, val volume: Boolean = false) {
     companion object {
         fun parse(dump: String): List<PhoneInputNode> =
             dump.split(Regex("(?m)^add device \\d+: ")).drop(1).mapNotNull { block ->
@@ -54,8 +54,9 @@ data class PhoneInputNode(val path: String, val touch: Boolean, val power: Boole
                     path = path,
                     touch = "ABS_MT_POSITION_X" in block && "INPUT_PROP_DIRECT" in block,
                     power = Regex("\\bKEY_POWER\\b").containsMatchIn(block),
-                    fold = Regex("""(?m)^\s+SW\s+\(0005\)""").containsMatchIn(block)
-                ).takeIf { it.touch || it.power || it.fold }
+                    fold = Regex("""(?m)^\s+SW\s+\(0005\)""").containsMatchIn(block),
+                    volume = Regex("\\bKEY_VOLUME(UP|DOWN)\\b").containsMatchIn(block)
+                ).takeIf { it.touch || it.power || it.fold || it.volume }
             }
     }
 }

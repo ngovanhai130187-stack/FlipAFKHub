@@ -434,6 +434,10 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            windowsListener?.invoke()
+            return
+        }
         val pkgEarly = event.packageName?.toString().orEmpty()
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
@@ -3108,27 +3112,39 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
 
-    /** Đọc thanh tác vụ của màn rời [displayId]: khung của thanh và những gì đang nằm trên đó. */
-    private fun readTaskbar(displayId: Int): DexTaskbar? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    /** Thanh tác vụ của màn rời [displayId] có đang hiện cùng ba nút điều hướng hay không. */
+    private fun navShown(displayId: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val screen = DisplayMetrics()
-        val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return null
+        val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return false
         @Suppress("DEPRECATION")
         display.getRealMetrics(screen)
-        val read = TaskbarReader.read(windowsOnAllDisplays.get(displayId).orEmpty(), screen.widthPixels, screen.heightPixels, screen.density)
-        return read?.let { DexTaskbar(this, it.box, it.occupied, it.nav.values.toList()) }
+        return TaskbarReader.read(
+            windowsOnAllDisplays.get(displayId).orEmpty(), screen.widthPixels, screen.heightPixels, screen.density
+        )?.nav?.isNotEmpty() == true
     }
 
-    /** [service] là nơi vẽ được lên trên thanh tác vụ. */
-    class DexTaskbar(val service: FlipControlAccessibilityService, val box: PixelBox, val occupied: List<PixelBox>, val nav: List<PixelBox> = emptyList())
+    /** [listener] được gọi khi cửa sổ hệ thống hiện hoặc ẩn. Chỉ xin loại sự kiện này trong lúc cần, để đỡ tốn pin. */
+    fun watchWindows(listener: (() -> Unit)?) {
+        windowsListener = listener
+        runCatching {
+            serviceInfo = serviceInfo.apply {
+                val extra = AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                eventTypes = if (listener != null) eventTypes or extra else eventTypes and extra.inv()
+            }
+        }
+    }
+
+    @Volatile private var windowsListener: (() -> Unit)? = null
 
     companion object {
         private var instanceRef: WeakReference<FlipControlAccessibilityService>? = null
 
         val current: FlipControlAccessibilityService? get() = instanceRef?.get()
 
-        /** `null` khi chưa bật Trợ năng hoặc One UI không cho đọc thanh tác vụ. Không gọi trên Main Thread. */
-        fun taskbar(displayId: Int): DexTaskbar? = current?.let { service -> runCatching { service.readTaskbar(displayId) }.getOrNull() }
+        /** `false` cả khi chưa bật Trợ năng hoặc One UI không cho đọc thanh tác vụ. Không gọi trên Main Thread. */
+        fun navShown(displayId: Int): Boolean = current?.let { service -> runCatching { service.navShown(displayId) }.getOrNull() } == true
+
         private var dexDirectTextConsumerRef: WeakReference<DexVirtualKeyboardConsumer>? = null
 
         private val _floatingKeyboardActiveFlow = MutableStateFlow(false)

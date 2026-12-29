@@ -6,65 +6,80 @@ import android.os.Binder
 import android.os.IBinder
 import android.view.Display
 import androidx.annotation.Keep
-import java.lang.reflect.Method
 
 /**
- * Tắt/bật lại tấm nền màn hình tích hợp của điện thoại (màn trong + màn phụ gập Z Flip 5)
- * thông qua `IDisplayManager.setDisplayStateOverrideWithDisplayId` CHỈ KHI có màn hình ngoài
- * (`TYPE_EXTERNAL = 2` hoặc `TYPE_WIFI = 3`) đang hoạt động thực sự.
+ * Tắt/bật lại tấm nền của điện thoại (màn trong và màn ngoài) trong lúc màn rời vẫn chạy. Máy vẫn thức nên không khóa.
+ * Có hai đường: lệnh giữ trạng thái của Samsung, và lệnh nguồn màn hình có sẵn từ Android 15 khi đường đầu không ăn.
  */
 @Keep
+@SuppressLint("PrivateApi")
 class PhonePanelPowerController {
     private val heldTokens = LinkedHashMap<Int, IBinder>()
-    private var displayService: Any? = null
-    private var overrideMethod: Method? = null
+    private val forced = LinkedHashSet<Int>()
+    /** Màn ngoài đang làm bàn di chuột: chỉ tắt màn trong. */
+    private var keepCover = false
 
-    @SuppressLint("PrivateApi")
-    @Throws(Exception::class)
-    fun turnOff(displayManager: DisplayManager, externalDisplayId: Int, keepCover: Boolean = false) {
-        val extDisplay = displayManager.getDisplay(externalDisplayId) ?: return
-        val getType = Display::class.java.getMethod("getType")
-        val extType = getType.invoke(extDisplay) as Int
-        if (extType != 2 && extType != 3) throw IllegalStateException("Màn rời #$externalDisplayId không phải HDMI hoặc TV.")
-
-        if (overrideMethod == null) {
-            val smClass = Class.forName("android.os.ServiceManager")
-            val binder = smClass.getMethod("getService", String::class.java).invoke(null, "display") as IBinder
-            val idmClass = Class.forName("android.hardware.display.IDisplayManager")
-            val stubClass = Class.forName("${idmClass.name}\$Stub")
-            displayService = stubClass.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
-            overrideMethod = idmClass.getMethod(
-                "setDisplayStateOverrideWithDisplayId",
-                IBinder::class.java,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType
-            )
-        }
-
-        val allDisplays = displayManager.getDisplays("android.hardware.display.category.ALL_INCLUDING_DISABLED")
-        for (disp in allDisplays) {
-            val id = disp.displayId
-            val type = getType.invoke(disp) as Int
-            if (type == 1 && (!keepCover || id == Display.DEFAULT_DISPLAY) && !heldTokens.containsKey(id)) {
-                val token = Binder()
-                overrideMethod?.invoke(displayService, token, 1, id, 0) // Display.STATE_OFF = 1
-                heldTokens[id] = token
-            }
-        }
-        if (heldTokens.isEmpty()) {
-            throw IllegalStateException("Không tìm thấy tấm nền màn hình điện thoại.")
-        }
+    private val managerType by lazy { Class.forName("android.hardware.display.IDisplayManager") }
+    private val service: Any by lazy {
+        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "display") as IBinder
+        Class.forName("${managerType.name}\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)!!
+    }
+    private val int = Int::class.javaPrimitiveType
+    private val overrideMethod by lazy {
+        runCatching { managerType.getMethod("setDisplayStateOverrideWithDisplayId", IBinder::class.java, int, int, int) }.getOrNull()
     }
 
     @Throws(Exception::class)
-    fun release() {
-        val iter = heldTokens.entries.iterator()
-        while (iter.hasNext()) {
-            val entry = iter.next()
-            // Một màn trả lại lỗi không được giữ các màn còn lại ở trạng thái tắt.
-            runCatching { overrideMethod?.invoke(displayService, entry.value, 0, entry.key, 0) } // STATE_UNKNOWN = 0
-            iter.remove()
+    fun turnOff(displayManager: DisplayManager, externalDisplayId: Int, keepCover: Boolean) {
+        this.keepCover = keepCover
+        val extDisplay = displayManager.getDisplay(externalDisplayId) ?: throw IllegalStateException("Màn rời #$externalDisplayId không còn.")
+        val extType = typeOf(extDisplay)
+        if (extType != 2 && extType != 3) throw IllegalStateException("Màn rời #$externalDisplayId không phải HDMI hoặc TV.")
+        val panels = panels(displayManager)
+        if (panels.isEmpty()) throw IllegalStateException("Không tìm thấy tấm nền màn hình điện thoại.")
+        for (panel in panels) {
+            val id = panel.displayId
+            if (id in heldTokens) continue
+            val token = Binder()
+            val held = overrideMethod?.let { method -> runCatching { method.invoke(service, token, Display.STATE_OFF, id, 0) }.isSuccess } == true
+            if (held) heldTokens[id] = token else forceOff(id)
         }
+    }
+
+    /** Màn nào vẫn còn sáng thì tắt bằng đường thứ hai. Trả về các màn còn sáng trước khi thử. */
+    fun enforce(displayManager: DisplayManager): List<Int> =
+        panels(displayManager).filter { it.state != Display.STATE_OFF }.map { it.displayId }.onEach(::forceOff)
+
+    fun describe(displayManager: DisplayManager): String =
+        panels(displayManager).joinToString { "#${it.displayId}=${if (it.state == Display.STATE_OFF) "tắt" else "sáng(${it.state})"}" }
+
+    private fun panels(displayManager: DisplayManager): List<Display> =
+        displayManager.getDisplays("android.hardware.display.category.ALL_INCLUDING_DISABLED")
+            .filter { typeOf(it) == 1 && (!keepCover || it.displayId == Display.DEFAULT_DISPLAY) }
+
+    private fun typeOf(display: Display): Int = Display::class.java.getMethod("getType").invoke(display) as Int
+
+    private fun forceOff(id: Int) {
+        // Ghi lại trước khi gửi, để lúc bật màn luôn trả lại kể cả khi lệnh báo lỗi nửa chừng.
+        forced.add(id)
+        runCatching { requestPower(id, on = false) }
+    }
+
+    /** Android 15 nhận bật/tắt, từ Android 16 nhận trạng thái màn hình (0 là trả về như hệ thống muốn). */
+    private fun requestPower(id: Int, on: Boolean) {
+        val byState = runCatching { managerType.getMethod("requestDisplayPower", int, int) }.getOrNull()
+        if (byState != null) {
+            byState.invoke(service, id, if (on) Display.STATE_UNKNOWN else Display.STATE_OFF)
+            return
+        }
+        managerType.getMethod("requestDisplayPower", int, Boolean::class.javaPrimitiveType).invoke(service, id, on)
+    }
+
+    fun release() {
+        // Một màn trả lại lỗi không được giữ các màn còn lại ở trạng thái tắt.
+        for ((id, token) in heldTokens) runCatching { overrideMethod?.invoke(service, token, Display.STATE_UNKNOWN, id, 0) }
+        heldTokens.clear()
+        for (id in forced) runCatching { requestPower(id, on = true) }
+        forced.clear()
     }
 }

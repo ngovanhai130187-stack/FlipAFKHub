@@ -30,4 +30,14 @@ class LandingWatchTest {
         val steps = (0L..10_000L step 100L).map { watch.onSeen(it, onDesktop = false, elsewhere = true) }
         assertEquals(3, steps.count { it == Step.PULL })
     }
+
+    @Test
+    fun closedByUserIsNotAFailure() {
+        val watch = LandingWatch()
+        assertEquals(Step.WAIT, watch.onSeen(0, onDesktop = true, elsewhere = false))
+        assertEquals(Step.WAIT, watch.onSeen(1_000, onDesktop = false, elsewhere = false))
+        assertEquals(Step.GONE, watch.onSeen(1_300, onDesktop = false, elsewhere = false))
+        // Chưa từng thấy thì vẫn chờ, không coi là đã đóng.
+        assertEquals(Step.WAIT, LandingWatch().onSeen(5_000, onDesktop = false, elsewhere = false))
+    }
 }

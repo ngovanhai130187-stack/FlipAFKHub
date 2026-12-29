@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
  *
  * Nút của One UI luôn gửi lệnh về màn điện thoại. Lớp này đặt một cửa sổ trong suốt đúng lên từng nút, nên nhìn vẫn là
  * nút gốc nhưng bấm thì desktop nhận. Chạy trong tiến trình UID 2000 vì ứng dụng thường không vẽ được lên thanh tác vụ.
- * Máy nào không cho thì [cover] trả về `null` và Pixdesk dùng cụm nút riêng.
+ * Máy nào không cho thì [cover] trả về `null` và nút gốc giữ nguyên cách chạy mặc định của One UI.
  */
 @SuppressLint("PrivateApi", "SoonBlockedPrivateApi", "ClickableViewAccessibility")
 class NavKeyCatcher(
@@ -70,6 +70,8 @@ class NavKeyCatcher(
     private var lastSearchMs = 0L
     private var found: Map<NavButton, PixelBox> = emptyMap()
     private var foundSize = 0 to 0
+    /** Lớp cửa sổ đã thử là nhận được chuột: lần sau đặt lại ngay, không phải tìm nữa. */
+    @Volatile private var provenType = 0
     private var manager: WindowManager? = null
     private val views = ArrayList<View>()
 
@@ -97,11 +99,27 @@ class NavKeyCatcher(
             found = emptyMap()
             attempts = 0
             lastSearchMs = 0L
+            provenType = 0
             active = null
             handler.post(::removeViews)
         }
         active?.let { return it }
         if (searching) return null
+        if (provenType != 0 && found.isNotEmpty()) {
+            val type = provenType
+            val box = around(found)
+            active = box
+            handler.post {
+                if (active !== box) return@post
+                runCatching { addViews(type) }.onFailure {
+                    log("Không đặt lại được vùng bấm trên ba nút của One UI: ${it.message}")
+                    removeViews()
+                    provenType = 0
+                    active = null
+                }
+            }
+            return box
+        }
         val now = SystemClock.uptimeMillis()
         if (found.isEmpty() && (attempts >= MAX_ATTEMPTS || lastSearchMs > 0 && now - lastSearchMs < SEARCH_GAP_MS)) return null
         searching = true
@@ -134,6 +152,12 @@ class NavKeyCatcher(
             attempts++
             found = readButtons(metrics)
             if (found.isEmpty()) {
+                // Thanh tự ẩn vừa rút xuống trong lúc tìm: không tính là một lần hỏng.
+                if (!wanted) {
+                    attempts--
+                    lastSearchMs = 0L
+                    return
+                }
                 log("Chưa thấy ba nút điều hướng của One UI trên desktop (lần $attempts).")
                 return
             }
@@ -143,26 +167,32 @@ class NavKeyCatcher(
             val added = onThread { addViews(type) }
             if (added.isSuccess && receivesPointer()) {
                 synchronized(this) {
+                    provenType = type
                     // Trong lúc đang thử, desktop có thể đã đóng hoặc chuyển sang toàn màn hình.
                     if (closed || !wanted) {
                         handler.post(::removeViews)
                         return
                     }
-                    active = PixelBox(
-                        found.values.minOf { it.left }, found.values.minOf { it.top },
-                        found.values.maxOf { it.right }, found.values.maxOf { it.bottom }
-                    )
+                    active = around(found)
                 }
                 log("Ba nút điều hướng của One UI đã nối vào desktop (lớp $type): ${found.keys}.")
                 return
             }
             added.exceptionOrNull()?.let { log("Lớp $type không dùng được cho ba nút: ${it.message}") }
             onThread { removeViews() }
+            if (!wanted) {
+                lastSearchMs = 0L
+                return
+            }
         }
         attempts = MAX_ATTEMPTS
         found = emptyMap()
-        log("One UI không cho đặt vùng bấm lên thanh tác vụ; dùng cụm nút của Pixdesk.")
+        log("One UI không cho đặt vùng bấm lên thanh tác vụ; ba nút giữ cách chạy mặc định.")
     }
+
+    private fun around(boxes: Map<NavButton, PixelBox>) = PixelBox(
+        boxes.values.minOf { it.left }, boxes.values.minOf { it.top }, boxes.values.maxOf { it.right }, boxes.values.maxOf { it.bottom }
+    )
 
     private fun <T> onThread(block: () -> T): Result<T> {
         val done = CountDownLatch(1)

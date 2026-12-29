@@ -43,7 +43,7 @@ class PhonePanelPolicyTest {
         val nodes = PhoneInputNode.parse(DUMP)
         assertEquals(
             listOf(
-                PhoneInputNode("/dev/input/event0", touch = false, power = true, fold = false),
+                PhoneInputNode("/dev/input/event0", touch = false, power = true, fold = false, volume = true),
                 PhoneInputNode("/dev/input/event3", touch = false, power = false, fold = true),
                 PhoneInputNode("/dev/input/event5", touch = true, power = false, fold = false)
             ),

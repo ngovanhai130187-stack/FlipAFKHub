@@ -363,9 +363,9 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
         desk = state()
         log.add("Desk trên màn #$displayId: $desk")
-        // Bản One UI mới ghi thông tin này theo cách khác: chép lại vài dòng để biết đường đọc.
+        // Bản One UI mới ghi thông tin này theo cách khác: chép lại vài dòng ngắn để biết đường đọc.
         if (desk.deskId < 0) runCatching { execute(arrayOf("/system/bin/wm", "shell", "dump")).second }.getOrDefault("").lines()
-            .filter { "desk" in it.lowercase() }.take(14).takeIf { it.isNotEmpty() }?.let { log.add(it.joinToString("\n")) }
+            .filter { "deskId" in it || "Desk #" in it || "activeDesk" in it }.map { it.trim().take(160) }.take(8).takeIf { it.isNotEmpty() }?.let { log.add(it.joinToString("\n")) }
     }
 
     /** Việc sau khi desktop đã lên. Lỗi ở đây không làm mất desktop nên chỉ ghi nhật ký. */
@@ -387,7 +387,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     /** Theo cài đặt điện thoại thì không giữ gì cả: Android tự tắt màn đúng giờ và tự chờ khi ứng dụng đang phát phim. */
     private fun holdAwake() {
-        if (options.restMinutes < 0) return releaseWakeLock()
+        // Đang tắt màn điện thoại thì phải giữ máy thức, nếu không hết giờ sáng màn hình là máy khóa và DeX mất hình.
+        if (options.restMinutes < 0 && phoneMonitor == null) return releaseWakeLock()
         if (wakeLock?.isHeld == true) return
         @Suppress("DEPRECATION")
         wakeLock = shellContext.getSystemService(PowerManager::class.java)
@@ -411,13 +412,13 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             releaseWakeLock()
             return
         }
-        if (options.restMinutes < 0) {
+        if (options.restMinutes < 0 && phoneMonitor == null) {
             releaseWakeLock()
             return
         }
         val now = SystemClock.uptimeMillis()
         if (!isAwake) return
-        val limit = SessionRest.limitMs(options.restMinutes)
+        val limit = SessionRest.limitMs(if (options.restMinutes < 0) FORGOTTEN_MINUTES else options.restMinutes)
         if (limit == null) {
             holdAwake()
             return
@@ -1153,12 +1154,20 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             onTick = { onPanelTick(outputId) },
             onLost = ::stopPhoneMonitor
         )
-        synchronized(panelLock) { panelPolicy.start(SystemClock.elapsedRealtime()) }
+        synchronized(panelLock) {
+            panelPolicy.start(SystemClock.elapsedRealtime())
+            panelOffCount = 0
+            panelReported = false
+            panelWatchedAtMs = SystemClock.elapsedRealtime()
+            phoneEvents.clear()
+        }
         if (!monitor.start()) {
             log.add("Không nghe được nút nguồn nên không tắt màn điện thoại.")
             return "Bản One UI này không cho Pixdesk nghe nút nguồn, nên màn điện thoại được giữ sáng để bạn không bị kẹt."
         }
         phoneMonitor = monitor
+        runCatching { holdAwake() }.onFailure { log.add("Không giữ được máy thức khi tắt màn: ${describe(it)}") }
+        log.add("Tự tắt màn điện thoại: đang chờ ${PhonePanelPolicy.IDLE_MS / 1000} giây không chạm (${nodes.count { it.touch }} tấm cảm ứng).")
         return ""
     }
 
@@ -1177,8 +1186,37 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             stopPhoneMonitor()
             return
         }
-        if (phoneMonitor == null || panelPolicy.onTick(SystemClock.elapsedRealtime()) != PhonePanelPolicy.Action.TURN_OFF) return
+        if (phoneMonitor == null) return
+        val now = SystemClock.elapsedRealtime()
+        if (panelPolicy.panelOff) {
+            checkPanelOff(now)
+            return
+        }
+        if (panelOffCount == 0 && !panelReported && now - panelWatchedAtMs > PANEL_REPORT_MS) {
+            panelReported = true
+            log.add("Sau ${PANEL_REPORT_MS / 1000} giây màn điện thoại chưa tắt lần nào; điện thoại báo: ${phoneEvents.ifEmpty { "không có thao tác" }}.")
+        }
+        if (panelPolicy.onTick(now) != PhonePanelPolicy.Action.TURN_OFF) return
         turnPanelOff(outputId)
+    }
+
+    private var panelOffCount = 0
+    private var panelReported = false
+    private var panelWatchedAtMs = 0L
+    private var nextPanelCheckMs = 0L
+    private var panelChecks = 0
+    private val phoneEvents = java.util.TreeMap<PhoneActivityMonitor.Kind, Int>()
+
+    /** Lệnh tắt có thể được nhận mà màn vẫn sáng, hoặc hệ thống bật lại giữa chừng: nhìn lại rồi tắt bằng đường khác. */
+    private fun checkPanelOff(now: Long) {
+        if (now < nextPanelCheckMs) return
+        val displays = shellContext.getSystemService(DisplayManager::class.java)
+        val lit = runCatching { phonePanel.enforce(displays) }.getOrDefault(emptyList())
+        panelChecks++
+        nextPanelCheckMs = now + if (panelChecks < 3) 1_000L else PANEL_CHECK_MS
+        // Chỉ ghi vài lần đầu cho nhật ký khỏi đầy.
+        if (panelOffCount > 2 || panelChecks > 2) return
+        log.add("Màn điện thoại sau khi tắt: ${phonePanel.describe(displays)}${if (lit.isEmpty()) "" else "; đã tắt thêm bằng cách thứ hai: $lit"}.")
     }
 
     private fun turnPanelOff(outputId: Int) {
@@ -1191,11 +1229,20 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             runCatching { phonePanel.release() }
             panelPolicy.onTurnOffFailed(SystemClock.elapsedRealtime())
             if (failure != null) log.add("Không tắt được màn điện thoại: ${describe(failure)}")
+            else if (!panelReported) {
+                panelReported = true
+                log.add("Điện thoại đang khóa nên chưa tắt màn.")
+            }
+            return
         }
+        panelOffCount++
+        panelChecks = 0
+        nextPanelCheckMs = SystemClock.elapsedRealtime() + 700L
     }
 
     private fun onPhoneActivity(kind: PhoneActivityMonitor.Kind, outputId: Int) {
         val woke = synchronized(panelLock) {
+            phoneEvents[kind] = (phoneEvents[kind] ?: 0) + 1
             val turnOn = panelPolicy.onActivity(
                 SystemClock.elapsedRealtime(), touch = kind == PhoneActivityMonitor.Kind.TOUCH
             ) == PhonePanelPolicy.Action.TURN_ON
@@ -1459,6 +1506,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val first = runCatching { start(mode) }
         if (first.isSuccess && windows.awaitOnDesktop(own, 4_000L, log::add)) return
         log.add("$own chưa lên desktop, thử lại: ${first.exceptionOrNull()?.let(::describe) ?: "mở nhầm màn"}")
+        log.add("Cửa sổ lúc đó: ${windows.recentTasks()}")
         windows.removeElsewhere(own)
         start(null)
         if (!windows.awaitOnDesktop(own, 4_000L, log::add)) {
@@ -1489,6 +1537,10 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         private const val TAG = "Dexb2ShellService"
         /** Binder chỉ chở được dưới 1 MB; các nơi gọi vốn cũng chỉ đọc 32 KB đầu. */
         private const val EXEC_OUTPUT_LIMIT = 32 * 1024
+        /** Tắt màn điện thoại mà không ai dùng thiết bị nào lâu chừng này thì vẫn cho máy nghỉ. */
+        private const val FORGOTTEN_MINUTES = 30
+        private const val PANEL_REPORT_MS = 60_000L
+        private const val PANEL_CHECK_MS = 5_000L
         private const val POWER_SETTLE_MS = 600L
         private const val REST_TICK_S = 15L
         private const val REST_CHECK_MAX_MS = 60_000L

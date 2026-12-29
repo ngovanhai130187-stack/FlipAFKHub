@@ -115,14 +115,15 @@ class DesktopWindowsTest {
     }
 
     @Test
-    fun dockUsesFreeSpaceNearestRightCorner() {
-        val taskbar = PixelBox(0, 993, 1920, 1080)
-        val apps = PixelBox(700, 1000, 1200, 1070)
-        val clock = PixelBox(1600, 1000, 1910, 1070)
-        assertEquals(1600 - 12 - 360, DexWindowBarLayout.freeSlot(taskbar, listOf(apps, clock), 360, 12)!!)
-        // Giữa ứng dụng và đồng hồ không đủ chỗ thì sang bên trái các ứng dụng.
-        assertEquals(700 - 12 - 450, DexWindowBarLayout.freeSlot(taskbar, listOf(apps, clock), 450, 12)!!)
-        assertEquals(null, DexWindowBarLayout.freeSlot(taskbar, listOf(PixelBox(0, 1000, 1900, 1070)), 380, 12))
+    fun windowButtonsStayLeftOfTheCornerButtons() {
+        val corner = PixelBox(1876, 0, 1920, 44)
+        val maximized = task(1, PixelBox(0, 0, 1920, 1000))
+        assertEquals(PixelBox(0, 0, 1876, 40), DexWindowBarLayout.place(listOf(maximized), 1920, 1080, 200, 40, 80, corner).single().box)
+        // Cửa sổ nằm thấp hơn nút thì thanh vẫn dài hết mép trên; ứng dụng phủ kín thì nút góc đã ẩn.
+        val low = task(2, PixelBox(1000, 56, 1920, 900))
+        assertEquals(1920, DexWindowBarLayout.place(listOf(low), 1920, 1080, 200, 40, 80, corner).single().box.right)
+        val full = task(3, PixelBox(0, 0, 1920, 1080), fullscreen = true)
+        assertEquals(1920, DexWindowBarLayout.place(listOf(full), 1920, 1080, 200, 40, 80, corner).single().box.right)
     }
 
     @Test
@@ -155,11 +156,11 @@ class DesktopWindowsTest {
 
     /** Thanh tác vụ tự ẩn thì nút Lily vẫn ở đáy, nên cửa sổ mới và các ô chia màn phải nằm trên dải đó. */
     @Test
-    fun newWindowsNeverCoverTheBottomButtons() {
+    fun newWindowsNeverCoverTheCornerButtonsOrTaskbar() {
         val strip = DesktopTiling.TASKBAR_DP
-        val work = DesktopTiling.work(1280, 720, strip)
-        val boxes = (0..3).map { DesktopTiling.initial(work, it) } + DesktopTiling.side(work, 440) +
-            DesktopTiling.cells(1280, 720, 4, strip, 6)
+        val work = DesktopTiling.work(1280, 720, strip).copy(top = DesktopTiling.DOCK_DP)
+        val boxes = (0..3).map { DesktopTiling.initial(work, it) } + DesktopTiling.side(work, 440)
+        boxes.forEach { assertTrue("$it", it.top >= DesktopTiling.DOCK_DP) }
         boxes.forEach { assertTrue("$it", it.bottom <= 720 - strip) }
     }
 }

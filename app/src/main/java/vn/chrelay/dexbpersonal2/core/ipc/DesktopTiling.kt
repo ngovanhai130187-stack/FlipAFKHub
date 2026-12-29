@@ -18,6 +18,9 @@ object DesktopTiling {
     /** Chiều cao thanh tác vụ của One UI Desktop, tính bằng dp. Hai phía cùng dùng nên phải khớp nhau. */
     const val TASKBAR_DP = 56
 
+    /** Dải ở đầu desktop dành cho nút Lily AI và Lái xe, tính bằng dp. */
+    const val DOCK_DP = 56
+
     /** Vùng đặt cửa sổ: chừa [taskbar] ở đáy. Nút cửa sổ nằm trong cửa sổ nên không chừa ở đầu. */
     fun work(width: Int, height: Int, taskbar: Int) = PixelBox(0, 0, width, height - taskbar)
 

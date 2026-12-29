@@ -14,9 +14,10 @@ object DexWindowBarLayout {
 
     /**
      * [tasks] có cửa sổ trên cùng đứng trước, [taskbar] là chiều cao thanh tác vụ (0 khi tự ẩn).
+     * [corner] là chỗ nút Lily AI và Lái xe ở góc phải trên; thanh của cửa sổ thường và cửa sổ phóng to tránh nó.
      * Mép trên bị cửa sổ khác che một phần thì thanh chỉ nằm ở đoạn còn thấy; còn hẹp hơn [barW] thì không có.
      */
-    fun place(tasks: List<DesktopTask>, screenW: Int, screenH: Int, barW: Int, barH: Int, taskbar: Int): List<Bar> {
+    fun place(tasks: List<DesktopTask>, screenW: Int, screenH: Int, barW: Int, barH: Int, taskbar: Int, corner: PixelBox? = null): List<Bar> {
         val bars = ArrayList<Bar>()
         val above = ArrayList<PixelBox>()
         for (task in tasks) {
@@ -27,7 +28,7 @@ object DexWindowBarLayout {
             val edge = if (covers) PixelBox(0, 0, screenW, barH) else PixelBox(
                 window.left.coerceAtLeast(0), y, window.right.coerceAtMost(screenW), y + barH
             )
-            val box = widestFree(edge, above + bars.map { it.box })
+            val box = widestFree(edge, above + bars.map { it.box } + listOfNotNull(corner.takeIf { !covers }))
             if (box != null && box.width >= barW) bars.add(
                 Bar(task, box, covers, covers || DesktopTiling.isMaximized(window, screenW, screenH, taskbar))
             )
@@ -63,18 +64,5 @@ object DexWindowBarLayout {
         val left = (grabX + dx - held.toInt()).coerceIn(keep - width, screenW - keep)
         val top = (from.top + dy).coerceIn(0, screenH - keep)
         return PixelBox(left, top, left + width, top + height)
-    }
-
-    /**
-     * Mép trái của khoảng trống gần góc phải nhất trên thanh tác vụ mà đặt vừa [width]; `null` khi không còn chỗ.
-     * [occupied] là các biểu tượng và đồng hồ đang nằm trên thanh.
-     */
-    fun freeSlot(taskbar: PixelBox, occupied: List<PixelBox>, width: Int, gap: Int): Int? {
-        var right = taskbar.right
-        for (item in occupied.filter { it.overlaps(taskbar) }.sortedByDescending { it.right }) {
-            if (right - item.right >= width + gap * 2) break
-            right = minOf(right, item.left)
-        }
-        return (right - gap - width).takeIf { it >= taskbar.left + gap }
     }
 }

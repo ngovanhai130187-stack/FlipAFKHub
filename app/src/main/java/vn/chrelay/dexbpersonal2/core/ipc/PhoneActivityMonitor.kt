@@ -21,7 +21,7 @@ class PhoneActivityMonitor(
     /** Không nghe được nữa: phải để màn sáng. */
     private val onLost: () -> Unit
 ) {
-    enum class Kind { TOUCH, POWER, FOLD }
+    enum class Kind { TOUCH, POWER, FOLD, VOLUME }
 
     private class Source(val node: PhoneInputNode, val fd: FileDescriptor)
 
@@ -100,7 +100,10 @@ class PhoneActivityMonitor(
                 val value = buffer.getInt(offset + TIME_BYTES + 4)
                 when {
                     type == EV_KEY && code == KEY_POWER && value == 1 -> kinds.add(Kind.POWER)
-                    type == EV_ABS && source.node.touch -> kinds.add(Kind.TOUCH)
+                    type == EV_KEY && (code == KEY_VOLUME_UP || code == KEY_VOLUME_DOWN) && value == 1 -> kinds.add(Kind.VOLUME)
+                    // Tấm cảm ứng của Samsung vẫn gửi số đo nhiễu khi không ai chạm; chỉ vị trí ngón tay mới tính.
+                    type == EV_ABS && source.node.touch &&
+                        (code == ABS_MT_POSITION_X || code == ABS_MT_POSITION_Y || code == ABS_MT_TRACKING_ID && value >= 0) -> kinds.add(Kind.TOUCH)
                     type == EV_SW && source.node.fold -> kinds.add(Kind.FOLD)
                 }
             }
@@ -118,6 +121,11 @@ class PhoneActivityMonitor(
         const val EV_ABS = 3
         const val EV_SW = 5
         const val KEY_POWER = 116
+        const val KEY_VOLUME_DOWN = 114
+        const val KEY_VOLUME_UP = 115
+        const val ABS_MT_POSITION_X = 0x35
+        const val ABS_MT_POSITION_Y = 0x36
+        const val ABS_MT_TRACKING_ID = 0x39
         /** `struct input_event`: thời gian dài 16 byte trên tiến trình 64-bit, 8 byte trên 32-bit. */
         val TIME_BYTES = if (android.os.Process.is64Bit()) 16 else 8
         val EVENT_BYTES = TIME_BYTES + 8

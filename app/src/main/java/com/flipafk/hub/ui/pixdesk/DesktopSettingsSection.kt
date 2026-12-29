@@ -103,7 +103,7 @@ fun DesktopSettingsSection(
         RowLine(palette)
         ToggleRow(
             Icons.Outlined.OpenInFull, "Nút trên cửa sổ",
-            "Đưa chuột sát mép trên cửa sổ để hiện thanh kéo và nút xanh, vàng, đỏ; Lily AI, Lái xe ở góc phải dưới; Quay lại, Home, đa nhiệm ở góc trái dưới", settings.dexWindowControls, palette
+            "Đưa chuột sát mép trên cửa sổ để hiện thanh kéo và nút xanh, vàng, đỏ; Lily AI, Lái xe ở góc phải trên. Quay lại, Home, đa nhiệm dùng nút có sẵn của One UI", settings.dexWindowControls, palette
         ) { onUpdateSettings(settings.copy(dexWindowControls = it)) }
         RowLine(palette)
         ToggleRow(
@@ -138,7 +138,7 @@ fun DesktopSettingsSection(
         RowLine(palette)
         ToggleRow(
             Icons.Outlined.MobileOff, "Tắt màn điện thoại khi dùng desktop",
-            "Tắt sau 8 giây không chạm. Chạm, gập máy hoặc bấm nút nguồn để sáng lại", dex.phoneScreenOffEnabled, palette
+            "Tắt sau 8 giây không chạm mà không khóa máy, DeX vẫn chạy. Chạm, gập máy, bấm nút nguồn hoặc âm lượng để sáng lại", dex.phoneScreenOffEnabled, palette
         ) { engine.setPhoneScreenOff(it) }
         RowLine(palette)
         ChoiceRow(
