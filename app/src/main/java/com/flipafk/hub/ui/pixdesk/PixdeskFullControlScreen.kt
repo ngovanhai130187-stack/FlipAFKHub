@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +53,7 @@ import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.withTheme
+import com.flipafk.hub.log.PixdeskLogActivity
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.widget.DexWidgetProvider
 import com.flipafk.hub.widget.PanelWidgetProvider
@@ -94,6 +96,7 @@ fun PixdeskFullControlScreen(
     onShutdownPixdeskCompletely: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val palette = AppllamaTheme.paletteFor(settings)
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val goBack = { if (page != null) page = null else onBack() }
@@ -135,6 +138,8 @@ fun PixdeskFullControlScreen(
                                         if (index > 0) PixDivider(palette)
                                         SettingsPageRow(entry, palette) { page = entry }
                                     }
+                                    PixDivider(palette)
+                                    PixNavRow(Icons.AutoMirrored.Outlined.ReceiptLong, "Nhật ký hoạt động", null, palette) { PixdeskLogActivity.open(context) }
                                 }
                                 DesktopSettingsSection(settings, displayProfile, palette, onUpdateSettings, onOpenAirMouse, onOpenTvCast)
                             }

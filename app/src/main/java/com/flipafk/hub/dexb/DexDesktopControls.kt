@@ -34,6 +34,7 @@ import androidx.core.content.ContextCompat
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.dex.DexWallpaperActivity
 import com.flipafk.hub.driving.DexDrivingActivity
+import com.flipafk.hub.log.PixdeskLogActivity
 import com.flipafk.hub.remote.RemoteControlActivity
 import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.ui.ai.DexLilyActivity
@@ -397,6 +398,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                 DexDrivingActivity::class.java.name -> "Lái xe"
                 DexLilyActivity::class.java.name -> "Lily AI"
                 RemoteControlActivity::class.java.name -> "Điều khiển TV"
+                PixdeskLogActivity::class.java.name -> "Nhật ký"
                 else -> names.getOrPut(task.packageName) {
                     runCatching {
                         val apps = context.packageManager
@@ -726,6 +728,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                     }
                     panel.addView(row("Điều khiển TV, máy lạnh") { launch(RemoteControlActivity::class.java, fullscreen = false) }, wide())
                     panel.addView(row("Đổi hình nền desktop") { launch(DexWallpaperActivity::class.java, fullscreen = false) }, wide())
+                    panel.addView(row("Nhật ký Pixdesk") { launch(PixdeskLogActivity::class.java, fullscreen = false) }, wide())
                     val split = LinearLayout(ui).apply { orientation = LinearLayout.HORIZONTAL }
                     split.addView(TextView(ui).apply { text = "Chia"; setTextColor(INK); textSize = 14f; gravity = Gravity.CENTER_VERTICAL; setPadding(px(10), 0, 0, 0) }, cell())
                     (2..DesktopTiling.MAX_WINDOWS).forEach { count ->

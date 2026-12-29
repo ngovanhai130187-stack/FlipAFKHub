@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,10 +34,14 @@ import com.flipafk.hub.data.AppUpdateInfo
 import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.log.AppJournal
+import com.flipafk.hub.log.PixdeskLogActivity
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.remote.RemoteControlActivity
+
+private const val DAY_MS = 24 * 60 * 60_000L
 
 /**
  * Trang chủ Pixdesk: trạng thái, các tính năng chính và nút nhanh, vừa trong một màn hình. Cài đặt nằm ở trang riêng.
@@ -72,6 +77,11 @@ fun PixdeskHomeWorkspaceScreen(
     val coverAppCount = if (settings.coverAllowedPackages.isEmpty()) totalInstalledApps else settings.coverAllowedPackages.size
     val dexEngine = remember(context) { DexbEngineManager.get(context) }
     val dexUi by dexEngine.uiState.collectAsState()
+    val events by remember(context) { AppJournal.events(context.applicationContext) }.collectAsState(emptyList())
+    val logStatus = remember(events) {
+        val errors = AppJournal.errorsSince(events, System.currentTimeMillis() - DAY_MS)
+        if (errors > 0) "$errors lỗi trong 24 giờ" else "Không có lỗi"
+    }
     val canToggleDex = dexUi.isConnected && dexUi.selectedDisplayId > 0
     val toggleDex = {
         val showResult: (String) -> Unit = { msg ->
@@ -113,7 +123,8 @@ fun PixdeskHomeWorkspaceScreen(
                 ),
                 PixHomeFeature(Icons.Outlined.DirectionsCar, "Lái xe", "", onOpenDrivingMode),
                 PixHomeFeature(Icons.Outlined.AutoAwesome, "Lily AI", "", onOpenLilyAi),
-                PixHomeFeature(Icons.Outlined.SettingsRemote, "Điều khiển", "TV, máy lạnh") { RemoteControlActivity.open(context) }
+                PixHomeFeature(Icons.Outlined.SettingsRemote, "Điều khiển", "TV, máy lạnh") { RemoteControlActivity.open(context) },
+                PixHomeFeature(Icons.AutoMirrored.Outlined.ReceiptLong, "Nhật ký", logStatus) { PixdeskLogActivity.open(context) }
             ),
             notice = notice,
             pinnedApps = pinnedApps,
@@ -308,6 +319,15 @@ fun PixdeskHomeWorkspaceScreen(
                     palette = palette,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { RemoteControlActivity.open(context) }
+                )
+                PixFeatureTile(
+                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                    title = "Nhật ký hoạt động",
+                    slot = 0,
+                    subtitle = logStatus,
+                    palette = palette,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { PixdeskLogActivity.open(context) }
                 )
             }
         }

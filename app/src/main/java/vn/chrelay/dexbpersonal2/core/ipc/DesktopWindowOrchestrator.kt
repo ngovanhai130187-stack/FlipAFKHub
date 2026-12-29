@@ -654,7 +654,9 @@ class DesktopWindowOrchestrator(
         private const val PIXDESK_DESKTOP_CLASS = "com.flipafk.hub.dex.DexDesktopActivity"
         private val systemPackages = setOf("com.sec.android.app.launcher", "com.android.systemui", "android")
         /** Lily và điều khiển TV mở sát mép phải, ngay trên nút của chúng. */
-        private val sidePanels = setOf("com.flipafk.hub.ui.ai.DexLilyActivity", "com.flipafk.hub.remote.RemoteControlActivity")
+        private val sidePanels = setOf(
+            "com.flipafk.hub.ui.ai.DexLilyActivity", "com.flipafk.hub.remote.RemoteControlActivity", "com.flipafk.hub.log.PixdeskLogActivity"
+        )
         /** Phủ hết chỗ trên thanh tác vụ. Vẫn là cửa sổ, để ứng dụng mở từ đó hiện lên trên thay vì làm nó biến mất. */
         val filledScreens = setOf("com.flipafk.hub.driving.DexDrivingActivity")
         /** Các màn của Pixdesk chỉ có một bản, khi DeX chạy phải nằm trên desktop. */

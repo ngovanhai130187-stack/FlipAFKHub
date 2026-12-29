@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.flipafk.hub.log.AppJournal
 import vn.chrelay.dexbpersonal2.core.database.DiagnosticEventDao
 import vn.chrelay.dexbpersonal2.core.database.DiagnosticEventEntity
 import vn.chrelay.dexbpersonal2.core.database.SessionLogDao
@@ -89,7 +90,7 @@ class SystemMonitorRepositoryImpl(
                         message = message.take(500)
                     )
                 )
-                diagnosticEventDao.pruneOld(250)
+                diagnosticEventDao.pruneOld(AppJournal.KEEP)
             }
         }
     }

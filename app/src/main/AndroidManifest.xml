@@ -57,6 +57,7 @@
     </queries>
 
     <application
+        android:name=".PixdeskApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -179,6 +180,22 @@
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
             android:windowSoftInputMode="adjustResize"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Nhật ký hoạt động, có biểu tượng riêng ngoài màn hình chính -->
+        <activity
+            android:name=".log.PixdeskLogActivity"
+            android:exported="true"
+            android:label="Nhật ký Pixdesk"
+            android:launchMode="singleTask"
+            android:taskAffinity=".log"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Pixdesk.Fullscreen"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -47,6 +47,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.flipafk.hub.dexb.DexOnly
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.rememberMovesToDex
+import com.flipafk.hub.log.AppJournal
+import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
 import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.R
 import com.flipafk.hub.data.FeatureRequests
@@ -351,6 +353,7 @@ fun PixdeskApp(
                     CoverSessionStore.recordSession(WindowSessionCard(item.packageName, item.label, locLabel))
                 } else if (!res.message.isNullOrBlank()) {
                     CoverSessionStore.setSystemBlockMessage(res.message)
+                    AppJournal.add(context, "Ứng dụng", DiagnosticSeverity.WARN, "Chưa mở được ${item.label}", res.message)
                     Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                 }
             }

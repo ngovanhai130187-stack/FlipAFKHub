@@ -10,6 +10,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.widget.Toast
+import com.flipafk.hub.log.AppJournal
+import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.data.AppRepository
@@ -367,6 +369,11 @@ class DexbEngineManager private constructor(val appContext: Context) {
             val result = ready.fold(
                 { controller.remoteControl { it.launchApp(component, fullscreen) } },
                 { Result.failure(it) }
+            )
+            val name = AppJournal.screenName(component).takeIf { component.startsWith("${appContext.packageName}/") } ?: component.substringBefore('/')
+            result.fold(
+                { AppJournal.add(appContext, "DeX", DiagnosticSeverity.INFO, "Đã mở trên DeX", name) },
+                { AppJournal.add(appContext, "DeX", DiagnosticSeverity.ERROR, "Không mở được trên DeX", "$name: ${it.message}") }
             )
             mainHandler.post { onResult(result) }
         }

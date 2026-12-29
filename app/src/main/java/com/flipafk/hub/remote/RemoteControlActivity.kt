@@ -1,16 +1,12 @@
 package com.flipafk.hub.remote
 
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
-import android.app.Activity
-import android.app.ActivityOptions
-import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.flipafk.hub.data.openOnSameDisplay
 
 /** Điều khiển TV và máy lạnh. Dùng được ở màn ngoài, màn trong và trên DeX. */
 class RemoteControlActivity : ComponentActivity() {
@@ -50,20 +46,6 @@ class RemoteControlActivity : ComponentActivity() {
 
     companion object {
         /** Mở ở đúng màn mà người dùng đang chạm: màn ngoài khi gập, màn trong khi mở. */
-        fun open(context: Context) {
-            val display = context.activity()?.let {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) it.display?.displayId else null
-            } ?: Display.DEFAULT_DISPLAY
-            context.startActivity(
-                Intent(context, RemoteControlActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                ActivityOptions.makeBasic().setLaunchDisplayId(display).toBundle()
-            )
-        }
-
-        private tailrec fun Context.activity(): Activity? = when (this) {
-            is Activity -> this
-            is ContextWrapper -> baseContext.activity()
-            else -> null
-        }
+        fun open(context: Context) = context.openOnSameDisplay(RemoteControlActivity::class.java)
     }
 }

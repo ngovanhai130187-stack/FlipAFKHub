@@ -6,7 +6,7 @@ Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với gia
 - mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
 - gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
 
-Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.19.5**.
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.20.0**.
 
 ## Tính năng
 
@@ -34,7 +34,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - Khi DeX chạy, ứng dụng, Lái xe và Lily chỉ mở trên màn rời, điện thoại thành bàn điều khiển (tắt được ở mục Chỉ chạy trên DeX). Ứng dụng ngân hàng vẫn mở trên điện thoại.
 - Màn lái xe riêng cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi, lệnh nói, tin giao thông, thời tiết, giá xăng và đồng hồ xe qua bộ OBD-II ELM327 Bluetooth (chỉ đọc).
 - Giá xăng và tin mới được tải lại vài giờ một lần khi có mạng, và thường xuyên hơn khi đang mở màn lái xe. Thời tiết lấy từ Open-Meteo theo vị trí đã làm tròn khoảng 1 km.
-- Khi có lỗi, sao chép hoặc chia sẻ nhật ký DeX ngay trong ứng dụng.
+- **Nhật ký Pixdesk** có biểu tượng riêng ngoài màn hình chính: ghi các lần mở màn, kết nối, mở DeX, lỗi và lần ứng dụng bị văng; chép, chia sẻ hoặc lưu thành tệp trong thư mục Tải xuống. Nhật ký chỉ nằm trong máy cho tới khi bạn tự gửi đi.
 - Ba thẻ chính: DeX, Kết nối và Cài đặt. Các trang phụ gồm Shizuku, Màn hình ngoài, Tự động hóa và Giám sát hệ thống.
 - Ô cài đặt nhanh `Desktop One UI` để bật/tắt DeX.
 
@@ -53,7 +53,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
 - **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
 
-Chế độ treo máy AFK của các bản cũ không còn trong V2.19.5.
+Chế độ treo máy AFK của các bản cũ không còn trong V2.20.0.
 
 ## Yêu cầu
 

@@ -151,24 +151,29 @@ private fun FeatureLines(features: List<PixHomeFeature>, palette: AppllamaPalett
 
 @Composable
 private fun FeatureCircles(features: List<PixHomeFeature>, palette: AppllamaPalette) {
-    Row {
-        features.forEachIndexed { index, feature ->
-            val main = index == 0
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = feature.onClick),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Box(
-                    modifier = Modifier.size(64.dp).clip(CircleShape).background(if (main) palette.accent else Color(0x38FFFFFF)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(feature.icon, null, Modifier.size(27.dp), tint = if (main) palette.accentInk else Color.White)
+    // Sáu biểu tượng một hàng thì chật trên màn hẹp.
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        features.chunked(if (features.size > 5) 3 else 5).forEach { row ->
+            Row {
+                row.forEach { feature ->
+                    val main = feature === features.first()
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClick = feature.onClick),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(64.dp).clip(CircleShape).background(if (main) palette.accent else Color(0x38FFFFFF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(feature.icon, null, Modifier.size(27.dp), tint = if (main) palette.accentInk else Color.White)
+                        }
+                        Text(feature.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+                    }
                 }
-                Text(feature.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
             }
         }
     }
