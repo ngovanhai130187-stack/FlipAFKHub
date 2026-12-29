@@ -179,10 +179,13 @@ class DesktopWindowOrchestrator(
         return getTasksMethod.invoke(atmService, 64, false, false, displayId) as List<ActivityManager.RunningTaskInfo>
     }
 
-    private fun tasksOf(className: String, display: Int): List<ActivityManager.RunningTaskInfo> {
+    private fun tasksOf(className: String, display: Int, wholePackage: Boolean = false): List<ActivityManager.RunningTaskInfo> {
         @Suppress("UNCHECKED_CAST")
         val all = getTasksMethod.invoke(atmService, 64, false, false, display) as List<ActivityManager.RunningTaskInfo>
-        return all.filter { (it.baseActivity ?: it.topActivity)?.className == className }
+        return all.filter { task ->
+            val top = task.baseActivity ?: task.topActivity
+            (if (wholePackage) top?.packageName else top?.className) == className
+        }
     }
 
     /** Đóng bản [className] đang nằm ở màn khác, ví dụ trên điện thoại. */
@@ -194,12 +197,12 @@ class DesktopWindowOrchestrator(
         }.onFailure { Log.w(TAG, "Cannot clear $className on other displays", it) }
     }
 
-    /** Chờ [className] nằm yên trên desktop. Bị đặt nhầm lên màn khác thì kéo chính cửa sổ đó về, không phải mở lại. */
-    fun awaitOnDesktop(className: String, timeoutMs: Long, log: (String) -> Unit): Boolean {
+    /** Chờ [className] (tên gói khi [wholePackage]) nằm yên trên desktop. Bị đặt nhầm lên màn khác thì kéo chính cửa sổ đó về, không phải mở lại. */
+    fun awaitOnDesktop(className: String, timeoutMs: Long, log: (String) -> Unit, wholePackage: Boolean = false): Boolean {
         val until = SystemClock.uptimeMillis() + timeoutMs
         val watch = LandingWatch()
         while (true) {
-            val tasks = tasksOf(className, Display.INVALID_DISPLAY)
+            val tasks = tasksOf(className, Display.INVALID_DISPLAY, wholePackage)
             val stray = tasks.firstOrNull { taskDisplayField.getInt(it) != displayId }
             when (watch.onSeen(SystemClock.uptimeMillis(), tasks.any { taskDisplayField.getInt(it) == displayId }, stray != null)) {
                 LandingWatch.Step.LANDED -> return true

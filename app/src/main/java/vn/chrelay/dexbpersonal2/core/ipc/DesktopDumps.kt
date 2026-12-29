@@ -133,7 +133,9 @@ object DesktopDumps {
      * thì 200) rồi co theo số dòng, để icon và chữ chiếm cùng một phần màn hình trên màn 720p, 900p và 1080p.
      */
     fun desktopDpi(setting: String?, shortSide: Int = DEX_MAX_LINES, wirelessTv: Boolean = false): Int {
-        val base = setting?.trim()?.toIntOrNull()?.takeIf { it in 120..320 } ?: if (wirelessTv) TV_DPI else DEX_DPI
+        val chosen = setting?.trim()?.toIntOrNull()?.takeIf { it in 120..320 } ?: DEX_DPI
+        // Mức Samsung lưu là cho màn để bàn; TV xem từ xa thì không nhỏ hơn mức của TV.
+        val base = if (wirelessTv) maxOf(chosen, TV_DPI) else chosen
         return (base * shortSide.coerceAtMost(DEX_MAX_LINES) / DEX_MAX_LINES).coerceAtLeast(MIN_DPI)
     }
 

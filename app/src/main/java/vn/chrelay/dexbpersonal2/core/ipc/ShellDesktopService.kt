@@ -41,6 +41,8 @@ import java.util.concurrent.TimeUnit
 @Keep
 class ShellDesktopService @Keep constructor(private val context: Context) : IDesktop.Stub() {
 
+    // Phải chạy trước mọi lần gọi dịch vụ hệ thống bên dưới.
+    private val runtimeProblem = ShellRuntime.prepare()
     private val phonePanel = PhonePanelPowerController()
     private val log = DesktopSessionLog()
 
@@ -85,6 +87,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     /** Màu và cỡ của con trỏ chuột rời, theo cài đặt có sẵn từ Android 15. */
     private val pointerFill = TemporarySetting("system", "pointer_fill_style")
     private val pointerSize = TemporarySetting("system", "pointer_scale")
+    /** One UI giữ màu con trỏ ở đây, dưới dạng số ARGB. */
+    private val samsungPointerColor = TemporarySetting("system", "mouse_pointer_color")
 
     /** Cấp điện thẳng cho máy, ngừng sạc pin; đây là cài đặt mà Game Booster của Samsung dùng. */
     private val directPowerSetting = TemporarySetting("system", "pass_through", "1")
@@ -142,13 +146,14 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     init {
-        (sessionSettings + virtualSettings + refreshSettings + directPowerSetting + pointerFill + pointerSize).forEach { it.recover() }
+        (sessionSettings + virtualSettings + refreshSettings + directPowerSetting + pointerFill + pointerSize + samsungPointerColor).forEach { it.recover() }
     }
 
     private fun failMessage(e: Exception): String {
         Log.w(TAG, "Desktop IPC command failed", e)
         lastNote = describe(e)
-        log.add("LỖI: $lastNote")
+        val place = e.stackTrace.take(6).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+        log.add("LỖI: $lastNote [$place]")
         return "Lỗi: $lastNote"
     }
 
@@ -252,12 +257,13 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     private fun recoverDesktopFlags() {
         stopDirectPower()
-        (sessionSettings + virtualSettings + refreshSettings + pointerFill + pointerSize).forEach { it.recover() }
+        (sessionSettings + virtualSettings + refreshSettings + pointerFill + pointerSize + samsungPointerColor).forEach { it.recover() }
         freeformFlagsActive = false
     }
 
     private fun logEnvironment(displayId: Int) {
         log.add("— Mở DeX trên màn #$displayId · ${Build.MODEL} · One UI ${DesktopDumps.oneUiName(oneUiVersion)} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.DISPLAY}")
+        runtimeProblem?.let { log.add("Không chuẩn bị được vùng nhớ chung: ${describe(it)}") }
         tryShell("/system/bin/cmd", "display", "get-displays")
         tryShell("/system/bin/cmd", "role", "get-role-holders", "android.app.role.HOME")
     }
@@ -355,7 +361,11 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         if (desk.deskId >= 0 && desk.activeDeskId < 0) {
             tryShell("/system/bin/wm", "shell", "desktopmode", "activateDesk", desk.deskId.toString(), id)
         }
-        log.add("Desk trên màn #$displayId: ${state()}")
+        desk = state()
+        log.add("Desk trên màn #$displayId: $desk")
+        // Bản One UI mới ghi thông tin này theo cách khác: chép lại vài dòng để biết đường đọc.
+        if (desk.deskId < 0) runCatching { execute(arrayOf("/system/bin/wm", "shell", "dump")).second }.getOrDefault("").lines()
+            .filter { "desk" in it.lowercase() }.take(14).takeIf { it.isNotEmpty() }?.let { log.add(it.joinToString("\n")) }
     }
 
     /** Việc sau khi desktop đã lên. Lỗi ở đây không làm mất desktop nên chỉ ghi nhật ký. */
@@ -483,8 +493,12 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private val feedApps = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     private fun applyMousePointer() {
+        val style = CursorStyle.fromId(options.cursorStyle)
+        val fill = style.systemFill
+        if (oneUiVersion > 0) {
+            if (fill == null) samsungPointerColor.recover() else samsungPointerColor.apply(style.fill.toString())
+        }
         if (Build.VERSION.SDK_INT < 35) return
-        val fill = CursorStyle.fromId(options.cursorStyle).systemFill
         if (fill == null) pointerFill.recover() else pointerFill.apply(fill.toString())
         if (options.cursorScale == 1f) pointerSize.recover() else pointerSize.apply(options.cursorScale.coerceIn(1f, 2.5f).toString())
     }
@@ -1025,11 +1039,17 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         "Không làm được: ${describe(e)}"
     }
 
+    private fun isPhoneLocked(): Boolean =
+        runCatching { shellContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrElse {
+            Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(windowManager()) as Boolean
+        }
+
     /** Màn ảo luôn mở khóa nên phải gỡ hình khỏi màn rời khi điện thoại khóa. */
     private fun startWatcher() {
         val layer = layerWindow ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val keyguard = shellContext.getSystemService(KeyguardManager::class.java)
+        // Không hỏi được máy có khóa hay không thì báo lỗi ngay ở đây để chuyển sang cách mở khác, không để lộ màn hình.
+        isPhoneLocked()
         val executor = Executors.newSingleThreadScheduledExecutor()
         watcher = executor
         val outputId = virtualOutputId
@@ -1037,7 +1057,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         var frameFixesLeft = 3
         executor.scheduleWithFixedDelay({
             runCatching {
-                val unlocked = !keyguard.isDeviceLocked
+                val unlocked = !isPhoneLocked()
                 layer.setVisible(unlocked)
                 synchronized(cursorLock) { cursor?.setVisible(unlocked) }
                 if (!isAwake) return@runCatching
@@ -1163,7 +1183,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     private fun turnPanelOff(outputId: Int) {
         // Máy đang khóa thì phải để màn sáng cho người dùng mở khóa.
-        val locked = shellContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
+        val locked = runCatching { isPhoneLocked() }.getOrDefault(true)
         val failure = if (locked) null else runCatching {
             phonePanel.turnOff(shellContext.getSystemService(DisplayManager::class.java), outputId, options.keepCoverOn)
         }.exceptionOrNull()
@@ -1421,6 +1441,9 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val mode = if (wholeScreen) "1" else "5"
         if (windows == null) {
             start(mode)
+            // Khi gập máy, One UI hay đặt ứng dụng lên màn ngoài dù đã chỉ rõ màn desktop.
+            val name = component.substringBefore('/')
+            windowOrchestrator?.awaitOnDesktop(name, 2_500L, log::add, wholePackage = true)
             return@remoteCommand true
         }
         // Hai lần bấm liền nhau mà chạy cùng lúc thì lần sau đóng mất bản lần trước đang đặt dở.
