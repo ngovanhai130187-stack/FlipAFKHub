@@ -1,4 +1,8 @@
 buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
     dependencies {
         // AGP 9 tự kèm Kotlin; dòng này chọn đúng bản khớp với trình biên dịch Compose bên dưới.
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
