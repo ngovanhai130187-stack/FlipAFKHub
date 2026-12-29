@@ -7,14 +7,14 @@ import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
 /** Chỗ đặt cụm nút của từng cửa sổ trên desktop. Không đụng tới Android nên test được. */
 object DexWindowBarLayout {
 
-    /** [box] là chỗ của cụm nút, trong góc phải trên của cửa sổ; [compact] khi ứng dụng phủ kín cả màn hình. */
+    /** [box] là thanh kéo sát mép trên cửa sổ, ba nút nằm ở đầu bên phải; [compact] khi ứng dụng phủ kín cả màn hình. */
     data class Bar(val task: DesktopTask, val box: PixelBox, val compact: Boolean, val maximized: Boolean = compact)
 
     private const val MAX_BARS = 6
 
     /**
      * [tasks] có cửa sổ trên cùng đứng trước, [taskbar] là chiều cao thanh tác vụ (0 khi tự ẩn).
-     * Cửa sổ bị cửa sổ khác che mất góc đó thì không có nút, để không bấm nhầm.
+     * Mép trên bị cửa sổ khác che một phần thì thanh chỉ nằm ở đoạn còn thấy; còn hẹp hơn [barW] thì không có.
      */
     fun place(tasks: List<DesktopTask>, screenW: Int, screenH: Int, barW: Int, barH: Int, taskbar: Int): List<Bar> {
         val bars = ArrayList<Bar>()
@@ -23,16 +23,46 @@ object DexWindowBarLayout {
             if (!task.visible || task.bounds.isEmpty) continue
             val window = task.bounds
             val covers = task.fullscreen || (taskbar > 0 && DesktopTiling.isMaximized(window, screenW, screenH, 0))
-            val x = (window.right - barW).coerceIn(0, (screenW - barW).coerceAtLeast(0))
             val y = window.top.coerceIn(0, (screenH - barH).coerceAtLeast(0))
-            val box = if (covers) PixelBox(screenW - barW, 0, screenW, barH) else PixelBox(x, y, x + barW, y + barH)
-            if (above.none { it.overlaps(box) } && bars.none { it.box.overlaps(box) }) bars.add(
+            val edge = if (covers) PixelBox(0, 0, screenW, barH) else PixelBox(
+                window.left.coerceAtLeast(0), y, window.right.coerceAtMost(screenW), y + barH
+            )
+            val box = widestFree(edge, above + bars.map { it.box })
+            if (box != null && box.width >= barW) bars.add(
                 Bar(task, box, covers, covers || DesktopTiling.isMaximized(window, screenW, screenH, taskbar))
             )
             if (covers || bars.size >= MAX_BARS) break
             above.add(window)
         }
         return bars
+    }
+
+    /** Đoạn dài nhất của [edge] không bị khung nào trong [covers] đè lên; dài bằng nhau thì lấy đoạn bên phải. */
+    private fun widestFree(edge: PixelBox, covers: List<PixelBox>): PixelBox? {
+        var best: PixelBox? = null
+        var x = edge.left
+        fun offer(until: Int) {
+            if (until - x > 0 && until - x >= (best?.width ?: 0)) best = edge.copy(left = x, right = until)
+        }
+        for (cover in covers.filter { it.overlaps(edge) }.sortedBy { it.left }) {
+            offer(cover.left)
+            x = maxOf(x, cover.right)
+        }
+        offer(edge.right)
+        return best
+    }
+
+    /**
+     * Khung mới sau khi kéo từ [grabX] một đoạn [dx], [dy]. Cửa sổ đang phóng to thì thu về cỡ thường mà chỗ đang cầm vẫn
+     * nằm dưới con trỏ. Luôn chừa lại [keep] điểm ảnh trong màn để còn kéo về được.
+     */
+    fun dragged(from: PixelBox, maximized: Boolean, grabX: Int, dx: Int, dy: Int, screenW: Int, screenH: Int, keep: Int): PixelBox {
+        val width = if (maximized) from.width * 62 / 100 else from.width
+        val height = if (maximized) from.height * 80 / 100 else from.height
+        val held = (grabX - from.left).toLong() * width / from.width.coerceAtLeast(1)
+        val left = (grabX + dx - held.toInt()).coerceIn(keep - width, screenW - keep)
+        val top = (from.top + dy).coerceIn(0, screenH - keep)
+        return PixelBox(left, top, left + width, top + height)
     }
 
     /**

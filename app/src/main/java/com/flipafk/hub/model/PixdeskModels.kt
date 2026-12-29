@@ -1,5 +1,6 @@
 package com.flipafk.hub.model
 
+import vn.chrelay.dexbpersonal2.core.ipc.AppLook
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopSessionOptions
 import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
@@ -297,6 +298,7 @@ data class PixdeskSettings(
     val cursorStyleId: Int = 0,
     val dexOnlyMode: Boolean = true,                 // DeX chạy thì app mở trên màn rời, điện thoại chỉ điều khiển
     val dexWindowControls: Boolean = true,           // Nút cửa sổ và thẻ Pixdesk ngay trên desktop
+    val dexAppLook: Int = AppLook.AUTO,              // Khổ ứng dụng trên DeX: tự động / điện thoại / máy tính
     val directPowerEnabled: Boolean = false,         // Cấp điện thẳng, ngừng sạc pin khi đủ ngưỡng
     val directPowerLevel: Int = 95,
     /** Số phút không dùng DeX thì cho điện thoại nghỉ, 0 là không bao giờ, -1 là theo thời gian chờ màn hình của máy. */
@@ -319,6 +321,8 @@ fun PixdeskSettings.toSessionOptions() = DesktopSessionOptions(
     cursorStyle = cursorStyleId,
     directPowerLevel = if (directPowerEnabled) directPowerLevel else 0,
     restMinutes = dexRestMinutes,
+    appLook = dexAppLook,
+    cursorScale = pointerSize.scale,
     keepCoverOn = coverAsTouchpadOnDex
 )
 

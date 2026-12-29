@@ -34,7 +34,10 @@ class DesktopWindowOrchestrator(
     private val runCommand: (Array<String>) -> String,
     private val display: Display,
     /** Điện thoại đang ngủ thì không hỏi hệ thống về cửa sổ. */
-    private val isAwake: () -> Boolean = { true }
+    private val isAwake: () -> Boolean = { true },
+    /** Ứng dụng mạng xã hội, xem phim: hợp với khổ điện thoại. */
+    private val isFeedApp: (String) -> Boolean = AppLook::isFeedApp,
+    private val log: (String) -> Unit = {}
 ) {
     private val displayId: Int = display.displayId
     private val worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
@@ -81,6 +84,17 @@ class DesktopWindowOrchestrator(
     /** Khung trước lúc phóng to theo từng cửa sổ, và khung dùng gần nhất của từng ứng dụng. */
     private val beforeMaximize = HashMap<Int, PixelBox>()
     private val lastBounds = HashMap<String, PixelBox>()
+    @Volatile private var appLook = AppLook.AUTO
+    /** Cửa sổ người dùng tự chọn khổ điện thoại hoặc TV, kể cả khi ứng dụng không thuộc nhóm tự động. */
+    private val chosenLook = HashSet<Int>()
+    /** Mật độ đã đặt riêng theo cửa sổ, để trả lại khi nó rời desktop. */
+    private val tuned = HashMap<Int, Int>()
+    private val seenBoxes = HashMap<Int, PixelBox>()
+    private val restartedAt = HashMap<String, Long>()
+    /** Bản Android không cho đặt mật độ riêng thì thôi, chỉ còn đổi khổ cửa sổ. */
+    private val setDensityMethod: Method? by lazy {
+        runCatching { wctClass.getMethod("setDensityDpi", windowTokenClass, Int::class.javaPrimitiveType) }.getOrNull()
+    }
     private val taskChanges = TaskChanges { onTasksChanged() }
     private val changeQueued = AtomicBoolean(false)
 
@@ -156,6 +170,7 @@ class DesktopWindowOrchestrator(
     fun applyOptions(options: DesktopSessionOptions) {
         floatingWindows = options.floatingWindows
         autoHideTaskbar = options.autoHideTaskbar
+        appLook = options.appLook
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -265,9 +280,17 @@ class DesktopWindowOrchestrator(
             val work = workArea()
             val className = (task.baseActivity ?: task.topActivity)?.className
             val panel = className in sidePanels
+            val phoneLike = packageName !in ignoredPackages && packageName !in keepFullscreen && AppLook.applies(appLook, isFeedApp(packageName))
+            if (phoneLike && AppLook.restartsFromPhone(packageName) && restartIfFromPhone(packageName)) {
+                // Bản mở lại có thể dùng đúng mã cũ, vẫn phải được đặt chỗ như cửa sổ mới.
+                knownTasks.remove(task.taskId)
+                continue
+            }
             runCatching {
                 if (className in filledScreens) {
                     if (floatingWindows) showAsWindow(task.taskId, work)
+                } else if (phoneLike && floatingWindows) {
+                    showAsWindow(task.taskId, lastBounds[packageName] ?: AppLook.phoneBox(work, present.size - 1))
                 } else if (mode == 1) {
                     if (!floatingWindows || packageName in ignoredPackages || packageName in keepFullscreen) return@runCatching
                     showAsWindow(task.taskId, lastBounds[packageName] ?: DesktopTiling.initial(work, task.taskId))
@@ -414,16 +437,21 @@ class DesktopWindowOrchestrator(
             val token = tokenField.get(task)
             setMode.invoke(wct, token, 5)
             setBounds.invoke(wct, token, Rect(box.left, box.top, box.right, box.bottom))
+            tuneDensity(wct, task, box)
             if (raise) reorder.invoke(wct, token, true)
         }
         commit(wct)
     }
 
-    /** Người dùng kéo cửa sổ tới chỗ khác; cửa sổ đang toàn màn hình thì không dời. */
+    /** Người dùng kéo cửa sổ tới chỗ khác; đang toàn màn hình thì thành cửa sổ. */
     @Synchronized
     fun move(taskId: Int, box: PixelBox): String {
         if (box.isEmpty) return "Khung cửa sổ không hợp lệ."
         val task = appTaskInfos().firstOrNull { it.taskId == taskId } ?: return "Ứng dụng này đã đóng."
+        if (getWindowingModeMethod.invoke(task) as Int != 5) {
+            showAsWindow(taskId, box)
+            return ""
+        }
         placeWindows(listOf(task to box), raise = true)
         if (!awaitBox(taskId, box) && !resizeByShell(taskId, box)) return "Ứng dụng này không cho dời cửa sổ."
         return ""
@@ -479,6 +507,21 @@ class DesktopWindowOrchestrator(
                 if (getWindowingModeMethod.invoke(task) as Int == 5 && !now.isEmpty && !isMaximized(now)) beforeMaximize[task.taskId] = now
                 showAsWindow(task.taskId, workArea())
             }
+            DesktopTaskAction.PHONE_LOOK -> synchronized(this) {
+                chosenLook.add(task.taskId)
+                showAsWindow(task.taskId, AppLook.phoneBox(workArea(), 0))
+            }
+            DesktopTaskAction.TV_LOOK -> synchronized(this) {
+                chosenLook.add(task.taskId)
+                boxOf(task).takeIf { !it.isEmpty && !isMaximized(it) }?.let { beforeMaximize[task.taskId] = it }
+                showAsWindow(task.taskId, workArea())
+            }
+            DesktopTaskAction.RESTART -> {
+                val name = packageOf(task).orEmpty()
+                if (name.isEmpty() || name in ignoredPackages) return "Màn này không cần mở lại."
+                if (!restart(name)) return "One UI không cho mở lại ứng dụng này."
+                synchronized(this) { knownTasks.remove(task.taskId) }
+            }
             DesktopTaskAction.MINIMIZE -> return minimize(task)
             DesktopTaskAction.CLOSE -> if (!remove(task.taskId)) return "One UI không cho đóng ứng dụng này."
             DesktopTaskAction.SHOW_DESKTOP, DesktopTaskAction.CLOSE_ALL -> Unit
@@ -512,6 +555,106 @@ class DesktopWindowOrchestrator(
         atmService.javaClass
             .getMethod("startActivityFromRecents", Int::class.javaPrimitiveType, Bundle::class.java)
             .invoke(atmService, taskId, options.toBundle())
+    }
+
+    private fun configOf(task: ActivityManager.RunningTaskInfo) =
+        task.javaClass.getField("configuration").get(task) as android.content.res.Configuration
+
+    private fun wantsLook(task: ActivityManager.RunningTaskInfo): Boolean {
+        if (task.taskId in chosenLook) return true
+        val name = packageOf(task) ?: return false
+        return name !in ignoredPackages && AppLook.applies(appLook, isFeedApp(name))
+    }
+
+    /** Đặt mật độ hợp với khung [box]. Trả về `true` khi có thay đổi cần gửi. */
+    private fun tuneDensity(wct: Any, task: ActivityManager.RunningTaskInfo, box: PixelBox): Boolean {
+        val method = setDensityMethod ?: return false
+        val before = tuned[task.taskId]
+        if (!wantsLook(task)) {
+            if (before == null) return false
+            method.invoke(wct, tokenField.get(task), 0)
+            tuned.remove(task.taskId)
+            return true
+        }
+        val wanted = AppLook.density(box, metrics().densityDpi, isMaximized(box))
+        // Đã xin đúng mức này rồi mà One UI không nghe thì không xin mãi, vì mỗi lần là một lần ứng dụng vẽ lại.
+        if (before == wanted || !AppLook.worthChanging(before ?: configOf(task).densityDpi, wanted)) return false
+        method.invoke(wct, tokenField.get(task), wanted)
+        tuned[task.taskId] = wanted
+        return true
+    }
+
+    /** Cửa sổ vừa được kéo giãn hoặc phóng to: chỉnh lại mật độ khi khung đã đứng yên. */
+    private fun retuneVisible(tasks: List<ActivityManager.RunningTaskInfo>) {
+        val wct = wctClass.getConstructor().newInstance()
+        var changed = false
+        for (task in tasks) {
+            if (!visibleField.getBoolean(task) || task.taskId !in tuned && !wantsLook(task)) continue
+            val box = boxOf(task)
+            if (!box.isEmpty && seenBoxes.put(task.taskId, box) == box) changed = tuneDensity(wct, task, box) || changed
+        }
+        if (changed) commit(wct)
+        seenBoxes.keys.retainAll(tasks.map { it.taskId }.toSet())
+    }
+
+    /** Cửa sổ về lại điện thoại phải theo mật độ của điện thoại, nếu không chữ sẽ bé tí. */
+    private fun releaseDensity(everything: Boolean) {
+        if (tuned.isEmpty()) return
+        val method = setDensityMethod ?: return
+        @Suppress("UNCHECKED_CAST")
+        val all = getTasksMethod.invoke(atmService, 64, false, false, Display.INVALID_DISPLAY) as List<ActivityManager.RunningTaskInfo>
+        val leaving = all.filter { it.taskId in tuned && (everything || taskDisplayField.getInt(it) != displayId) }
+        if (leaving.isNotEmpty()) {
+            val wct = wctClass.getConstructor().newInstance()
+            leaving.forEach { method.invoke(wct, tokenField.get(it), 0) }
+            applyTransactionMethod.invoke(organizer, wct)
+        }
+        val alive = all.map { it.taskId }.toSet() - leaving.map { it.taskId }.toSet()
+        tuned.keys.retainAll(alive)
+        chosenLook.retainAll(alive)
+    }
+
+    /**
+     * Ứng dụng đang chạy sẵn từ điện thoại giữ cỡ chữ của điện thoại, nên trên desktop chữ to nút bé lẫn lộn.
+     * DeX của Samsung cũng khởi động lại ứng dụng trong trường hợp này.
+     */
+    private fun restartIfFromPhone(packageName: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        restartedAt[packageName]?.let { if (now - it < RESTART_GAP_MS) return false }
+        val age = processAgeMs(packageName) ?: return false
+        if (age < FRESH_PROCESS_MS) return false
+        return restart(packageName)
+    }
+
+    private fun processAgeMs(packageName: String): Long? = runCatching {
+        val pid = runCommand(arrayOf("/system/bin/pidof", packageName)).trim().substringBefore(' ').toInt()
+        ProcessAge.fromStat(java.io.File("/proc/$pid/stat").readText(), SystemClock.elapsedRealtime())
+    }.getOrNull()
+
+    private fun restart(packageName: String): Boolean {
+        val launcher = runCatching {
+            DesktopDumps.resolvedComponent(
+                runCommand(
+                    arrayOf(
+                        "/system/bin/cmd", "package", "resolve-activity", "--brief",
+                        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", packageName
+                    )
+                )
+            )
+        }.getOrDefault("")
+        // Chưa biết mở lại bằng gì thì không đóng.
+        if (!launcher.startsWith("$packageName/")) return false
+        restartedAt[packageName] = SystemClock.elapsedRealtime()
+        return runCatching {
+            runCommand(arrayOf("/system/bin/am", "force-stop", packageName))
+            runCommand(
+                arrayOf(
+                    "/system/bin/am", "start", "--display", displayId.toString(), "--windowingMode", "5", "-f", "0x10200000",
+                    "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", launcher
+                )
+            )
+            log("Đã mở lại $packageName để hợp với desktop.")
+        }.onFailure { log("Không mở lại được $packageName: ${it.message}") }.isSuccess
     }
 
     /** Đưa cửa sổ xuống dưới màn hình chính, giống nút thu nhỏ của DeX. */
@@ -572,6 +715,8 @@ class DesktopWindowOrchestrator(
             val policyValue = immersive.takeIf { it.isNotEmpty() }?.joinToString(",", "immersive.navigation=")
             navigationSetting.apply(policyValue, true)
             keepTiled()
+            retuneVisible(appTaskInfos())
+            releaseDensity(everything = false)
             reportedUpdateError = false
         } catch (e: Exception) {
             if (!reportedUpdateError) {
@@ -628,6 +773,7 @@ class DesktopWindowOrchestrator(
         closed = true
         taskChanges.unregister(atmService)
         worker.shutdownNow()
+        runCatching { releaseDensity(everything = true) }.onFailure { Log.w(TAG, "Cannot release density", it) }
         runCatching { navigationSetting.recover() }
         runCatching { keyboardSetting.recover() }
         val prev = previousImePolicy
@@ -651,6 +797,8 @@ class DesktopWindowOrchestrator(
         private const val TRANSIT_CHANGE = 6
         private const val CHANGE_DELAY_MS = 80L
         private const val SIDE_PANEL_DP = 440
+        private const val FRESH_PROCESS_MS = 6_000L
+        private const val RESTART_GAP_MS = 60_000L
         private const val PIXDESK_DESKTOP_CLASS = "com.flipafk.hub.dex.DexDesktopActivity"
         private val systemPackages = setOf("com.sec.android.app.launcher", "com.android.systemui", "android")
         /** Lily và điều khiển TV mở sát mép phải, ngay trên nút của chúng. */

@@ -2,6 +2,7 @@ package vn.chrelay.dexbpersonal2.core.ipc
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
@@ -81,6 +82,10 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
     }
 
+    /** Màu và cỡ của con trỏ chuột rời, theo cài đặt có sẵn từ Android 15. */
+    private val pointerFill = TemporarySetting("system", "pointer_fill_style")
+    private val pointerSize = TemporarySetting("system", "pointer_scale")
+
     /** Cấp điện thẳng cho máy, ngừng sạc pin; đây là cài đặt mà Game Booster của Samsung dùng. */
     private val directPowerSetting = TemporarySetting("system", "pass_through", "1")
     @Volatile private var directPowerActive = false
@@ -137,7 +142,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     }
 
     init {
-        (sessionSettings + virtualSettings + refreshSettings + directPowerSetting).forEach { it.recover() }
+        (sessionSettings + virtualSettings + refreshSettings + directPowerSetting + pointerFill + pointerSize).forEach { it.recover() }
     }
 
     private fun failMessage(e: Exception): String {
@@ -247,7 +252,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     private fun recoverDesktopFlags() {
         stopDirectPower()
-        (sessionSettings + virtualSettings + refreshSettings).forEach { it.recover() }
+        (sessionSettings + virtualSettings + refreshSettings + pointerFill + pointerSize).forEach { it.recover() }
         freeformFlagsActive = false
     }
 
@@ -361,6 +366,11 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         runCatching {
             holdAwake()
         }.onFailure { log.add("Không giữ được màn hình sáng: ${describe(it)}") }
+        applyMousePointer()
+        // Samsung có thể lưu màu con trỏ ở tên khác; ghi lại để biết đường chỉnh.
+        runCatching { execute(arrayOf("/system/bin/settings", "list", "system")).second }.getOrDefault("").lines()
+            .filter { line -> listOf("pointer", "cursor", "mouse").any { it in line.substringBefore('=') } }
+            .takeIf { it.isNotEmpty() }?.let { log.add("Cài đặt con trỏ của máy: ${it.joinToString("; ")}") }
         startTicker()
         log.add("Chuột/bàn phím đã chuyển sang desktop: ${inputRouter?.routedDeviceNames().orEmpty()}")
     }
@@ -440,7 +450,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     @Throws(Exception::class)
     private fun attachInputAndWindowHooks(shellCtx: Context, display: Display) {
         releaseInputAndWindowHooks()
-        val orch = DesktopWindowOrchestrator(::runShell, display) { isAwake }
+        val orch = DesktopWindowOrchestrator(::runShell, display, { isAwake }, ::isFeedApp, log::add)
         windowOrchestrator = orch
         orch.applyOptions(options)
         runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
@@ -459,6 +469,24 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
         inputRouter = router
         router.start()
+    }
+
+    /** Ngoài danh sách biết sẵn, ứng dụng tự khai là mạng xã hội hoặc video cũng tính; không đụng ứng dụng hệ thống. */
+    private fun isFeedApp(packageName: String): Boolean = feedApps.getOrPut(packageName) {
+        AppLook.isFeedApp(packageName) || runCatching {
+            val info = shellContext.packageManager.getApplicationInfo(packageName, 0)
+            info.flags and ApplicationInfo.FLAG_SYSTEM == 0 &&
+                (info.category == ApplicationInfo.CATEGORY_SOCIAL || info.category == ApplicationInfo.CATEGORY_VIDEO)
+        }.getOrDefault(false)
+    }
+
+    private val feedApps = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    private fun applyMousePointer() {
+        if (Build.VERSION.SDK_INT < 35) return
+        val fill = CursorStyle.fromId(options.cursorStyle).systemFill
+        if (fill == null) pointerFill.recover() else pointerFill.apply(fill.toString())
+        if (options.cursorScale == 1f) pointerSize.recover() else pointerSize.apply(options.cursorScale.coerceIn(1f, 2.5f).toString())
     }
 
     @Synchronized
@@ -669,6 +697,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         if (before.keepCoverOn != next.keepCoverOn && phoneMonitor != null) setPhoneScreenOff(true)
         if (next.directPowerLevel == 0 && directPowerActive) stopDirectPower()
         val running = virtualDisplay != null || directOutputId > 0
+        if (running) applyMousePointer()
         val needsReopen = before.aspect != next.aspect || before.lines != next.lines || before.highRefresh != next.highRefresh
         return if (running && needsReopen) REOPEN_NEEDED else ""
     }

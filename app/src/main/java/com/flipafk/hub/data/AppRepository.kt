@@ -199,6 +199,7 @@ class AppRepository(private val context: Context) {
             cursorStyleId = prefs.getInt(KEY_CURSOR_STYLE, 0),
             dexOnlyMode = prefs.getBoolean(KEY_DEX_ONLY, true),
             dexWindowControls = prefs.getBoolean(KEY_WINDOW_CONTROLS, true),
+            dexAppLook = prefs.getInt(KEY_APP_LOOK, 0),
             directPowerEnabled = prefs.getBoolean(KEY_DIRECT_POWER, false),
             directPowerLevel = prefs.getInt(KEY_DIRECT_POWER_LEVEL, 95).coerceIn(50, 100),
             // 15 phút là mặc định của bản cũ, không phải lựa chọn của người dùng: chuyển sang theo điện thoại.
@@ -291,6 +292,7 @@ class AppRepository(private val context: Context) {
             .putInt(KEY_CURSOR_STYLE, clamped.cursorStyleId)
             .putBoolean(KEY_DEX_ONLY, clamped.dexOnlyMode)
             .putBoolean(KEY_WINDOW_CONTROLS, clamped.dexWindowControls)
+            .putInt(KEY_APP_LOOK, clamped.dexAppLook)
             .putBoolean(KEY_DIRECT_POWER, clamped.directPowerEnabled)
             .putInt(KEY_DIRECT_POWER_LEVEL, clamped.directPowerLevel)
             .putInt(KEY_DEX_REST, clamped.dexRestMinutes)
@@ -703,6 +705,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_CURSOR_STYLE = "pix_cursor_style"
         private const val KEY_DEX_ONLY = "pix_dex_only"
         private const val KEY_WINDOW_CONTROLS = "pix_dex_window_controls"
+        private const val KEY_APP_LOOK = "pix_dex_app_look"
         private const val KEY_DIRECT_POWER = "pix_direct_power"
         private const val KEY_DEX_REST_OLD = "pix_dex_rest_minutes"
         private const val KEY_DEX_REST = "pix_dex_rest"

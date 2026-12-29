@@ -10,7 +10,6 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -46,7 +45,8 @@ class DexWallpaperActivity : ComponentActivity() {
     private var picture by mutableStateOf<Bitmap?>(null)
     private var busy by mutableStateOf(false)
 
-    private val picker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(::load) }
+    // Bộ chọn ảnh nhanh của Android chỉ phủ một lớp đen lên cửa sổ khi chạy trên màn rời, nên dùng trình chọn tệp.
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::load) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,7 +56,9 @@ class DexWallpaperActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 DexWallpaperScreen(
                     picture, busy,
-                    onPick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onPick = {
+                        runCatching { picker.launch(arrayOf("image/*")) }.onFailure { say("Máy không có ứng dụng chọn ảnh.") }
+                    },
                     onApply = ::apply
                 )
             }

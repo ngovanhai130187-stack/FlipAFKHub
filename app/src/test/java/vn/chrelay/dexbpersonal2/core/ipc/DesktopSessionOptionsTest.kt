@@ -14,7 +14,7 @@ class DesktopSessionOptionsTest {
         val sent = PixdeskSettings(
             floatingWindowsEnabled = true, autoHideDexTaskbar = true, boost120Hz = false, dexAspectPreset = "21:9",
             dexResolutionPreset = "1440", dexUiSizePercent = 120, cursorStyleId = 2, directPowerEnabled = true,
-            directPowerLevel = 90, coverAsTouchpadOnDex = true
+            directPowerLevel = 90, coverAsTouchpadOnDex = true, dexAppLook = 1
         ).toSessionOptions()
         assertEquals(21f / 9f, sent.aspect, 0.001f)
         assertEquals(1440, sent.lines)

@@ -9,7 +9,12 @@ enum class DesktopTaskAction(val code: Int) {
     CLOSE(5),
     /** Hai việc này áp dụng cho cả desktop, không cần mã task. */
     SHOW_DESKTOP(6),
-    CLOSE_ALL(7);
+    CLOSE_ALL(7),
+    /** Đóng hẳn rồi mở lại trên desktop, cho ứng dụng còn giữ cỡ chữ của điện thoại. */
+    RESTART(8),
+    /** Cửa sổ dọc như điện thoại, và phủ màn với nút, chữ lớn như trên TV. */
+    PHONE_LOOK(9),
+    TV_LOOK(10);
 
     companion object {
         fun fromCode(code: Int): DesktopTaskAction? = entries.firstOrNull { it.code == code }

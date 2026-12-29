@@ -11,12 +11,12 @@ import android.view.Surface
 import android.view.SurfaceControl
 import androidx.annotation.RequiresApi
 
-/** Màu con trỏ của bàn di. [id] đi qua IPC nên không đổi. */
-enum class CursorStyle(val id: Int, val label: String, val fill: Int, val outline: Int) {
+/** Màu con trỏ. [id] đi qua IPC nên không đổi; [systemFill] là mã màu của Android cho chuột rời, rỗng thì để màu của máy. */
+enum class CursorStyle(val id: Int, val label: String, val fill: Int, val outline: Int, val systemFill: Int? = null) {
     WHITE(0, "Trắng viền đen", 0xFFFFFFFF.toInt(), 0xFF000000.toInt()),
-    BLACK(1, "Đen viền trắng", 0xFF000000.toInt(), 0xFFFFFFFF.toInt()),
-    BLUE(2, "Xanh viền trắng", 0xFF1A73E8.toInt(), 0xFFFFFFFF.toInt()),
-    YELLOW(3, "Vàng viền đen", 0xFFFFD400.toInt(), 0xFF000000.toInt());
+    BLACK(1, "Đen viền trắng", 0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0),
+    BLUE(2, "Xanh viền trắng", 0xFF1A73E8.toInt(), 0xFFFFFFFF.toInt(), 4),
+    YELLOW(3, "Vàng viền đen", 0xFFFFD400.toInt(), 0xFF000000.toInt(), 2);
 
     companion object {
         fun fromId(id: Int): CursorStyle = entries.firstOrNull { it.id == id } ?: WHITE

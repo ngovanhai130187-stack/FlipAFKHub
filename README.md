@@ -6,7 +6,7 @@ Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với gia
 - mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
 - gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
 
-Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.20.0**.
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.21.0**.
 
 ## Tính năng
 
@@ -27,6 +27,8 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - Samsung không hỗ trợ chính thức DeX trên Z Flip 5, nên phải kết nối Gỡ lỗi không dây (hoặc Shizuku) trước.
 - Có thể tự mở DeX khi cắm màn rời. Màn điện thoại có thể tự tắt sau 8 giây không chạm; chạm, gập máy hoặc bấm nút nguồn thì sáng lại.
 - Cài đặt riêng cho DeX: cửa sổ nổi, tự ẩn thanh tác vụ, độ phân giải, tỷ lệ khung hình, cỡ hiển thị, tần số quét tới 165 Hz, kiểu và cỡ con trỏ.
+- Khổ ứng dụng trên DeX: YouTube, Facebook, TikTok… mở thành cửa sổ dọc như điện thoại, phóng to thì chữ và nút lớn như trên TV. Ứng dụng xem tin, xem phim đang chạy sẵn trên điện thoại được đóng rồi mở lại khi mang sang DeX. Đổi ở mục Khổ ứng dụng trên DeX.
+- Đưa chuột sát mép trên cửa sổ để hiện thanh kéo: giữ và kéo để dời, bấm đúp để phóng to, ba nút xanh, vàng, đỏ ở đầu phải. Các nút của Pixdesk cần bật Trợ năng để vẫn hiện khi ứng dụng Cài đặt đang mở.
 - Sạc trực tiếp bỏ qua pin (thử nghiệm, tắt sẵn): cần bộ sạc PD từ 25 W; Pixdesk trả cài đặt sạc về như cũ khi tắt DeX.
 - Dùng điện thoại làm bàn di chuột và bàn phím cho desktop, xoay riêng màn rời, xếp 2, 3, 4 hoặc 6 cửa sổ.
 - Đưa chuột tới góc phải trên của cửa sổ thì hiện ba nút: xanh phóng to hoặc thu nhỏ, vàng hạ xuống, đỏ đóng; giữ và kéo cụm nút để dời cửa sổ. Nút Lily AI và Lái xe nằm ở góc phải bên dưới desktop, nút ba chấm mở điều khiển TV, đổi hình nền và chia màn hình. Ba nút đa nhiệm, Home, Quay lại của One UI điều khiển được desktop mà không cần bật Trợ năng; máy không cho thì Pixdesk hiện cụm nút riêng phía trên thanh tác vụ.
@@ -53,7 +55,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
 - **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
 
-Chế độ treo máy AFK của các bản cũ không còn trong V2.20.0.
+Chế độ treo máy AFK của các bản cũ không còn trong V2.21.0.
 
 ## Yêu cầu
 

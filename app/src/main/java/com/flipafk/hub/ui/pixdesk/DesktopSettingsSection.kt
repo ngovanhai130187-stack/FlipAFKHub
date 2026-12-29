@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import vn.chrelay.dexbpersonal2.core.ipc.AppLook
 import vn.chrelay.dexbpersonal2.core.ipc.CursorStyle
 import com.flipafk.hub.dex.DexDisplayTuning
 import com.flipafk.hub.dex.DexWallpaperActivity
@@ -93,9 +94,16 @@ fun DesktopSettingsSection(
             Icons.Outlined.WebAsset, "Cửa sổ nổi", "App mở thành cửa sổ, kéo và đổi cỡ được", settings.floatingWindowsEnabled, palette
         ) { update(settings.copy(floatingWindowsEnabled = it)) }
         RowLine(palette)
+        ChoiceRow(
+            Icons.Outlined.PhoneAndroid, "Khổ ứng dụng trên DeX",
+            "Tự động: YouTube, Facebook, TikTok… mở dạng điện thoại, phóng to thì chữ lớn như TV, và được mở lại nếu đang chạy sẵn trên điện thoại",
+            listOf(AppLook.AUTO to "Tự động", AppLook.PHONE to "Mọi ứng dụng dạng điện thoại", AppLook.DESKTOP to "Dạng máy tính"),
+            settings.dexAppLook, palette
+        ) { update(settings.copy(dexAppLook = it)) }
+        RowLine(palette)
         ToggleRow(
             Icons.Outlined.OpenInFull, "Nút trên cửa sổ",
-            "Nút xanh, vàng, đỏ trong góc phải trên của cửa sổ, hiện khi đưa chuột tới; Lily AI, Lái xe ở góc phải dưới; nút Quay lại, Home, đa nhiệm của One UI chạy trên DeX", settings.dexWindowControls, palette
+            "Đưa chuột sát mép trên cửa sổ để hiện thanh kéo và nút xanh, vàng, đỏ; Lily AI, Lái xe ở góc phải dưới; Quay lại, Home, đa nhiệm ở góc trái dưới", settings.dexWindowControls, palette
         ) { onUpdateSettings(settings.copy(dexWindowControls = it)) }
         RowLine(palette)
         ToggleRow(
@@ -169,7 +177,7 @@ fun DesktopSettingsSection(
         RowLine(palette)
         ChoiceRow(
             Icons.Outlined.Mouse, "Kích thước con trỏ", null, PointerSizePreset.entries.map { it to it.label }, settings.pointerSize, palette
-        ) { onUpdateSettings(settings.copy(pointerSize = it)) }
+        ) { update(settings.copy(pointerSize = it)) }
         RowLine(palette)
         ChoiceRow(
             Icons.Outlined.Mouse, "Kiểu con trỏ chuột", null, CursorStyle.entries.map { it to it.label },

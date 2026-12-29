@@ -3116,11 +3116,11 @@ class FlipControlAccessibilityService : AccessibilityService() {
         @Suppress("DEPRECATION")
         display.getRealMetrics(screen)
         val read = TaskbarReader.read(windowsOnAllDisplays.get(displayId).orEmpty(), screen.widthPixels, screen.heightPixels, screen.density)
-        return read?.let { DexTaskbar(this, it.box, it.occupied) }
+        return read?.let { DexTaskbar(this, it.box, it.occupied, it.nav.values.toList()) }
     }
 
     /** [service] là nơi vẽ được lên trên thanh tác vụ. */
-    class DexTaskbar(val service: FlipControlAccessibilityService, val box: PixelBox, val occupied: List<PixelBox>)
+    class DexTaskbar(val service: FlipControlAccessibilityService, val box: PixelBox, val occupied: List<PixelBox>, val nav: List<PixelBox> = emptyList())
 
     companion object {
         private var instanceRef: WeakReference<FlipControlAccessibilityService>? = null

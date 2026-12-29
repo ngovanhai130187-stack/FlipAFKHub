@@ -44,9 +44,9 @@ class DesktopWindowsTest {
     }
 
     @Test
-    fun buttonsSitInsideTopRightCorner() {
+    fun dragBarRunsAlongTheWholeTopEdge() {
         val bars = DexWindowBarLayout.place(listOf(task(1, PixelBox(960, 100, 1900, 1000))), 1920, 1080, 200, 40, 80)
-        assertEquals(PixelBox(1700, 100, 1900, 140), bars.single().box)
+        assertEquals(PixelBox(960, 100, 1900, 140), bars.single().box)
         assertFalse(bars.single().compact)
     }
 
@@ -60,6 +60,32 @@ class DesktopWindowsTest {
         val bars = DexWindowBarLayout.place(listOf(full, top), 1920, 1080, 200, 40, 80)
         assertEquals(4, bars.single().task.taskId)
         assertTrue(bars.single().compact)
+    }
+
+    @Test
+    fun partlyCoveredWindowKeepsBarOnTheVisiblePart() {
+        val front = task(1, PixelBox(600, 50, 1100, 900))
+        val back = task(2, PixelBox(0, 60, 1920, 1000))
+        val bars = DexWindowBarLayout.place(listOf(front, back), 1920, 1080, 200, 40, 80)
+        assertEquals(PixelBox(1100, 60, 1920, 100), bars.last().box)
+        // Chỉ còn một mẩu hẹp hơn ba nút thì thôi.
+        val sliver = task(3, PixelBox(500, 60, 1100, 900))
+        assertEquals(1, DexWindowBarLayout.place(listOf(front, sliver), 1920, 1080, 200, 40, 80).size)
+    }
+
+    @Test
+    fun draggedWindowStaysUnderThePointerAndOnScreen() {
+        val window = PixelBox(100, 100, 700, 900)
+        assertEquals(PixelBox(150, 130, 750, 930), DexWindowBarLayout.dragged(window, false, 300, 50, 30, 1920, 1080, 80))
+        val whole = PixelBox(0, 0, 1920, 1080)
+        for (grab in listOf(50, 960, 1850)) {
+            val box = DexWindowBarLayout.dragged(whole, true, grab, 0, 40, 1920, 1080, 80)
+            assertTrue(grab in box.left..box.right)
+            assertEquals(1190, box.width)
+        }
+        val gone = DexWindowBarLayout.dragged(window, false, 300, 9000, 9000, 1920, 1080, 80)
+        assertEquals(1840, gone.left)
+        assertEquals(1000, gone.top)
     }
 
     @Test

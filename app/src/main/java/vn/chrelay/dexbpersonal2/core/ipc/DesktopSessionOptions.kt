@@ -20,7 +20,11 @@ data class DesktopSessionOptions(
     /** Màn ngoài đang làm bàn di chuột: chỉ tắt màn trong. */
     val keepCoverOn: Boolean = false,
     /** Số phút không dùng thì cho máy nghỉ, 0 là không bao giờ, [REST_LIKE_PHONE] là theo cài đặt điện thoại. */
-    val restMinutes: Int = 0
+    val restMinutes: Int = 0,
+    /** Khổ ứng dụng trên desktop, xem [AppLook]. */
+    val appLook: Int = AppLook.AUTO,
+    /** Cỡ con trỏ của chuột rời, 1 là cỡ gốc. */
+    val cursorScale: Float = 1f
 ) {
     fun encode(): String = JSONObject()
         .put("floating", floatingWindows)
@@ -33,6 +37,8 @@ data class DesktopSessionOptions(
         .put("directPower", directPowerLevel)
         .put("keepCover", keepCoverOn)
         .put("rest", restMinutes)
+        .put("look", appLook)
+        .put("cursorScale", cursorScale.toDouble())
         .toString()
 
     companion object {
@@ -51,7 +57,9 @@ data class DesktopSessionOptions(
                 cursorStyle = o.optInt("cursor", 0),
                 directPowerLevel = o.optInt("directPower", 0).takeIf { it in 20..100 } ?: 0,
                 keepCoverOn = o.optBoolean("keepCover", false),
-                restMinutes = o.optInt("rest", 0).coerceIn(REST_LIKE_PHONE, 240)
+                restMinutes = o.optInt("rest", 0).coerceIn(REST_LIKE_PHONE, 240),
+                appLook = o.optInt("look", d.appLook).takeIf { it in AppLook.AUTO..AppLook.DESKTOP } ?: d.appLook,
+                cursorScale = o.optDouble("cursorScale", 1.0).toFloat().takeIf { it in 0.5f..3f } ?: 1f
             )
         }
     }
