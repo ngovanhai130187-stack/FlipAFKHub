@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.flipafk.hub.dexb.dexSafeInsets
 import com.flipafk.hub.BuildConfig
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.openOnSameDisplay
@@ -125,7 +126,7 @@ private fun LogScreen(onClose: () -> Unit) {
 
     // Vài theme dùng nền trong suốt đè lên hình nền; màn này không có hình nền nên cần nền đặc.
     val background = if (palette.isDark) Color(0xFF121417) else Color(0xFFF3F4F6)
-    Column(Modifier.fillMaxSize().background(background).safeDrawingPadding().padding(horizontal = 12.dp)) {
+    Column(Modifier.fillMaxSize().background(background).windowInsetsPadding(dexSafeInsets()).padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = palette.labelPrimary) }
             Text("Nhật ký", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary)

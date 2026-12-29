@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipafk.hub.dexb.dexSafeInsets
 import com.flipafk.hub.ui.DexPad
 import com.flipafk.hub.ui.DexPadChoices
 import com.flipafk.hub.ui.DexPadRow
@@ -74,7 +75,7 @@ fun RemoteScreen(hub: RemoteHub, onSelected: (String) -> Unit, onClose: () -> Un
     }
     BackHandler(enabled = adding && device != null) { adding = false }
 
-    Column(Modifier.fillMaxSize().background(DexPad.Surface).safeDrawingPadding().padding(horizontal = 10.dp)) {
+    Column(Modifier.fillMaxSize().background(DexPad.Surface).windowInsetsPadding(dexSafeInsets()).padding(horizontal = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { if (adding && device != null) adding = false else onClose() }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = DexPad.Text)

@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import com.flipafk.hub.dexb.dexSafeInsets
 import com.flipafk.hub.data.AppRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -120,7 +121,7 @@ class DexWallpaperActivity : ComponentActivity() {
 @Composable
 internal fun DexWallpaperScreen(picture: Bitmap?, busy: Boolean, onPick: () -> Unit, onApply: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF17171A)).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxSize().background(Color(0xFF17171A)).windowInsetsPadding(dexSafeInsets()).verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Hình nền desktop", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)

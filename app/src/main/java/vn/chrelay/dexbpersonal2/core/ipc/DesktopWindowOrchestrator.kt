@@ -280,7 +280,7 @@ class DesktopWindowOrchestrator(
             if (!knownTasks.add(task.taskId) || !arrivalsReady) continue
             if (packageName in systemPackages) continue
             val mode = getWindowingModeMethod.invoke(task) as Int
-            val work = workArea()
+            val work = restArea()
             val className = (task.baseActivity ?: task.topActivity)?.className
             val panel = className in sidePanels
             val phoneLike = packageName !in ignoredPackages && packageName !in keepFullscreen && AppLook.applies(appLook, isFeedApp(packageName))
@@ -291,7 +291,7 @@ class DesktopWindowOrchestrator(
             }
             runCatching {
                 if (className in filledScreens) {
-                    if (floatingWindows) showAsWindow(task.taskId, work)
+                    if (floatingWindows) showAsWindow(task.taskId, workArea())
                 } else if (phoneLike && floatingWindows) {
                     showAsWindow(task.taskId, lastBounds[packageName] ?: AppLook.phoneBox(work, present.size - 1))
                 } else if (mode == 1) {
@@ -337,6 +337,9 @@ class DesktopWindowOrchestrator(
             it.widthPixels, it.heightPixels, taskbarPx()
         )
     }
+
+    /** Chỗ đặt cửa sổ mới: chừa dải nút ở đáy cả khi thanh tác vụ tự ẩn, vì nút Lily và ba nút điều hướng vẫn nằm đó. */
+    private fun restArea(): PixelBox = metrics().let { DesktopTiling.work(it.widthPixels, it.heightPixels, dp(DesktopTiling.TASKBAR_DP)) }
 
     private fun taskbarPx() = if (autoHideTaskbar) 0 else dp(DesktopTiling.TASKBAR_DP)
 
@@ -406,7 +409,7 @@ class DesktopWindowOrchestrator(
         fun px(dp: Int) = (dp * metrics.density).toInt()
         val cells = DesktopTiling.cells(
             metrics.widthPixels, metrics.heightPixels, tileCount,
-            taskbar = taskbarPx(), gap = px(6)
+            taskbar = px(DesktopTiling.TASKBAR_DP), gap = px(6)
         )
         // Ô đầu nằm trên cùng nên được đưa lên sau chót.
         val pairs = shown.zip(cells)
@@ -502,7 +505,7 @@ class DesktopWindowOrchestrator(
             DesktopTaskAction.FOCUS -> reopen(task.taskId, null)
             DesktopTaskAction.WINDOW -> synchronized(this) {
                 if (tileCount >= 2 && task.taskId in tiles) return layTiles()
-                showAsWindow(task.taskId, beforeMaximize.remove(task.taskId) ?: DesktopTiling.initial(workArea(), task.taskId))
+                showAsWindow(task.taskId, beforeMaximize.remove(task.taskId) ?: DesktopTiling.initial(restArea(), task.taskId))
             }
             // Vẫn là cửa sổ, chỉ to hết chỗ. Chế độ toàn màn hình của Android nằm dưới mọi cửa sổ khác và làm đen nền.
             DesktopTaskAction.MAXIMIZE -> synchronized(this) {
@@ -512,7 +515,7 @@ class DesktopWindowOrchestrator(
             }
             DesktopTaskAction.PHONE_LOOK -> synchronized(this) {
                 chosenLook.add(task.taskId)
-                showAsWindow(task.taskId, AppLook.phoneBox(workArea(), 0))
+                showAsWindow(task.taskId, AppLook.phoneBox(restArea(), 0))
             }
             DesktopTaskAction.TV_LOOK -> synchronized(this) {
                 chosenLook.add(task.taskId)

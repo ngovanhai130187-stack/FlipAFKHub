@@ -152,4 +152,14 @@ class DesktopWindowsTest {
         assertFalse(DexOnly.applies(enabled = true, desktopDisplayId = 5, hostDisplayId = 5))
         assertFalse(DexOnly.applies(enabled = false, desktopDisplayId = 5, hostDisplayId = 0))
     }
+
+    /** Thanh tác vụ tự ẩn thì nút Lily vẫn ở đáy, nên cửa sổ mới và các ô chia màn phải nằm trên dải đó. */
+    @Test
+    fun newWindowsNeverCoverTheBottomButtons() {
+        val strip = DesktopTiling.TASKBAR_DP
+        val work = DesktopTiling.work(1280, 720, strip)
+        val boxes = (0..3).map { DesktopTiling.initial(work, it) } + DesktopTiling.side(work, 440) +
+            DesktopTiling.cells(1280, 720, 4, strip, 6)
+        boxes.forEach { assertTrue("$it", it.bottom <= 720 - strip) }
+    }
 }
