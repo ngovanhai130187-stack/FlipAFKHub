@@ -1,11 +1,7 @@
 package com.flipafk.hub.dexb
 
-import android.Manifest
 import android.annotation.SuppressLint
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -30,10 +26,10 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.dex.DexWallpaperActivity
 import com.flipafk.hub.driving.DexDrivingActivity
+import com.flipafk.hub.log.AppJournal
 import com.flipafk.hub.log.PixdeskLogActivity
 import com.flipafk.hub.remote.RemoteControlActivity
 import com.flipafk.hub.service.FlipControlAccessibilityService
@@ -54,7 +50,7 @@ import vn.chrelay.dexbpersonal2.core.ipc.DesktopTask
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTaskAction
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTiling
 import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
-import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopService
+import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
 import kotlin.math.roundToInt
 
 /**
@@ -142,11 +138,6 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
         private fun readMetrics() = display.getRealMetrics(metrics)
 
         suspend fun run() {
-            // Quyền DUMP: chỉ adb shell gửi được, ứng dụng khác thì không.
-            ContextCompat.registerReceiver(
-                context, navPresses, IntentFilter(ShellDesktopService.ACTION_NAV),
-                Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED
-            )
             // Cửa sổ đứng yên thì hỏi thưa dần, máy ngủ thì gần như dừng, để đỡ tốn pin và nóng máy.
             var calm = 0
             while (scope.isActive && display.isValid) {
@@ -181,8 +172,9 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             // Đang xem toàn màn hình thì nút ở góc cũng tránh đi.
             val shown = placed.none { it.compact }
             deskVisible = shown
-            coverNavKeys(shown && taskbarUp(tasks))
-            if (surface !== this) return
+            val keys = if (shown) navOnScreen(tasks) else emptyMap()
+            if (surface !== this || closed) return
+            coverNavKeys(keys)
             // Màn lái xe có nút riêng và cần cả màn hình.
             val driving = placed.firstOrNull()?.let { it.maximized && it.task.activity == DexDrivingActivity::class.java.name } == true
             dock.update(shown && !driving, tasks)
@@ -197,24 +189,73 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
         /** Dịch vụ Trợ năng đang báo cho màn này mỗi khi cửa sổ hệ thống hiện hoặc ẩn. */
         private var watched: FlipControlAccessibilityService? = null
         private var barMoved = true
-        private var barShown = false
         private var barCheckedAt = 0L
 
+        /** Ba nút gốc nằm ở đâu theo lần đọc gần nhất lúc thanh đang hiện; đổi cỡ màn thì tìm lại. */
+        private var knownNav: Map<NavButton, PixelBox> = emptyMap()
+        private var knownFor = 0 to 0
+        private var navNow: Map<NavButton, PixelBox> = emptyMap()
+
         /**
-         * Thanh tác vụ có đang hiện không. Thanh tự ẩn chỉ hiện khi desktop trống hoặc lúc chuột xuống đáy; ngoài lúc đó
-         * chỗ của ba nút thuộc về ứng dụng nên không được đặt vùng bấm lên.
+         * Khung ba nút của One UI đang hiện trên màn, rỗng khi không có. Thanh tự ẩn chỉ hiện khi desktop trống hoặc lúc
+         * chuột xuống đáy; ngoài lúc đó chỗ của ba nút thuộc về ứng dụng nên không được đặt vùng bấm lên.
          */
-        private suspend fun taskbarUp(tasks: List<DesktopTask>): Boolean {
+        private suspend fun navOnScreen(tasks: List<DesktopTask>): Map<NavButton, PixelBox> {
             val hides = AppRepository.settingsFlow.value.autoHideDexTaskbar
             watchBar(if (hides) FlipControlAccessibilityService.current else null)
-            if (!hides || tasks.none { it.visible }) return true
+            val size = metrics.widthPixels to metrics.heightPixels
+            if (size != knownFor) {
+                knownFor = size
+                knownNav = emptyMap()
+                navNow = emptyMap()
+                barMoved = true
+            }
+            val covered = hides && tasks.any { it.visible }
             val now = SystemClock.uptimeMillis()
-            if (barMoved || now - barCheckedAt >= BAR_CHECK_MS) {
+            if (barMoved || now - barCheckedAt >= if (knownNav.isEmpty() || covered) BAR_CHECK_MS else BAR_SAME_MS) {
                 barMoved = false
                 barCheckedAt = now
-                barShown = withContext(Dispatchers.Default) { FlipControlAccessibilityService.navShown(display.displayId) }
+                val read = withContext(Dispatchers.Default) { FlipControlAccessibilityService.navBoxes(display.displayId) }
+                if (read.isNotEmpty()) knownNav = read
+                navNow = read
             }
-            return barShown
+            return if (covered) navNow else knownNav
+        }
+
+        /**
+         * Nút của One UI luôn gửi lệnh về màn điện thoại. Đặt một lớp trong suốt đúng lên từng nút: nhìn vẫn là nút gốc
+         * nhưng bấm thì desktop nhận. Chỉ lớp của Trợ năng nằm được trên thanh tác vụ, nên chưa bật thì nút giữ như mặc định.
+         */
+        private fun coverNavKeys(boxes: Map<NavButton, PixelBox>) {
+            val layer = layerService()
+            val wanted = if (layer == null) emptyMap() else boxes
+            for ((button, key) in navKeys) if (button !in wanted) key.detach()
+            for ((button, box) in wanted) {
+                navKeys.getOrPut(button) { Floater(navKey(button), Gravity.TOP) }.show(layer, box.left, box.top, box.width, box.height)
+            }
+            val note = when {
+                wanted.isNotEmpty() -> "Ba nút của One UI đã nối vào desktop"
+                layer == null -> "Chưa bật Trợ năng nên ba nút của One UI giữ cách chạy mặc định"
+                else -> return
+            }
+            if (note != navNote) AppJournal.add(context, "DeX", DiagnosticSeverity.INFO, note, wanted.keys.joinToString())
+            navNote = note
+        }
+
+        private val navKeys = HashMap<NavButton, Floater>()
+        private var navNote = ""
+
+        private fun navKey(button: NavButton) = View(ui).apply {
+            contentDescription = button.name
+            isClickable = true
+            background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), null, plate(8, Color.WHITE))
+            setOnClickListener {
+                when (button) {
+                    NavButton.BACK -> key(KeyEvent.KEYCODE_BACK)
+                    NavButton.HOME -> nav.home()
+                    NavButton.RECENTS -> nav.toggleRecents()
+                }
+            }
         }
 
         private fun watchBar(service: FlipControlAccessibilityService?) {
@@ -238,7 +279,8 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             if (following?.isActive == true) return
             following = scope.launch {
                 delay(BAR_SETTLE_MS)
-                if (!closed) coverNavKeys(deskVisible && taskbarUp(latest))
+                val keys = if (deskVisible) navOnScreen(latest) else emptyMap()
+                if (!closed) coverNavKeys(keys)
             }
         }
 
@@ -251,31 +293,6 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
          */
         private fun layerService(): FlipControlAccessibilityService? =
             if (strayed || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) null else FlipControlAccessibilityService.current
-
-        /** Khung ba nút gốc của One UI khi chúng đang điều khiển được desktop. */
-        private var nativeNav: PixelBox? = null
-        private var navWanted = false
-        private var navAskedAt = 0L
-
-        private suspend fun coverNavKeys(wanted: Boolean) {
-            val now = SystemClock.uptimeMillis()
-            val gap = if (wanted && nativeNav == null) NAV_SEARCH_MS else DOCK_CHECK_MS
-            if (wanted == navWanted && navAskedAt > 0 && now - navAskedAt < gap) return
-            navWanted = wanted
-            navAskedAt = now
-            val box = withContext(Dispatchers.IO) { DexbRemote.coverNavKeys(wanted) }
-            if (navWanted == wanted) nativeNav = box
-        }
-
-        /** Nút Home và đa nhiệm của One UI, do bộ điều khiển UID 2000 báo sang. */
-        private val navPresses = object : BroadcastReceiver() {
-            override fun onReceive(from: Context, intent: Intent) {
-                when (intent.getStringExtra(ShellDesktopService.EXTRA_NAV)) {
-                    NavButton.HOME.name -> nav.home()
-                    NavButton.RECENTS.name -> nav.toggleRecents()
-                }
-            }
-        }
 
         /** Khoảng cách từ đáy màn để nằm phía trên thanh tác vụ. */
         private fun aboveTaskbar(): Int = px(DesktopTiling.TASKBAR_DP) + px(8)
@@ -409,7 +426,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                     root.removeAllViews()
                     root.addView(list(), LinearLayout.LayoutParams(px(300), LinearLayout.LayoutParams.WRAP_CONTENT))
                 }
-                floater.show(layerService(), nativeNav?.left ?: px(4), aboveTaskbar())
+                floater.show(layerService(), knownNav.values.minOfOrNull { it.left } ?: px(4), aboveTaskbar())
             }
 
             private fun list() = LinearLayout(ui).apply {
@@ -492,8 +509,8 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             bars.clear()
             dock.detach()
             nav.detach()
+            navKeys.values.forEach { it.detach() }
             watchBar(null)
-            runCatching { context.unregisterReceiver(navPresses) }
         }
 
         private fun params(width: Int, height: Int) = WindowManager.LayoutParams(
@@ -1006,8 +1023,8 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
         const val ASLEEP_POLL_MS = 5_000L
         const val MAX_LISTED = 8
         const val RETRY_MS = 3_000L
-        const val NAV_SEARCH_MS = 1_500L
         const val BAR_CHECK_MS = 3_000L
+        const val BAR_SAME_MS = 30_000L
         const val BAR_SETTLE_MS = 80L
         const val REOPEN_GUARD_MS = 400L
         /** Cửa sổ mới mở hiện nút chừng này rồi ẩn; chuột rời đi thì ẩn nhanh hơn. */
@@ -1024,7 +1041,6 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
         const val DOCK_GAP_DP = 6
         const val HANDLE_W_DP = 44
         const val HANDLE_H_DP = 26
-        const val DOCK_CHECK_MS = 5_000L
         val FRAME_FILL = 0x332F6BFF
         val ACCENT = 0xFF2F6BFF.toInt()
         val PLATE = 0xF0252528.toInt()

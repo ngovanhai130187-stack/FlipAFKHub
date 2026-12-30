@@ -232,7 +232,7 @@ class DesktopPresentationHost(
         /**
          * Thứ tự thử mở Presentation:
          * 1. `appContext` Presentation thuần (cơ chế nguyên bản của DexB 1.6)
-         * 2. `appContext` + `TYPE_APPLICATION_OVERLAY` (Android 12+ thường từ chối vì khác loại cửa sổ của window context)
+         * 2. `appContext` + `TYPE_APPLICATION_OVERLAY` (chỉ Android 11 trở xuống; từ Android 12 hệ thống luôn từ chối đổi loại cửa sổ)
          * 3. `foregroundActivity` (chỉ dự phòng cuối cùng)
          */
         fun showWithFallback(
@@ -248,7 +248,7 @@ class DesktopPresentationHost(
             val attempts = ArrayList<Pair<Context, Boolean>>()
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(appContext)
             attempts.add(appContext to false)
-            if (canOverlay) {
+            if (canOverlay && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                 attempts.add(appContext to true)
             }
             if (foregroundActivity != null && !foregroundActivity.isFinishing && !foregroundActivity.isDestroyed) {

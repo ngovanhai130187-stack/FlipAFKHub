@@ -44,3 +44,6 @@ class LandingWatch(
         const val PULL_PAUSE_MS = 500L
     }
 }
+
+/** Kết quả đặt một ứng dụng lên desktop. */
+enum class Landing { ON_DESKTOP, /** Bị đặt nhầm màn rồi kéo về được. */ PULLED_IN, /** Hiện lên rồi biến mất. */ CLOSED, ELSEWHERE, UNSEEN }

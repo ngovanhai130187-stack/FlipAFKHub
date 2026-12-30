@@ -118,15 +118,6 @@ object DexbRemote {
         return if (open >= count) "" else "Mới có $open ứng dụng đang mở. Mở thêm, Pixdesk sẽ xếp vào ô còn trống."
     }
 
-    /**
-     * Cho ba nút có sẵn của One UI hoạt động trên desktop; trả về khung của chúng khi đang chạy.
-     * Có gọi IPC nên không chạy trên Main Thread.
-     */
-    fun coverNavKeys(wanted: Boolean): PixelBox? {
-        val parts = controller?.remoteQuery { it.coverNavKeys(wanted) }?.getOrNull()?.split(' ')?.mapNotNull { it.toIntOrNull() }
-        return parts?.takeIf { it.size == 4 }?.let { PixelBox(it[0], it[1], it[2], it[3]) }
-    }
-
     /** Đặt cửa sổ vào khung mới. Không chạy trên Main Thread. */
     fun moveWindow(taskId: Int, box: PixelBox): String {
         val target = controller ?: return "DeX chưa chạy."

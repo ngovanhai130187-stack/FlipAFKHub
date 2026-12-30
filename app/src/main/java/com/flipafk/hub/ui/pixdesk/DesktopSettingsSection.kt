@@ -103,7 +103,7 @@ fun DesktopSettingsSection(
         RowLine(palette)
         ToggleRow(
             Icons.Outlined.OpenInFull, "Nút trên cửa sổ",
-            "Đưa chuột sát mép trên cửa sổ để hiện thanh kéo và nút xanh, vàng, đỏ; Lily AI, Lái xe ở góc phải trên. Quay lại, Home, đa nhiệm dùng nút có sẵn của One UI", settings.dexWindowControls, palette
+            "Đưa chuột sát mép trên cửa sổ để hiện thanh kéo và nút xanh, vàng, đỏ; Lily AI, Lái xe ở góc phải trên. Quay lại, Home, đa nhiệm dùng nút có sẵn của One UI (cần bật Trợ năng Pixdesk)", settings.dexWindowControls, palette
         ) { onUpdateSettings(settings.copy(dexWindowControls = it)) }
         RowLine(palette)
         ToggleRow(

@@ -6,7 +6,7 @@ Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với gia
 - mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
 - gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
 
-Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.22.0**.
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.22.1**.
 
 ## Tính năng
 
@@ -31,7 +31,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - Đưa chuột sát mép trên cửa sổ để hiện thanh kéo: giữ và kéo để dời, bấm đúp để phóng to, ba nút xanh, vàng, đỏ ở đầu phải. Các nút của Pixdesk cần bật Trợ năng để vẫn hiện khi ứng dụng Cài đặt đang mở.
 - Sạc trực tiếp bỏ qua pin (thử nghiệm, tắt sẵn): cần bộ sạc PD từ 25 W; Pixdesk trả cài đặt sạc về như cũ khi tắt DeX.
 - Dùng điện thoại làm bàn di chuột và bàn phím cho desktop, xoay riêng màn rời, xếp 2, 3, 4 hoặc 6 cửa sổ.
-- Đưa chuột tới góc phải trên của cửa sổ thì hiện ba nút: xanh phóng to hoặc thu nhỏ, vàng hạ xuống, đỏ đóng; giữ và kéo cụm nút để dời cửa sổ. Nút Lily AI và Lái xe nằm ở góc phải trên của desktop, tự thu nhỏ khi có cửa sổ nằm tới đó; nút ba chấm mở điều khiển TV, đổi hình nền và chia màn hình. Quay lại, Home, đa nhiệm dùng đúng ba nút có sẵn của One UI.
+- Đưa chuột tới góc phải trên của cửa sổ thì hiện ba nút: xanh phóng to hoặc thu nhỏ, vàng hạ xuống, đỏ đóng; giữ và kéo cụm nút để dời cửa sổ. Nút Lily AI và Lái xe nằm ở góc phải trên của desktop, tự thu nhỏ khi có cửa sổ nằm tới đó; nút ba chấm mở điều khiển TV, đổi hình nền và chia màn hình. Quay lại, Home, đa nhiệm dùng đúng ba nút có sẵn của One UI (cần bật Trợ năng Pixdesk để chúng điều khiển desktop).
 - Màn hình tắt theo đúng thời gian sáng màn hình của điện thoại, kể cả khi dùng DeX (đổi được ở mục Cho máy nghỉ khi bỏ quên DeX). Đang xem phim hoặc xe đang chạy thì không tắt. Mục Thời gian sáng màn hình cho biết ứng dụng nào đang giữ màn sáng và đổi được thời gian ngay tại chỗ, kể cả khi trang của Samsung bị khóa.
 - Khi DeX chạy, ứng dụng, Lái xe và Lily chỉ mở trên màn rời, điện thoại thành bàn điều khiển (tắt được ở mục Chỉ chạy trên DeX). Ứng dụng ngân hàng vẫn mở trên điện thoại.
 - Màn lái xe riêng cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi, lệnh nói, tin giao thông, thời tiết, giá xăng và đồng hồ xe qua bộ OBD-II ELM327 Bluetooth (chỉ đọc).
@@ -55,7 +55,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
 - **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
 
-Chế độ treo máy AFK của các bản cũ không còn trong V2.22.0.
+Chế độ treo máy AFK của các bản cũ không còn trong V2.22.1.
 
 ## Yêu cầu
 

@@ -8,7 +8,7 @@ import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
 /** Ba nút điều hướng trên thanh tác vụ của One UI; rỗng khi không chắc chúng là một cụm. */
 class TaskbarLayout(val nav: Map<NavButton, PixelBox>)
 
-/** Đọc thanh tác vụ từ danh sách cửa sổ của một màn hình. Dùng chung cho dịch vụ Trợ năng và bộ điều khiển UID 2000. */
+/** Đọc thanh tác vụ từ danh sách cửa sổ của một màn hình. */
 object TaskbarReader {
     private const val MAX_DP = 96
     private const val MAX_NODES = 300

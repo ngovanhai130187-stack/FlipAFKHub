@@ -18,7 +18,6 @@ import android.view.KeyEvent
 import android.view.Surface
 import androidx.annotation.Keep
 import com.flipafk.hub.data.HotspotTethering
-import com.flipafk.hub.dexb.NavButton
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.dex.DexDisplayTuning
 import com.flipafk.hub.dex.DisplayModeSpec
@@ -106,7 +105,6 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private var wakeLock: PowerManager.WakeLock? = null
     private var inputRouter: DesktopInputRouter? = null
     private var windowOrchestrator: DesktopWindowOrchestrator? = null
-    @Volatile private var navKeys: NavKeyCatcher? = null
     private var softKeyboardPref: Boolean? = null
     @Volatile private var ownerBinder: IBinder? = null
     private var freeformFlagsActive: Boolean = false
@@ -454,8 +452,6 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         inputRouter = null
         runCatching { windowOrchestrator?.close() }
         windowOrchestrator = null
-        runCatching { navKeys?.close() }
-        navKeys = null
     }
 
     @Throws(Exception::class)
@@ -465,12 +461,6 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         windowOrchestrator = orch
         orch.applyOptions(options)
         runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
-        val id = display.displayId
-        navKeys = NavKeyCatcher(
-            shellCtx, display, log::add,
-            probe = { x, y, enter -> inputInjector.hover(id, x, y, enter) },
-            onPress = { button -> onNavPress(id, button) }
-        )
         // Bật trước phần chuột: bản One UI không cho gắn chuột vẫn phải có quản lý cửa sổ.
         orch.start()
 
@@ -1157,6 +1147,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         synchronized(panelLock) {
             panelPolicy.start(SystemClock.elapsedRealtime())
             panelOffCount = 0
+            panelFailure = ""
             panelReported = false
             panelWatchedAtMs = SystemClock.elapsedRealtime()
             phoneEvents.clear()
@@ -1205,12 +1196,16 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private var panelWatchedAtMs = 0L
     private var nextPanelCheckMs = 0L
     private var panelChecks = 0
+    private var panelOffAtMs = 0L
+    private var panelFailure = ""
     private val phoneEvents = java.util.TreeMap<PhoneActivityMonitor.Kind, Int>()
 
     /** Lệnh tắt có thể được nhận mà màn vẫn sáng, hoặc hệ thống bật lại giữa chừng: nhìn lại rồi tắt bằng đường khác. */
     private fun checkPanelOff(now: Long) {
         if (now < nextPanelCheckMs) return
         val displays = shellContext.getSystemService(DisplayManager::class.java)
+        // Bàn di chuột trên màn ngoài bỏ không một lúc thì cũng tắt cho mát; chạm hoặc bấm nút nguồn là sáng lại.
+        if (now - panelOffAtMs > COVER_PAD_IDLE_MS) phonePanel.keepCover = false
         val lit = runCatching { phonePanel.enforce(displays) }.getOrDefault(emptyList())
         panelChecks++
         nextPanelCheckMs = now + if (panelChecks < 3) 1_000L else PANEL_CHECK_MS
@@ -1228,13 +1223,19 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         if (locked || failure != null) {
             runCatching { phonePanel.release() }
             panelPolicy.onTurnOffFailed(SystemClock.elapsedRealtime())
-            if (failure != null) log.add("Không tắt được màn điện thoại: ${describe(failure)}")
-            else if (!panelReported) {
+            if (failure != null) {
+                val reason = describe(failure)
+                // Thử lại mỗi vài giây nhưng chỉ ghi khi lý do đổi, để không đẩy các dòng khác ra khỏi nhật ký.
+                if (reason != panelFailure) log.add("Không tắt được màn điện thoại: $reason")
+                panelFailure = reason
+            } else if (!panelReported) {
                 panelReported = true
                 log.add("Điện thoại đang khóa nên chưa tắt màn.")
             }
             return
         }
+        panelFailure = ""
+        panelOffAtMs = SystemClock.elapsedRealtime()
         panelOffCount++
         panelChecks = 0
         nextPanelCheckMs = SystemClock.elapsedRealtime() + 700L
@@ -1402,26 +1403,6 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
     }
 
-    override fun coverNavKeys(wanted: Boolean): String =
-        navKeys?.cover(wanted)?.let { "${it.left} ${it.top} ${it.right} ${it.bottom}" }.orEmpty()
-
-    /** Quay lại đi thẳng vào desktop; Home và đa nhiệm do Pixdesk xử lý để cùng một cách với các nút khác. */
-    private fun onNavPress(displayId: Int, button: NavButton) {
-        lastRemoteInputMs = SystemClock.uptimeMillis()
-        runCatching {
-            if (button == NavButton.BACK) {
-                inputInjector.key(displayId, KeyEvent.KEYCODE_BACK)
-            } else {
-                runShell(
-                    arrayOf(
-                        "/system/bin/cmd", "activity", "broadcast", "-a", ACTION_NAV,
-                        "-f", "0x10000000", "--es", EXTRA_NAV, button.name, "-p", PIXDESK_PACKAGE
-                    )
-                )
-            }
-        }.onFailure { log.add("Nút ${button.name} không gửi được: ${describe(it)}") }
-    }
-
     private val hotspot: HotspotTethering by lazy {
         HotspotTethering(shellContext, "com.android.shell") { on ->
             runCatching { execute(arrayOf("/system/bin/cmd", "wifi", "set-wifi-enabled", if (on) "enabled" else "disabled")) }
@@ -1488,14 +1469,46 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val mode = if (wholeScreen) "1" else "5"
         if (windows == null) {
             start(mode)
-            // Khi gập máy, One UI hay đặt ứng dụng lên màn ngoài dù đã chỉ rõ màn desktop.
-            val name = component.substringBefore('/')
-            windowOrchestrator?.awaitOnDesktop(name, 2_500L, log::add, wholePackage = true)
+            windowOrchestrator?.let { placeApp(it, component.substringBefore('/')) { start(mode) } }
             return@remoteCommand true
         }
         // Hai lần bấm liền nhau mà chạy cùng lúc thì lần sau đóng mất bản lần trước đang đặt dở.
         synchronized(ownScreenLock) { placeOwnScreen(windows, own, mode, ::start) }
         true
+    }
+
+    /**
+     * Khi gập máy, One UI hay đặt ứng dụng lên màn ngoài dù đã chỉ rõ màn desktop. Có ứng dụng (như Zalo) tự đóng khi bị
+     * kéo sang màn khác, hoặc mở màn chính của nó về chỗ cũ: đóng bản trên điện thoại rồi mở mới thẳng trên desktop.
+     */
+    private fun placeApp(windows: DesktopWindowOrchestrator, name: String, start: () -> String) {
+        when (windows.land(name, 2_500L, log::add, wholePackage = true)) {
+            Landing.ON_DESKTOP -> return
+            Landing.PULLED_IN -> {
+                // Màn chào thường mở tiếp màn chính sau một hai giây; theo dõi thêm mà không bắt người dùng chờ.
+                Thread({
+                    runCatching {
+                        SystemClock.sleep(1_500L)
+                        windows.land(name, 3_000L, log::add, wholePackage = true)
+                    }
+                }, "pixdesk-follow-app").apply { isDaemon = true }.start()
+                return
+            }
+            // Chưa thấy cửa sổ nào của ứng dụng: nó mở chậm hoặc mở qua ứng dụng khác, không có gì để sửa.
+            Landing.UNSEEN -> return
+            Landing.CLOSED, Landing.ELSEWHERE -> Unit
+        }
+        log.add("$name không ở lại desktop: đóng bản trên điện thoại rồi mở mới.")
+        windows.removeElsewhere(name, wholePackage = true)
+        start()
+        when (windows.land(name, 5_000L, log::add, wholePackage = true)) {
+            Landing.CLOSED -> throw IllegalStateException("Ứng dụng tự đóng khi mở trên DeX.")
+            Landing.ELSEWHERE -> {
+                log.add("Cửa sổ lúc đó: ${windows.recentTasks()}")
+                throw IllegalStateException("One UI giữ ứng dụng này trên điện thoại, không cho sang DeX.")
+            }
+            else -> Unit
+        }
     }
 
     private val ownScreenLock = Any()
@@ -1540,14 +1553,12 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         /** Tắt màn điện thoại mà không ai dùng thiết bị nào lâu chừng này thì vẫn cho máy nghỉ. */
         private const val FORGOTTEN_MINUTES = 30
         private const val PANEL_REPORT_MS = 60_000L
+        private const val COVER_PAD_IDLE_MS = 60_000L
         private const val PANEL_CHECK_MS = 5_000L
         private const val POWER_SETTLE_MS = 600L
         private const val REST_TICK_S = 15L
         private const val REST_CHECK_MAX_MS = 60_000L
         private const val WAKE_TAG = "pixdesk:dex"
-        /** Pixdesk nhận nút Home và đa nhiệm của thanh tác vụ qua đây. */
-        const val ACTION_NAV = "com.flipafk.hub.action.DEX_NAV"
-        const val EXTRA_NAV = "button"
         const val REOPEN_NEEDED = "Tắt rồi bật lại DeX để đổi theo cài đặt mới."
         private const val ACTION_MAIN = "android.intent.action.MAIN"
         private const val CATEGORY_SECONDARY_HOME = "android.intent.category.SECONDARY_HOME"

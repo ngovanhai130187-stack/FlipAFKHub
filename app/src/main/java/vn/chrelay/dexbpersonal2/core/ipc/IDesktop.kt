@@ -99,13 +99,6 @@ interface IDesktop : IInterface {
     @Throws(RemoteException::class)
     fun moveWindow(taskId: Int, left: Int, top: Int, right: Int, bottom: Int): String
 
-    /**
-     * Cho ba nút điều hướng có sẵn của One UI hoạt động trên desktop. Trả về khung của chúng "trái trên phải dưới"
-     * khi đang chạy, chuỗi rỗng khi chưa hoặc không làm được.
-     */
-    @Throws(RemoteException::class)
-    fun coverNavKeys(wanted: Boolean): String
-
     /** Danh sách ứng dụng đang mở, đọc bằng [DesktopTask.decode]. */
     @Throws(RemoteException::class)
     fun listTasks(): String
@@ -287,12 +280,6 @@ interface IDesktop : IInterface {
                 }
                 TRANSACTION_moveWindow -> {
                     val result = moveWindow(data.readInt(), data.readInt(), data.readInt(), data.readInt(), data.readInt())
-                    reply?.writeNoException()
-                    reply?.writeString(result)
-                    return true
-                }
-                TRANSACTION_coverNavKeys -> {
-                    val result = coverNavKeys(data.readInt() != 0)
                     reply?.writeNoException()
                     reply?.writeString(result)
                     return true
@@ -493,9 +480,6 @@ interface IDesktop : IInterface {
                     intArrayOf(taskId, left, top, right, bottom).forEach(data::writeInt)
                 }
 
-            override fun coverNavKeys(wanted: Boolean): String =
-                transactString(TRANSACTION_coverNavKeys) { it.writeInt(if (wanted) 1 else 0) }
-
             override fun listTasks(): String = transactString(TRANSACTION_listTasks) { }
 
             override fun runTaskAction(taskId: Int, action: Int): String = transactString(TRANSACTION_runTaskAction) {
@@ -572,7 +556,6 @@ interface IDesktop : IInterface {
             const val TRANSACTION_inputState = 27
             const val TRANSACTION_arrangeWindows = 28
             const val TRANSACTION_moveWindow = 29
-            const val TRANSACTION_coverNavKeys = 30
             const val INPUT_ROUTED = "routed"
 
             const val HOTSPOT_OK = "OK"

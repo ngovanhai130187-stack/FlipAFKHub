@@ -188,27 +188,35 @@ class DesktopWindowOrchestrator(
         }
     }
 
-    /** Đóng bản [className] đang nằm ở màn khác, ví dụ trên điện thoại. */
-    fun removeElsewhere(className: String) {
+    /** Đóng bản [className] (tên gói khi [wholePackage]) đang nằm ở màn khác, ví dụ trên điện thoại. */
+    fun removeElsewhere(className: String, wholePackage: Boolean = false) {
         runCatching {
-            tasksOf(className, Display.INVALID_DISPLAY)
+            tasksOf(className, Display.INVALID_DISPLAY, wholePackage)
                 .filter { taskDisplayField.getInt(it) != displayId }
                 .forEach { remove(it.taskId) }
         }.onFailure { Log.w(TAG, "Cannot clear $className on other displays", it) }
     }
 
-    /** Chờ [className] (tên gói khi [wholePackage]) nằm yên trên desktop. Bị đặt nhầm lên màn khác thì kéo chính cửa sổ đó về, không phải mở lại. */
-    fun awaitOnDesktop(className: String, timeoutMs: Long, log: (String) -> Unit, wholePackage: Boolean = false): Boolean {
+    /** Chờ màn [className] của Pixdesk nằm yên trên desktop. Màn đã hiện rồi được người dùng đóng ngay cũng là mở được. */
+    fun awaitOnDesktop(className: String, timeoutMs: Long, log: (String) -> Unit): Boolean =
+        when (land(className, timeoutMs, log)) {
+            Landing.ON_DESKTOP, Landing.PULLED_IN, Landing.CLOSED -> true
+            Landing.ELSEWHERE, Landing.UNSEEN -> false
+        }
+
+    /** Theo dõi [className] (tên gói khi [wholePackage]) tới khi nằm yên trên desktop. Bị đặt nhầm lên màn khác thì kéo chính cửa sổ đó về, không phải mở lại. */
+    fun land(className: String, timeoutMs: Long, log: (String) -> Unit, wholePackage: Boolean = false): Landing {
         val until = SystemClock.uptimeMillis() + timeoutMs
         val watch = LandingWatch()
         while (true) {
             val tasks = tasksOf(className, Display.INVALID_DISPLAY, wholePackage)
             val stray = tasks.firstOrNull { taskDisplayField.getInt(it) != displayId }
+            val landed = if (watch.pulls > 0) Landing.PULLED_IN else Landing.ON_DESKTOP
             when (watch.onSeen(SystemClock.uptimeMillis(), tasks.any { taskDisplayField.getInt(it) == displayId }, stray != null)) {
-                LandingWatch.Step.LANDED -> return true
+                LandingWatch.Step.LANDED -> return landed
                 LandingWatch.Step.GONE -> {
-                    log("$className đã lên desktop rồi được đóng.")
-                    return true
+                    log("$className đã lên desktop rồi đóng lại.")
+                    return Landing.CLOSED
                 }
                 LandingWatch.Step.PULL -> stray?.let {
                     log("$className nằm ở màn #${taskDisplayField.getInt(it)}, kéo về màn #$displayId.")
@@ -217,10 +225,11 @@ class DesktopWindowOrchestrator(
                 LandingWatch.Step.WAIT -> Unit
             }
             if (SystemClock.uptimeMillis() >= until) {
+                if (stray != null) return Landing.ELSEWHERE
+                // Kéo về rồi mất hẳn khỏi mọi màn: ứng dụng tự đóng.
+                if (tasks.isEmpty() && watch.pulls > 0) return Landing.CLOSED
                 // Danh sách cửa sổ có lúc chập chờn: đã thấy trên desktop và không nằm ở màn nào khác thì coi là đã mở.
-                if (!watch.seen || stray != null) return false
-                log("$className đã lên desktop nhưng danh sách cửa sổ chưa ổn định.")
-                return true
+                return if (watch.seen) landed else Landing.UNSEEN
             }
             SystemClock.sleep(100L)
         }

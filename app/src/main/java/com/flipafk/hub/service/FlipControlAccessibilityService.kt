@@ -1,6 +1,7 @@
 package com.flipafk.hub.service
 
 import vn.chrelay.dexbpersonal2.core.ipc.PixelBox
+import com.flipafk.hub.dexb.NavButton
 import com.flipafk.hub.dexb.TaskbarReader
 import com.flipafk.hub.fold.DisplayChangeFilter
 import android.view.accessibility.AccessibilityWindowInfo
@@ -3112,16 +3113,16 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
 
 
-    /** Thanh tác vụ của màn rời [displayId] có đang hiện cùng ba nút điều hướng hay không. */
-    private fun navShown(displayId: Int): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    /** Khung ba nút điều hướng đang hiện trên thanh tác vụ của màn rời [displayId]; rỗng khi thanh đang ẩn. */
+    private fun navBoxes(displayId: Int): Map<NavButton, PixelBox> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyMap()
         val screen = DisplayMetrics()
-        val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return false
+        val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return emptyMap()
         @Suppress("DEPRECATION")
         display.getRealMetrics(screen)
         return TaskbarReader.read(
             windowsOnAllDisplays.get(displayId).orEmpty(), screen.widthPixels, screen.heightPixels, screen.density
-        )?.nav?.isNotEmpty() == true
+        )?.nav.orEmpty()
     }
 
     /** [listener] được gọi khi cửa sổ hệ thống hiện hoặc ẩn. Chỉ xin loại sự kiện này trong lúc cần, để đỡ tốn pin. */
@@ -3142,8 +3143,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
 
         val current: FlipControlAccessibilityService? get() = instanceRef?.get()
 
-        /** `false` cả khi chưa bật Trợ năng hoặc One UI không cho đọc thanh tác vụ. Không gọi trên Main Thread. */
-        fun navShown(displayId: Int): Boolean = current?.let { service -> runCatching { service.navShown(displayId) }.getOrNull() } == true
+        /** Rỗng cả khi chưa bật Trợ năng hoặc One UI không cho đọc thanh tác vụ. Không gọi trên Main Thread. */
+        fun navBoxes(displayId: Int): Map<NavButton, PixelBox> =
+            current?.let { service -> runCatching { service.navBoxes(displayId) }.getOrNull() }.orEmpty()
 
         private var dexDirectTextConsumerRef: WeakReference<DexVirtualKeyboardConsumer>? = null
 

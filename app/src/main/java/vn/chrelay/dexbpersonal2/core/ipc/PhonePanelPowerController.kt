@@ -17,7 +17,7 @@ class PhonePanelPowerController {
     private val heldTokens = LinkedHashMap<Int, IBinder>()
     private val forced = LinkedHashSet<Int>()
     /** Màn ngoài đang làm bàn di chuột: chỉ tắt màn trong. */
-    private var keepCover = false
+    var keepCover = false
 
     private val managerType by lazy { Class.forName("android.hardware.display.IDisplayManager") }
     private val service: Any by lazy {
@@ -34,7 +34,10 @@ class PhonePanelPowerController {
         this.keepCover = keepCover
         val extDisplay = displayManager.getDisplay(externalDisplayId) ?: throw IllegalStateException("Màn rời #$externalDisplayId không còn.")
         val extType = typeOf(extDisplay)
-        if (extType != 2 && extType != 3) throw IllegalStateException("Màn rời #$externalDisplayId không phải HDMI hoặc TV.")
+        // Samsung ghi TV không dây là HDMI, Wi-Fi hoặc màn ảo tùy bản; chỉ cần chắc đó không phải màn của điện thoại.
+        if (externalDisplayId == Display.DEFAULT_DISPLAY || extType == 1) {
+            throw IllegalStateException("Màn #$externalDisplayId là màn của điện thoại, không phải màn rời.")
+        }
         val panels = panels(displayManager)
         if (panels.isEmpty()) throw IllegalStateException("Không tìm thấy tấm nền màn hình điện thoại.")
         for (panel in panels) {
@@ -50,11 +53,14 @@ class PhonePanelPowerController {
     fun enforce(displayManager: DisplayManager): List<Int> =
         panels(displayManager).filter { it.state != Display.STATE_OFF }.map { it.displayId }.onEach(::forceOff)
 
+    /** Mọi màn máy đang có, kể cả màn không tắt, để nhật ký cho biết còn màn nào sáng. */
     fun describe(displayManager: DisplayManager): String =
-        panels(displayManager).joinToString { "#${it.displayId}=${if (it.state == Display.STATE_OFF) "tắt" else "sáng(${it.state})"}" }
+        displayManager.getDisplays(ALL_DISPLAYS).joinToString {
+            "#${it.displayId}(loại ${typeOf(it)})=${if (it.state == Display.STATE_OFF) "tắt" else "sáng(${it.state})"}"
+        } + if (keepCover) ", màn ngoài đang làm bàn di chuột" else ""
 
     private fun panels(displayManager: DisplayManager): List<Display> =
-        displayManager.getDisplays("android.hardware.display.category.ALL_INCLUDING_DISABLED")
+        displayManager.getDisplays(ALL_DISPLAYS)
             .filter { typeOf(it) == 1 && (!keepCover || it.displayId == Display.DEFAULT_DISPLAY) }
 
     private fun typeOf(display: Display): Int = Display::class.java.getMethod("getType").invoke(display) as Int
@@ -81,5 +87,9 @@ class PhonePanelPowerController {
         heldTokens.clear()
         for (id in forced) runCatching { requestPower(id, on = true) }
         forced.clear()
+    }
+
+    private companion object {
+        const val ALL_DISPLAYS = "android.hardware.display.category.ALL_INCLUDING_DISABLED"
     }
 }
