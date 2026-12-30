@@ -1148,6 +1148,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
             panelPolicy.start(SystemClock.elapsedRealtime())
             panelOffCount = 0
             panelFailure = ""
+            lockReported = false
             panelReported = false
             panelWatchedAtMs = SystemClock.elapsedRealtime()
             phoneEvents.clear()
@@ -1198,6 +1199,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private var panelChecks = 0
     private var panelOffAtMs = 0L
     private var panelFailure = ""
+    private var lockReported = false
     private val phoneEvents = java.util.TreeMap<PhoneActivityMonitor.Kind, Int>()
 
     /** Lệnh tắt có thể được nhận mà màn vẫn sáng, hoặc hệ thống bật lại giữa chừng: nhìn lại rồi tắt bằng đường khác. */
@@ -1217,6 +1219,10 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
     private fun turnPanelOff(outputId: Int) {
         // Máy đang khóa thì phải để màn sáng cho người dùng mở khóa.
         val locked = runCatching { isPhoneLocked() }.getOrDefault(true)
+        if (!locked && lockReported) {
+            lockReported = false
+            log.add("Điện thoại đã mở khóa, thử tắt màn lại.")
+        }
         val failure = if (locked) null else runCatching {
             phonePanel.turnOff(shellContext.getSystemService(DisplayManager::class.java), outputId, options.keepCoverOn)
         }.exceptionOrNull()
@@ -1228,8 +1234,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
                 // Thử lại mỗi vài giây nhưng chỉ ghi khi lý do đổi, để không đẩy các dòng khác ra khỏi nhật ký.
                 if (reason != panelFailure) log.add("Không tắt được màn điện thoại: $reason")
                 panelFailure = reason
-            } else if (!panelReported) {
-                panelReported = true
+            } else if (!lockReported) {
+                lockReported = true
                 log.add("Điện thoại đang khóa nên chưa tắt màn.")
             }
             return
