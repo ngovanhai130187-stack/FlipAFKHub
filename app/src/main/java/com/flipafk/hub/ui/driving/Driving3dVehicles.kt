@@ -335,11 +335,9 @@ private fun DrawScope.drawGoogleMapsArrowPreview(w: Float, h: Float) {
 fun DrawScope.drawCute3dVehicleOnMap(
     center: Offset,
     headingDeg: Float,
-    vehicleType: DrivingVehicleType,
-    pulseScale: Float = 1f
+    vehicleType: DrivingVehicleType
 ) {
-    val safePulse = pulseScale.coerceIn(0.80f, 1.32f)
-    val haloRadius = (38f * safePulse).coerceAtLeast(18f)
+    val haloRadius = 38f
 
     // Vòng định vị GPS xanh nhạt tinh tế kiểu Google Maps
     drawCircle(

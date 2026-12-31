@@ -92,12 +92,15 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <!-- Giữ MainActivity là màn chính của gói khi có thêm biểu tượng "Lái xe" -->
                 <category android:name="android.intent.category.INFO" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
+            <!-- Biểu tượng duy nhất của Pixdesk; nhấn giữ để mở thẳng Lái xe, Lily, Điều khiển TV, Nhật ký -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Activity chuyên biệt chạy mặc định thay thế Good Lock trên Màn hình ngoài Flex Window (Z Flip 5) -->
@@ -108,6 +111,7 @@
             android:label="Pixdesk Cover Workspace"
             android:launchMode="singleTask"
             android:taskAffinity=".cover_workspace"
+            android:excludeFromRecents="true"
             android:resizeableActivity="true"
             android:showWhenLocked="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|uiMode|density|keyboardHidden" />
@@ -124,21 +128,17 @@
             android:theme="@style/Theme.Pixdesk.Fullscreen"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode" />
 
-        <!-- Màn lái xe cho DeX, có biểu tượng riêng để mở được từ danh sách ứng dụng của Samsung DeX -->
+        <!-- Màn lái xe cho DeX. Không đặt LAUNCHER: mỗi màn thêm một biểu tượng làm màn hình chính đầy biểu tượng Pixdesk -->
         <activity
             android:name=".driving.DexDrivingActivity"
             android:exported="true"
+            android:icon="@mipmap/ic_driving"
             android:label="Lái xe"
             android:launchMode="singleTask"
             android:taskAffinity=".dex_driving"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode" />
 
         <!-- Đổi hình nền desktop, mở từ nút ba chấm trên DeX; quyền DUMP để ngoài Pixdesk chỉ adb shell mở được -->
         <activity
@@ -157,18 +157,14 @@
         <activity
             android:name=".ui.ai.DexLilyActivity"
             android:exported="true"
+            android:icon="@mipmap/ic_lily"
             android:label="Lily AI"
             android:launchMode="singleTask"
             android:taskAffinity=".dex_lily"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode" />
 
         <!-- Điều khiển TV và máy lạnh, chạy được ở màn ngoài, màn trong và DeX -->
         <activity
@@ -180,14 +176,9 @@
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode" />
 
-        <!-- Nhật ký hoạt động, có biểu tượng riêng ngoài màn hình chính -->
+        <!-- Nhật ký hoạt động -->
         <activity
             android:name=".log.PixdeskLogActivity"
             android:exported="true"
@@ -196,12 +187,7 @@
             android:taskAffinity=".log"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode" />
 
         <!-- ContentProvider nhận Binder đặc quyền UID 2000 từ DexB Personal 2.0 (WirelessShellBootstrap) -->
         <provider

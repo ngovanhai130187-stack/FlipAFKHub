@@ -84,6 +84,7 @@ class DrivingCopilot(
     private var bestLocation: Location? = null
     private var gpsSpeedKmh = 0
     private var lastFixAtMs = 0L
+    private val parked = ParkedFixFilter()
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -218,6 +219,7 @@ class DrivingCopilot(
         locationCancel = null
         locationManager = null
         bestLocation = null
+        parked.reset()
     }
 
     private fun onFix(location: Location) {
@@ -227,6 +229,9 @@ class DrivingCopilot(
         val fresh = ageMs < GPS_STALE_MS
         gpsSpeedKmh = if (fresh && location.hasSpeed() && (!location.hasAccuracy() || location.accuracy <= SPEED_ACCURACY_M)) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
         if (fresh) lastFixAtMs = SystemClock.elapsedRealtime()
+        val accuracy = if (location.hasAccuracy()) location.accuracy else 0f
+        if (DrivingRouteEngine.state.value.isDemoSimulating) parked.reset()
+        else if (!parked.accepts(SystemClock.elapsedRealtime(), location.latitude, location.longitude, gpsSpeedKmh, accuracy)) return
         val bearing = if (location.hasBearing()) location.bearing else null
         VietnamTrafficRadarEngine.updateLocation(location.latitude, location.longitude, bearing)
         DrivingRouteEngine.updateLiveGps(
@@ -234,7 +239,7 @@ class DrivingCopilot(
             lon = location.longitude,
             bearingDeg = bearing,
             speedKmh = gpsSpeedKmh,
-            accuracyMeters = if (location.hasAccuracy()) location.accuracy else 0f,
+            accuracyMeters = accuracy,
             context = context
         )
     }

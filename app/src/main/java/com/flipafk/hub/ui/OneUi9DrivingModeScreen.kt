@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -27,11 +28,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -99,6 +96,7 @@ import com.flipafk.hub.driving.KeepAwakeWhileDriving
 import com.flipafk.hub.driving.DrivingMapTileCache
 import com.flipafk.hub.driving.DrivingNavigationSnapshot
 import com.flipafk.hub.driving.DrivingRouteEngine
+import com.flipafk.hub.driving.ParkedFixFilter
 import com.flipafk.hub.driving.PlaceSearchResult
 import com.flipafk.hub.driving.RoadNetworkEngine
 import com.flipafk.hub.driving.RouteLatLng
@@ -540,6 +538,7 @@ fun OneUi9DrivingModeScreen(
         } else {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             var bestLocation: Location? = null
+            val parked = ParkedFixFilter()
             fun handleFix(location: Location) {
                 if (!isBetterLocation(location, bestLocation)) return
                 bestLocation = location
@@ -547,6 +546,8 @@ fun OneUi9DrivingModeScreen(
                 gpsSpeedKmh = kmh
                 val bearing = if (location.hasBearing()) location.bearing else null
                 val acc = if (location.hasAccuracy()) location.accuracy else 0f
+                if (DrivingRouteEngine.state.value.isDemoSimulating) parked.reset()
+                else if (!parked.accepts(SystemClock.elapsedRealtime(), location.latitude, location.longitude, kmh, acc)) return
                 VietnamTrafficRadarEngine.updateLocation(location.latitude, location.longitude, bearing)
                 DrivingRouteEngine.updateLiveGps(
                     lat = location.latitude,
@@ -2853,16 +2854,6 @@ private fun LiveDrivingMapCard(
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "vehicle_map_heading"
     )
-    val radarPulseTransition = rememberInfiniteTransition(label = "map_vehicle_pulse")
-    val radarPulse by radarPulseTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.24f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "map_pulse_scale"
-    )
     val roadMap by RoadNetworkEngine.map.collectAsState()
     val showRoadScene = is3dPerspective && followMyLocation && hasRealLocationFix && (roadMap != null || navState.isRouteActive)
     val isDarkCanvas = if (showRoadScene) isNight else mapStyle == DrivingMapStyle.DARK_NAV || mapStyle == DrivingMapStyle.GOOGLE_HYBRID
@@ -2981,7 +2972,6 @@ private fun LiveDrivingMapCard(
                 is3dPerspective = is3dPerspective,
                 mapRotation = mapRotation,
                 smoothHeading = smoothHeading,
-                radarPulse = radarPulse,
                 tileTick = tileTick
             )
 
@@ -3423,7 +3413,6 @@ internal fun DrivingMapCanvas(
     is3dPerspective: Boolean,
     mapRotation: Float,
     smoothHeading: Float,
-    radarPulse: Float,
     tileTick: Long,
     tileScale: Float = 1f
 ) {
@@ -3625,8 +3614,7 @@ internal fun DrivingMapCanvas(
                 drawCute3dVehicleOnMap(
                     center = userPos,
                     headingDeg = smoothHeading,
-                    vehicleType = vehicleType,
-                    pulseScale = radarPulse
+                    vehicleType = vehicleType
                 )
             }
 

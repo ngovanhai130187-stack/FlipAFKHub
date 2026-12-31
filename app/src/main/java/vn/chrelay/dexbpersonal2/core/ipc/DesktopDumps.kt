@@ -20,6 +20,12 @@ object DesktopDumps {
     /** Số dòng của desktop khi ưu tiên hình mượt trên TV không dây. */
     const val SMOOTH_MAX_LINES = 720
 
+    private val CPU_LINE = Regex("""^\s*\+?([\d.]+)% \d+/(.+?): .*""")
+
+    /** Tiến trình tốn CPU nhất trong `dumpsys cpuinfo`, ví dụ "34% com.app"; danh sách đó đã xếp sẵn từ cao xuống. */
+    fun busiest(cpuinfo: String, count: Int = 6): List<String> =
+        cpuinfo.lineSequence().mapNotNull { CPU_LINE.matchEntire(it)?.destructured }.take(count).map { (share, name) -> "$share% $name" }.toList()
+
     private val ACTIVITY_REGEX = Regex("""ActivityRecord\{\S+ u\d+ ([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)""")
 
     /**

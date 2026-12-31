@@ -628,11 +628,13 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
 
     private var ticker: ScheduledExecutorService? = null
     @Volatile private var coolingDown = false
+    private var loggedHeat = 0
 
     /** Việc định kỳ của phiên: ẩn con trỏ không dùng, giảm nhịp hình khi máy nóng, cấp điện thẳng khi pin đủ. */
     private fun startTicker() {
         ticker?.shutdownNow()
         coolingDown = false
+        loggedHeat = 0
         val executor = Executors.newSingleThreadScheduledExecutor()
         ticker = executor
         executor.scheduleWithFixedDelay({
@@ -657,11 +659,21 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         if (hot != coolingDown) {
             coolingDown = hot
             if (hot) {
-                log.add("Máy nóng (mức $heat): hạ nhịp hình về 60Hz cho mát.")
+                log.add("Máy nóng (mức $heat): giữ nhịp hình không quá 60Hz.")
                 refreshSettings.forEach { it.apply("60.0") }
             } else {
                 holdSteadyRefresh(outputId)
             }
+        }
+        if (heat > loggedHeat) {
+            // Ghi lại thủ phạm ngay lúc nóng; xem sau thì không còn thấy.
+            if (heat >= PowerManager.THERMAL_STATUS_MODERATE) {
+                val busy = DesktopDumps.busiest(runCatching { execute(arrayOf("/system/bin/dumpsys", "cpuinfo")).second }.getOrDefault(""))
+                log.add("Mức nóng $heat, đang dùng CPU nhiều nhất: ${busy.joinToString().ifEmpty { "không đọc được" }}.")
+            }
+            loggedHeat = heat
+        } else if (heat == PowerManager.THERMAL_STATUS_NONE) {
+            loggedHeat = heat
         }
         val threshold = options.directPowerLevel
         val reading = if (threshold > 0) {

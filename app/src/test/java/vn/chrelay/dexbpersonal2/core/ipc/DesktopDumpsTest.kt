@@ -73,4 +73,19 @@ class DesktopDumpsTest {
         assertEquals(home, DesktopDumps.resolvedComponent("priority=0 preferredOrder=0\n$home\n"))
         assertEquals("", DesktopDumps.resolvedComponent("No activity found"))
     }
+
+    @Test
+    fun busiestProcessesAreReadFromCpuinfo() {
+        val dump = """
+            Load: 12.1 / 11.4 / 10.9
+            CPU usage from 30123ms to 5012ms ago (2026-12-31 10:00:00.000 to 2026-12-31 10:00:25.111):
+              81% 1021/surfaceflinger: 52% user + 29% kernel / faults: 12 minor
+              34.5% 9911/com.google.android.youtube:player: 30% user + 4.5% kernel
+             +0% 777/kworker/0:1: 0% user + 0% kernel
+            140% TOTAL: 90% user + 50% kernel
+        """.trimIndent()
+        assertEquals(listOf("81% surfaceflinger", "34.5% com.google.android.youtube:player"), DesktopDumps.busiest(dump, 2))
+        assertEquals(3, DesktopDumps.busiest(dump).size)
+        assertEquals(emptyList<String>(), DesktopDumps.busiest("Permission denied"))
+    }
 }

@@ -7,11 +7,7 @@ import android.view.KeyEvent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1481,14 +1477,6 @@ private fun CoverFullScreenMusicPlayer(
     val artBitmap = remember(media.artwork) { media.artwork?.asImageBitmap() }
     val livePos = rememberLiveMediaPositionMs(media)
 
-    val pulseTransition = rememberInfiniteTransition(label = "cover_music_pulse")
-    val artPulseScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (media.isPlaying) 1.035f else 1f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "art_pulse"
-    )
-
     val displayPosMs = livePos
     val progressVal = if (media.durationMs > 0L) (livePos.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
@@ -1579,10 +1567,6 @@ private fun CoverFullScreenMusicPlayer(
                 Box(
                     modifier = Modifier
                         .size(92.dp)
-                        .graphicsLayer {
-                            scaleX = artPulseScale
-                            scaleY = artPulseScale
-                        }
                         .clip(RoundedCornerShape(22.dp))
                         .background(Color(0x33FFFFFF))
                         .border(2.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(22.dp)),

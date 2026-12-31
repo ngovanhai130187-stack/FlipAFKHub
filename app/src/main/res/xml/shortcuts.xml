@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="driving"
+        android:enabled="true"
+        android:icon="@mipmap/ic_driving"
+        android:shortcutShortLabel="@string/shortcut_driving">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.flipafk.hub"
+            android:targetClass="com.flipafk.hub.driving.DexDrivingActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="lily"
+        android:enabled="true"
+        android:icon="@mipmap/ic_lily"
+        android:shortcutShortLabel="@string/shortcut_lily">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.flipafk.hub"
+            android:targetClass="com.flipafk.hub.ui.ai.DexLilyActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="remote"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_remote">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.flipafk.hub"
+            android:targetClass="com.flipafk.hub.remote.RemoteControlActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="log"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_log">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.flipafk.hub"
+            android:targetClass="com.flipafk.hub.log.PixdeskLogActivity" />
+    </shortcut>
+</shortcuts>

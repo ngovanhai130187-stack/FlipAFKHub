@@ -592,7 +592,6 @@ private fun DrivingMapPanel(
                 is3dPerspective = headingUp,
                 mapRotation = rotation,
                 smoothHeading = heading,
-                radarPulse = 1f,
                 tileTick = tileTick,
                 tileScale = tileScale
             )
