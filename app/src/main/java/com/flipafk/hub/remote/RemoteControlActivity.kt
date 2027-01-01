@@ -1,12 +1,18 @@
 package com.flipafk.hub.remote
 
 import android.content.Context
+import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.openOnSameDisplay
+import com.flipafk.hub.ui.pixdesk.AppllamaTheme
+import com.flipafk.hub.ui.pixdesk.PixdeskMaterialTheme
+import com.flipafk.hub.ui.pixdesk.solid
 
 /** Điều khiển TV và máy lạnh. Dùng được ở màn ngoài, màn trong và trên DeX. */
 class RemoteControlActivity : ComponentActivity() {
@@ -17,8 +23,12 @@ class RemoteControlActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hub = RemoteHub.get(this)
-        enableEdgeToEdge()
-        setContent { RemoteScreen(hub, onSelected = { selected = it }, onClose = ::finish) }
+        val palette = AppllamaTheme.paletteFor(AppRepository(this).loadPixdeskSettings()).solid()
+        val bars = if (palette.isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
+        setContent {
+            PixdeskMaterialTheme(palette) { RemoteScreen(hub, onSelected = { selected = it }, onClose = ::finish) }
+        }
     }
 
     override fun onStart() {

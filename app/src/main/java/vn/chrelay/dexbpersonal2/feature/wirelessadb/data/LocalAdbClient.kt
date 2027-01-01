@@ -161,6 +161,16 @@ class LocalAdbClient(legacyKey: Pair<PrivateKey, Certificate>? = null) : AbsAdbC
         const val SERVICE_TLS_CONNECT = "adb-tls-connect"
         const val SERVICE_TLS_PAIRING = "adb-tls-pairing"
 
+        /** Bỏ khóa cũ và tạo khóa mới, dùng khi điện thoại đã quên khóa cũ. */
+        fun renewKey() {
+            synchronized(LocalAdbClient::class.java) {
+                runCatching {
+                    KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(KEYSTORE_ALIAS)
+                }
+            }
+            LocalAdbClient()
+        }
+
         /**
          * Dò cổng mDNS với `WifiManager.MulticastLock` để Samsung Galaxy Z Flip 5 luôn nhận gói tin mDNS nội bộ.
          */

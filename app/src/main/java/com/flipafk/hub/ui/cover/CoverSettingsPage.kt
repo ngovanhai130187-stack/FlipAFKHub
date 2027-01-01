@@ -63,7 +63,6 @@ import com.flipafk.hub.ui.pixdesk.AppllamaPalette
 import com.flipafk.hub.ui.pixdesk.PixCard
 import com.flipafk.hub.ui.pixdesk.PixChoiceRow
 import com.flipafk.hub.ui.pixdesk.PixDivider
-import com.flipafk.hub.ui.pixdesk.PixLayout
 import com.flipafk.hub.ui.pixdesk.PixNavRow
 import com.flipafk.hub.ui.pixdesk.PixStepperRow
 import com.flipafk.hub.ui.pixdesk.PixSwitchRow
@@ -126,7 +125,7 @@ fun CoverSettingsPage(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().fadeUnderHeader(listState),
-                contentPadding = PaddingValues(top = 4.dp, bottom = if (palette.layout == PixLayout.SCENE) 60.dp else 22.dp)
+                contentPadding = PaddingValues(top = 4.dp, bottom = 22.dp)
             ) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -153,7 +152,7 @@ private fun GroupList(
     onOpen: (CoverSettingsGroup) -> Unit
 ) {
     val dexLabel = if (hasExternalDisplay) "DeX: đã cắm" else "DeX và TV"
-    if (!palette.isMinimal) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ShortcutButton(Icons.Outlined.OpenInFull, "Màn trong", palette, Modifier.weight(1f), actions.openInnerScreen)
         ShortcutButton(
             Icons.Outlined.DesktopWindows,
@@ -162,10 +161,6 @@ private fun GroupList(
         )
     }
     PixCard(palette) {
-        if (palette.isMinimal) {
-            PixNavRow(Icons.Outlined.OpenInFull, "Màn trong", null, palette, onClick = actions.openInnerScreen)
-            PixNavRow(Icons.Outlined.DesktopWindows, dexLabel, null, palette, onClick = actions.openDex)
-        }
         CoverSettingsGroup.entries.forEachIndexed { index, entry ->
             if (index > 0) PixDivider(palette)
             PixNavRow(entry.icon, entry.title, null, palette) { onOpen(entry) }
@@ -336,7 +331,7 @@ private fun ScreenGroup(
             } else if (SafeRollbackWatchdog.applyCoverDpiWithWatchdog(context, coverDisplayId, 240)) {
                 actions.update(settings.copy(coverCutoutMode = mode.id))
             } else {
-                Toast.makeText(context, "Cần kết nối Gỡ lỗi Wi-Fi để thu nhỏ giao diện", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Cần kết nối Pixdesk để thu nhỏ giao diện", Toast.LENGTH_SHORT).show()
                 actions.openWirelessAdb()
             }
         }
@@ -393,7 +388,7 @@ private fun SafetyGroup(
     PixCard(palette) {
         PixNavRow(null, "Trợ năng", if (accessibilityReady) "Đang bật" else "Đang tắt", palette, onClick = actions.toggleAccessibility)
         PixDivider(palette)
-        PixNavRow(null, "Gỡ lỗi Wi-Fi", null, palette, onClick = actions.openWirelessAdb)
+        PixNavRow(null, "Kết nối", null, palette, onClick = actions.openWirelessAdb)
         PixDivider(palette)
         PixSwitchRow("An toàn cho app ngân hàng", "Tự ẩn lớp phủ khi mở ngân hàng hoặc game", settings.bankingSafeModeEnabled, palette) {
             actions.update(settings.copy(bankingSafeModeEnabled = it))

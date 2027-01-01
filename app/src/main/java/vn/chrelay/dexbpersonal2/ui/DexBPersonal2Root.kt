@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.sp
 import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.datastore.DexbPreferences
 import vn.chrelay.dexbpersonal2.core.designsystem.DexbPersonal2Theme
+import com.flipafk.hub.ui.pixdesk.AppllamaTheme
+import com.flipafk.hub.ui.pixdesk.ConnectPanel
+import com.flipafk.hub.ui.pixdesk.LocalPixPalette
 import vn.chrelay.dexbpersonal2.core.designsystem.LocalDexbSemantics
 import vn.chrelay.dexbpersonal2.core.designsystem.StatusPill
 import vn.chrelay.dexbpersonal2.core.designsystem.StatusTone
@@ -71,8 +74,6 @@ import vn.chrelay.dexbpersonal2.feature.settings.ui.SettingsScreen
 import vn.chrelay.dexbpersonal2.feature.settings.ui.SettingsViewModel
 import vn.chrelay.dexbpersonal2.feature.shizuku.ui.ShizukuScreen
 import vn.chrelay.dexbpersonal2.feature.shizuku.ui.ShizukuViewModel
-import vn.chrelay.dexbpersonal2.feature.wirelessadb.ui.WirelessAdbScreen
-import vn.chrelay.dexbpersonal2.feature.wirelessadb.ui.WirelessAdbViewModel
 
 private data class PrimaryNavItem(
     val route: DexbModuleRoute,
@@ -119,12 +120,6 @@ fun DexBPersonal2Root(
             monitorRepository = container.monitorRepository,
             settingsRepository = container.settingsRepository,
             automationRepository = container.automationRepository
-        )
-    }
-    val wirelessAdbVm = remember(container) {
-        WirelessAdbViewModel(
-            wirelessAdbRepository = container.wirelessAdbRepository,
-            settingsRepository = container.settingsRepository
         )
     }
     val shizukuVm = remember(container) {
@@ -231,7 +226,6 @@ fun DexBPersonal2Root(
                         ModuleContentHost(
                             route = currentRoute,
                             dashboardVm = dashboardVm,
-                            wirelessAdbVm = wirelessAdbVm,
                             shizukuVm = shizukuVm,
                             dexVm = dexVm,
                             displayVm = displayVm,
@@ -290,7 +284,6 @@ fun DexBPersonal2Root(
                     ModuleContentHost(
                         route = currentRoute,
                         dashboardVm = dashboardVm,
-                        wirelessAdbVm = wirelessAdbVm,
                         shizukuVm = shizukuVm,
                         dexVm = dexVm,
                         displayVm = displayVm,
@@ -351,7 +344,6 @@ private fun CompactTopBar(
 private fun ModuleContentHost(
     route: DexbModuleRoute,
     dashboardVm: DashboardViewModel,
-    wirelessAdbVm: WirelessAdbViewModel,
     shizukuVm: ShizukuViewModel,
     dexVm: DexControllerViewModel,
     displayVm: ExternalDisplayViewModel,
@@ -369,10 +361,12 @@ private fun ModuleContentHost(
         ) { target ->
             when (target) {
                 DexbModuleRoute.DASHBOARD -> DashboardScreen(dashboardVm, onNavigateModule = onNavigate)
-                DexbModuleRoute.WIRELESS_ADB -> WirelessAdbScreen(
-                    viewModel = wirelessAdbVm,
-                    onOpenShizuku = { onNavigate(DexbModuleRoute.SHIZUKU) }
-                )
+                DexbModuleRoute.WIRELESS_ADB -> Box(Modifier.padding(horizontal = 14.dp)) {
+                    ConnectPanel(
+                        palette = LocalPixPalette.current ?: AppllamaTheme.OneLight,
+                        onOpenShizuku = { onNavigate(DexbModuleRoute.SHIZUKU) }
+                    )
+                }
                 DexbModuleRoute.SHIZUKU -> ShizukuScreen(shizukuVm)
                 DexbModuleRoute.DEX_CONTROLLER -> DexControllerScreen(dexVm)
                 DexbModuleRoute.EXTERNAL_DISPLAY -> ExternalDisplayScreen(displayVm)

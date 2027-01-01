@@ -58,7 +58,6 @@ import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.PixChoiceRow
 import com.flipafk.hub.ui.pixdesk.PixBarSlider
 import com.flipafk.hub.ui.pixdesk.PixDivider
-import com.flipafk.hub.ui.pixdesk.cardFill
 import com.flipafk.hub.ui.pixdesk.PixStepperRow
 import com.flipafk.hub.ui.pixdesk.PixSwitchRow
 import com.flipafk.hub.ui.pixdesk.fadeUnderHeader
@@ -300,7 +299,7 @@ fun OneUi9QuickPanelSheet(
                 }
             ),
             QuickToolId.WIRELESS_ADB.id to QuickTileSpec(
-                QuickToolId.WIRELESS_ADB.id, "Gỡ lỗi Wi-Fi", Icons.Outlined.WifiLock, toggleState.wirelessAdbConnected,
+                QuickToolId.WIRELESS_ADB.id, "Kết nối", Icons.Outlined.WifiLock, toggleState.wirelessAdbConnected,
                 onClick = { controller.collapseImmediately(); onOpenWirelessAdb() },
                 onLongClick = { quickActions.openWirelessDebuggingSettings() }
             )
@@ -601,9 +600,9 @@ private fun PanelCard(palette: AppllamaPalette, modifier: Modifier = Modifier, c
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(palette.cardFill)
+            .background(palette.lensCard)
             .then(modifier)
-            .padding(horizontal = if (palette.isMinimal) 4.dp else 10.dp, vertical = 9.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
         content = content
     )

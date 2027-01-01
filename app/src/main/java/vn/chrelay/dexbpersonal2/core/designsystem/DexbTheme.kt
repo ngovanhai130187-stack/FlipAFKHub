@@ -32,7 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -142,26 +142,23 @@ private val LightSemantics = DexbSemanticColors(
 
 val LocalDexbSemantics = staticCompositionLocalOf { DarkSemantics }
 
-private fun ColorScheme.tintedBy(palette: AppllamaPalette): ColorScheme {
-    val accent = palette.accent
-    val base = if (palette.isDark) Color.Black else Color.White
-    val text = if (palette.isDark) Color.White else Color(0xFF17211B)
-    return copy(
-        primary = accent,
-        onPrimary = palette.accentInk,
-        primaryContainer = lerp(base, accent, 0.20f),
-        onPrimaryContainer = lerp(text, accent, 0.25f),
-        secondaryContainer = lerp(base, accent, 0.16f),
-        onSecondaryContainer = lerp(text, accent, 0.25f),
-        background = lerp(base, accent, 0.07f),
-        onBackground = text,
-        surface = if (palette.isDark) lerp(base, accent, 0.13f) else base,
-        onSurface = text,
-        surfaceVariant = lerp(base, accent, 0.18f),
-        onSurfaceVariant = lerp(text, base, 0.32f),
-        outline = lerp(base, accent, 0.35f)
-    )
-}
+/** Các trang DeX dùng đúng màu của theme đang chọn trong Pixdesk. */
+private fun ColorScheme.tintedBy(palette: AppllamaPalette): ColorScheme = copy(
+    primary = palette.accent,
+    onPrimary = palette.accentInk,
+    primaryContainer = palette.softAccent,
+    onPrimaryContainer = palette.softAccentInk,
+    secondaryContainer = palette.softAccent,
+    onSecondaryContainer = palette.softAccentInk,
+    background = palette.ink,
+    onBackground = palette.labelPrimary,
+    surface = palette.lensCard.compositeOver(palette.ink),
+    onSurface = palette.labelPrimary,
+    surfaceVariant = palette.surfaceRaised.compositeOver(palette.ink),
+    onSurfaceVariant = palette.labelTertiary,
+    surfaceContainerHighest = palette.surfaceRaised.compositeOver(palette.ink),
+    outline = palette.labelTertiary
+)
 
 @Composable
 fun DexbPersonal2Theme(
@@ -205,7 +202,7 @@ fun OneUiSectionCard(
     val semantics = LocalDexbSemantics.current
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, semantics.cardBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)

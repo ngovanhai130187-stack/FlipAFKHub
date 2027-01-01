@@ -43,16 +43,13 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.cover.CoverActivity
 import com.flipafk.hub.cover.CoverAppStarter
 import com.flipafk.hub.cover.CoverTaskGuard
-import com.flipafk.hub.cover.SafeRollbackWatchdog
 import com.flipafk.hub.data.AccessibilityGuardManager
 import com.flipafk.hub.data.AppRepository
 import com.flipafk.hub.data.BankingAppCompat
@@ -60,6 +57,8 @@ import com.flipafk.hub.data.CoverAppLauncher
 import com.flipafk.hub.data.CoverSessionStore
 import com.flipafk.hub.data.CoverTab
 import com.flipafk.hub.data.DexWindowPlacement
+import com.flipafk.hub.data.PairingDialog
+import com.flipafk.hub.data.PairingDialogText
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.keyboard.VietnameseTelexEngine
@@ -68,7 +67,6 @@ import com.flipafk.hub.fold.DeviceFoldMode
 import com.flipafk.hub.fold.DeviceFoldStateMachine
 import com.flipafk.hub.model.DisplayProfile
 import com.flipafk.hub.model.PixdeskSettings
-import com.flipafk.hub.model.WindowSessionCard
 import com.flipafk.hub.quickpanel.OneUi9QuickPanelBus
 import com.flipafk.hub.quickpanel.QuickTileOrderStore
 import com.flipafk.hub.quickpanel.TopPullDownOverlayHost
@@ -80,7 +78,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import java.text.Normalizer
 import java.util.Locale
@@ -3125,6 +3122,27 @@ class FlipControlAccessibilityService : AccessibilityService() {
         )?.nav.orEmpty()
     }
 
+    /** Mã và cổng đang hiện trong hộp ghép đôi của Cài đặt. Chỉ gọi khi người dùng đã bấm Ghép đôi trong Pixdesk. */
+    private fun findPairingDialog(): PairingDialog? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) clearCache()
+        val all = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowsOnAllDisplays.let { map -> (0 until map.size()).flatMap { map.valueAt(it) } }
+        } else {
+            windows
+        }
+        return all.firstNotNullOfOrNull { window ->
+            val root = window.root?.takeIf { it.packageName?.contains("settings") == true } ?: return@firstNotNullOfOrNull null
+            val texts = mutableListOf<String>()
+            fun collect(node: AccessibilityNodeInfo?, depth: Int) {
+                if (node == null || depth > 24 || texts.size > 120) return
+                node.text?.toString()?.takeIf { it.isNotBlank() }?.let(texts::add)
+                for (i in 0 until node.childCount) collect(node.getChild(i), depth + 1)
+            }
+            collect(root, 0)
+            PairingDialogText.parse(texts)
+        }
+    }
+
     /** [listener] được gọi khi cửa sổ hệ thống hiện hoặc ẩn. Chỉ xin loại sự kiện này trong lúc cần, để đỡ tốn pin. */
     fun watchWindows(listener: (() -> Unit)?) {
         windowsListener = listener
@@ -3146,6 +3164,8 @@ class FlipControlAccessibilityService : AccessibilityService() {
         /** Rỗng cả khi chưa bật Trợ năng hoặc One UI không cho đọc thanh tác vụ. Không gọi trên Main Thread. */
         fun navBoxes(displayId: Int): Map<NavButton, PixelBox> =
             current?.let { service -> runCatching { service.navBoxes(displayId) }.getOrNull() }.orEmpty()
+
+        fun readPairingDialog(): PairingDialog? = current?.let { service -> runCatching { service.findPairingDialog() }.getOrNull() }
 
         private var dexDirectTextConsumerRef: WeakReference<DexVirtualKeyboardConsumer>? = null
 

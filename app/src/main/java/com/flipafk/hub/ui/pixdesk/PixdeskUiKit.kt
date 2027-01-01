@@ -106,9 +106,6 @@ fun PixSectionTitle(text: String, palette: AppllamaPalette) {
     )
 }
 
-/** Nền của một nhóm. Hai bố cục gọn không vẽ khung quanh nhóm. */
-val AppllamaPalette.cardFill: Color get() = if (isMinimal) Color.Transparent else lensCard
-
 @Composable
 fun PixCard(
     palette: AppllamaPalette,
@@ -119,8 +116,8 @@ fun PixCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(palette.cardFill)
+            .clip(RoundedCornerShape(26.dp))
+            .background(palette.lensCard)
             .padding(contentPadding),
         content = content
     )
@@ -128,7 +125,6 @@ fun PixCard(
 
 @Composable
 fun PixDivider(palette: AppllamaPalette) {
-    if (palette.isMinimal) return
     HorizontalDivider(color = palette.hairline, thickness = 0.7.dp)
 }
 
@@ -208,40 +204,27 @@ fun PixFeatureTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val tint = palette.tileTints.getOrNull(slot)
-    val primary = slot == 0 && tint == null
-    val bg = palette.tileFills.getOrNull(slot) ?: if (primary) palette.accent else palette.lensCard
-    val ink = if (primary) palette.accentInk else palette.labelPrimary
-    Column(
+    val tint = palette.tileTints.getOrNull(slot % palette.tileTints.size.coerceAtLeast(1)) ?: palette.accent
+    val fill = palette.tileFills.getOrNull(slot % palette.tileFills.size.coerceAtLeast(1))
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(bg)
+            .clip(RoundedCornerShape(26.dp))
+            .background(fill ?: palette.lensCard)
             .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .heightIn(min = 84.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (tint == null) {
-            Icon(icon, null, Modifier.size(26.dp), tint = if (primary) ink else palette.accent)
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(if (palette.tileFills.isEmpty()) tint.copy(alpha = 0.13f) else Color.White),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, null, Modifier.size(22.dp), tint = tint)
-            }
+        Box(
+            modifier = Modifier.size(44.dp).clip(CircleShape).background(if (fill == null) tint.copy(alpha = 0.14f) else Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, Modifier.size(23.dp), tint = tint)
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
-            Text(
-                text = subtitle,
-                fontSize = 12.sp,
-                color = if (primary) ink.copy(alpha = 0.88f) else palette.labelTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 12.sp, color = palette.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -424,11 +407,7 @@ private fun PixThemeCard(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            when (colors.layout) {
-                PixLayout.LIST -> ListPreview(colors)
-                PixLayout.SCENE -> ScenePreview(colors)
-                PixLayout.CARDS -> CardsPreview(colors)
-            }
+            HomePreview(colors)
         }
         Text(
             text = style.label,
@@ -442,50 +421,24 @@ private fun PixThemeCard(
 }
 
 @Composable
-private fun CardsPreview(colors: AppllamaPalette) {
-    Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(5.dp)).background(colors.lensCard))
+private fun HomePreview(colors: AppllamaPalette) {
+    Box(Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(8.dp)).background(colors.hero).padding(6.dp)) {
+        Box(Modifier.align(Alignment.BottomStart).width(22.dp).height(6.dp).clip(CircleShape).background(colors.heroAccent))
+    }
     for (row in 0..1) {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for (column in 0..1) {
-                val slot = row * 2 + column
-                val tint = colors.tileTints.getOrNull(slot)
-                val primary = slot == 0 && tint == null
+            for (slot in row * 2..row * 2 + 1) {
                 Box(
-                    modifier = Modifier
+                    Modifier
                         .weight(1f)
-                        .height(24.dp)
+                        .height(20.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(colors.tileFills.getOrNull(slot) ?: if (primary) colors.accent else colors.lensCard)
+                        .background(colors.tileFills.getOrNull(slot) ?: colors.lensCard)
                         .padding(5.dp)
                 ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (primary) colors.accentInk else tint ?: colors.accent))
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(colors.tileTints.getOrNull(slot) ?: colors.accent))
                 }
             }
-        }
-    }
-    Box(Modifier.fillMaxWidth(0.5f).height(8.dp).clip(CircleShape).background(colors.accent))
-}
-
-@Composable
-private fun ListPreview(colors: AppllamaPalette) {
-    Box(Modifier.width(44.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(colors.labelPrimary))
-    Column(Modifier.height(61.dp).padding(top = 6.dp), verticalArrangement = Arrangement.SpaceEvenly) {
-        repeat(4) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(colors.accent))
-                Box(Modifier.width(34.dp).height(4.dp).clip(CircleShape).background(colors.labelTertiary))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScenePreview(colors: AppllamaPalette) {
-    Column(Modifier.fillMaxWidth().height(80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.padding(top = 6.dp).width(44.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(Color.White))
-        Spacer(Modifier.weight(1f))
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            repeat(4) { Box(Modifier.size(13.dp).clip(CircleShape).background(if (it == 0) colors.accent else Color(0x55FFFFFF))) }
         }
     }
 }

@@ -2,38 +2,25 @@ package com.flipafk.hub.ui.pixdesk
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.PixdeskUiStyle
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Hệ thống thiết kế lấy cảm hứng trực tiếp từ https://appllama.io/
  * (Tactile Obsidian Gallery + Champagne #F0DCC8 Accent + Crisp Hairline Rim Borders + Editorial Light Theme).
  */
-/** Bố cục đi theo theme: thẻ, danh sách phẳng không thẻ, hoặc cảnh nền với các nút tròn. */
-enum class PixLayout { CARDS, LIST, SCENE }
-
 @Immutable
 data class AppllamaPalette(
     val isDark: Boolean,
@@ -64,10 +51,19 @@ data class AppllamaPalette(
     /** Màu nền và màu biểu tượng của bốn ô tính năng. Rỗng: ô dùng màu thẻ và màu nhấn. */
     val tileFills: List<Color> = emptyList(),
     val tileTints: List<Color> = emptyList(),
-    val layout: PixLayout = PixLayout.CARDS
+    /** Thẻ lớn đầu Trang chủ và nút chính trong thẻ đó. */
+    val hero: Color = Color(0xFF17284A),
+    val heroInk: Color = Color.White,
+    val heroAccent: Color = Color(0xFFB4CCFF),
+    val heroAccentInk: Color = Color(0xFF0E1F3D)
 ) {
-    val isMinimal: Boolean get() = layout != PixLayout.CARDS
     val softAccentInk: Color get() = Color(0xFF111827)
+}
+
+/** Vài theme dùng nền trong suốt đè lên hình nền. Màn nào không vẽ hình nền thì cần bản nền đặc này. */
+fun AppllamaPalette.solid(): AppllamaPalette {
+    val base = ink.compositeOver(if (isDark) Color(0xFF121417) else Color(0xFFF3F4F6))
+    return copy(ink = base, lensCard = lensCard.compositeOver(base), surfaceRaised = surfaceRaised.compositeOver(base))
 }
 
 /** Bảng màu của theme đang dùng, để các phần nhỏ không phải nhận qua từng tham số. */
@@ -158,7 +154,10 @@ object AppllamaTheme {
         brandInk = Color(0xFF241A0C),
         hairline = Color(0x1FFFFFFF),
         hairlineStrong = Color(0x2EFFFFFF),
-        softAccent = Color(0xFFF0D6B0)
+        softAccent = Color(0xFFF0D6B0),
+        hero = Color(0xFF36425B),
+        heroAccent = Color(0xFFF0D6B0),
+        heroAccentInk = Color(0xFF241A0C)
     )
 
     /** Dùng ngoài nắng: nền đen, thẻ xám đậm và chữ trắng, cùng một tông trên mọi màn. */
@@ -208,7 +207,9 @@ object AppllamaTheme {
         hairlineStrong = Color(0xFFD3E0D8),
         softAccent = Color(0xFFCDE9DC),
         success = Color(0xFF14785A),
-        layout = PixLayout.LIST
+        hero = Color(0xFF103B2D),
+        heroAccent = Color(0xFFCDE9DC),
+        heroAccentInk = Color(0xFF0E3B2B)
     )
 
     val Dusk = Dark.copy(
@@ -226,12 +227,52 @@ object AppllamaTheme {
         hairline = Color(0x1FFFFFFF),
         hairlineStrong = Color(0x33FFFFFF),
         softAccent = Color(0xFFFFD0B3),
-        layout = PixLayout.SCENE
+        hero = Color(0xFF453B6D),
+        heroAccent = Color(0xFFFFB78F),
+        heroAccentInk = Color(0xFF3B1A10)
+    )
+
+    private val sixTints = tileTints + listOf(Color(0xFF0B7F95), Color(0xFF5B677D))
+
+    /** Giao diện từ V3: nền xám rất nhạt, thẻ trắng lớn, mỗi tính năng một màu. */
+    val OneLight = White.copy(
+        ink = Color(0xFFF0F2F7),
+        surface = Color(0xFFF0F2F7),
+        surfaceRaised = Color(0xFFE9ECF3),
+        labelTertiary = Color(0xFF5B677A),
+        accent = Color(0xFF2459D6),
+        softAccent = Color(0xFFD5E2FF),
+        hero = Color(0xFF14264A),
+        tileTints = sixTints
+    )
+
+    val OneDark = Dark.copy(
+        ink = Color(0xFF10141B),
+        lensCard = Color(0xFF1D232D),
+        surface = Color(0xFF161B23),
+        surfaceRaised = Color(0xFF2C3441),
+        field = Color(0xFF262E3A),
+        labelSecondary = Color(0xFFD3DAE6),
+        labelTertiary = Color(0xFFA5B0C2),
+        accent = Color(0xFFA9C6FF),
+        accentInk = Color(0xFF0C1F42),
+        brandChampagne = Color(0xFFCFE0FF),
+        brandInk = Color(0xFF0C1F42),
+        hairline = Color(0x1AFFFFFF),
+        hairlineStrong = Color(0x29FFFFFF),
+        softAccent = Color(0xFFBDD3FF),
+        hero = Color(0xFF24406F),
+        heroAccent = Color(0xFFCFE0FF),
+        tileTints = listOf(
+            Color(0xFF9DBEFF), Color(0xFF7FD9B0), Color(0xFFFFB48A), Color(0xFFCDB4FF), Color(0xFF86D5E6), Color(0xFFB9C4D6)
+        )
     )
 
     private val Pastel = Light.copy(accent = Color(0xFF3B74D6), softAccent = Color(0xFFFFE9B8))
 
     fun paletteOf(style: PixdeskUiStyle): AppllamaPalette = when (style) {
+        PixdeskUiStyle.ONE_LIGHT -> OneLight
+        PixdeskUiStyle.ONE_DARK -> OneDark
         PixdeskUiStyle.MEADOW -> Meadow
         PixdeskUiStyle.DUSK -> Dusk
         PixdeskUiStyle.WHITE -> White
@@ -244,7 +285,7 @@ object AppllamaTheme {
 
     /** Bảng màu của màn ngoài, có tính công tắc Tương phản cao. */
     fun coverPaletteFor(settings: PixdeskSettings): AppllamaPalette =
-        if (settings.coverSunlightHighContrast) HighContrast.copy(layout = paletteFor(settings).layout) else paletteFor(settings)
+        if (settings.coverSunlightHighContrast) HighContrast else paletteFor(settings)
 
     /** Bảng màu theo cài đặt: đúng theme, trừ khi nền đang chọn ngược độ sáng tối (ví dụ cài đặt cũ khôi phục lại). */
     fun paletteFor(settings: PixdeskSettings): AppllamaPalette {
@@ -252,8 +293,8 @@ object AppllamaTheme {
         val darkBackground = settings.wallpaperPreset.isDark
         return when {
             settings.customWallpaperUri != null || style.isDarkStyle == darkBackground -> paletteOf(style)
-            darkBackground -> Dark.copy(layout = paletteOf(style).layout)
-            else -> Light.copy(layout = paletteOf(style).layout)
+            darkBackground -> Dark
+            else -> Light
         }
     }
 }
@@ -280,146 +321,4 @@ fun AppllamaCategoryChip(
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     )
-}
-
-/**
- * Thanh đầu trang: đồng hồ và trạng thái máy, nút sang màn ngoài, nút thông báo, rồi bốn tab chính.
- */
-@Composable
-fun AppllamaMobileTopBar(
-    activeTab: PixdeskTab,
-    toggleState: SystemToggleState,
-    notificationCount: Int,
-    settings: PixdeskSettings,
-    palette: AppllamaPalette,
-    onSelectTab: (PixdeskTab) -> Unit,
-    onOpenCoverWorkspace: () -> Unit,
-    onDoubleTapClock: () -> Unit
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val nowMillis = rememberSystemMinuteClockMillis(context)
-    val timeStr = remember(nowMillis) {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis))
-    }
-    val network = when {
-        toggleState.airplaneModeOn -> "Máy bay"
-        toggleState.wifiConnected -> "Wi-Fi"
-        toggleState.mobileDataConnected -> toggleState.mobileNetworkType.ifBlank { "4G" }
-        else -> "Không có mạng"
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .pointerInput(onDoubleTapClock) { detectTapGestures(onDoubleTap = { onDoubleTapClock() }) }
-                    .padding(start = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(timeStr, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary)
-                Text(
-                    text = "$network · ${toggleState.batteryPercent}%",
-                    fontSize = 13.sp,
-                    color = palette.labelSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            TopBarCircle(Icons.Outlined.Smartphone, "Mở màn ngoài", false, palette, onClick = onOpenCoverWorkspace)
-            TopBarCircle(
-                icon = Icons.Outlined.Notifications,
-                description = "Thông báo",
-                selected = activeTab == PixdeskTab.NOTIFICATIONS,
-                palette = palette,
-                badgeCount = if (settings.showNotificationBadge) notificationCount else 0
-            ) { onSelectTab(PixdeskTab.NOTIFICATIONS) }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-                .clip(CircleShape)
-                .background(palette.lensCard)
-                .padding(4.dp)
-        ) {
-            listOf(
-                PixdeskTab.HOME to "Trang chủ",
-                PixdeskTab.APPS to "Ứng dụng",
-                PixdeskTab.SETTINGS to "Điều khiển",
-                PixdeskTab.WINDOWS to "Cửa sổ"
-            ).forEach { (tab, title) ->
-                val selected = activeTab == tab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(if (selected) palette.accent else Color.Transparent)
-                        .clickable { onSelectTab(tab) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = title,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) palette.accentInk else palette.labelSecondary,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TopBarCircle(
-    icon: ImageVector,
-    description: String,
-    selected: Boolean,
-    palette: AppllamaPalette,
-    badgeCount: Int = 0,
-    onClick: () -> Unit
-) {
-    Box {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .background(if (selected) palette.accent else palette.lensCard)
-                .clickable(onClick = onClick),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, description, Modifier.size(20.dp), tint = if (selected) palette.accentInk else palette.labelPrimary)
-        }
-        if (badgeCount > 0) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                    .clip(CircleShape)
-                    .background(palette.critical)
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (badgeCount > 99) "99" else "$badgeCount",
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-    }
 }

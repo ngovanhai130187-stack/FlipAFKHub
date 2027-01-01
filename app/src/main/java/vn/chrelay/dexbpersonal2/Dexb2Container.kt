@@ -130,9 +130,10 @@ class Dexb2Container private constructor(val appContext: Context) {
     /** `false` khi đã ghép đôi mà chưa nối được, tức là nên thử lại sau. */
     suspend fun connectPreferredBackend(): Boolean {
         preferencesDataStore.migrateFromLegacyIfNeeded()
-        val prefs = preferencesDataStore.current()
-        if (prefs.preferredBackend == PrivilegeBackend.WIRELESS_ADB) {
-            return !prefs.wirelessPaired || wirelessAdbRepository.connect(forceRetry = false).isSuccess
+        if (preferencesDataStore.current().preferredBackend == PrivilegeBackend.WIRELESS_ADB) {
+            // Chưa ghép đôi vẫn thử một lần: bộ điều khiển của lần trước có thể còn đang chạy.
+            val connected = wirelessAdbRepository.connect(forceRetry = false).isSuccess
+            return connected || !preferencesDataStore.current().wirelessPaired
         }
         shizukuRepository.refreshStatus()
         if (shizukuRepository.state.value.isPermissionGranted) shizukuRepository.bindService()

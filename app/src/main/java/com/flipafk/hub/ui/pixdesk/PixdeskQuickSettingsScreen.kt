@@ -245,7 +245,7 @@ fun PixdeskQuickSettingsScreen(
         ),
         QuickToolId.WIRELESS_ADB.id to PixTile(
             icon = Icons.Outlined.WifiLock,
-            label = "Gỡ lỗi Wi-Fi",
+            label = "Kết nối",
             active = toggleState.wirelessAdbConnected,
             onClick = onOpenWirelessAdbDialog
         ),
@@ -341,9 +341,9 @@ fun PixdeskQuickSettingsScreen(
                     Icon(Icons.Outlined.WifiLock, null, tint = palette.brandInk, modifier = Modifier.size(18.dp))
                     Text(
                         text = if (toggleState.wirelessAdbPaired) {
-                            "Gỡ lỗi Wi-Fi đã ngắt. Chạm để kết nối lại"
+                            "Mất kết nối. Chạm để nối lại"
                         } else {
-                            "Ghép nối Gỡ lỗi Wi-Fi một lần để bật tắt nhanh và mở DeX"
+                            "Ghép đôi để dùng đủ nút nhanh và mở DeX"
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -540,7 +540,7 @@ fun PixdeskQuickSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Nút nhanh",
+                        text = "Bật tắt",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textSub
@@ -643,8 +643,8 @@ fun PixdeskQuickSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
-                    .background(palette.cardFill)
-                    .padding(horizontal = if (palette.isMinimal) 0.dp else 6.dp, vertical = 8.dp)
+                    .background(palette.lensCard)
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
             ) {
                 rows.forEach { rowTiles ->
                     Row(

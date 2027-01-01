@@ -6,7 +6,7 @@ Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với gia
 - mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
 - gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
 
-Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V2.22.2**.
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V3.0.0**.
 
 ## Tính năng
 
@@ -18,7 +18,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - Kéo từ cạnh trên xuống để mở bảng điều khiển nhanh, kể cả khi đang ở ứng dụng khác.
 - Chế độ an toàn cho ứng dụng ngân hàng: tự ẩn các lớp phủ của Pixdesk khi mở ứng dụng ngân hàng.
 - Widget màn hình ngoài, widget lối tắt và widget bật tắt DeX.
-- Theme chọn được, mặc định là Vườn sớm.
+- Theme chọn được, mặc định là Ban ngày.
 
 ### Desktop trên màn hình rời (DexB Personal 2.0)
 
@@ -43,7 +43,10 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 
 ### Màn hình trong
 
-- Năm thẻ: trang chính, ứng dụng, cài đặt nhanh, đa nhiệm và thông báo.
+- Bốn trang ở thanh dưới: Trang chủ, Ứng dụng, Nút nhanh và Cửa sổ; thông báo và cài đặt nằm ở góc trên.
+- Trang chủ luôn nêu một việc cần làm: ghép đôi, nối lại, nối màn hình, mở hoặc điều khiển DeX.
+- Trang **Kết nối**: trạng thái, các điều kiện cần có và cách ghép đôi. Trong lúc ghép đôi, Pixdesk đọc mã 6 số trong hộp mã của Cài đặt qua Trợ năng, hoặc cho bấm mã ngay trên một bảng nổi; việc đọc chỉ chạy sau khi bạn bấm Ghép đôi.
+- Khi điện thoại quên Pixdesk, ứng dụng ngừng thử lại và hiện thông báo để ghép đôi lại.
 - Bật/tắt nhanh Wi-Fi, Bluetooth, dữ liệu di động, điểm truy cập, đèn pin, không làm phiền, vị trí, máy bay, NFC, chế độ tối, tiết kiệm pin...
 - Thư mục ứng dụng, ẩn ứng dụng, đổi hình nền và kiểu giao diện.
 - Khoá cảm ứng màn trong, dành cho máy hỏng màn trong.
@@ -56,7 +59,7 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
 - **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
 
-Chế độ treo máy AFK của các bản cũ không còn trong V2.22.2.
+Chế độ treo máy AFK của các bản cũ không còn trong V3.0.0.
 
 ## Yêu cầu
 
@@ -66,11 +69,11 @@ Chế độ treo máy AFK của các bản cũ không còn trong V2.22.2.
 ## Cài đặt lần đầu
 
 1. Tải tệp `Pixdesk-<phiên bản>-Build<số>-release.apk` ở trang [Releases](https://github.com/ngovanhai130187-stack/FlipAFKHub/releases/latest) và cài vào máy.
-2. Mở Pixdesk và làm theo bảng **Mở khoá quyền Pixdesk**:
+2. Mở Pixdesk và làm theo trang **Quyền của Pixdesk**:
 
 | Bước | Quyền | Dùng để |
 |---|---|---|
-| Đầu tiên | Gỡ lỗi Wi-Fi, ghép nối mã 6 số một lần | Bật/tắt trực tiếp mục hệ thống, mở Desktop |
+| Đầu tiên | Kết nối: ghép đôi bằng mã 6 số một lần | Bật/tắt trực tiếp mục hệ thống, mở Desktop |
 | 1 | Cho phép cài đặt bị hạn chế | Cho phép bật Trợ năng với APK cài ngoài |
 | 2 | Trợ năng `Pixdesk Quick Control` | Nút nhanh, thanh điều hướng, bàn phím nổi |
 | 3 | Hiển thị trên ứng dụng khác | Giữ giao diện khi gập máy hoặc đổi ứng dụng |

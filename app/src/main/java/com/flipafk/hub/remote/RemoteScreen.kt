@@ -50,10 +50,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipafk.hub.dexb.dexSafeInsets
-import com.flipafk.hub.ui.DexPad
-import com.flipafk.hub.ui.DexPadChoices
-import com.flipafk.hub.ui.DexPadRow
-import com.flipafk.hub.ui.DexPadTitle
+import com.flipafk.hub.ui.pixdesk.AppllamaPalette
+import com.flipafk.hub.ui.pixdesk.AppllamaTheme
+import com.flipafk.hub.ui.pixdesk.LocalPixPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,10 +74,10 @@ fun RemoteScreen(hub: RemoteHub, onSelected: (String) -> Unit, onClose: () -> Un
     }
     BackHandler(enabled = adding && device != null) { adding = false }
 
-    Column(Modifier.fillMaxSize().background(DexPad.Surface).windowInsetsPadding(dexSafeInsets()).padding(horizontal = 10.dp)) {
+    Column(Modifier.fillMaxSize().background(Pad.ink).windowInsetsPadding(dexSafeInsets()).padding(horizontal = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { if (adding && device != null) adding = false else onClose() }) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = DexPad.Text)
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = Pad.labelPrimary)
             }
             Row(
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -91,7 +90,7 @@ fun RemoteScreen(hub: RemoteHub, onSelected: (String) -> Unit, onClose: () -> Un
                     }
                 }
             }
-            IconButton(onClick = { adding = true }) { Icon(Icons.Outlined.Add, "Thêm thiết bị", tint = DexPad.Text) }
+            IconButton(onClick = { adding = true }) { Icon(Icons.Outlined.Add, "Thêm thiết bị", tint = Pad.labelPrimary) }
         }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
@@ -129,7 +128,7 @@ private fun TvPad(hub: RemoteHub, device: RemoteDevice) {
     LinkNotice(hub, device, link)
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PadKey("Bật hoặc tắt TV", Modifier.weight(1f), icon = Icons.Outlined.PowerSettingsNew, tint = PowerRed) { hub.power(device.id) }
+        PadKey("Bật hoặc tắt TV", Modifier.weight(1f), icon = Icons.Outlined.PowerSettingsNew, tint = Pad.critical) { hub.power(device.id) }
         PadKey(TvKey.SOURCE.label, Modifier.weight(1f)) { press(TvKey.SOURCE) }
         PadKey(TvKey.MUTE.label, Modifier.weight(1f)) { press(TvKey.MUTE) }
         PadKey("123", Modifier.weight(1f)) { showDigits = !showDigits }
@@ -169,16 +168,16 @@ private fun LinkNotice(hub: RemoteHub, device: RemoteDevice, link: LinkState) {
 
 @Composable
 private fun Arrows(press: (TvKey) -> Unit) {
-    Box(Modifier.size(PAD).clip(CircleShape).background(DexPad.Cell)) {
+    Box(Modifier.size(PAD).clip(CircleShape).background(Pad.lensCard)) {
         ArrowKey(TvKey.UP, Icons.Outlined.KeyboardArrowUp, Alignment.TopCenter, press)
         ArrowKey(TvKey.DOWN, Icons.Outlined.KeyboardArrowDown, Alignment.BottomCenter, press)
         ArrowKey(TvKey.LEFT, Icons.AutoMirrored.Outlined.KeyboardArrowLeft, Alignment.CenterStart, press)
         ArrowKey(TvKey.RIGHT, Icons.AutoMirrored.Outlined.KeyboardArrowRight, Alignment.CenterEnd, press)
         Box(
-            Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape).background(DexPad.Selected)
+            Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape).background(Pad.accent)
                 .tap(TvKey.OK.label, repeat = false) { press(TvKey.OK) },
             contentAlignment = Alignment.Center
-        ) { Text("OK", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
+        ) { Text("OK", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Pad.accentInk) }
     }
 }
 
@@ -187,7 +186,7 @@ private fun BoxScope.ArrowKey(key: TvKey, icon: ImageVector, at: Alignment, pres
     Box(
         Modifier.align(at).size(56.dp).clip(CircleShape).tap(key.label, repeat = true) { press(key) },
         contentAlignment = Alignment.Center
-    ) { Icon(icon, null, Modifier.size(28.dp), tint = DexPad.Icon) }
+    ) { Icon(icon, null, Modifier.size(28.dp), tint = Pad.labelPrimary) }
 }
 
 @Composable
@@ -197,10 +196,10 @@ private fun Digits(press: (TvKey) -> Unit) {
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
                 row.forEach { key ->
                     Box(
-                        Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(DexPad.Cell)
+                        Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Pad.lensCard)
                             .tap(key.label, repeat = false) { press(key) },
                         contentAlignment = Alignment.Center
-                    ) { Text(key.label, fontSize = 18.sp, color = DexPad.Text) }
+                    ) { Text(key.label, fontSize = 18.sp, color = Pad.labelPrimary) }
                 }
             }
         }
@@ -211,15 +210,15 @@ private fun Digits(press: (TvKey) -> Unit) {
 @Composable
 private fun Rocker(label: String, up: TvKey, down: TvKey, press: (TvKey) -> Unit) {
     Column(
-        Modifier.width(62.dp).height(PAD).clip(RoundedCornerShape(24.dp)).background(DexPad.Cell),
+        Modifier.width(62.dp).height(PAD).clip(RoundedCornerShape(24.dp)).background(Pad.lensCard),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.weight(1f).fillMaxWidth().tap(up.label, repeat = true) { press(up) }, contentAlignment = Alignment.Center) {
-            Text("+", fontSize = 26.sp, color = DexPad.Text)
+            Text("+", fontSize = 26.sp, color = Pad.labelPrimary)
         }
-        Text(label, fontSize = 11.sp, color = DexPad.Muted, maxLines = 1)
+        Text(label, fontSize = 11.sp, color = Pad.labelTertiary, maxLines = 1)
         Box(Modifier.weight(1f).fillMaxWidth().tap(down.label, repeat = true) { press(down) }, contentAlignment = Alignment.Center) {
-            Text("−", fontSize = 26.sp, color = DexPad.Text)
+            Text("−", fontSize = 26.sp, color = Pad.labelPrimary)
         }
     }
 }
@@ -237,25 +236,25 @@ private fun AirConditionerPad(hub: RemoteHub, device: RemoteDevice, brand: AcBra
 
     IrHubNotice(hub)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(DexPad.Cell).padding(8.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Pad.lensCard).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
     ) {
         RoundKey("−", "Giảm nhiệt độ") { set(state.copy(on = true, temperature = (state.temperature - 1).coerceAtLeast(AcState.MIN_TEMP))) }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${state.temperature}°", fontSize = 46.sp, fontWeight = FontWeight.SemiBold, color = if (state.on) DexPad.Text else DexPad.Muted)
-            Text(if (state.on) state.mode.label else "Đang tắt", fontSize = 13.sp, color = DexPad.Muted)
+            Text("${state.temperature}°", fontSize = 46.sp, fontWeight = FontWeight.SemiBold, color = if (state.on) Pad.labelPrimary else Pad.labelTertiary)
+            Text(if (state.on) state.mode.label else "Đang tắt", fontSize = 13.sp, color = Pad.labelTertiary)
         }
         RoundKey("+", "Tăng nhiệt độ") { set(state.copy(on = true, temperature = (state.temperature + 1).coerceAtMost(AcState.MAX_TEMP))) }
     }
-    PadKey(if (state.on) "Tắt máy lạnh" else "Bật máy lạnh", Modifier.fillMaxWidth(), tint = if (state.on) PowerRed else DexPad.Text) {
+    PadKey(if (state.on) "Tắt máy lạnh" else "Bật máy lạnh", Modifier.fillMaxWidth(), tint = if (state.on) Pad.critical else Pad.labelPrimary) {
         set(state.copy(on = !state.on))
     }
-    DexPadTitle("Chế độ")
-    DexPadChoices(AcMode.entries.map { it to it.label }, state.mode) { set(state.copy(on = true, mode = it)) }
-    DexPadTitle("Quạt")
-    DexPadChoices(AcFan.entries.map { it to it.label }, state.fan) { set(state.copy(on = true, fan = it)) }
+    RemoteTitle("Chế độ")
+    RemoteChoices(AcMode.entries.map { it to it.label }, state.mode) { set(state.copy(on = true, mode = it)) }
+    RemoteTitle("Quạt")
+    RemoteChoices(AcFan.entries.map { it to it.label }, state.fan) { set(state.copy(on = true, fan = it)) }
     Column {
-        DexPadRow("Máy lạnh không phản hồi", "Học từ điều khiển gốc") {
+        RemoteRow("Máy lạnh không phản hồi", "Học từ điều khiển gốc") {
             hub.update(device.id) { it.copy(acBrand = "") }
         }
     }
@@ -309,7 +308,7 @@ private fun LearnedPad(hub: RemoteHub, device: RemoteDevice, buttons: List<Pair<
                 val code = device.codes[id]
                 PadKey(
                     if (learning == id) "Đang chờ…" else label, Modifier.weight(1f),
-                    tint = if (code == null) DexPad.Muted else DexPad.Text
+                    tint = if (code == null) Pad.labelTertiary else Pad.labelPrimary
                 ) { if (code == null || relearn) learn(id) else run.each { hub.sendCode(code) } }
             }
             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -393,33 +392,33 @@ private fun AddDevice(hub: RemoteHub, onAdded: (RemoteDevice) -> Unit) {
     ) { scan++ }
 
     if (found.isNotEmpty()) Column {
-        found.forEach { tv -> DexPadRow(tv.name, tv.kind.label) { onAdded(hub.add(tv.kind, tv.name, tv.host)) } }
+        found.forEach { tv -> RemoteRow(tv.name, tv.kind.label) { onAdded(hub.add(tv.kind, tv.name, tv.host)) } }
     }
 
-    DexPadTitle("Bộ phát hồng ngoại Broadlink")
+    RemoteTitle("Bộ phát hồng ngoại Broadlink")
     Column {
-        irHub?.let { current -> DexPadRow(current.name.ifBlank { "Broadlink" }, "Đang dùng, chạm để bỏ") { hub.useHub(null) } }
+        irHub?.let { current -> RemoteRow(current.name.ifBlank { "Broadlink" }, "Đang dùng, chạm để bỏ") { hub.useHub(null) } }
         hubs.filter { it.mac != irHub?.mac }.forEach { info ->
-            DexPadRow(info.name.ifBlank { "Broadlink" }, if (info.locked) "Đang khóa" else "Chạm để dùng") { hub.useHub(info) }
+            RemoteRow(info.name.ifBlank { "Broadlink" }, if (info.locked) "Đang khóa" else "Chạm để dùng") { hub.useHub(info) }
         }
         if (irHub == null && hubs.isEmpty()) {
-            Text("Chưa thấy bộ phát nào. Hãy đưa bộ phát vào Wi-Fi bằng ứng dụng Broadlink trước.", fontSize = 13.sp, color = DexPad.Muted)
+            Text("Chưa thấy bộ phát nào. Hãy đưa bộ phát vào Wi-Fi bằng ứng dụng Broadlink trước.", fontSize = 13.sp, color = Pad.labelTertiary)
         }
     }
 
-    DexPadTitle("Máy lạnh, qua hồng ngoại")
+    RemoteTitle("Máy lạnh, qua hồng ngoại")
     Column {
         AcBrand.entries.forEach { brand ->
-            DexPadRow(brand.label) { onAdded(hub.add(RemoteKind.AIR_CONDITIONER, "Máy lạnh ${brand.label}", brand = brand.id)) }
+            RemoteRow(brand.label) { onAdded(hub.add(RemoteKind.AIR_CONDITIONER, "Máy lạnh ${brand.label}", brand = brand.id)) }
         }
-        DexPadRow("Hãng khác", "Học từ điều khiển gốc") { onAdded(hub.add(RemoteKind.AIR_CONDITIONER, "Máy lạnh")) }
+        RemoteRow("Hãng khác", "Học từ điều khiển gốc") { onAdded(hub.add(RemoteKind.AIR_CONDITIONER, "Máy lạnh")) }
     }
-    DexPadTitle("TV đời cũ, qua hồng ngoại")
-    Column { DexPadRow("TV bất kỳ", "Học từ điều khiển gốc") { onAdded(hub.add(RemoteKind.IR_TV, "TV")) } }
+    RemoteTitle("TV đời cũ, qua hồng ngoại")
+    Column { RemoteRow("TV bất kỳ", "Học từ điều khiển gốc") { onAdded(hub.add(RemoteKind.IR_TV, "TV")) } }
 
-    DexPadTitle("Nhập địa chỉ IP của TV")
+    RemoteTitle("Nhập địa chỉ IP của TV")
     var kind by rememberSaveable { mutableStateOf(RemoteKind.ANDROID_TV) }
-    DexPadChoices(
+    RemoteChoices(
         listOf(RemoteKind.ANDROID_TV to "Android", RemoteKind.SAMSUNG to "Samsung", RemoteKind.LG to "LG"), kind
     ) { kind = it }
     TextSender("Ví dụ 192.168.1.20", action = "Thêm") { text ->
@@ -434,13 +433,13 @@ private fun DeviceFooter(hub: RemoteHub, device: RemoteDevice) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             listOf(device.kind.label, device.host).filter { it.isNotEmpty() }.joinToString(", "),
-            Modifier.weight(1f), fontSize = 12.sp, color = DexPad.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis
+            Modifier.weight(1f), fontSize = 12.sp, color = Pad.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (confirming) {
-            TextButton(onClick = { hub.remove(device.id) }) { Text("Xóa ${device.name}", color = PowerRed, maxLines = 1) }
-            TextButton(onClick = { confirming = false }) { Text("Giữ lại", color = DexPad.Text) }
+            TextButton(onClick = { hub.remove(device.id) }) { Text("Xóa ${device.name}", color = Pad.critical, maxLines = 1) }
+            TextButton(onClick = { confirming = false }) { Text("Giữ lại", color = Pad.labelPrimary) }
         } else {
-            IconButton(onClick = { confirming = true }) { Icon(Icons.Outlined.DeleteOutline, "Xóa ${device.name}", tint = DexPad.Muted) }
+            IconButton(onClick = { confirming = true }) { Icon(Icons.Outlined.DeleteOutline, "Xóa ${device.name}", tint = Pad.labelTertiary) }
         }
     }
 }
@@ -451,30 +450,30 @@ private fun DeviceFooter(hub: RemoteHub, device: RemoteDevice) {
 private fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         text,
-        Modifier.clip(CircleShape).background(if (selected) DexPad.Selected else DexPad.Cell)
+        Modifier.clip(CircleShape).background(if (selected) Pad.accent else Pad.lensCard)
             .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp).widthIn(max = 150.dp),
-        fontSize = 13.sp, color = DexPad.Text, maxLines = 1, overflow = TextOverflow.Ellipsis
+        fontSize = 13.sp, color = if (selected) Pad.accentInk else Pad.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis
     )
 }
 
 @Composable
 private fun Notice(text: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(DexPad.Sheet)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Pad.lensCard)
             .padding(start = 14.dp, end = 4.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text, Modifier.weight(1f).padding(vertical = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, color = DexPad.Text)
-        if (action != null) TextButton(onClick = onAction) { Text(action, color = DexPad.Text, fontWeight = FontWeight.SemiBold) }
+        Text(text, Modifier.weight(1f).padding(vertical = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, color = Pad.labelPrimary)
+        if (action != null) TextButton(onClick = onAction) { Text(action, color = Pad.labelPrimary, fontWeight = FontWeight.SemiBold) }
     }
 }
 
 @Composable
 private fun PadKey(
-    label: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = DexPad.Text, onClick: () -> Unit
+    label: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = Pad.labelPrimary, onClick: () -> Unit
 ) {
     Box(
-        modifier.height(50.dp).clip(RoundedCornerShape(16.dp)).background(DexPad.Cell).tap(label, repeat = false, onTap = onClick),
+        modifier.height(50.dp).clip(RoundedCornerShape(16.dp)).background(Pad.lensCard).tap(label, repeat = false, onTap = onClick),
         contentAlignment = Alignment.Center
     ) {
         if (icon != null) {
@@ -488,9 +487,9 @@ private fun PadKey(
 @Composable
 private fun RoundKey(symbol: String, label: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(68.dp).clip(CircleShape).background(DexPad.Sheet).tap(label, repeat = false, onTap = onClick),
+        Modifier.size(68.dp).clip(CircleShape).background(Pad.lensCard).tap(label, repeat = false, onTap = onClick),
         contentAlignment = Alignment.Center
-    ) { Text(symbol, fontSize = 30.sp, color = DexPad.Text) }
+    ) { Text(symbol, fontSize = 30.sp, color = Pad.labelPrimary) }
 }
 
 @Composable
@@ -506,8 +505,8 @@ private fun TextSender(hint: String, action: String = "Gửi", code: Boolean = f
         value = text,
         onValueChange = { text = if (code) it.filter(Char::isLetterOrDigit).take(6) else it },
         modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text(hint, color = DexPad.Muted, fontSize = 14.sp) },
-        trailingIcon = { TextButton(onClick = send) { Text(action, color = DexPad.Text) } },
+        placeholder = { Text(hint, color = Pad.labelTertiary, fontSize = 14.sp) },
+        trailingIcon = { TextButton(onClick = send) { Text(action, color = Pad.labelPrimary) } },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             capitalization = if (code) KeyboardCapitalization.Characters else KeyboardCapitalization.None,
@@ -515,8 +514,8 @@ private fun TextSender(hint: String, action: String = "Gửi", code: Boolean = f
         ),
         keyboardActions = KeyboardActions(onSend = { send() }),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = DexPad.Text, unfocusedTextColor = DexPad.Text, cursorColor = DexPad.Selected,
-            focusedBorderColor = DexPad.Selected, unfocusedBorderColor = DexPad.Cell
+            focusedTextColor = Pad.labelPrimary, unfocusedTextColor = Pad.labelPrimary, cursorColor = Pad.accent,
+            focusedBorderColor = Pad.accent, unfocusedBorderColor = Pad.hairlineStrong
         ),
         shape = RoundedCornerShape(16.dp)
     )
@@ -557,7 +556,8 @@ private fun Modifier.tap(label: String, repeat: Boolean, onTap: () -> Unit): Mod
 }
 
 private val PAD: Dp = 176.dp
-private val PowerRed = Color(0xFFFF6B6B)
+/** Màu của theme đang chọn trong Pixdesk. */
+private val Pad: AppllamaPalette @Composable get() = LocalPixPalette.current ?: AppllamaTheme.OneDark
 private val IP = Regex("""(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}""")
 
 /** Tên lưu của nút và chữ trên nút. */
@@ -571,3 +571,41 @@ private val AC_BUTTONS = listOf(
     "TEMP_DOWN" to "Giảm nhiệt độ", "TEMP_UP" to "Tăng nhiệt độ", "FAN" to "Tốc độ quạt",
     "SWING" to "Đảo gió", "TIMER" to "Hẹn giờ", "SLEEP" to "Ngủ"
 )
+
+@Composable
+private fun RemoteTitle(text: String) = Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Pad.labelTertiary)
+
+/** Hàng lựa chọn một trong nhiều. */
+@Composable
+private fun <T> RemoteChoices(options: List<Pair<T, String>>, selected: T?, onSelect: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(CircleShape).background(Pad.lensCard).padding(3.dp)) {
+        options.forEach { (value, label) ->
+            val active = value == selected
+            Text(
+                label,
+                Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(if (active) Pad.accent else Color.Transparent)
+                    .clickable(role = Role.RadioButton) { onSelect(value) }
+                    .padding(vertical = 10.dp),
+                fontSize = 13.sp,
+                color = if (active) Pad.accentInk else Pad.labelPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemoteRow(label: String, value: String = "", onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, Modifier.weight(1f), fontSize = 15.sp, color = Pad.labelPrimary)
+        if (value.isNotEmpty()) Text(value, fontSize = 13.sp, color = Pad.labelTertiary)
+    }
+}

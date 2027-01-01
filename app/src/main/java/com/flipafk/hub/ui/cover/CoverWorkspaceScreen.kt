@@ -40,7 +40,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -99,12 +98,11 @@ import com.flipafk.hub.ui.rememberCloseAllButton
 import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.LocalPixPalette
-import com.flipafk.hub.ui.pixdesk.PixLayout
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
 import com.flipafk.hub.ui.pixdesk.PixdeskColors
 import com.flipafk.hub.ui.pixdesk.PixdeskMaterialTheme
 import com.flipafk.hub.ui.pixdesk.PixdeskPermissionWizardDialog
-import com.flipafk.hub.ui.pixdesk.PixdeskWirelessAdbDialog
+import com.flipafk.hub.ui.pixdesk.PixdeskConnectDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -188,6 +186,7 @@ fun CoverWorkspaceScreen(
         val request = featureRequest?.takeIf { it.onCover } ?: return@LaunchedEffect
         isCoverDrivingModeOpen = request.feature == PixdeskFeature.DRIVING
         isCoverLilyAiOpen = request.feature == PixdeskFeature.LILY
+        showCoverWirelessAdbDialog = request.feature == PixdeskFeature.CONNECT
         FeatureRequests.consume(request)
     }
     // Phím cứng Vol+ giữ lâu -> bật thẳng Alily AI Live Voice rảnh tay trên Màn hình ngoài!
@@ -290,7 +289,7 @@ fun CoverWorkspaceScreen(
         TextStyle(shadow = Shadow(color = Color(0xE6000000), offset = Offset(0f, 1.2f), blurRadius = 4f))
     }
 
-    val listBottomPad = if (alPalette.layout == PixLayout.SCENE) 64.dp else 16.dp
+    val listBottomPad = 16.dp
 
     fun refreshTogglesAsync() {
         quickActions.refreshNowAsync()
@@ -489,15 +488,9 @@ fun CoverWorkspaceScreen(
                 customWallpaperUri = settings.customWallpaperUri,
                 appRepository = appRepository
             ) {
-                val sceneDim by animateFloatAsState(
-                    targetValue = if (alPalette.layout == PixLayout.SCENE && pagerState.targetPage != 0) 0.96f else 0.45f,
-                    animationSpec = tween(200),
-                    label = "cover_scene_dim"
-                )
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawBehind { if (alPalette.layout == PixLayout.SCENE) drawRect(alPalette.ink, alpha = sceneDim) }
                         .then(if (highContrastSun) Modifier.background(alPalette.ink) else Modifier)
                         .padding(
                             start = coverExtraHorizPad,
@@ -594,32 +587,6 @@ fun CoverWorkspaceScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (alPalette.layout == PixLayout.SCENE) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .pointerInput(settings.doubleTapToSleepEnabled) {
-                                        detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
-                                    }
-                                    .padding(top = 6.dp, bottom = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(timeStr, fontSize = 40.sp, lineHeight = 42.sp, fontWeight = FontWeight.Light, color = textMain)
-                                Text("$dateStr · ${toggleState.batteryPercent}%", fontSize = 13.sp, color = textSub, maxLines = 1)
-                            }
-                        } else if (alPalette.layout == PixLayout.LIST) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .pointerInput(settings.doubleTapToSleepEnabled) {
-                                        detectTapGestures(onDoubleTap = { triggerDoubleTapSleep() })
-                                    }
-                                    .padding(start = 10.dp, top = 2.dp)
-                            ) {
-                                Text(timeStr, fontSize = 26.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium, color = textMain)
-                                Text("$dateStr · ${toggleState.batteryPercent}%", fontSize = 12.sp, color = textSub, maxLines = 1)
-                            }
-                        } else
                         // Góc trên bên trái: Đồng hồ + Chế độ mạng (5G/4G/3G/Wi-Fi/Máy bay) + Pin + Biểu tượng nhỏ các chế độ đang bật!
                         Column(
                             modifier = Modifier
@@ -707,10 +674,10 @@ fun CoverWorkspaceScreen(
                         }
 
                         // Bảng nhanh, rồi 3 trang: ứng dụng, đa nhiệm, cài đặt
-                        if (alPalette.layout != PixLayout.SCENE) Row(
+                        Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(if (alPalette.layout == PixLayout.LIST) Color.Transparent else cardBg)
+                                .background(cardBg)
                                 .padding(horizontal = 3.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -751,6 +718,27 @@ fun CoverWorkspaceScreen(
                                 val coverCols = settings.coverGridColumns.coerceIn(3, 5)
 
                                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 5.dp)) {
+                                    if (!wirelessAdbState.isConnected && !wirelessAdbState.isPaired && !wirelessAdbState.isSettling) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 5.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(alPalette.hero)
+                                                .clickable { showCoverWirelessAdbDialog = true }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (wirelessAdbState.needsRepair) "Cần ghép đôi lại Pixdesk" else "Chưa ghép đôi Pixdesk",
+                                                fontSize = 12.sp,
+                                                color = alPalette.heroInk,
+                                                maxLines = 1,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text("Ghép đôi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = alPalette.heroAccent)
+                                        }
+                                    }
                                     // Thanh thông báo cập nhật 1 chạm ngay trên Màn ngoài (chỉ hiện khi có bản mới!)
                                     val topUpd = updateState.availableUpdate
                                     if (topUpd != null || updateState.downloading) {
@@ -1238,28 +1226,7 @@ fun CoverWorkspaceScreen(
                     }
 
                     // Dấu chấm báo vị trí trang nổi siêu mảnh sát mép đáy màn hình (không chiếm chiều cao, để icon tràn sát mép dưới!)
-                    if (alPalette.layout == PixLayout.SCENE) Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .background(Brush.verticalGradient(0f to alPalette.ink.copy(alpha = 0f), 0.35f to alPalette.ink))
-                            .padding(top = 22.dp, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally)
-                    ) {
-                        CoverNavBtn(Icons.Outlined.KeyboardArrowDown, "Bảng nhanh", false) {
-                            topPullController.openQuick(PullChannel.QUICK_PANEL, expanded = true)
-                        }
-                        listOf(
-                            Icons.Outlined.GridView to "Ứng dụng",
-                            Icons.Outlined.ViewCarousel to "Đa nhiệm",
-                            Icons.Outlined.Tune to "Cài đặt"
-                        ).forEachIndexed { index, (icon, label) ->
-                            CoverNavBtn(icon, label, pagerState.targetPage == index) {
-                                isCoverManageHiddenMode = false
-                                smoothGoToCoverPage(index)
-                            }
-                        }
-                    } else Row(
+                    Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 3.dp)
@@ -1396,13 +1363,12 @@ fun CoverWorkspaceScreen(
 
             // HỘP THOẠI GỠ LỖI WI-FI (ADB) NGAY TRÊN MÀN HÌNH NGOÀI (KHÔNG ĐẨY SANG MÀN TRONG!)
             if (showCoverWirelessAdbDialog) {
-                PixdeskWirelessAdbDialog(
-                    quickActions = quickActions,
+                PixdeskConnectDialog(
                     onConnected = {
                         refreshTogglesAsync()
                         Toast.makeText(
                             context,
-                            "Đã bật ADB Wi-Fi — Chiếu TV Smart View & Samsung DeX chạy 100% trên màn ngoài!",
+                            "Đã kết nối. DeX và các nút nhanh dùng được rồi.",
                             Toast.LENGTH_LONG
                         ).show()
                     },
@@ -1780,22 +1746,15 @@ private fun CoverFullScreenMusicPlayer(
 @Composable
 private fun CoverNavBtn(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalPixPalette.current ?: AppllamaTheme.White
-    val flat = palette.layout == PixLayout.LIST
     Box(
         modifier = Modifier
             .size(38.dp)
             .clip(CircleShape)
-            .then(if (selected && !flat) Modifier.background(palette.softAccent) else Modifier)
+            .then(if (selected) Modifier.background(palette.softAccent) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        val tint = when {
-            selected && !flat -> palette.softAccentInk
-            selected -> palette.accent
-            flat -> palette.labelTertiary
-            else -> palette.labelPrimary
-        }
-        Icon(icon, label, Modifier.size(20.dp), tint = tint)
+        Icon(icon, label, Modifier.size(20.dp), tint = if (selected) palette.softAccentInk else palette.labelPrimary)
     }
 }
 

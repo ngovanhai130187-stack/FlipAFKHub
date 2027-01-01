@@ -114,7 +114,7 @@ fun DashboardScreen(
 
                 when {
                     !agg.controllerReady -> MainButton(
-                        text = if (agg.isWirelessPaired) "Kết nối" else "Thiết lập lần đầu",
+                        text = if (agg.isWirelessPaired) "Kết nối" else "Ghép đôi",
                         icon = Icons.Outlined.Link
                     ) {
                         if (agg.isWirelessPaired) viewModel.quickConnectAdb() else onNavigateModule(DexbModuleRoute.WIRELESS_ADB)

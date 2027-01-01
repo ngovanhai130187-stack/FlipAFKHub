@@ -2,10 +2,8 @@ package com.flipafk.hub.ui.pixdesk
 
 import android.widget.Toast
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -28,14 +25,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
@@ -49,8 +42,6 @@ import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.dexb.rememberMovesToDex
 import com.flipafk.hub.log.AppJournal
 import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
-import com.flipafk.hub.dexb.DexbRemote
-import com.flipafk.hub.R
 import com.flipafk.hub.data.FeatureRequests
 import com.flipafk.hub.data.PixdeskFeature
 import com.flipafk.hub.data.AppRepository
@@ -134,6 +125,7 @@ fun PixdeskApp(
 
     var showFullControlScreen by remember { mutableStateOf(false) }
     var showDrivingMode by remember { mutableStateOf(false) }
+    var showConnection by remember { mutableStateOf(false) }
     var showLilyAiBox by remember { mutableStateOf(false) }
     var showDexbOneUiScreen by remember { mutableStateOf(openDexbPanelNonce > 0) }
     LaunchedEffect(openDexbPanelNonce) {
@@ -146,6 +138,7 @@ fun PixdeskApp(
         val request = featureRequest?.takeIf { !it.onCover } ?: return@LaunchedEffect
         showDrivingMode = request.feature == PixdeskFeature.DRIVING
         showLilyAiBox = request.feature == PixdeskFeature.LILY
+        showConnection = request.feature == PixdeskFeature.CONNECT
         FeatureRequests.consume(request)
     }
     // DeX đang chạy thì Lái xe và Lily chỉ chạy trên màn rời, không dựng thêm một bản ở điện thoại.
@@ -156,7 +149,6 @@ fun PixdeskApp(
     var showCoverAppsDialog by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showPermissionWizard by remember { mutableStateOf(false) }
-    var showWirelessAdbDialog by remember { mutableStateOf(false) }
     var showConnectDexDialog by remember { mutableStateOf(false) }
     var openFolder by remember { mutableStateOf<AppFolder?>(null) }
     val wirelessAdbState by WirelessAdbEngine.state.collectAsState()
@@ -200,7 +192,6 @@ fun PixdeskApp(
     val dexbUi by dexbEngine.uiState.collectAsState()
     // Phiên đang chạy là bằng chứng chắc nhất: đừng đóng phần điều khiển chỉ vì hồ sơ màn hình chưa kịp cập nhật.
     val isRealDexConnected = displayProfile.hasExternalDexDisplay || dexbUi.desktopDisplayId > 0
-    val connectedTargetName = displayProfile.externalDisplayName ?: "Màn hình rời DeX"
     val appsByPackage = remember(allApps) { allApps.associateBy { it.packageName } }
     val pinnedApps = remember(allApps) { allApps.filter { it.isPinned } }
 
@@ -384,16 +375,13 @@ fun PixdeskApp(
         WirelessAdbEngine.forceResetCoverDisplayToFactoryAsync(displayProfile.coverDisplayId) { ok, msg ->
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             onRefreshDisplayProfile()
-            if (!ok) showWirelessAdbDialog = true
+            if (!ok) showConnection = true
         }
     }
 
     fun sleepIfAllowed() {
         if (settings.doubleTapToSleepEnabled) FlipControlAccessibilityService.performLockScreen()
     }
-
-    val showsScene = activeTab == PixdeskTab.HOME && !showFullControlScreen
-    val sceneDim by animateFloatAsState(if (appllamaPalette.layout == PixLayout.SCENE && !showsScene) 0.96f else 0f, tween(220), label = "scene_dim")
 
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
         PixdeskMaterialTheme(appllamaPalette) {
@@ -402,7 +390,6 @@ fun PixdeskApp(
             customWallpaperUri = settings.customWallpaperUri,
             appRepository = appRepository
         ) {
-            Box(Modifier.fillMaxSize().drawBehind { if (sceneDim > 0f) drawRect(appllamaPalette.ink, alpha = sceneDim) })
             // Bàn di DeX tối màu phủ cả phần sau thanh trạng thái, không để lộ hình nền ở hai đầu màn.
             if (isMouseModeActive) Box(Modifier.fillMaxSize().background(DexPad.Surface))
             Box(
@@ -469,7 +456,7 @@ fun PixdeskApp(
                             settings = settings,
                             quickActions = quickActions,
                             onUpdateSettings = ::updateSettings,
-                            onOpenWirelessAdb = { showWirelessAdbDialog = true },
+                            onOpenWirelessAdb = { showConnection = true },
                             onOpenPermissionWizard = { showPermissionWizard = true },
                             onOpenDexSettings = { showWallpaperDialog = true },
                             onExit = { isMouseModeActive = false }
@@ -494,7 +481,7 @@ fun PixdeskApp(
                             onOpenHiddenApps = { showHiddenAppsDialog = true },
                             onOpenCoverAppsPicker = { showCoverAppsDialog = true },
                             onOpenPermissionWizard = { showPermissionWizard = true },
-                            onOpenWirelessAdb = { showWirelessAdbDialog = true },
+                            onOpenWirelessAdb = { showConnection = true },
                             onRepairCoverGeometry = ::repairCoverGeometry,
                             onDisableAccessibility = {
                                 if (FlipControlAccessibilityService.disableServiceSelf()) {
@@ -627,26 +614,13 @@ fun PixdeskApp(
                                     }
                                 }
                             }
-                            if (appllamaPalette.isMinimal) {
-                                PixMinimalTopBar(
-                                    activeTab = activeTab,
-                                    toggleState = toggleState,
-                                    notificationCount = if (settings.showNotificationBadge) badgeCount else 0,
-                                    palette = appllamaPalette,
-                                    onOpenNotifications = { navigateToTab(PixdeskTab.NOTIFICATIONS) },
-                                    onOpenSettings = { showFullControlScreen = true }
-                                )
-                            } else AppllamaMobileTopBar(
+                            PixTopBar(
                                 activeTab = activeTab,
                                 toggleState = toggleState,
-                                notificationCount = badgeCount,
-                                settings = settings,
+                                notificationCount = if (settings.showNotificationBadge) badgeCount else 0,
                                 palette = appllamaPalette,
-                                onSelectTab = ::navigateToTab,
-                                onOpenCoverWorkspace = {
-                                    CoverSessionStore.selectTab(CoverTab.APPS)
-                                    onOpenCoverWorkspace()
-                                },
+                                onOpenNotifications = { navigateToTab(PixdeskTab.NOTIFICATIONS) },
+                                onOpenSettings = { showFullControlScreen = true },
                                 onDoubleTapClock = ::sleepIfAllowed
                             )
 
@@ -662,10 +636,10 @@ fun PixdeskApp(
                                             displayProfile = displayProfile,
                                             toggleState = toggleState,
                                             settings = settings,
+                                            link = wirelessAdbState,
                                             updateState = updateState,
                                             totalInstalledApps = allApps.size,
                                             mouseCountdownSeconds = mouseCountdownSeconds,
-                                            connectedTargetName = connectedTargetName,
                                             onToggleMasterEnabled = { enabled ->
                                                 onToggleCoverService(enabled)
                                                 refreshTogglesAsync()
@@ -674,8 +648,10 @@ fun PixdeskApp(
                                                 CoverSessionStore.selectTab(CoverTab.APPS)
                                                 onOpenCoverWorkspace()
                                             },
-                                            onOpenHiddenApps = { showHiddenAppsDialog = true },
-                                            onOpenWallpaper = { showWallpaperDialog = true },
+                                            onOpenConnection = { showConnection = true },
+                                            onReconnect = {
+                                                scope.launch { if (!WirelessAdbEngine.reconnect(context)) showConnection = true }
+                                            },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
                                             onInstallAutoUpdate = { upd ->
                                                 PixdeskAutoUpdater.startDownloadAndInstall(
@@ -684,15 +660,12 @@ fun PixdeskApp(
                                                     targetDisplayId = displayProfile.displayId
                                                 )
                                             },
-                                            onToggleInnerLock = ::setInnerTouchLocked,
                                             onOpenDexbOneUi = { showDexbOneUiScreen = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
-                                            onOpenSettings = { showFullControlScreen = true },
                                             onCancelCountdown = dexbEngine::cancelControlCountdown,
                                             pinnedApps = if (settings.dockPinMode == DockPinMode.HIDDEN) emptyList() else pinnedApps,
-                                            onLaunchApp = launchTargetApp,
-                                            onDoubleTapClock = ::sleepIfAllowed
+                                            onLaunchApp = launchTargetApp
                                         )
                                     }
 
@@ -757,7 +730,7 @@ fun PixdeskApp(
                                             onOpenHiddenAppsDialog = { showHiddenAppsDialog = true },
                                             onOpenFullPixdeskSettings = { showFullControlScreen = true },
                                             onOpenPermissionWizard = { showPermissionWizard = true },
-                                            onOpenWirelessAdbDialog = { showWirelessAdbDialog = true },
+                                            onOpenWirelessAdbDialog = { showConnection = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
                                             onOpenLilyAi = { showLilyAiBox = true },
                                             onOpenTvCast = { showDexbOneUiScreen = true }
@@ -786,28 +759,7 @@ fun PixdeskApp(
                                 }
                             }
 
-                            if (appllamaPalette.isMinimal) PixBottomNav(activeTab, appllamaPalette, ::navigateToTab)
-
-                            val showDock = !appllamaPalette.isMinimal && when (settings.dockPinMode) {
-                                DockPinMode.ALWAYS -> true
-                                DockPinMode.HIDDEN -> false
-                                DockPinMode.AUTO -> activeTab == PixdeskTab.HOME || !displayProfile.isCompactCover
-                            }
-                            AnimatedVisibility(
-                                visible = showDock,
-                                enter = slideInVertically(tween(170), initialOffsetY = { it }) + fadeIn(tween(150)),
-                                exit = slideOutVertically(tween(140), targetOffsetY = { it }) + fadeOut(tween(120))
-                            ) {
-                                PixdeskFloatingDock(
-                                    palette = appllamaPalette,
-                                    pinnedApps = pinnedApps,
-                                    taskScalePercent = settings.taskScalePercent,
-                                    iconScalePercent = settings.iconScalePercent,
-                                    onHomeClick = { navigateToTab(PixdeskTab.HOME) },
-                                    onAirMouseClick = { showDexbOneUiScreen = true },
-                                    onLaunchApp = launchTargetApp
-                                )
-                            }
+                            PixBottomNav(activeTab, appllamaPalette, ::navigateToTab)
                         }
                     }
                 }
@@ -887,23 +839,22 @@ fun PixdeskApp(
                         toggleState = toggleState,
                         isNotifConnected = isNotifListenerConnected,
                         quickActions = quickActions,
-                        onOpenWirelessAdb = { showWirelessAdbDialog = true },
+                        onOpenWirelessAdb = { showConnection = true },
                         onDismiss = { showPermissionWizard = false }
                     )
                 }
 
-                if (showWirelessAdbDialog) {
-                    PixdeskWirelessAdbDialog(
-                        quickActions = quickActions,
+                if (showConnection) {
+                    PixdeskConnectDialog(
                         onConnected = {
                             refreshTogglesAsync()
                             Toast.makeText(
                                 context,
-                                "Đã bật Gỡ lỗi Wi-Fi trực tiếp — bật/tắt hệ thống & xuất DeX thực thụ sẵn sàng!",
+                                "Đã kết nối. DeX và các nút nhanh dùng được rồi.",
                                 Toast.LENGTH_LONG
                             ).show()
                         },
-                        onDismiss = { showWirelessAdbDialog = false }
+                        onDismiss = { showConnection = false }
                     )
                 }
 
@@ -1007,80 +958,6 @@ private fun InnerTouchLockOverlay(
             ) {
                 Text("Mở khoá ngay", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
-        }
-    }
-}
-
-@Composable
-private fun PixdeskFloatingDock(
-    palette: AppllamaPalette,
-    pinnedApps: List<AppItem>,
-    taskScalePercent: Int = 100,
-    iconScalePercent: Int = 100,
-    onHomeClick: () -> Unit,
-    onAirMouseClick: () -> Unit,
-    onLaunchApp: (AppItem) -> Unit
-) {
-    val cardBg = palette.lensCard
-    val textMain = palette.labelPrimary
-    val scale = (taskScalePercent / 100f).coerceIn(0.75f, 1.35f)
-    val iconScale = (iconScalePercent / 100f).coerceIn(0.65f, 1.35f)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(cardBg)
-            .border(1.dp, palette.hairlineStrong, RoundedCornerShape(24.dp))
-            .padding(horizontal = 8.dp, vertical = (5f * scale).dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.app_avatar),
-            contentDescription = "Pixdesk Home",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size((34f * scale).dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onHomeClick)
-        )
-
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items(pinnedApps.take(6), key = { "pdock_${it.packageName}" }) { app ->
-                val bmp = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-                bmp?.let {
-                    Image(
-                        bitmap = it,
-                        contentDescription = app.label,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .size((32f * scale * iconScale).coerceIn(22f, 44f).dp)
-                            .clickable { onLaunchApp(app) }
-                    )
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .size((34f * scale).dp)
-                .clip(CircleShape)
-                .background(palette.accent)
-                .clickable(onClick = onAirMouseClick),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Outlined.SettingsRemote,
-                "Điều khiển DeX",
-                tint = palette.accentInk,
-                modifier = Modifier.size((18f * scale).dp)
-            )
         }
     }
 }

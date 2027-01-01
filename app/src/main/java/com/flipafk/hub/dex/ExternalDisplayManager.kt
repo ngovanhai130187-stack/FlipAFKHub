@@ -536,7 +536,7 @@ object ExternalDisplayManager {
         }
         if (!WirelessAdbEngine.isConnected()) {
             mainHandler.post {
-                onResult(false, "Hãy bật Gỡ lỗi Wi-Fi (ADB) để áp độ phân giải / DPI tự khớp tỉ lệ (kèm tự hoàn tác 15s).")
+                onResult(false, "Hãy kết nối Pixdesk để áp độ phân giải / DPI tự khớp tỉ lệ (kèm tự hoàn tác 15s).")
             }
             return
         }

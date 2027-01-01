@@ -109,7 +109,7 @@ object DexFreeformWindowManager {
                 return@launch
             }
             if (!WirelessAdbEngine.isConnected()) {
-                postResult(onDone, false, "Cần kết nối Gỡ lỗi Wi-Fi (ADB) để chia & chỉnh kích thước cửa sổ Freeform.")
+                postResult(onDone, false, "Cần kết nối Pixdesk để chia & chỉnh kích thước cửa sổ Freeform.")
                 return@launch
             }
             if (snapMode == OneUi9SnapMode.MINIMIZE_TO_TASKBAR) {
@@ -162,7 +162,7 @@ object DexFreeformWindowManager {
                 return@launch
             }
             if (!WirelessAdbEngine.isConnected()) {
-                postResult(onDone, false, "Cần kết nối Gỡ lỗi Wi-Fi (ADB) để chia màn hình.")
+                postResult(onDone, false, "Cần kết nối Pixdesk để chia màn hình.")
                 return@launch
             }
             val tasks = listTasksOnDisplaySync(desktopDisplayId).take(layout.windowCount)
@@ -215,7 +215,7 @@ object DexFreeformWindowManager {
                 return@launch
             }
             if (!WirelessAdbEngine.isConnected()) {
-                postResult(onDone, false, "Hãy kết nối Gỡ lỗi Wi-Fi (ADB) để đổi độ phân giải màn hình rời.")
+                postResult(onDone, false, "Hãy kết nối Pixdesk để đổi độ phân giải màn hình rời.")
                 return@launch
             }
             val ok = if (preset == DexResolutionPreset.NATIVE) {
@@ -257,7 +257,7 @@ object DexFreeformWindowManager {
                 return@launch
             }
             if (!WirelessAdbEngine.isConnected()) {
-                postResult(onDone, false, "Cần kết nối Gỡ lỗi Wi-Fi (ADB) để Alily AI tự động mở & chia cửa sổ DeX.")
+                postResult(onDone, false, "Cần kết nối Pixdesk để Alily AI tự động mở & chia cửa sổ DeX.")
                 return@launch
             }
 
@@ -384,7 +384,7 @@ object DexFreeformWindowManager {
                 return@launch
             }
             if (!WirelessAdbEngine.isConnected()) {
-                postResult(onDone, false, "Cần kết nối Gỡ lỗi Wi-Fi (ADB) để di chuyển & đổi kích thước cửa sổ.")
+                postResult(onDone, false, "Cần kết nối Pixdesk để di chuyển & đổi kích thước cửa sổ.")
                 return@launch
             }
             val ok = WirelessAdbEngine.execShellOk(

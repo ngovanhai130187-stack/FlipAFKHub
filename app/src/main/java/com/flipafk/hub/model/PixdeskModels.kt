@@ -71,7 +71,7 @@ enum class QuickToolId(
     VIRTUAL_NAV("virtual_nav", "Thanh điều hướng", "Đ.hướng", true, false, false),
     FLOATING_KB("floating_kb", "Bàn phím ảo", "Phím ảo", true, true, true),
     KB_LANG("kb_lang", "VI Telex / EN", "VI / EN", true, true, true),
-    WIRELESS_ADB("wireless_adb", "Gỡ lỗi Wi-Fi", "ADB Wi-Fi", true, false, false);
+    WIRELESS_ADB("wireless_adb", "Kết nối", "Kết nối", true, false, false);
 
     companion object {
         val defaultQuickSettingsIds: List<String> = entries.filter { it.defaultInQuickSettings }.map { it.id }
@@ -114,12 +114,6 @@ enum class DockPinMode(val id: String, val label: String) {
     AUTO("auto", "Tự động"),
     ALWAYS("always", "Luôn ghim"),
     HIDDEN("hidden", "Ẩn");
-
-    fun next(): DockPinMode = when (this) {
-        AUTO -> ALWAYS
-        ALWAYS -> HIDDEN
-        HIDDEN -> AUTO
-    }
 
     companion object {
         fun fromId(id: String?): DockPinMode =
@@ -167,6 +161,8 @@ enum class PixdeskUiStyle(
     val label: String,
     val wallpaper: PixdeskWallpaperPreset
 ) {
+    ONE_LIGHT("one_light", "Ban ngày", PixdeskWallpaperPreset.PLAIN_DAY),
+    ONE_DARK("one_dark", "Ban đêm", PixdeskWallpaperPreset.PLAIN_DEEP),
     MEADOW("meadow", "Vườn sớm", PixdeskWallpaperPreset.PLAIN_MEADOW),
     DUSK("dusk_hills", "Hoàng hôn", PixdeskWallpaperPreset.DUSK_HILLS),
     WHITE("white_minimal", "Trắng tối giản", PixdeskWallpaperPreset.PLAIN_WHITE),
@@ -180,7 +176,7 @@ enum class PixdeskUiStyle(
 
     companion object {
         fun fromId(id: String?): PixdeskUiStyle =
-            entries.firstOrNull { it.id == id } ?: MEADOW
+            entries.firstOrNull { it.id == id } ?: ONE_LIGHT
     }
 }
 
@@ -193,6 +189,8 @@ enum class PixdeskWallpaperPreset(
     val bottomRightHex: Long,
     val isDark: Boolean = false
 ) {
+    PLAIN_DAY("plain_day", "Xám sáng", 0xFFF0F2F7, 0xFFF0F2F7, 0xFFF0F2F7, 0xFFF0F2F7, false),
+    PLAIN_DEEP("plain_deep", "Xám đêm", 0xFF10141B, 0xFF10141B, 0xFF10141B, 0xFF10141B, true),
     PLAIN_MEADOW("plain_meadow", "Xanh sương", 0xFFF4F8F5, 0xFFF4F8F5, 0xFFF1F6F2, 0xFFEFF5F1, false),
     DUSK_HILLS("dusk_hills", "Đồi hoàng hôn", 0xFF20265A, 0xFF6A4687, 0xFFD9787B, 0xFF2A1B45, true),
     PLAIN_WHITE("plain_white", "Trắng phẳng", 0xFFF4F5F8, 0xFFF2F4F8, 0xFFEFF2F7, 0xFFEDF0F6, false),
@@ -217,7 +215,7 @@ enum class PixdeskWallpaperPreset(
 
     companion object {
         fun fromId(id: String?): PixdeskWallpaperPreset =
-            entries.firstOrNull { it.id == id } ?: PLAIN_MEADOW
+            entries.firstOrNull { it.id == id } ?: PLAIN_DAY
     }
 }
 
@@ -247,8 +245,8 @@ data class PixdeskSettings(
     val dexPanelToolIds: List<String> = QuickToolId.defaultDexIds,
     val showNotificationBadge: Boolean = true,
     val dockPinMode: DockPinMode = DockPinMode.AUTO,
-    val uiStyle: PixdeskUiStyle = PixdeskUiStyle.MEADOW,
-    val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.PLAIN_MEADOW,
+    val uiStyle: PixdeskUiStyle = PixdeskUiStyle.ONE_LIGHT,
+    val wallpaperPreset: PixdeskWallpaperPreset = PixdeskWallpaperPreset.PLAIN_DAY,
     val customWallpaperUri: String? = null,
     val hiddenPackages: Set<String> = emptySet(),
     val coverAllowedPackages: Set<String> = emptySet(), // Danh sách app chạy trên màn ngoài
@@ -373,8 +371,8 @@ fun PixdeskSettings.withTheme(style: PixdeskUiStyle): PixdeskSettings =
 fun PixdeskSettings.withWallpaper(wallpaper: PixdeskWallpaperPreset): PixdeskSettings {
     val style = when {
         uiStyle.isDarkStyle == wallpaper.isDark -> uiStyle
-        wallpaper.isDark -> PixdeskUiStyle.APPLLAMA_DARK
-        else -> PixdeskUiStyle.MEADOW
+        wallpaper.isDark -> PixdeskUiStyle.ONE_DARK
+        else -> PixdeskUiStyle.ONE_LIGHT
     }
     return copy(
         uiStyle = style,

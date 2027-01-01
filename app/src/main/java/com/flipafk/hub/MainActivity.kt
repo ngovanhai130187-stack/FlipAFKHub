@@ -13,13 +13,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.view.Display
-import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.OrientationEventListener
-import android.view.PointerIcon
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -403,6 +400,7 @@ class MainActivity : ComponentActivity() {
             ACTION_OPEN_COVER -> window.decorView.post { displayProfileState.value?.let(::launchCoverWorkspacePreferred) }
             ACTION_OPEN_DRIVING -> FeatureRequests.open(PixdeskFeature.DRIVING, onCover = false)
             ACTION_OPEN_LILY -> FeatureRequests.open(PixdeskFeature.LILY, onCover = false)
+            ACTION_OPEN_CONNECTION -> FeatureRequests.open(PixdeskFeature.CONNECT, onCover = false)
         }
     }
 
@@ -803,6 +801,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_DEXB_PANEL = "com.flipafk.hub.action.OPEN_DEXB_PANEL"
         const val ACTION_OPEN_COVER = "com.flipafk.hub.action.OPEN_COVER"
         const val ACTION_OPEN_DRIVING = "com.flipafk.hub.action.OPEN_DRIVING"
+        const val ACTION_OPEN_CONNECTION = "com.flipafk.hub.action.OPEN_CONNECTION"
         const val ACTION_OPEN_LILY = "com.flipafk.hub.action.OPEN_LILY"
     }
 }

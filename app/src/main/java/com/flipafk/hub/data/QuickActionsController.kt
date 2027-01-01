@@ -470,7 +470,7 @@ class QuickActionsController(private val context: Context) {
         } else {
             Toast.makeText(
                 appCtx,
-                "Bật Trợ năng hoặc Gỡ lỗi Wi-Fi để bật/tắt $friendlyName 1 chạm ngầm",
+                "Bật Trợ năng hoặc kết nối Pixdesk để bật/tắt $friendlyName 1 chạm ngầm",
                 Toast.LENGTH_SHORT
             ).show()
         }

@@ -1,7 +1,6 @@
 package com.flipafk.hub.model
 
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
-import com.flipafk.hub.ui.pixdesk.PixLayout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -32,16 +31,16 @@ class PixdeskThemeTest {
     @Test
     fun `tuong phan cao chi doi mau man ngoai`() {
         val settings = PixdeskSettings(coverSunlightHighContrast = true)
-        assertEquals(AppllamaTheme.HighContrast.copy(layout = PixLayout.LIST), AppllamaTheme.coverPaletteFor(settings))
-        assertEquals(AppllamaTheme.Meadow, AppllamaTheme.paletteFor(settings))
+        assertEquals(AppllamaTheme.HighContrast, AppllamaTheme.coverPaletteFor(settings))
+        assertEquals(AppllamaTheme.OneLight, AppllamaTheme.paletteFor(settings))
     }
 
     @Test
-    fun `theme mac dinh la vuon som voi bo cuc danh sach`() {
+    fun `theme mac dinh la ban ngay`() {
         val defaults = PixdeskSettings()
-        assertEquals(PixdeskUiStyle.MEADOW, defaults.uiStyle)
-        assertEquals(PixdeskUiStyle.MEADOW.wallpaper, defaults.wallpaperPreset)
-        assertEquals(PixLayout.LIST, AppllamaTheme.paletteFor(defaults).layout)
+        assertEquals(PixdeskUiStyle.ONE_LIGHT, defaults.uiStyle)
+        assertEquals(PixdeskUiStyle.ONE_LIGHT.wallpaper, defaults.wallpaperPreset)
+        assertEquals(AppllamaTheme.OneLight, AppllamaTheme.paletteFor(defaults))
     }
 
     @Test

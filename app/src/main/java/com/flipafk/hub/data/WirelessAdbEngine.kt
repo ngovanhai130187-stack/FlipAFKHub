@@ -7,17 +7,16 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Display
 import android.widget.Toast
 import androidx.annotation.RequiresApi
-import androidx.core.content.ContextCompat
 import com.flipafk.hub.cover.CoverAppStarter
 import com.flipafk.hub.dexb.DexbRemote
 import com.flipafk.hub.model.CoverAspectPreset
-import com.flipafk.hub.service.CoverWorkspaceService
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -42,27 +41,31 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
+import vn.chrelay.dexbpersonal2.core.model.AdbConnectionState
 
 data class WirelessAdbUiState(
+    /** Chưa biết máy đã ghép đôi hay chưa, hoặc đang tự nối lại: giao diện chờ thay vì báo mất kết nối. */
+    val isSettling: Boolean = false,
     val isPaired: Boolean = false,
     val isConnected: Boolean = false,
     val isBusy: Boolean = false,
-    val isPairingModeActive: Boolean = false,
+    val needsRepair: Boolean = false,
     val discoveredHost: String = "127.0.0.1",
     val discoveredPairPort: String = "",
     val discoveredConnectPort: String = "",
-    val statusMessage: String = "Chưa ghép nối Gỡ lỗi Wi-Fi (chỉ cần làm 1 lần)",
+    val statusMessage: String = "Làm một lần, khoảng một phút, không cần máy tính.",
     val desktopFlagsEnabled: Boolean = false,
     val lastShellIdentity: String = ""
 )
 
 /**
  * Chạy lệnh hệ thống cho nút nhanh, màn ngoài và DeX qua bộ điều khiển UID 2000 dùng chung,
- * kèm luồng ghép nối bằng thông báo: dò cổng ghép nối, rồi hiện ô nhập mã 6 số.
+ * và dò cổng ghép đôi cho [PairingAssistant].
  */
 object WirelessAdbEngine {
 
     private const val PREFS_NAME = "pixdesk_wireless_adb_prefs"
+    private val CONNECTING_STATES = setOf(AdbConnectionState.DISCOVERING_PORT, AdbConnectionState.CONNECTING)
     private const val KEY_DESKTOP_FLAGS = "adb_desktop_flags_on"
 
     private val PACKAGE_NAME_REGEX = Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")
@@ -88,7 +91,6 @@ object WirelessAdbEngine {
     private val legacyResolving = AtomicBoolean(false)
 
     private val observing = AtomicBoolean(false)
-    @Volatile private var lastNotifiedPairPort: Int = -1
 
     fun init(context: Context) {
         val ctx = context.applicationContext
@@ -114,18 +116,25 @@ object WirelessAdbEngine {
                 shared.wirelessAdbRepository.verifiedController,
                 shared.shizukuRepository.verifiedController,
                 shared.wirelessAdbRepository.state
-            ) { viaAdb, viaShizuku, link -> Triple(viaAdb != null || viaShizuku != null, link.isPaired, link.lastStatusMessage) }
+            ) { viaAdb, viaShizuku, link -> (viaAdb != null || viaShizuku != null) to link }
                 .distinctUntilChanged()
-                .collect { (connected, paired, message) ->
+                .collect { (connected, link) ->
+                    val keyLost = !connected && link.needsRepair
+                    // Chỉ báo khi vừa mất khoá lúc đang chạy; mở lại app thì Trang chủ đã hiện sẵn.
+                    if (keyLost && !_state.value.needsRepair && link.lastError != null && !PairingAssistant.ui.value.isRunning) {
+                        WirelessAdbNotificationHelper.showKeyLost(ctx)
+                    }
+                    if (connected) WirelessAdbNotificationHelper.cancelKeyLost(ctx)
                     _state.update { cur ->
                         cur.copy(
                             isConnected = connected,
-                            isPaired = connected || paired,
+                            isPaired = connected || link.isPaired,
+                            needsRepair = keyLost,
+                            isSettling = !connected && (!link.isLoaded || link.isPaired && link.connectionState in CONNECTING_STATES),
                             statusMessage = when {
-                                cur.isBusy || cur.isPairingModeActive -> cur.statusMessage
-                                connected -> "Đã kết nối Gỡ lỗi Wi-Fi ✅"
-                                paired -> message
-                                else -> "Chưa ghép nối Gỡ lỗi Wi-Fi (chỉ cần làm 1 lần)"
+                                cur.isBusy -> cur.statusMessage
+                                connected -> "Đã kết nối"
+                                else -> link.lastStatusMessage.ifBlank { "Chưa ghép đôi với điện thoại này." }
                             }
                         )
                     }
@@ -166,8 +175,11 @@ object WirelessAdbEngine {
     }
 
     private fun openDeveloperWirelessDebuggingNative(hostCtx: Context, targetDisplayId: Int) {
+        // Hai khóa này khiến Cài đặt cuộn tới và làm nổi dòng Gỡ lỗi không dây.
         val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+            putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", "toggle_adb_wireless") })
         }
         val optsBundle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetDisplayId != Display.DEFAULT_DISPLAY) {
             ActivityOptions.makeBasic().apply { launchDisplayId = targetDisplayId }.toBundle()
@@ -188,17 +200,18 @@ object WirelessAdbEngine {
     suspend fun resetCredentials(context: Context) {
         container(context).wirelessAdbRepository.resetPairing()
         _state.update {
-            it.copy(lastShellIdentity = "", statusMessage = "Đã xóa ghép nối cũ. Hãy ghép nối lại bằng mã 6 số!")
+            it.copy(lastShellIdentity = "", statusMessage = "Đã xóa khóa cũ. Bấm Ghép đôi để tạo khóa mới.")
         }
     }
 
     /**
-     * Bắt đầu tự dò IP + Cổng ghép nối + Cổng kết nối Gỡ lỗi Wi-Fi trên chính Z Flip 5.
+     * Bắt đầu tự dò IP + Cổng ghép nối + Cổng kết nối Pixdesk trên chính Z Flip 5.
      */
     fun startPortDiscovery(context: Context) {
         val ctx = context.applicationContext
         init(ctx)
         stopPortDiscovery()
+        _state.update { it.copy(discoveredPairPort = "") }
         nsdManager = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager
         val nsd = nsdManager ?: return
 
@@ -231,62 +244,6 @@ object WirelessAdbEngine {
         runCatching { nsd.discoverServices(NSD_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, connectDiscoveryListener) }
     }
 
-    /**
-     * Kích hoạt chế độ thông báo nhập mã ghép nối trực tiếp (giống Shizuku):
-     * - Bật Foreground Service để Android 14/15/16 KHÔNG đóng băng NSD khi chuyển sang Cài đặt
-     * - Ngay khi người dùng chạm "Ghép nối thiết bị bằng mã ghép nối", bật Heads-up có ô nhập mã 6 số!
-     */
-    fun startPairingNotificationFlow(context: Context) {
-        val ctx = context.applicationContext
-        init(ctx)
-        lastNotifiedPairPort = -1
-
-        // Giữ tiến trình nền sống bằng CoverWorkspaceService để NSD luôn lắng nghe khi mở Cài đặt hệ thống
-        runCatching {
-            val svcIntent = Intent(ctx, CoverWorkspaceService::class.java).setAction(CoverWorkspaceService.ACTION_START)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(ctx, svcIntent)
-            } else {
-                ctx.startService(svcIntent)
-            }
-        }
-
-        _state.update {
-            it.copy(
-                isPairingModeActive = true,
-                statusMessage = "Đang dò cổng ghép nối — hãy bật 'Gỡ lỗi không dây' → 'Ghép nối thiết bị bằng mã ghép nối'!"
-            )
-        }
-        startPortDiscovery(ctx)
-        val curPairPort = _state.value.discoveredPairPort.toIntOrNull()
-        if (curPairPort != null && curPairPort > 0) {
-            lastNotifiedPairPort = curPairPort
-            WirelessAdbNotificationHelper.showCodeInputNotification(
-                ctx,
-                _state.value.discoveredHost.ifBlank { detectLocalIpv4Address() ?: "127.0.0.1" },
-                curPairPort.toString()
-            )
-        } else {
-            WirelessAdbNotificationHelper.showSearchingNotification(ctx)
-        }
-    }
-
-    fun stopPairingNotificationFlow(context: Context, cancelNotification: Boolean = true) {
-        val ctx = context.applicationContext
-        lastNotifiedPairPort = -1
-        _state.update { it.copy(isPairingModeActive = false) }
-        stopPortDiscovery()
-        if (cancelNotification) {
-            WirelessAdbNotificationHelper.cancel(ctx)
-        }
-    }
-
-    fun stopPortDiscoveryIfIdle() {
-        if (!_state.value.isPairingModeActive) {
-            stopPortDiscovery()
-        }
-    }
-
     fun stopPortDiscovery() {
         runCatching {
             if (multicastLock?.isHeld == true) multicastLock?.release()
@@ -311,6 +268,11 @@ object WirelessAdbEngine {
         }
     }
 
+    /** Hộp mã vừa đóng: cổng của nó không dùng được nữa, lần mở sau là cổng khác. */
+    private fun forgetPairPort(isPairing: Boolean) {
+        if (isPairing) _state.update { it.copy(discoveredPairPort = "") }
+    }
+
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun registerApi34Callback(nsd: NsdManager, service: NsdServiceInfo, isPairing: Boolean) {
         val cb = object : NsdManager.ServiceInfoCallback {
@@ -318,7 +280,7 @@ object WirelessAdbEngine {
             override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
                 handleResolvedService(serviceInfo, isPairing)
             }
-            override fun onServiceLost() {}
+            override fun onServiceLost() = forgetPairPort(isPairing)
             override fun onServiceInfoCallbackUnregistered() {}
         }
         activeServiceCallbacks.add(cb)
@@ -342,7 +304,7 @@ object WirelessAdbEngine {
                     drainLegacyResolveQueue(nsd)
                 }
             }
-            override fun onServiceLost(service: NsdServiceInfo?) {}
+            override fun onServiceLost(service: NsdServiceInfo?) = forgetPairPort(isPairing)
             override fun onDiscoveryStopped(serviceType: String?) {}
             override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {}
             override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
@@ -419,76 +381,33 @@ object WirelessAdbEngine {
             }
         }
 
-        // Ngay khi người dùng bấm "Ghép nối thiết bị bằng mã ghép nối": bật Heads-up nhập mã 6 số trực tiếp!
-        if (isPairing && _state.value.isPairingModeActive && !isConnected() && !_state.value.isBusy) {
-            if (port != lastNotifiedPairPort) {
-                lastNotifiedPairPort = port
-                appContext?.let { ctx ->
-                    mainHandler.post {
-                        WirelessAdbNotificationHelper.showCodeInputNotification(ctx, bestIpv4, port.toString())
-                    }
-                }
-            }
-        }
-
         // Đã ghép nối từ trước và vừa thấy cổng kết nối -> tự kết nối ngầm.
         val ctx = appContext ?: return
-        if (!isPairing && isPaired() && !isConnected() && !_state.value.isBusy) {
+        if (!isPairing && isPaired() && !isConnected() && !_state.value.isBusy && !PairingAssistant.ui.value.isRunning) {
             container(ctx).tryAutoConnectPreferredBackend()
         }
     }
 
-    /**
-     * Ghép nối 1 lần bằng mã 6 số rồi kết nối. DeX, nút nhanh và màn ngoài dùng chung lần ghép nối này.
-     */
-    suspend fun pairAndConnect(
-        context: Context,
-        pairingPortRaw: String,
-        pairingCodeRaw: String,
-        connectPortRaw: String = "",
-        fromNotification: Boolean = false
-    ): Boolean = withContext(Dispatchers.IO) {
+    /** Ghép đôi rồi nối ngay. Trả về `null` khi ghép đôi xong, hoặc lý do hỏng. */
+    suspend fun pair(context: Context, port: Int, code: String): PairingFailure? = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         init(ctx)
-        val pairPort = pairingPortRaw.trim().toIntOrNull()
-        val code = pairingCodeRaw.filter { it.isDigit() }
-        if (pairPort == null || pairPort !in 1..65535 || code.length != 6) {
-            _state.update { it.copy(isBusy = false, statusMessage = "Vui lòng nhập đúng Cổng ghép nối và Mã 6 chữ số") }
-            return@withContext false
-        }
-
-        _state.update { it.copy(isBusy = true, statusMessage = "Đang ghép nối cổng $pairPort...") }
+        _state.update { it.copy(isBusy = true, statusMessage = "Đang ghép đôi…") }
         val repository = container(ctx).wirelessAdbRepository
-        connectPortRaw.trim().toIntOrNull()?.let { repository.saveManualPort(it) }
-        val paired = repository.pairWithCode(pairPort, code)
-        val connected = paired.isSuccess && isConnected()
-        if (connected) onConnectedBootstrap(ctx)
-
+        val result = repository.pairWithCode(port, code)
+        val failure = result.exceptionOrNull()?.let { (it as? PairingException)?.failure ?: PairingFailure.OTHER }
+        if (failure == null && isConnected()) onConnectedBootstrap(ctx)
         _state.update {
-            it.copy(
-                isBusy = false,
-                isPaired = it.isPaired || paired.isSuccess,
-                isPairingModeActive = if (connected) false else it.isPairingModeActive,
-                statusMessage = when {
-                    connected -> repository.state.value.lastStatusMessage
-                    paired.isSuccess -> "Đã ghép nối xong ✅ Nhưng chưa kết nối được: ${repository.state.value.lastError.orEmpty()}"
-                    else -> paired.exceptionOrNull()?.message ?: "Ghép nối thất bại. Hãy lấy mã 6 số mới."
-                }
-            )
+            it.copy(isBusy = false, statusMessage = failure?.message ?: repository.state.value.lastStatusMessage)
         }
-        if (connected && !fromNotification) {
-            WirelessAdbNotificationHelper.cancel(ctx)
-            lastNotifiedPairPort = -1
-            stopPortDiscovery()
-        }
-        connected
+        failure
     }
 
     /** Kết nối lại khi đã ghép nối; [connectPortRaw] chỉ cần khi tự dò cổng không được. */
     suspend fun reconnect(context: Context, connectPortRaw: String = ""): Boolean = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         init(ctx)
-        _state.update { it.copy(isBusy = true, statusMessage = "Đang kết nối Gỡ lỗi Wi-Fi...") }
+        _state.update { it.copy(isBusy = true, statusMessage = "Đang kết nối…") }
         val repository = container(ctx).wirelessAdbRepository
         connectPortRaw.trim().toIntOrNull()?.let { repository.saveManualPort(it) }
         val result = repository.connect(forceRetry = true)
@@ -516,7 +435,7 @@ object WirelessAdbEngine {
                 isConnected = true,
                 isPaired = true,
                 lastShellIdentity = idOut,
-                statusMessage = "Đã kết nối Gỡ lỗi Wi-Fi trực tiếp ✅ (UID: $idOut)"
+                statusMessage = "Đã kết nối"
             )
         }
         // Tự động mở khoá 'Cài đặt bị hạn chế' (Restricted Settings trên Android 13–16 Samsung One UI) để bật Trợ năng mượt 100%!
@@ -791,7 +710,7 @@ object WirelessAdbEngine {
         ioScope.launch {
             if (!ensureConnectedFast()) {
                 mainHandler.post {
-                    onDone(false, "Hãy bật Gỡ lỗi Wi-Fi 1 chạm trong Pixdesk để khôi phục khung màn ngoài về gốc 720×748!")
+                    onDone(false, "Hãy kết nối Pixdesk để khôi phục khung màn ngoài về gốc 720×748!")
                 }
                 return@launch
             }

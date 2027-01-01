@@ -377,7 +377,7 @@ object CoverAppLauncher {
                         launched = false,
                         landedOnTargetDisplay = false,
                         effectiveDisplayId = externalDisplayId,
-                        message = "One UI yêu cầu ghép nối Gỡ lỗi Wi-Fi 1 lần (trong Pixdesk) để mở độc lập '$packageName' trên màn hình rời.",
+                        message = "One UI yêu cầu ghép đôi Pixdesk một lần để mở độc lập '$packageName' trên màn hình rời.",
                         mirroredOnExternal = false
                     )
                 )
@@ -863,7 +863,7 @@ object CoverAppLauncher {
                 launched = false,
                 landedOnTargetDisplay = false,
                 effectiveDisplayId = targetDisplayId,
-                message = "Hãy kết nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk để mở độc lập mọi ứng dụng trên màn rời #$targetDisplayId."
+                message = "Hãy ghép đôi trong Pixdesk để mở độc lập mọi ứng dụng trên màn rời #$targetDisplayId."
             )
         }
 
@@ -1046,7 +1046,7 @@ object CoverAppLauncher {
     }.getOrDefault(false)
 
     private const val WIRED_BLOCKED_MESSAGE =
-        "Màn hình rời chưa cho phép mở ứng dụng độc lập. Hãy ghép nối Gỡ lỗi Wi-Fi 1 lần trong Pixdesk (tự bật chế độ Desktop), sau đó khởi động lại điện thoại."
+        "Màn hình rời chưa cho phép mở ứng dụng độc lập. Hãy ghép đôi trong Pixdesk (tự bật chế độ Desktop), sau đó khởi động lại điện thoại."
 
     private const val SMART_VIEW_DESKTOP_WINDOW_HINT =
         "Smart View TV đang chặn ứng dụng Android chạy trực tiếp trên màn rời — đang mở ngay trong cửa sổ PC DeX trên TV (điện thoại giữ nguyên làm Remote/Chuột)."

@@ -1,16 +1,16 @@
 package vn.chrelay.dexbpersonal2.feature.wirelessadb.data
 
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
-import androidx.core.content.ContextCompat
+import com.flipafk.hub.data.PairingException
+import com.flipafk.hub.data.PairingFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,15 +35,17 @@ import vn.chrelay.dexbpersonal2.core.model.AdbConnectionState
 import vn.chrelay.dexbpersonal2.core.model.DiagnosticSeverity
 import vn.chrelay.dexbpersonal2.core.model.WirelessDebuggingStatus
 import vn.chrelay.dexbpersonal2.feature.monitor.data.SystemMonitorRepository
-import vn.chrelay.dexbpersonal2.feature.wirelessadb.service.WirelessPairingService
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 data class WirelessAdbSnapshot(
+    /** Đã đọc xong phần lưu trong máy; trước đó chưa biết máy đã ghép đôi hay chưa. */
+    val isLoaded: Boolean = false,
     val wirelessDebuggingStatus: WirelessDebuggingStatus = WirelessDebuggingStatus.UNKNOWN,
     val connectionState: AdbConnectionState = AdbConnectionState.UNPAIRED,
     val isPaired: Boolean = false,
-    val discoveredPairingPort: Int = 0,
+    /** Điện thoại không còn nhận khóa: chỉ ghép đôi lại mới nối được, thử lại là vô ích. */
+    val needsRepair: Boolean = false,
     val discoveredConnectPort: Int = 0,
     val savedManualPort: Int = 0,
     val activePort: Int = 0,
@@ -61,8 +63,8 @@ interface WirelessAdbRepository {
     val state: StateFlow<WirelessAdbSnapshot>
     val verifiedController: StateFlow<IDesktop?>
     fun refreshWirelessDebuggingStatus()
-    fun updateDiscoveredPairingPort(port: Int)
-    suspend fun startPairingNotificationService(): Result<Unit>
+    /** Đang ghép đôi: ngừng mọi lần tự nối lại, vì bật tắt Gỡ lỗi không dây lúc này sẽ đóng hộp mã. */
+    suspend fun setPairingActive(active: Boolean)
     suspend fun pairWithCode(port: Int, code: String): Result<Unit>
     suspend fun saveManualPort(port: Int): Result<Unit>
     suspend fun probeConnectPort(): Int
@@ -97,6 +99,8 @@ class WirelessAdbRepositoryImpl(
     private var reconnectJob: Job? = null
     /** Người dùng tự bấm ngắt: không tự nối lại cho tới khi họ bấm kết nối. */
     @Volatile private var stoppedByUser = false
+    @Volatile private var pairingActive = false
+    @Volatile private var launchError: String? = null
 
     init {
         WirelessBinderBroker.registerReceiver { token, binder, resumePort ->
@@ -125,7 +129,9 @@ class WirelessAdbRepositoryImpl(
                         else -> AdbConnectionState.UNPAIRED
                     }
                     cur.copy(
+                        isLoaded = true,
                         isPaired = prefs.wirelessPaired,
+                        needsRepair = !prefs.wirelessPaired && linkPrefs.getBoolean(KEY_RENEW_KEY, false),
                         savedManualPort = prefs.manualAdbPort,
                         connectionState = nextConnState
                     )
@@ -141,7 +147,7 @@ class WirelessAdbRepositoryImpl(
         reconnectJob = scope.launch {
             for (waitMs in RECONNECT_DELAYS_MS) {
                 delay(waitMs)
-                if (stoppedByUser || activeBinder?.pingBinder() == true || !preferencesDataStore.current().wirelessPaired) return@launch
+                if (stoppedByUser || pairingActive || activeBinder?.pingBinder() == true || !preferencesDataStore.current().wirelessPaired) return@launch
                 if (connect(forceRetry = false).isSuccess) return@launch
             }
         }
@@ -214,6 +220,7 @@ class WirelessAdbRepositoryImpl(
 
     /** Công tắc bật mà không có cổng nào mở: tắt rồi bật lại để Android dựng lại cổng. Cần quyền đã cấp ở lần nối đầu. */
     private suspend fun restartWirelessDebugging(): Boolean {
+        if (pairingActive) return false
         val restarted = runCatching {
             Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 0)
             delay(700L)
@@ -246,24 +253,15 @@ class WirelessAdbRepositoryImpl(
         _state.update { it.copy(wirelessDebuggingStatus = status) }
     }
 
-    override fun updateDiscoveredPairingPort(port: Int) {
-        _state.update { it.copy(discoveredPairingPort = port.coerceAtLeast(0)) }
-    }
-
-    override suspend fun startPairingNotificationService(): Result<Unit> = runCatching {
-        val intent = Intent(context, WirelessPairingService::class.java)
-            .setAction(WirelessPairingService.ACTION_BEGIN)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.startForegroundService(context, intent)
-        } else {
-            context.startService(intent)
+    override suspend fun setPairingActive(active: Boolean) {
+        pairingActive = active
+        if (!active) return
+        withContext(Dispatchers.IO) {
+            // Khóa điện thoại đã từ chối thì không dùng lại. Tạo trước khi người dùng mở hộp mã vì việc này mất vài giây.
+            if (linkPrefs.getBoolean(KEY_RENEW_KEY, false) && runCatching { LocalAdbClient.renewKey() }.isSuccess) {
+                linkPrefs.edit().remove(KEY_RENEW_KEY).apply()
+            }
         }
-        monitorRepository.recordEvent(
-            module = "WirelessADB",
-            severity = DiagnosticSeverity.INFO,
-            title = "Bắt đầu nghe ghép đôi",
-            message = "Đã bật thông báo RemoteInput quét mDNS adb-tls-pairing."
-        )
     }
 
     override suspend fun pairWithCode(port: Int, code: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -281,10 +279,8 @@ class WirelessAdbRepositoryImpl(
             )
         }
         try {
-            val ok = LocalAdbClient().pair("127.0.0.1", port, code.trim())
-            if (!ok) {
-                throw IllegalStateException("Thiết bị từ chối mã ghép đôi (mã sai hoặc hộp thoại đã đóng).")
-            }
+            if (!LocalAdbClient().pair("127.0.0.1", port, code.trim())) throw PairingException(PairingFailure.WRONG_CODE)
+            linkPrefs.edit().remove(KEY_RENEW_KEY).apply()
             preferencesDataStore.setWirelessPaired(true)
             // Giữ tương thích ngược cờ paired để bộ legacy đọc được
             context.getSharedPreferences("dexb_wireless", Context.MODE_PRIVATE)
@@ -294,6 +290,7 @@ class WirelessAdbRepositoryImpl(
                 it.copy(
                     isPaired = true,
                     isPairingInProgress = false,
+                    needsRepair = false,
                     connectionState = AdbConnectionState.PAIRED_DISCONNECTED,
                     lastStatusMessage = "Ghép đôi thành công! Đang chuẩn bị kết nối phiên UID 2000…",
                     lastError = null
@@ -308,9 +305,14 @@ class WirelessAdbRepositoryImpl(
             // Tự động kết nối ngay sau khi ghép đôi thành công
             connect(forceRetry = true)
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
             _state.update { it.copy(isPairingInProgress = false) }
-            recordFailure("Ghép đôi thất bại: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            throw e
+        } catch (e: Exception) {
+            val failure = e as? PairingException ?: PairingException(PairingFailure.of(e), e)
+            _state.update { it.copy(isPairingInProgress = false) }
+            recordFailure(failure.failure.message, "${failure.failure.message} (cổng $port: ${e.localizedMessage ?: e.javaClass.simpleName})")
+            Result.failure(failure)
         }
     }
 
@@ -392,10 +394,15 @@ class WirelessAdbRepositoryImpl(
             _state.update { it.copy(connectionState = AdbConnectionState.VERIFIED_CONNECTED, lastError = null) }
             return@withContext Result.success(Unit)
         }
+        if (pairingActive && !forceRetry) return@withContext Result.failure(IllegalStateException("Đang ghép đôi."))
         preferencesDataStore.migrateFromLegacyIfNeeded()
         val prefs = preferencesDataStore.current()
+        // Bộ điều khiển cũ có thể vẫn đang chạy dù điện thoại đã quên khóa.
         if (!prefs.wirelessPaired) {
-            return@withContext recordFailure("Chưa ghép đôi Wireless ADB. Hãy ghép đôi bằng mã 6 số trước.")
+            if (resumeRunningController()) return@withContext Result.success(Unit)
+            val reason = if (_state.value.needsRepair) KEY_LOST_MESSAGE else NOT_PAIRED_MESSAGE
+            _state.update { it.copy(connectionState = AdbConnectionState.UNPAIRED, lastStatusMessage = reason) }
+            return@withContext Result.failure(IllegalStateException(reason))
         }
 
         if (forceRetry) {
@@ -446,8 +453,18 @@ class WirelessAdbRepositoryImpl(
 
         // Chạy app_process trên luồng nền riêng (không khóa coroutine caller & hủy sạch khi ngắt!)
         connectJob?.cancel()
+        launchError = null
         connectJob = scope.launch {
             var outcome = client.launchShellController(context, targetPort, token, authority, resumeSecret())
+            // Ngay sau khi ghép đôi, điện thoại có thể chưa kịp ghi khóa mới: hỏi lại vài lần rồi mới kết luận.
+            val retries = if (pairingActive) 4 else 1
+            for (attempt in 1..retries) {
+                if (!outcome.keyRejected) break
+                delay(1_500L)
+                val again = LocalAdbClient()
+                activeClient = again
+                outcome = again.launchShellController(context, targetPort, token, authority, resumeSecret())
+            }
             val legacyKey = if (outcome.keyRejected) LegacyAdbKey.load(context) else null
             if (legacyKey != null) {
                 val legacyClient = LocalAdbClient(legacyKey)
@@ -455,7 +472,9 @@ class WirelessAdbRepositoryImpl(
                 outcome = legacyClient.launchShellController(context, targetPort, token, authority, resumeSecret())
             }
             if (!outcome.launched && synchronized(stateLock) { gen == connectionGeneration && activeBinder == null }) {
-                recordFailure(outcome.error ?: "app_process thoát trước khi gắn bộ điều khiển UID 2000.")
+                if (outcome.keyRejected) markKeyLost()
+                else recordFailure(outcome.error ?: "app_process thoát trước khi gắn bộ điều khiển UID 2000.")
+                launchError = _state.value.lastError
             }
         }
 
@@ -470,9 +489,7 @@ class WirelessAdbRepositoryImpl(
                 linkPrefs.edit().putInt(KEY_LAST_PORT, targetPort).apply()
                 return@withContext Result.success(Unit)
             }
-            if (_state.value.connectionState == AdbConnectionState.ERROR) {
-                return@withContext Result.failure(IllegalStateException(_state.value.lastError ?: "Lỗi kết nối ADB."))
-            }
+            launchError?.let { return@withContext Result.failure(IllegalStateException(it)) }
             delay(150L)
         }
 
@@ -548,6 +565,16 @@ class WirelessAdbRepositoryImpl(
         return true
     }
 
+    /** Điện thoại đã quên khóa. Ghi nhận một lần rồi thôi: thử lại bằng khóa cũ chỉ tốn pin và làm đầy nhật ký. */
+    private suspend fun markKeyLost() {
+        linkPrefs.edit().putBoolean(KEY_RENEW_KEY, true).apply()
+        LegacyAdbKey.forget(context)
+        context.getSharedPreferences("dexb_wireless", Context.MODE_PRIVATE).edit().putBoolean("paired", false).apply()
+        recordFailure(KEY_LOST_MESSAGE)
+        _state.update { it.copy(isPaired = false, needsRepair = true) }
+        preferencesDataStore.setWirelessPaired(false)
+    }
+
     override suspend fun disconnect(): Result<Unit> = withContext(Dispatchers.IO) {
         stoppedByUser = true
         disconnectInternal(updateToDisconnected = true)
@@ -585,7 +612,7 @@ class WirelessAdbRepositoryImpl(
     }
 
     override suspend fun resetPairing(): Result<Unit> = withContext(Dispatchers.IO) {
-        linkPrefs.edit().clear().apply()
+        linkPrefs.edit().clear().putBoolean(KEY_RENEW_KEY, true).apply()
         LegacyAdbKey.forget(context)
         disconnectInternal(updateToDisconnected = false)
         preferencesDataStore.setWirelessPaired(false)
@@ -595,6 +622,7 @@ class WirelessAdbRepositoryImpl(
         _state.update {
             it.copy(
                 isPaired = false,
+                needsRepair = false,
                 savedManualPort = 0,
                 activePort = 0,
                 connectionState = AdbConnectionState.UNPAIRED,
@@ -606,7 +634,7 @@ class WirelessAdbRepositoryImpl(
         Result.success(Unit)
     }
 
-    private fun recordFailure(message: String): Result<Unit> {
+    private fun recordFailure(message: String, logged: String = message): Result<Unit> {
         _state.update { cur ->
             val updatedErrors = (listOf(message) + cur.errorHistory).take(12)
             cur.copy(
@@ -620,7 +648,7 @@ class WirelessAdbRepositoryImpl(
             module = "WirelessADB",
             severity = DiagnosticSeverity.ERROR,
             title = "Lỗi Wireless ADB",
-            message = message
+            message = logged
         )
         return Result.failure(IllegalStateException(message))
     }
@@ -629,6 +657,9 @@ class WirelessAdbRepositoryImpl(
         const val KEY_RESUME_PORT = "resumePort"
         const val KEY_RESUME_SECRET = "resumeSecret"
         const val KEY_LAST_PORT = "lastConnectPort"
+        const val KEY_RENEW_KEY = "renewKey"
+        const val NOT_PAIRED_MESSAGE = "Chưa ghép đôi với điện thoại này."
+        const val KEY_LOST_MESSAGE = "Điện thoại đã quên Pixdesk nên DeX và các nút nhanh tạm dừng. Ghép đôi lại một lần là dùng tiếp được."
         const val NO_WIFI_MESSAGE =
             "Điện thoại chưa nối Wi-Fi. Android chỉ cho Gỡ lỗi không dây chạy khi có Wi-Fi: hãy nối Wi-Fi một lần, Pixdesk sẽ tự kết nối."
         val RECONNECT_DELAYS_MS = longArrayOf(1_500L, 8_000L, 30_000L)

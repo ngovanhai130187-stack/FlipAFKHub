@@ -51,20 +51,12 @@ class FakeWirelessAdbRepository(
     var nextProbePort: Int = 39123
     var disconnectCalls: Int = 0
     var resetCalls: Int = 0
-    var notificationPairingStarts: Int = 0
 
     override fun refreshWirelessDebuggingStatus() {
         mutableState.update { it.copy(wirelessDebuggingStatus = WirelessDebuggingStatus.ENABLED) }
     }
 
-    override fun updateDiscoveredPairingPort(port: Int) {
-        mutableState.update { it.copy(discoveredPairingPort = port) }
-    }
-
-    override suspend fun startPairingNotificationService(): Result<Unit> {
-        notificationPairingStarts++
-        return Result.success(Unit)
-    }
+    override suspend fun setPairingActive(active: Boolean) = Unit
 
     override suspend fun pairWithCode(port: Int, code: String): Result<Unit> {
         if (nextPairResult.isSuccess) {

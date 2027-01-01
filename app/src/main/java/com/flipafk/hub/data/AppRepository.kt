@@ -139,6 +139,16 @@ class AppRepository(private val context: Context) {
                 .putString(KEY_PIXDESK_WP, PixdeskUiStyle.MEADOW.wallpaper.id)
                 .apply()
         }
+        // Giao diện V3: chuyển mọi máy sang một lần, giữ sáng tối và ảnh nền riêng. Sau đó người dùng đổi theme thì giữ nguyên.
+        if (!prefs.getBoolean(KEY_V3_THEME_MIGRATED, false)) {
+            val dark = PixdeskUiStyle.fromId(prefs.getString(KEY_UI_STYLE, null)).isDarkStyle
+            val style = if (dark) PixdeskUiStyle.ONE_DARK else PixdeskUiStyle.ONE_LIGHT
+            prefs.edit()
+                .putBoolean(KEY_V3_THEME_MIGRATED, true)
+                .putString(KEY_UI_STYLE, style.id)
+                .putString(KEY_PIXDESK_WP, style.wallpaper.id)
+                .apply()
+        }
         val loaded = PixdeskSettings(
             pixdeskEnabled = prefs.getBoolean(KEY_ENABLED, true),
             uiScalePercent = prefs.getInt(KEY_UI_SCALE, 85).coerceIn(70, 120),
@@ -655,6 +665,7 @@ class AppRepository(private val context: Context) {
         private const val KEY_DEX_TOOLS = "pix_dex_tools"
         private const val KEY_NOTIF_BADGE = "pix_notif_badge"
         private const val KEY_DOCK_PIN = "pix_dock_pin"
+        private const val KEY_V3_THEME_MIGRATED = "pix_v3_theme_migrated"
         private const val KEY_UI_STYLE = "pix_ui_style"
         private const val KEY_PIXDESK_WP = "pix_wp"
         private const val KEY_PIXDESK_CUSTOM_WP = "pix_custom_wp"

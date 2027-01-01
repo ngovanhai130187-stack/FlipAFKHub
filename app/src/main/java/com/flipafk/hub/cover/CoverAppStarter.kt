@@ -80,7 +80,7 @@ object CoverAppStarter {
             } else {
                 delay(if (started) NO_SHELL_CHECK_MS else 0L)
                 if (!started || pixdeskStillFocused(coverDisplayId)) {
-                    reportFailure(appCtx, packageName, "Samsung chặn app này ở màn ngoài. Hãy ghép nối Gỡ lỗi không dây một lần trong Pixdesk để mở được.")
+                    reportFailure(appCtx, packageName, "Samsung chặn app này ở màn ngoài. Hãy ghép đôi trong Pixdesk để mở được.")
                 }
             }
         }

@@ -683,7 +683,7 @@ class TopPullDownOverlayHost(
             FeatureRequests.open(PixdeskFeature.DRIVING, onCover = true)
             onRequestCoverHome(coverDispId)
         }
-        QuickToolId.WIRELESS_ADB.id -> closingTile("Gỡ lỗi Wi-Fi", Icons.Outlined.WifiLock) { onRequestCoverHome(coverDispId) }
+        QuickToolId.WIRELESS_ADB.id -> closingTile("Kết nối", Icons.Outlined.WifiLock) { onRequestCoverHome(coverDispId) }
         else -> closingTile("Pixdesk", Icons.Outlined.Apps) { onRequestCoverHome(coverDispId) }
     }
 

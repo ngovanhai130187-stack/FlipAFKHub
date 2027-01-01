@@ -34,7 +34,7 @@ import com.flipafk.hub.ui.rememberCloseAllButton
 /**
  * Màn hình Đa nhiệm / Cửa sổ đang mở (khớp Ảnh 4):
  * - Các thẻ ứng dụng/phiên làm việc dạng card ngang có nút X góc phải trên, icon lớn, tên app đậm, nhãn ngữ cảnh ("Ở màn trong" / "Ở màn ngoài Flex")
- * - Nút viên thuốc ở giữa phía dưới: "Đóng tất cả" khi đóng thật được, "Xóa danh sách" khi chưa kết nối Gỡ lỗi Wi-Fi
+ * - Nút viên thuốc ở giữa phía dưới: "Đóng tất cả" khi đóng thật được, "Xóa danh sách" khi chưa kết nối Pixdesk
  */
 @Composable
 fun PixdeskWindowsScreen(

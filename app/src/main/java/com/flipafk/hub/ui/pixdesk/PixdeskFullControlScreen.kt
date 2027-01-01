@@ -1,7 +1,5 @@
 package com.flipafk.hub.ui.pixdesk
 
-import vn.chrelay.dexbpersonal2.core.ipc.CursorStyle
-import com.flipafk.hub.driving.DexDrivingActivity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
@@ -48,9 +46,9 @@ import com.flipafk.hub.R
 import com.flipafk.hub.data.PixdeskAutoUpdater
 import com.flipafk.hub.data.QuickActionsController
 import com.flipafk.hub.data.SystemToggleState
-import com.flipafk.hub.dex.DexDisplayTuning
-import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.data.WirelessAdbEngine
 import com.flipafk.hub.model.DisplayProfile
+import com.flipafk.hub.model.DockPinMode
 import com.flipafk.hub.model.PixdeskSettings
 import com.flipafk.hub.model.withTheme
 import com.flipafk.hub.log.PixdeskLogActivity
@@ -65,7 +63,7 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     WIDGET("Widget", "Lối tắt ở màn hình chính và màn ngoài", Icons.Outlined.Widgets),
     COVER("Màn hình ngoài", "Khi gập máy, cỡ và khung hình", Icons.Outlined.Smartphone),
     KEYBOARD("Bàn phím", "Tiếng Việt, chiều cao, bàn phím DeX", Icons.Outlined.Keyboard),
-    ACCESS("Quyền và màn trong", "Trợ năng, gỡ lỗi Wi-Fi, khoá màn trong", Icons.Outlined.AdminPanelSettings),
+    ACCESS("Quyền và màn trong", "Trợ năng, khoá màn trong", Icons.Outlined.AdminPanelSettings),
     SYSTEM("Cập nhật và hệ thống", "Phiên bản, cài từ tệp, tắt hẳn", Icons.Outlined.SystemUpdate)
 }
 
@@ -134,6 +132,20 @@ fun PixdeskFullControlScreen(
                         when (page) {
                             null -> {
                                 PixCard(palette) {
+                                    val link by WirelessAdbEngine.state.collectAsState()
+                                    PixNavRow(
+                                        Icons.Outlined.Link,
+                                        "Kết nối",
+                                        when {
+                                            link.isConnected -> "Đã kết nối"
+                                            link.needsRepair -> "Cần ghép đôi lại"
+                                            link.isPaired -> "Mất kết nối"
+                                            else -> "Chưa ghép đôi"
+                                        },
+                                        palette,
+                                        onClick = onOpenWirelessAdb
+                                    )
+                                    PixDivider(palette)
                                     SettingsPage.entries.forEachIndexed { index, entry ->
                                         if (index > 0) PixDivider(palette)
                                         SettingsPageRow(entry, palette) { page = entry }
@@ -153,7 +165,7 @@ fun PixdeskFullControlScreen(
                             SettingsPage.WIDGET -> WidgetSettings(palette)
                             SettingsPage.KEYBOARD -> KeyboardSettings(settings, displayProfile, palette, quickActions, onUpdateSettings, onOpenPermissionWizard)
                             SettingsPage.ACCESS -> AccessSettings(
-                                settings, toggleState, palette, onToggleInnerLock, onOpenPermissionWizard, onOpenWirelessAdb, onDisableAccessibility
+                                settings, toggleState, palette, onToggleInnerLock, onOpenPermissionWizard, onDisableAccessibility
                             )
                             SettingsPage.SYSTEM -> SystemSettings(settings, displayProfile, palette, onShutdownPixdeskCompletely)
                         }
@@ -166,10 +178,6 @@ fun PixdeskFullControlScreen(
 
 @Composable
 private fun SettingsPageRow(page: SettingsPage, palette: AppllamaPalette, onClick: () -> Unit) {
-    if (palette.isMinimal) {
-        PixNavRow(page.icon, page.title, null, palette, onClick = onClick)
-        return
-    }
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -382,12 +390,12 @@ private fun LookSettings(
     }
     AdvancedSection(palette) {
         PixCard(palette) {
-            PixNavRow(null, "Thanh Dock", settings.dockPinMode.label, palette) {
-                onUpdateSettings(settings.copy(dockPinMode = settings.dockPinMode.next()))
+            PixSwitchRow("Ứng dụng đã ghim", "Hiện ở cuối Trang chủ", settings.dockPinMode != DockPinMode.HIDDEN, palette) { shown ->
+                onUpdateSettings(settings.copy(dockPinMode = if (shown) DockPinMode.AUTO else DockPinMode.HIDDEN))
             }
             PixDivider(palette)
             PixStepperRow(
-                title = "Cỡ thanh Dock và cửa sổ",
+                title = "Cỡ thẻ cửa sổ",
                 value = "${settings.taskScalePercent}%",
                 palette = palette,
                 onMinus = { onUpdateSettings(settings.copy(taskScalePercent = (settings.taskScalePercent - 5).coerceIn(70, 140))) },
@@ -450,13 +458,10 @@ private fun AccessSettings(
     palette: AppllamaPalette,
     onToggleInnerLock: (Boolean) -> Unit,
     onOpenPermissionWizard: () -> Unit,
-    onOpenWirelessAdb: () -> Unit,
     onDisableAccessibility: () -> Unit
 ) {
     PixCard(palette) {
         PixNavRow(null, "Quyền của Pixdesk", if (toggleState.accessibilityReady) "Trợ năng đã bật" else "Còn thiếu", palette, onClick = onOpenPermissionWizard)
-        PixDivider(palette)
-        PixNavRow(null, "Gỡ lỗi Wi-Fi", if (toggleState.wirelessAdbConnected) "Đã kết nối" else "Chưa kết nối", palette, onClick = onOpenWirelessAdb)
         if (toggleState.accessibilityReady) {
             PixDivider(palette)
             PixNavRow(null, "Tạm tắt Trợ năng", "Cho app ngân hàng", palette, onClick = onDisableAccessibility)

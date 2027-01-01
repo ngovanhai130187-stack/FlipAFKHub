@@ -329,5 +329,5 @@ private fun <T> ChoiceRow(
 
 @Composable
 private fun RowLine(palette: AppllamaPalette) {
-    if (!palette.isMinimal) HorizontalDivider(Modifier.padding(start = 54.dp), thickness = 0.7.dp, color = palette.hairline)
+    HorizontalDivider(Modifier.padding(start = 54.dp), thickness = 0.7.dp, color = palette.hairline)
 }

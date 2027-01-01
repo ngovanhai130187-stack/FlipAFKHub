@@ -33,7 +33,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -50,6 +49,7 @@ import com.flipafk.hub.data.openOnSameDisplay
 import com.flipafk.hub.dexb.DexbEngineManager
 import com.flipafk.hub.ui.pixdesk.AppllamaPalette
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
+import com.flipafk.hub.ui.pixdesk.solid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -68,6 +68,7 @@ class PixdeskLogActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AppRepository(applicationContext).loadPixdeskSettings()
         enableEdgeToEdge()
+        AppRepository(this).loadPixdeskSettings()
         setContent { LogScreen(onClose = ::finish) }
     }
 
@@ -84,7 +85,7 @@ private fun LogScreen(onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val settings by AppRepository.settingsFlow.collectAsState()
-    val palette = AppllamaTheme.paletteFor(settings)
+    val palette = AppllamaTheme.paletteFor(settings).solid()
     val container = remember { Dexb2Container.get(context.applicationContext) }
     val engine = remember { DexbEngineManager.get(context.applicationContext) }
     val dex by engine.uiState.collectAsState()
@@ -124,9 +125,7 @@ private fun LogScreen(onClose: () -> Unit) {
         }
     }
 
-    // Vài theme dùng nền trong suốt đè lên hình nền; màn này không có hình nền nên cần nền đặc.
-    val background = if (palette.isDark) Color(0xFF121417) else Color(0xFFF3F4F6)
-    Column(Modifier.fillMaxSize().background(background).windowInsetsPadding(dexSafeInsets()).padding(horizontal = 12.dp)) {
+    Column(Modifier.fillMaxSize().background(palette.ink).windowInsetsPadding(dexSafeInsets()).padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", tint = palette.labelPrimary) }
             Text("Nhật ký", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.labelPrimary)

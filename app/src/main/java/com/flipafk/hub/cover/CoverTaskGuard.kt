@@ -178,7 +178,7 @@ object CoverTaskGuard {
             val resultMsg = transitionMutex.withLock {
                 if (!WirelessAdbEngine.isConnected()) {
                     return@withLock if (!resolvedInstantPkg.isNullOrBlank()) {
-                        "Đã thoát $resolvedInstantPkg về màn hình chính. Kết nối Gỡ lỗi Wi-Fi để đóng hẳn."
+                        "Đã thoát $resolvedInstantPkg về màn hình chính. Kết nối Pixdesk để đóng hẳn."
                     } else {
                         "Đã trở về màn hình chính Cover OS!"
                     }
@@ -236,7 +236,7 @@ object CoverTaskGuard {
         activeTransitionJob = ioScope.launch {
             val message = transitionMutex.withLock {
                 if (!adbConnected) {
-                    return@withLock "Đã xóa danh sách. Kết nối Gỡ lỗi Wi-Fi để đóng hẳn ứng dụng."
+                    return@withLock "Đã xóa danh sách. Kết nối Pixdesk để đóng hẳn ứng dụng."
                 }
                 val listed = cards.map { it.packageName }.toSet()
                 val unlisted = listOfNotNull(

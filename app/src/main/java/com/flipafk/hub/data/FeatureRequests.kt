@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class PixdeskFeature {
     DRIVING,
-    LILY;
+    LILY,
+    CONNECT;
 
     companion object {
         fun fromName(name: String?): PixdeskFeature? = entries.firstOrNull { it.name == name }
