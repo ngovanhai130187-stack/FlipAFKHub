@@ -18,7 +18,7 @@ object DesktopTiling {
     /** Chiều cao thanh tác vụ của One UI Desktop, tính bằng dp. Hai phía cùng dùng nên phải khớp nhau. */
     const val TASKBAR_DP = 56
 
-    /** Dải ở đầu desktop dành cho nút Lily AI và Lái xe, tính bằng dp. */
+    /** Dải ở đầu desktop dành cho nút Cài đặt DeX và Lái xe, tính bằng dp. */
     const val DOCK_DP = 56
 
     /** Vùng đặt cửa sổ: chừa [taskbar] ở đáy. Nút cửa sổ nằm trong cửa sổ nên không chừa ở đầu. */
@@ -43,7 +43,7 @@ object DesktopTiling {
         return fit(PixelBox(x, y, x + w, y + h), work)
     }
 
-    /** Khung hẹp sát mép phải, cho Lily và điều khiển TV. */
+    /** Khung hẹp sát mép phải, cho Cài đặt DeX và điều khiển TV. */
     fun side(work: PixelBox, width: Int): PixelBox {
         val w = width.coerceAtMost(work.width)
         val h = work.height * 86 / 100

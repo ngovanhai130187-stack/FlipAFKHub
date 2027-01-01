@@ -95,7 +95,6 @@ import com.flipafk.hub.ui.pixdesk.DexControlCountdownBar
 import com.flipafk.hub.ui.pixdesk.DexControlHost
 import com.flipafk.hub.ui.pixdesk.DexControlScreen
 import com.flipafk.hub.ui.rememberCloseAllButton
-import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 import com.flipafk.hub.ui.pixdesk.LocalPixPalette
 import com.flipafk.hub.ui.pixdesk.PixdeskBackdrop
@@ -103,6 +102,7 @@ import com.flipafk.hub.ui.pixdesk.PixdeskColors
 import com.flipafk.hub.ui.pixdesk.PixdeskMaterialTheme
 import com.flipafk.hub.ui.pixdesk.PixdeskPermissionWizardDialog
 import com.flipafk.hub.ui.pixdesk.PixdeskConnectDialog
+import com.flipafk.hub.ui.pixdesk.PixdeskHiddenAppsDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,13 +152,10 @@ fun CoverWorkspaceScreen(
     var isCoverDexTouchpadOpen by remember { mutableStateOf(false) }
     var isCoverMusicPlayerOpen by remember { mutableStateOf(false) }
     var isCoverDrivingModeOpen by remember { mutableStateOf(false) }
-    var isCoverLilyAiOpen by remember { mutableStateOf(false) }
-    var launchAlilyInLiveVoice by remember { mutableStateOf(false) }
     var showCoverTvCastDialog by remember { mutableStateOf(false) }
     var showCoverWirelessAdbDialog by remember { mutableStateOf(false) }
     var showCoverPermissionWizard by remember { mutableStateOf(false) }
-    var isCoverManageHiddenMode by remember { mutableStateOf(false) }
-    var coverHiddenFilter by remember { mutableStateOf("ALL") }
+    var showCoverHiddenApps by remember { mutableStateOf(false) }
 
     val sharedState by CoverSessionStore.state.collectAsState()
     val wirelessAdbState by WirelessAdbEngine.state.collectAsState()
@@ -185,18 +182,8 @@ fun CoverWorkspaceScreen(
     LaunchedEffect(featureRequest) {
         val request = featureRequest?.takeIf { it.onCover } ?: return@LaunchedEffect
         isCoverDrivingModeOpen = request.feature == PixdeskFeature.DRIVING
-        isCoverLilyAiOpen = request.feature == PixdeskFeature.LILY
         showCoverWirelessAdbDialog = request.feature == PixdeskFeature.CONNECT
         FeatureRequests.consume(request)
-    }
-    // Phím cứng Vol+ giữ lâu -> bật thẳng Alily AI Live Voice rảnh tay trên Màn hình ngoài!
-    LaunchedEffect(sharedState.emergencyAlilyVoiceNonce) {
-        if (sharedState.emergencyAlilyVoiceNonce > 0L) {
-            isCoverDrivingModeOpen = false
-            isCoverMusicPlayerOpen = false
-            launchAlilyInLiveVoice = true
-            isCoverLilyAiOpen = true
-        }
     }
 
     val dexbEngine = remember(context) { DexbEngineManager.get(context) }
@@ -207,25 +194,21 @@ fun CoverWorkspaceScreen(
         isCoverDexTouchpadOpen = true
     }
 
-    // DeX đang chạy thì Lái xe và Lily chỉ chạy trên màn rời. Gọi Lily bằng phím âm lượng vẫn ở điện thoại.
-    val drivingMoves = rememberMovesToDex(isCoverDrivingModeOpen, driving = true, displayProfile.displayId) { isCoverDrivingModeOpen = false }
-    val lilyMoves = rememberMovesToDex(isCoverLilyAiOpen && !launchAlilyInLiveVoice, driving = false, displayProfile.displayId) {
-        isCoverLilyAiOpen = false
-    }
+    // DeX đang chạy thì Lái xe chỉ chạy trên màn rời.
+    val drivingMoves = rememberMovesToDex(isCoverDrivingModeOpen, displayProfile.displayId) { isCoverDrivingModeOpen = false }
 
     val closeCoverPages = {
         isCoverDexTouchpadOpen = false
         showCoverTvCastDialog = false
         isCoverMusicPlayerOpen = false
         isCoverDrivingModeOpen = false
-        isCoverLilyAiOpen = false
     }
     LaunchedEffect(sharedState.homeNonce) {
         if (sharedState.homeNonce > 0L) closeCoverPages()
     }
     if (LocalOnBackPressedDispatcherOwner.current != null) {
         BackHandler(
-            enabled = showCoverTvCastDialog || isCoverMusicPlayerOpen || isCoverDrivingModeOpen || isCoverLilyAiOpen,
+            enabled = showCoverTvCastDialog || isCoverMusicPlayerOpen || isCoverDrivingModeOpen,
             onBack = closeCoverPages
         )
     }
@@ -685,15 +668,12 @@ fun CoverWorkspaceScreen(
                                 topPullController.openQuick(PullChannel.QUICK_PANEL, expanded = true)
                             }
                             CoverNavBtn(Icons.Outlined.GridView, "Ứng dụng", pagerState.targetPage == 0) {
-                                isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(0)
                             }
                             CoverNavBtn(Icons.Outlined.ViewCarousel, "Đa nhiệm", pagerState.targetPage == 1) {
-                                isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(1)
                             }
                             CoverNavBtn(Icons.Outlined.Tune, "Cài đặt", pagerState.targetPage == 2) {
-                                isCoverManageHiddenMode = false
                                 smoothGoToCoverPage(2)
                             }
                         }
@@ -881,140 +861,6 @@ fun CoverWorkspaceScreen(
                                         }
                                     }
 
-                                    if (isCoverManageHiddenMode) {
-                                        val coverHiddenCount = allApps.count { it.packageName in settings.hiddenPackages }
-                                        val coverVisibleCount = allApps.size - coverHiddenCount
-                                        val filteredCoverManage = remember(allApps, settings.hiddenPackages, coverHiddenFilter) {
-                                            when (coverHiddenFilter) {
-                                                "VISIBLE" -> allApps.filter { it.packageName !in settings.hiddenPackages }
-                                                "HIDDEN" -> allApps.filter { it.packageName in settings.hiddenPackages }
-                                                else -> allApps
-                                            }
-                                        }
-                                        Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(
-                                                    text = "Tắt/Mở ẩn app · Đã ẩn $coverHiddenCount",
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = textMain,
-                                                    maxLines = 1,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    if (coverHiddenCount > 0) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(10.dp))
-                                                                .background(btnBg)
-                                                                .clickable { updateSettings(settings.copy(hiddenPackages = emptySet())) }
-                                                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                                                        ) {
-                                                            Text("Hiện hết", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = alPalette.accent)
-                                                        }
-                                                    }
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .background(alPalette.accent)
-                                                            .clickable { isCoverManageHiddenMode = false }
-                                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                                    ) {
-                                                        Text("Xong", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = alPalette.accentInk)
-                                                    }
-                                                }
-                                            }
-
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                listOf(
-                                                    Triple("ALL", "Tất cả", allApps.size),
-                                                    Triple("VISIBLE", "Hiện", coverVisibleCount),
-                                                    Triple("HIDDEN", "Đã ẩn", coverHiddenCount)
-                                                ).forEach { (id, lbl, cnt) ->
-                                                    val sel = coverHiddenFilter == id
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .background(if (sel) alPalette.accent else cardBg)
-                                                            .clickable { coverHiddenFilter = id }
-                                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "$lbl ($cnt)",
-                                                            fontSize = 9.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (sel) alPalette.accentInk else textMain
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            LazyColumn(
-                                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                                                contentPadding = PaddingValues(bottom = 16.dp)
-                                            ) {
-                                                items(filteredCoverManage, key = { "cov_hid_${it.packageName}" }) { app ->
-                                                    val isVisible = app.packageName !in settings.hiddenPackages
-                                                    val cachedImg = app.iconImageBitmap ?: app.iconBitmap?.asImageBitmap()
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .clip(RoundedCornerShape(14.dp))
-                                                            .background(if (isVisible) cardBg else cardBg.copy(alpha = 0.55f))
-                                                            .clickable {
-                                                                val next = settings.hiddenPackages.toMutableSet()
-                                                                if (!next.add(app.packageName)) next.remove(app.packageName)
-                                                                updateSettings(settings.copy(hiddenPackages = next))
-                                                            }
-                                                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        cachedImg?.let {
-                                                            Image(
-                                                                bitmap = it,
-                                                                contentDescription = app.label,
-                                                                contentScale = ContentScale.Fit,
-                                                                alpha = if (isVisible) 1f else 0.45f,
-                                                                modifier = Modifier.size(28.dp)
-                                                            )
-                                                        }
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = app.label,
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = if (isVisible) textMain else textSub,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = if (isVisible) "Đang hiện" else "Đã ẩn",
-                                                                fontSize = 9.sp,
-                                                                color = if (isVisible) alPalette.accent else textSub
-                                                            )
-                                                        }
-                                                        Switch(
-                                                            checked = isVisible,
-                                                            onCheckedChange = {
-                                                                val next = settings.hiddenPackages.toMutableSet()
-                                                                if (!next.add(app.packageName)) next.remove(app.packageName)
-                                                                updateSettings(settings.copy(hiddenPackages = next))
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else {
                                     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                         val maxColsByWidth = ((maxWidth.value - 2f) / (iconSize.value + 10f)).toInt().coerceIn(3, 5)
                                         val effectiveCols = minOf(coverCols, maxColsByWidth)
@@ -1077,7 +923,6 @@ fun CoverWorkspaceScreen(
                                                 }
                                             }
                                         }
-                                    }
                                     }
                                 }
                             }
@@ -1192,10 +1037,7 @@ fun CoverWorkspaceScreen(
                                         smoothGoToCoverPage(0)
                                     },
                                     openDex = { showCoverTvCastDialog = true },
-                                    hideApps = {
-                                        isCoverManageHiddenMode = true
-                                        smoothGoToCoverPage(0)
-                                    },
+                                    hideApps = { showCoverHiddenApps = true },
                                     setCoverService = { on ->
                                         startCoverService(if (on) CoverWorkspaceService.ACTION_START else CoverWorkspaceService.ACTION_STOP)
                                     },
@@ -1259,10 +1101,6 @@ fun CoverWorkspaceScreen(
                     appRepository = appRepository,
                     quickActions = quickActions,
                     onUpdateSettings = { updateSettings(it) },
-                    onOpenAlilyAi = { liveVoice ->
-                        launchAlilyInLiveVoice = liveVoice
-                        isCoverLilyAiOpen = true
-                    },
                     onOpenDrivingMode = { isCoverDrivingModeOpen = true },
                     onOpenMusicPlayer = { isCoverMusicPlayerOpen = true },
                     onLaunchDex = {
@@ -1294,28 +1132,7 @@ fun CoverWorkspaceScreen(
                         targetDisplayId = targetCoverDisplayId,
                         isCompactCover = true,
                         onUpdateSettings = { updateSettings(it) },
-                        onOpenLilyAi = {
-                            isCoverDrivingModeOpen = false
-                            isCoverLilyAiOpen = true
-                        },
                         onClose = { isCoverDrivingModeOpen = false }
-                    )
-                }
-
-                // CHATBOT & GỌI THOẠI LILY AI BOX TRÊN MÀN HÌNH NGOÀI FLEX WINDOW!
-                AnimatedVisibility(
-                    visible = isCoverLilyAiOpen && !lilyMoves,
-                    enter = slideInVertically(tween(200), initialOffsetY = { it / 2 }) + fadeIn(tween(180)),
-                    exit = slideOutVertically(tween(170), targetOffsetY = { it / 2 }) + fadeOut(tween(150))
-                ) {
-                    LilyAiBoxScreen(
-                        quickActions = quickActions,
-                        isCompactCover = true,
-                        startInLiveVoice = launchAlilyInLiveVoice,
-                        onClose = {
-                            isCoverLilyAiOpen = false
-                            launchAlilyInLiveVoice = false
-                        }
                     )
                 }
 
@@ -1358,6 +1175,15 @@ fun CoverWorkspaceScreen(
                     seconds = seconds,
                     onStay = dexbEngine::cancelControlCountdown,
                     modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+
+            if (showCoverHiddenApps) {
+                PixdeskHiddenAppsDialog(
+                    allApps = allApps,
+                    hiddenPackages = settings.hiddenPackages,
+                    onSave = { updateSettings(settings.copy(hiddenPackages = it)) },
+                    onDismiss = { showCoverHiddenApps = false }
                 )
             }
 

@@ -42,7 +42,7 @@ data class ThermalRamSnapshot(
 /**
  * Bộ điều tốc Nhiệt & RAM tối ưu riêng cho Snapdragon 8 Gen 2 trên khung gập Samsung Galaxy Z Flip 5:
  * - Giám sát PowerManager.OnThermalStatusChangedListener (API 29+), RAM trống và pin yếu (< 20%).
- * - Tự động hạ bán kính blur kính lỏng One UI 9 và giản lược hiệu ứng Alily AI khi máy nóng hoặc pin yếu
+ * - Tự động hạ bán kính blur kính lỏng One UI 9 khi máy nóng hoặc pin yếu
  *   nhằm giữ ổn định 60fps trên màn hình rời DeX và tránh tụt xung (thermal throttling).
  */
 object SnapdragonThermalRamGovernor {

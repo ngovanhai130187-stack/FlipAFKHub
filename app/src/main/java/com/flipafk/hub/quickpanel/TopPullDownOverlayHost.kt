@@ -76,7 +76,6 @@ class TopPullDownOverlayHost(
     private val appRepository: AppRepository,
     private val quickActions: QuickActionsController,
     private val onRequestCoverHome: (coverDisplayId: Int) -> Unit,
-    private val onRequestAlilyVoice: (coverDisplayId: Int) -> Unit,
     private val onRequestDexLaunch: () -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -663,7 +662,6 @@ class TopPullDownOverlayHost(
         QuickToolId.LOCATION.id -> toggleTile("Vị trí", Icons.Outlined.LocationOn, toggle.locationEnabled) { quickActions.toggleLocationDirect(onRefreshed = {}) }
         QuickToolId.NFC.id -> toggleTile("NFC", Icons.Outlined.Nfc, toggle.nfcEnabled) { quickActions.toggleNfcDirect(onRefreshed = {}) }
         QuickToolId.DARK_MODE.id -> toggleTile("Chế độ tối", Icons.Outlined.DarkMode, toggle.darkModeEnabled) { quickActions.toggleDarkModeDirect(onRefreshed = {}) }
-        QuickToolId.LILY_AI.id -> closingTile("Lily AI", Icons.Outlined.AutoAwesome) { onRequestAlilyVoice(coverDispId) }
         QuickToolId.DEX_TV_CAST.id -> closingTile("DeX và TV", Icons.Outlined.CastConnected, onRequestDexLaunch)
         QuickToolId.FLOATING_KB.id -> closingTile("Bàn phím", Icons.Outlined.Keyboard) { FlipControlAccessibilityService.toggleFloatingKeyboard(coverDispId) }
         QuickToolId.INNER_LOCK.id -> toggleTile("Khoá màn trong", Icons.Outlined.DoNotTouch, settings.deadInnerScreenLockEnabled) {

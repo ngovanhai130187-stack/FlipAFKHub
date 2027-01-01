@@ -154,7 +154,7 @@ class DesktopWindowsTest {
         assertFalse(DexOnly.applies(enabled = false, desktopDisplayId = 5, hostDisplayId = 0))
     }
 
-    /** Thanh tác vụ tự ẩn thì nút Lily vẫn ở đáy, nên cửa sổ mới và các ô chia màn phải nằm trên dải đó. */
+    /** Thanh tác vụ tự ẩn thì nút của Pixdesk vẫn ở đáy, nên cửa sổ mới và các ô chia màn phải nằm trên dải đó. */
     @Test
     fun newWindowsNeverCoverTheCornerButtonsOrTaskbar() {
         val strip = DesktopTiling.TASKBAR_DP

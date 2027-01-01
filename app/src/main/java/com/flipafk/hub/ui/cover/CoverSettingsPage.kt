@@ -402,7 +402,7 @@ private fun SafetyGroup(
         ) { actions.update(settings.copy(emergencyHardwareKeysEnabled = it)) }
         if (settings.emergencyHardwareKeysEnabled) {
             Text(
-                text = "Tăng âm: giữ để gọi Lily, nhấn 3 lần để trả cỡ chữ gốc",
+                text = "Tăng âm: nhấn 3 lần để trả cỡ chữ gốc",
                 fontSize = 12.sp,
                 color = palette.labelTertiary,
                 modifier = Modifier.padding(bottom = 10.dp)

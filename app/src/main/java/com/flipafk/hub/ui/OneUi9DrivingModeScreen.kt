@@ -214,7 +214,6 @@ fun OneUi9DrivingModeScreen(
     targetDisplayId: Int = Display.DEFAULT_DISPLAY,
     isCompactCover: Boolean = false,
     onUpdateSettings: (PixdeskSettings) -> Unit,
-    onOpenLilyAi: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -942,24 +941,6 @@ fun OneUi9DrivingModeScreen(
                                 tint = Color.White,
                                 modifier = Modifier.size(if (isCompactCover) 16.dp else 19.dp)
                             )
-                        }
-                        // Nút mở nhanh trợ lý Lily AI Box khi lái xe (nếu có)
-                        if (onOpenLilyAi != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(if (isCompactCover) 32.dp else 38.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(Color(0xFF7C3AED), Color(0xFFEC4899))))
-                                    .clickable(onClick = onOpenLilyAi),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Outlined.AutoAwesome,
-                                    contentDescription = "Lily AI Box",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(if (isCompactCover) 16.dp else 19.dp)
-                                )
-                            }
                         }
                         // Nút Không làm phiền (DND) — CHỈ bật/tắt khi người dùng chủ động chạm!
                         Box(

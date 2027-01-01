@@ -11,14 +11,14 @@
             android:targetClass="com.flipafk.hub.driving.DexDrivingActivity" />
     </shortcut>
     <shortcut
-        android:shortcutId="lily"
+        android:shortcutId="dex_settings"
         android:enabled="true"
-        android:icon="@mipmap/ic_lily"
-        android:shortcutShortLabel="@string/shortcut_lily">
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_dex_settings">
         <intent
             android:action="android.intent.action.MAIN"
             android:targetPackage="com.flipafk.hub"
-            android:targetClass="com.flipafk.hub.ui.ai.DexLilyActivity" />
+            android:targetClass="com.flipafk.hub.dexb.DexSettingsActivity" />
     </shortcut>
     <shortcut
         android:shortcutId="remote"

@@ -14,10 +14,11 @@ import androidx.compose.ui.graphics.toArgb
 import com.flipafk.hub.MainActivity
 import com.flipafk.hub.R
 import com.flipafk.hub.data.AppRepository
+import com.flipafk.hub.dexb.DexSettingsActivity
 import com.flipafk.hub.ui.pixdesk.AppllamaPalette
 import com.flipafk.hub.ui.pixdesk.AppllamaTheme
 
-/** Dải bốn nút cho màn hình chính: màn ngoài, DeX, lái xe và Lily AI. */
+/** Dải bốn nút cho màn hình chính: màn ngoài, DeX, lái xe và cài đặt DeX. */
 class PanelWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         manager.updateAppWidget(ids, PixdeskWidgets.panelViews(context))
@@ -59,7 +60,7 @@ object PixdeskWidgets {
         addButton(context, palette, 0, R.drawable.ic_widget_cover, "Màn ngoài", mainIntent(context, MainActivity.ACTION_OPEN_COVER))
         addDexButton(context, palette)
         addButton(context, palette, 2, R.drawable.ic_widget_driving, "Lái xe", mainIntent(context, MainActivity.ACTION_OPEN_DRIVING))
-        addButton(context, palette, 3, R.drawable.ic_widget_lily, "Lily AI", mainIntent(context, MainActivity.ACTION_OPEN_LILY))
+        addButton(context, palette, 3, R.drawable.ic_widget_settings, "Cài đặt DeX", screenIntent(context, DexSettingsActivity::class.java))
     }
 
     internal fun dexViews(context: Context): RemoteViews = views(context, R.layout.widget_row) { palette ->
@@ -114,6 +115,13 @@ object PixdeskWidgets {
 
     private fun background(palette: AppllamaPalette): Color =
         if (palette.tileFills.isEmpty()) palette.lensCard.compositeOver(palette.ink) else Color.White
+
+    private fun screenIntent(context: Context, activity: Class<*>): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     private fun mainIntent(context: Context, action: String): PendingIntent = PendingIntent.getActivity(
         context,

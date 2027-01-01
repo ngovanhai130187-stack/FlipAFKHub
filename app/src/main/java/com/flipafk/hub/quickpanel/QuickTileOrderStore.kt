@@ -49,7 +49,7 @@ data class QuickPanelUserConfig(
             QuickToolId.MOBILE_DATA.id,
             QuickToolId.BLUETOOTH.id,
             QuickToolId.FLASHLIGHT.id,
-            QuickToolId.LILY_AI.id
+            QuickToolId.DRIVING_MODE.id
         )
 
         val DEFAULT_ORDERED_TILE_IDS = listOf(
@@ -66,7 +66,6 @@ data class QuickPanelUserConfig(
             QuickToolId.NFC.id,
             QuickToolId.DARK_MODE.id,
             QuickToolId.DEX_TV_CAST.id,
-            QuickToolId.LILY_AI.id,
             QuickToolId.DRIVING_MODE.id,
             QuickToolId.FLOATING_KB.id,
             QuickToolId.INNER_LOCK.id,

@@ -168,9 +168,44 @@ class DesktopWindowOrchestrator(
     }
 
     fun applyOptions(options: DesktopSessionOptions) {
+        val floatingChanged = floatingWindows != options.floatingWindows
+        val lookChanged = appLook != options.appLook
+        val taskbarChanged = autoHideTaskbar != options.autoHideTaskbar
+        // Hỏi trước khi đổi, vì cửa sổ nào đang phóng to là tính theo chỗ của thanh tác vụ lúc này.
+        val maximized = if (!taskbarChanged || !arrivalsReady) emptySet() else runCatching {
+            appTaskInfos().filter { visibleField.getBoolean(it) && isMaximized(boxOf(it)) }.map { it.taskId }.toSet()
+        }.getOrDefault(emptySet())
         floatingWindows = options.floatingWindows
         autoHideTaskbar = options.autoHideTaskbar
         appLook = options.appLook
+        if (closed || !arrivalsReady || !floatingChanged && !lookChanged && !taskbarChanged) return
+        runCatching { worker.execute { reshapeOpenWindows(floatingChanged, lookChanged, maximized) } }
+    }
+
+    /** Cửa sổ đang mở cũng theo cài đặt vừa đổi, không chỉ cửa sổ mở sau đó. */
+    @Synchronized
+    private fun reshapeOpenWindows(floatingChanged: Boolean, lookChanged: Boolean, maximized: Set<Int>) {
+        if (closed) return
+        if (floatingChanged) keepFullscreen.clear()
+        if (lookChanged) {
+            chosenLook.clear()
+            lastBounds.clear()
+        }
+        runCatching { appTaskInfos() }.getOrDefault(emptyList()).filter { visibleField.getBoolean(it) }.forEachIndexed { index, task ->
+            val name = packageOf(task) ?: return@forEachIndexed
+            val own = name in ignoredPackages
+            val full = getWindowingModeMethod.invoke(task) as Int == 1
+            val wanted = when {
+                own || task.taskId in tiles -> null
+                floatingChanged && !floatingWindows -> workArea()
+                floatingChanged && full || lookChanged && floatingWindows ->
+                    if (wantsLook(task)) AppLook.phoneBox(restArea(), index) else DesktopTiling.initial(restArea(), task.taskId)
+                else -> null
+            } ?: workArea().takeIf { task.taskId in maximized }
+            if (wanted != null) runCatching { showAsWindow(task.taskId, wanted) }
+                .onFailure { Log.w(TAG, "Cannot reshape task ${task.taskId}", it) }
+        }
+        pollWindows()
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -323,6 +358,8 @@ class DesktopWindowOrchestrator(
                 } else if (mode == 1) {
                     if (!floatingWindows || packageName in ignoredPackages || packageName in keepFullscreen) return@runCatching
                     showAsWindow(task.taskId, lastBounds[packageName] ?: DesktopTiling.initial(work, task.taskId))
+                } else if (mode == 5 && !floatingWindows && !panel && packageName !in ignoredPackages) {
+                    showAsWindow(task.taskId, workArea())
                 } else if (mode == 5) {
                     // One UI có thể mở cửa sổ sát mép trên hoặc lệch ra ngoài, che mất nút và nội dung.
                     val now = boxOf(task)
@@ -364,7 +401,7 @@ class DesktopWindowOrchestrator(
         )
     }
 
-    /** Chỗ đặt cửa sổ mới: chừa thêm dải ở đầu, vì nút Lily AI và Lái xe nằm ở góc phải trên. */
+    /** Chỗ đặt cửa sổ mới: chừa thêm dải ở đầu, vì nút Cài đặt DeX và Lái xe nằm ở góc phải trên. */
     private fun restArea(): PixelBox = workArea().copy(top = dp(DesktopTiling.DOCK_DP))
 
     private fun taskbarPx() = if (autoHideTaskbar) 0 else dp(DesktopTiling.TASKBAR_DP)
@@ -833,9 +870,9 @@ class DesktopWindowOrchestrator(
         private const val RESTART_GAP_MS = 60_000L
         private const val PIXDESK_DESKTOP_CLASS = "com.flipafk.hub.dex.DexDesktopActivity"
         private val systemPackages = setOf("com.sec.android.app.launcher", "com.android.systemui", "android")
-        /** Lily và điều khiển TV mở sát mép phải, ngay trên nút của chúng. */
+        /** Cài đặt DeX và điều khiển TV mở sát mép phải, ngay trên nút của chúng. */
         private val sidePanels = setOf(
-            "com.flipafk.hub.ui.ai.DexLilyActivity", "com.flipafk.hub.remote.RemoteControlActivity", "com.flipafk.hub.log.PixdeskLogActivity"
+            "com.flipafk.hub.dexb.DexSettingsActivity", "com.flipafk.hub.remote.RemoteControlActivity", "com.flipafk.hub.log.PixdeskLogActivity"
         )
         /** Phủ hết chỗ trên thanh tác vụ. Vẫn là cửa sổ, để ứng dụng mở từ đó hiện lên trên thay vì làm nó biến mất. */
         val filledScreens = setOf("com.flipafk.hub.driving.DexDrivingActivity")

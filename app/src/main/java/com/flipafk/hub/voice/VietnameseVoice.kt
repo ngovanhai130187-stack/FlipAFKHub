@@ -11,7 +11,7 @@ enum class VoiceGender { FEMALE, MALE, UNKNOWN }
 /** Một giọng tiếng Việt có trong bộ đọc của máy. Android không cho biết giọng thuộc miền nào, nên người dùng tự nghe và chọn. */
 data class VoiceOption(val id: String, val label: String, val gender: VoiceGender = VoiceGender.UNKNOWN)
 
-/** Giọng đọc tiếng Việt dùng chung cho màn lái xe và Lily. Chưa chọn gì thì ưu tiên giọng nữ. */
+/** Giọng đọc tiếng Việt dùng chung cho màn lái xe. Chưa chọn gì thì ưu tiên giọng nữ. */
 object VietnameseVoice {
     const val GOOGLE_ENGINE = "com.google.android.tts"
     const val SAMPLE = "Phía trước một trăm mét là ngã tư có đèn tín hiệu."
@@ -19,7 +19,6 @@ object VietnameseVoice {
     private val VIETNAMESE = Locale("vi", "VN")
     private const val PREFS = "pixdesk_voice"
     private const val KEY_VOICE = "voice_id"
-    private const val KEY_LILY_VOICE = "lily_voice_id"
 
     /**
      * Giọng Việt của Google, xếp theo độ chắc chắn là giọng nữ. Android không có trường giới tính nên phải
@@ -36,28 +35,6 @@ object VietnameseVoice {
         val pick = voices.firstOrNull { it.name == selectedId(context) } ?: bestFemale(voices.filterNot { it.isNetworkConnectionRequired })
         pick?.let { runCatching { tts.voice = it } }
         return true
-    }
-
-    /**
-     * Như [apply], nhưng Lily là nhân vật nữ: giọng nam chọn cho màn lái xe không áp dụng cho Lily,
-     * chỉ giọng người dùng chọn riêng trong cài đặt Lily mới được ưu tiên hơn giọng nữ.
-     */
-    fun applyForLily(tts: TextToSpeech, context: Context, allowNetwork: Boolean = true): Boolean {
-        if (!setVietnamese(tts)) return false
-        lilyVoice(tts, context, allowNetwork)?.let { runCatching { tts.voice = it } }
-        return true
-    }
-
-    fun lilyVoiceId(tts: TextToSpeech, context: Context): String? =
-        lilyVoice(tts, context, allowNetwork = true)?.name ?: runCatching { tts.voice?.name }.getOrNull()
-
-    private fun lilyVoice(tts: TextToSpeech, context: Context, allowNetwork: Boolean): Voice? {
-        val voices = vietnameseVoices(tts).filter { allowNetwork || !it.isNetworkConnectionRequired }
-        val chosen = prefs(context).getString(KEY_LILY_VOICE, null)
-        val shared = selectedId(context)
-        return voices.firstOrNull { it.name == chosen }
-            ?: voices.firstOrNull { it.name == shared && genderOf(it.name) == VoiceGender.FEMALE }
-            ?: bestFemale(voices)
     }
 
     fun hasFemale(tts: TextToSpeech): Boolean = bestFemale(vietnameseVoices(tts)) != null
@@ -85,8 +62,6 @@ object VietnameseVoice {
     fun selectedId(context: Context): String? = prefs(context).getString(KEY_VOICE, null)
 
     fun select(context: Context, id: String) = prefs(context).edit().putString(KEY_VOICE, id).apply()
-
-    fun selectForLily(context: Context, id: String) = prefs(context).edit().putString(KEY_LILY_VOICE, id).apply()
 
     /** Mở trang tải giọng của bộ đọc Google, hoặc trang cài đặt giọng đọc của máy. */
     fun openVoiceDownload(context: Context): Boolean = listOf(

@@ -46,7 +46,7 @@ import com.flipafk.hub.driving.DexDrivingLauncher
 import com.flipafk.hub.remote.RemoteControlActivity
 import com.flipafk.hub.service.CoverWorkspaceService
 import com.flipafk.hub.service.FlipControlAccessibilityService
-import com.flipafk.hub.ui.ai.DexLilyActivity
+import com.flipafk.hub.dexb.DexSettingsActivity
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -804,9 +804,9 @@ fun TouchpadModeOverlay(
                                 if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
                             }
                         }
-                        DexPadRow("Lily trên DeX") {
+                        DexPadRow("Cài đặt DeX") {
                             showQuickDockSheet = false
-                            DexDrivingLauncher.open(context, DexLilyActivity::class.java, fullscreen = false) { error ->
+                            DexDrivingLauncher.open(context, DexSettingsActivity::class.java, fullscreen = false) { error ->
                                 if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
                             }
                         }

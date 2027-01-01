@@ -97,7 +97,7 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
-            <!-- Biểu tượng duy nhất của Pixdesk; nhấn giữ để mở thẳng Lái xe, Lily, Điều khiển TV, Nhật ký -->
+            <!-- Biểu tượng duy nhất của Pixdesk; nhấn giữ để mở thẳng Lái xe, Cài đặt DeX, Điều khiển TV, Nhật ký -->
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
@@ -153,14 +153,13 @@
             android:theme="@style/Theme.Pixdesk.Fullscreen"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode" />
 
-        <!-- Lily trong cửa sổ riêng cho DeX -->
+        <!-- Cài đặt DeX, mở được cả trên desktop lẫn điện thoại -->
         <activity
-            android:name=".ui.ai.DexLilyActivity"
+            android:name=".dexb.DexSettingsActivity"
             android:exported="true"
-            android:icon="@mipmap/ic_lily"
-            android:label="Lily AI"
+            android:label="Cài đặt DeX"
             android:launchMode="singleTask"
-            android:taskAffinity=".dex_lily"
+            android:taskAffinity=".dex_settings"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Pixdesk.Fullscreen"
             android:windowSoftInputMode="adjustResize"

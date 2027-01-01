@@ -6,7 +6,7 @@ Pixdesk là ứng dụng Android (Kotlin, Jetpack Compose, Material 3) với gia
 - mở Samsung One UI Desktop (DeX) trên màn hình rời hoặc TV, không cần root;
 - gom cài đặt nhanh, thông báo, bàn phím, hỗ trợ lái xe và trợ lý AI vào một chỗ.
 
-Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V3.0.1**.
+Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án Gradle là `FlipAFKHub`. README này viết cho phiên bản **V3.1.0**.
 
 ## Tính năng
 
@@ -26,17 +26,18 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - Lần lượt thử chạy thẳng trên màn rời, qua màn ảo do bộ điều khiển vẽ, rồi qua cửa sổ của Pixdesk; cách nào hỏng thì tự chuyển sang cách kế tiếp. One UI không mở được DeX thì dùng desktop của Pixdesk.
 - Samsung không hỗ trợ chính thức DeX trên Z Flip 5, nên phải kết nối Gỡ lỗi không dây (hoặc Shizuku) trước.
 - Có thể tự mở DeX khi cắm màn rời. Màn điện thoại có thể tự tắt sau 8 giây không chạm; chạm, gập máy hoặc bấm nút nguồn thì sáng lại.
+- Toàn bộ cài đặt DeX mở được cả trên điện thoại lẫn ngay trên desktop (nút Cài đặt ở góc phải trên). Mục nào đổi được ngay thì áp dụng ngay, mục cần mở lại DeX thì có nút Mở lại DeX.
 - Cài đặt riêng cho DeX: cửa sổ nổi, tự ẩn thanh tác vụ, độ phân giải, tỷ lệ khung hình, cỡ hiển thị, tần số quét tới 165 Hz, kiểu và cỡ con trỏ.
 - Khổ ứng dụng trên DeX: YouTube, Facebook, TikTok… mở thành cửa sổ dọc như điện thoại, phóng to thì chữ và nút lớn như trên TV. Ứng dụng xem tin, xem phim đang chạy sẵn trên điện thoại được đóng rồi mở lại khi mang sang DeX. Đổi ở mục Khổ ứng dụng trên DeX.
 - Đưa chuột sát mép trên cửa sổ để hiện thanh kéo: giữ và kéo để dời, bấm đúp để phóng to, ba nút xanh, vàng, đỏ ở đầu phải. Các nút của Pixdesk cần bật Trợ năng để vẫn hiện khi ứng dụng Cài đặt đang mở.
 - Sạc trực tiếp bỏ qua pin (thử nghiệm, tắt sẵn): cần bộ sạc PD từ 25 W; Pixdesk trả cài đặt sạc về như cũ khi tắt DeX.
 - Dùng điện thoại làm bàn di chuột và bàn phím cho desktop, xoay riêng màn rời, xếp 2, 3, 4 hoặc 6 cửa sổ.
-- Đưa chuột tới góc phải trên của cửa sổ thì hiện ba nút: xanh phóng to hoặc thu nhỏ, vàng hạ xuống, đỏ đóng; giữ và kéo cụm nút để dời cửa sổ. Nút Lily AI và Lái xe nằm ở góc phải trên của desktop, tự thu nhỏ khi có cửa sổ nằm tới đó; nút ba chấm mở điều khiển TV, đổi hình nền và chia màn hình. Quay lại, Home, đa nhiệm dùng đúng ba nút có sẵn của One UI (cần bật Trợ năng Pixdesk để chúng điều khiển desktop).
+- Đưa chuột tới góc phải trên của cửa sổ thì hiện ba nút: xanh phóng to hoặc thu nhỏ, vàng hạ xuống, đỏ đóng; giữ và kéo cụm nút để dời cửa sổ. Nút Cài đặt và Lái xe nằm ở góc phải trên của desktop, tự thu nhỏ khi có cửa sổ nằm tới đó; nút ba chấm mở điều khiển TV, đổi hình nền và chia màn hình. Quay lại, Home, đa nhiệm dùng đúng ba nút có sẵn của One UI (cần bật Trợ năng Pixdesk để chúng điều khiển desktop).
 - Màn hình tắt theo đúng thời gian sáng màn hình của điện thoại, kể cả khi dùng DeX (đổi được ở mục Cho máy nghỉ khi bỏ quên DeX). Đang xem phim hoặc xe đang chạy thì không tắt. Mục Thời gian sáng màn hình cho biết ứng dụng nào đang giữ màn sáng và đổi được thời gian ngay tại chỗ, kể cả khi trang của Samsung bị khóa.
-- Khi DeX chạy, ứng dụng, Lái xe và Lily chỉ mở trên màn rời, điện thoại thành bàn điều khiển (tắt được ở mục Chỉ chạy trên DeX). Ứng dụng ngân hàng vẫn mở trên điện thoại.
+- Khi DeX chạy, ứng dụng và Lái xe chỉ mở trên màn rời, điện thoại thành bàn điều khiển (tắt được ở mục Chỉ chạy trên DeX). Ứng dụng ngân hàng vẫn mở trên điện thoại.
 - Màn lái xe riêng cho màn rời: bản đồ, tốc độ, nhạc, cuộc gọi, lệnh nói, tin giao thông, thời tiết, giá xăng và đồng hồ xe qua bộ OBD-II ELM327 Bluetooth (chỉ đọc).
 - Giá xăng và tin mới được tải lại vài giờ một lần khi có mạng, và thường xuyên hơn khi đang mở màn lái xe. Thời tiết lấy từ Open-Meteo theo vị trí đã làm tròn khoảng 1 km.
-- Pixdesk chỉ có một biểu tượng: nhấn giữ biểu tượng để mở thẳng Lái xe, Lily AI, Điều khiển TV hoặc Nhật ký.
+- Pixdesk chỉ có một biểu tượng: nhấn giữ biểu tượng để mở thẳng Lái xe, Cài đặt DeX, Điều khiển TV hoặc Nhật ký.
 - **Nhật ký Pixdesk** ghi các lần mở màn, kết nối, mở DeX, lỗi và lần ứng dụng bị văng; chép, chia sẻ hoặc lưu thành tệp trong thư mục Tải xuống. Nhật ký chỉ nằm trong máy cho tới khi bạn tự gửi đi.
 - Ba thẻ chính: DeX, Kết nối và Cài đặt. Các trang phụ gồm Shizuku, Màn hình ngoài, Tự động hóa và Giám sát hệ thống.
 - Ô cài đặt nhanh `Desktop One UI` để bật/tắt DeX.
@@ -48,7 +49,8 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - Trang **Kết nối**: trạng thái, các điều kiện cần có và cách ghép đôi. Trong lúc ghép đôi, Pixdesk đọc mã 6 số trong hộp mã của Cài đặt qua Trợ năng, hoặc cho bấm mã ngay trên một bảng nổi; việc đọc chỉ chạy sau khi bạn bấm Ghép đôi.
 - Khi điện thoại quên Pixdesk, ứng dụng ngừng thử lại và hiện thông báo để ghép đôi lại.
 - Bật/tắt nhanh Wi-Fi, Bluetooth, dữ liệu di động, điểm truy cập, đèn pin, không làm phiền, vị trí, máy bay, NFC, chế độ tối, tiết kiệm pin...
-- Thư mục ứng dụng, ẩn ứng dụng, đổi hình nền và kiểu giao diện.
+- Ẩn nhiều ứng dụng cùng lúc: tích chọn rồi lưu một lần. Chỉ ẩn trong Pixdesk, không ẩn trong ngăn ứng dụng của One UI.
+- Thư mục ứng dụng, đổi hình nền và kiểu giao diện.
 - Khoá cảm ứng màn trong, dành cho máy hỏng màn trong.
 
 ### Khác
@@ -56,10 +58,9 @@ Tên ứng dụng là `Pixdesk`, mã gói là `com.flipafk.hub`, tên dự án G
 - **Bàn phím Pixdesk**: bàn phím hệ thống, gõ tiếng Việt Telex và tiếng Anh.
 - **Hỗ trợ lái xe**: tốc độ GPS, chỉ đường, biển báo và camera, có giọng đọc tiếng Việt. Dữ liệu lấy từ OpenStreetMap và các dịch vụ bản đồ công khai, nên có thể thiếu hoặc cũ.
 - **Điều khiển TV, máy lạnh**: TV Samsung, LG và Android TV/Google TV qua Wi-Fi. Z Flip 5 không có cổng hồng ngoại, nên máy lạnh và TV đời cũ cần thêm bộ phát Broadlink RM; có sẵn mã Daikin, Gree, Midea, LG, hãng khác thì học từ điều khiển gốc.
-- **Lily AI Box**: trợ lý trò chuyện và gọi thoại. Có chế độ miễn phí không cần khoá API; có thể nối Gemini, OpenAI, Groq, DeepSeek hoặc máy chủ tương thích OpenAI bằng khoá riêng.
 - **Tắt hẳn Pixdesk**: dừng dịch vụ nền, gỡ lớp phủ và tắt Trợ năng của ứng dụng.
 
-Chế độ treo máy AFK của các bản cũ không còn trong V3.0.1.
+Chế độ treo máy AFK của các bản cũ không còn trong V3.1.0.
 
 ## Yêu cầu
 
@@ -81,7 +82,7 @@ Chế độ treo máy AFK của các bản cũ không còn trong V3.0.1.
 | 5 | Đọc thông báo | Danh sách thông báo, điều khiển nhạc |
 | 6 | Không làm phiền | Bật/tắt chế độ Không làm phiền |
 
-Hỗ trợ lái xe cần thêm quyền vị trí. Gọi thoại với Lily cần quyền micro.
+Hỗ trợ lái xe cần thêm quyền vị trí. Ra lệnh bằng giọng nói khi lái xe cần quyền micro.
 
 ## Cập nhật
 
@@ -131,7 +132,6 @@ Trong `app/src/main/java/`:
 | `com/flipafk/hub/quickpanel` | Bảng kéo từ cạnh trên |
 | `com/flipafk/hub/keyboard` | Bàn phím Telex |
 | `com/flipafk/hub/driving` | Chỉ đường, cảnh báo giao thông |
-| `com/flipafk/hub/ai` | Lily AI |
 | `com/flipafk/hub/ui` | Các màn hình Compose |
 | `vn/chrelay/dexbpersonal2` | DexB Personal 2.0: One UI Desktop, ghép đôi, tự động hóa |
 

@@ -88,7 +88,6 @@ fun PixdeskQuickSettingsScreen(
     onOpenPermissionWizard: () -> Unit,
     onOpenWirelessAdbDialog: () -> Unit = onOpenPermissionWizard,
     onOpenDrivingMode: () -> Unit = {},
-    onOpenLilyAi: () -> Unit = {},
     onOpenTvCast: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -169,12 +168,6 @@ fun PixdeskQuickSettingsScreen(
             label = "Lái xe",
             active = false,
             onClick = onOpenDrivingMode
-        ),
-        QuickToolId.LILY_AI.id to PixTile(
-            icon = Icons.Outlined.AutoAwesome,
-            label = "Lily AI",
-            active = false,
-            onClick = onOpenLilyAi
         ),
         QuickToolId.COVER_ASPECT.id to PixTile(
             icon = Icons.Outlined.AspectRatio,

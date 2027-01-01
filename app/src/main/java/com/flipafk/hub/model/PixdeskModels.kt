@@ -37,7 +37,7 @@ enum class CoverAspectPreset(
 }
 
 /**
- * Danh mục 22 công cụ điều khiển nhanh có thể TÙY CHỈNH THÊM / BỚT trong thanh tác vụ & bảng điều khiển
+ * Danh mục công cụ điều khiển nhanh có thể TÙY CHỈNH THÊM / BỚT trong thanh tác vụ & bảng điều khiển
  * (đồng bộ xuyên suốt Màn trong, Màn ngoài Flex Window và One UI 9 DeX — hoạt động ngầm không chuyển hướng Cài đặt!).
  */
 enum class QuickToolId(
@@ -57,7 +57,6 @@ enum class QuickToolId(
     SOUND("sound", "Âm thanh", "Âm thanh", true, true, true),
     DND("dnd", "Không làm phiền", "K.làm phiền", true, true, false),
     DRIVING_MODE("driving_mode", "Hỗ trợ Lái xe", "Lái xe", true, true, false),
-    LILY_AI("lily_ai", "Lily AI Box", "Lily AI", true, true, true),
     DEX_TV_CAST("dex_tv_cast", "Chiếu TV DeX", "DeX TV", true, true, false),
     COVER_ASPECT("cover_aspect", "Tự động khung", "Tự động", false, false, false),
     LOCATION("location", "Vị trí", "Vị trí", true, false, false),
@@ -235,7 +234,6 @@ data class PixdeskSettings(
     val coverLayoutMode: String = "fit_full",        // Tỷ lệ khung hình màn ngoài: fit_full / safe_4_3 / natural
     val coverGridColumns: Int = 4,                   // Số cột ứng dụng trên màn hình ngoài (3 / 4 / 5 cột)
     val iconScalePercent: Int = 100,                 // Tùy chỉnh tăng/giảm kích thước icon trong suốt (50%–160%)
-    val transparentIconsEnabled: Boolean = true,     // Chế độ icon trong suốt (bỏ nền trắng, chỉ hiện icon app)
     val keyboardHeightPercent: Int = 34,             // Kích cỡ bàn phím nổi & DeX (18%–62%)
     val keyboardVietnameseTelex: Boolean = true,     // Ngôn ngữ bàn phím: true = Tiếng Việt (Telex), false = English
     val taskScalePercent: Int = 100,                 // Kích cỡ thanh tác vụ, điều hướng & thẻ đa nhiệm (70%–140%)

@@ -90,7 +90,6 @@ fun OneUi9QuickPanelSheet(
     appRepository: AppRepository,
     quickActions: QuickActionsController,
     onUpdateSettings: (PixdeskSettings) -> Unit,
-    onOpenAlilyAi: (liveVoice: Boolean) -> Unit,
     onOpenDrivingMode: () -> Unit,
     onOpenMusicPlayer: () -> Unit,
     onLaunchDex: () -> Unit,
@@ -254,11 +253,6 @@ fun OneUi9QuickPanelSheet(
                     if (displayProfile.hasExternalDexDisplay) onLaunchDex() else onOpenTvCast()
                 },
                 onLongClick = { controller.collapseImmediately(); onOpenTvCast() }
-            ),
-            QuickToolId.LILY_AI.id to QuickTileSpec(
-                QuickToolId.LILY_AI.id, "Lily AI", Icons.Outlined.AutoAwesome, false,
-                onClick = { controller.collapseImmediately(); onOpenAlilyAi(false) },
-                onLongClick = { controller.collapseImmediately(); onOpenAlilyAi(true) }
             ),
             QuickToolId.DRIVING_MODE.id to QuickTileSpec(
                 QuickToolId.DRIVING_MODE.id, "Lái xe", Icons.Outlined.DirectionsCar, false,

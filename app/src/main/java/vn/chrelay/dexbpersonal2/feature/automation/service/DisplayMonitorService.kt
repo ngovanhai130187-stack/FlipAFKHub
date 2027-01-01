@@ -115,7 +115,7 @@ class DisplayMonitorService : Service(), DisplayManager.DisplayListener {
 
     /** Vuốt Pixdesk khỏi đa nhiệm: đóng phiên DeX, nhưng vẫn chờ cắm màn nếu người dùng bật tự động. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Android gọi hàm này cho mọi cửa sổ của Pixdesk vừa đóng, kể cả Lily và Lái xe.
+        // Android gọi hàm này cho mọi cửa sổ của Pixdesk vừa đóng, kể cả Lái xe và Cài đặt DeX.
         if (!closesSession(rootIntent?.component?.className, MainActivity.lastDisplayId)) return
         val container = Dexb2Container.get(applicationContext)
         serviceScope.launch {

@@ -14,7 +14,7 @@ object DexWindowBarLayout {
 
     /**
      * [tasks] có cửa sổ trên cùng đứng trước, [taskbar] là chiều cao thanh tác vụ (0 khi tự ẩn).
-     * [corner] là chỗ nút Lily AI và Lái xe ở góc phải trên; thanh của cửa sổ thường và cửa sổ phóng to tránh nó.
+     * [corner] là chỗ nút Cài đặt DeX và Lái xe ở góc phải trên; thanh của cửa sổ thường và cửa sổ phóng to tránh nó.
      * Mép trên bị cửa sổ khác che một phần thì thanh chỉ nằm ở đoạn còn thấy; còn hẹp hơn [barW] thì không có.
      */
     fun place(tasks: List<DesktopTask>, screenW: Int, screenH: Int, barW: Int, barH: Int, taskbar: Int, corner: PixelBox? = null): List<Bar> {

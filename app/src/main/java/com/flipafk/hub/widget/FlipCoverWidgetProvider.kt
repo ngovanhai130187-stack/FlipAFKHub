@@ -6,6 +6,8 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
+import com.flipafk.hub.remote.RemoteControlActivity
 import android.hardware.display.DisplayManager
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
@@ -34,12 +36,22 @@ class FlipCoverWidgetProvider : AppWidgetProvider() {
             setOnClickPendingIntent(R.id.widget_root, coverIntent(context, null))
             addButton(context, palette, 0, R.drawable.ic_widget_apps, "Ứng dụng", coverIntent(context, null))
             addButton(context, palette, 2, R.drawable.ic_widget_driving, "Lái xe", coverIntent(context, PixdeskFeature.DRIVING))
-            addButton(context, palette, 3, R.drawable.ic_widget_lily, "Lily AI", coverIntent(context, PixdeskFeature.LILY))
+            addButton(context, palette, 3, R.drawable.ic_widget_remote, "Điều khiển TV", remoteIntent(context))
         }
 
+        private fun remoteIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, RemoteControlActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            coverOptions(context)
+        )
+
+        private fun coverOptions(context: Context): Bundle? = (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+            .displays.firstOrNull { DisplayProfile.isBuiltInCoverDisplay(it) }
+            ?.let { ActivityOptions.makeBasic().setLaunchDisplayId(it.displayId).toBundle() }
+
         private fun coverIntent(context: Context, feature: PixdeskFeature?): PendingIntent {
-            val displays = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-            val cover = displays.displays.firstOrNull { DisplayProfile.isBuiltInCoverDisplay(it) }
             val intent = Intent(context, CoverActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(CoverActivity.EXTRA_RESET_DEFAULT, true)
@@ -49,7 +61,7 @@ class FlipCoverWidgetProvider : AppWidgetProvider() {
                 2001 + (feature?.ordinal ?: -1) + 1,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                cover?.let { ActivityOptions.makeBasic().setLaunchDisplayId(it.displayId).toBundle() }
+                coverOptions(context)
             )
         }
     }

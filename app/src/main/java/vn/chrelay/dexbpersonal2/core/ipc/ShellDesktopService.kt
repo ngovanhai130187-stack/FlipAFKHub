@@ -452,6 +452,9 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         inputRouter = null
         runCatching { windowOrchestrator?.close() }
         windowOrchestrator = null
+        taskbarSetting?.recover()
+        taskbarSetting = null
+        taskbarHidden = false
     }
 
     @Throws(Exception::class)
@@ -459,7 +462,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         releaseInputAndWindowHooks()
         val orch = DesktopWindowOrchestrator(::runShell, display, { isAwake }, ::isFeedApp, log::add)
         windowOrchestrator = orch
-        orch.applyOptions(options)
+        applyTaskbarHiding(options.autoHideTaskbar, chosenNow = false)
+        orch.applyOptions(options.copy(autoHideTaskbar = taskbarHidden))
         runCatching { orch.setSoftKeyboard(softKeyboardPref == true) }
         // Bật trước phần chuột: bản One UI không cho gắn chuột vẫn phải có quản lý cửa sổ.
         orch.start()
@@ -703,7 +707,13 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val before = this.options
         val next = DesktopSessionOptions.decode(options)
         this.options = next
-        windowOrchestrator?.applyOptions(next)
+        val running = virtualDisplay != null || directOutputId > 0
+        var notice = ""
+        if (running && before.autoHideTaskbar != next.autoHideTaskbar) {
+            applyTaskbarHiding(next.autoHideTaskbar, chosenNow = true)
+            if (next.autoHideTaskbar && !taskbarHidden) notice = TASKBAR_NOTICE
+        }
+        windowOrchestrator?.applyOptions(next.copy(autoHideTaskbar = taskbarHidden))
         if (before.cursorStyle != next.cursorStyle) {
             synchronized(cursorLock) { if (cursor != null) setPointerVisible(true, cursorScale) }
         }
@@ -713,10 +723,50 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         }
         if (before.keepCoverOn != next.keepCoverOn && phoneMonitor != null) setPhoneScreenOff(true)
         if (next.directPowerLevel == 0 && directPowerActive) stopDirectPower()
-        val running = virtualDisplay != null || directOutputId > 0
-        if (running) applyMousePointer()
-        val needsReopen = before.aspect != next.aspect || before.lines != next.lines || before.highRefresh != next.highRefresh
-        return if (running && needsReopen) REOPEN_NEEDED else ""
+        if (!running) return ""
+        applyMousePointer()
+        if (before.directPowerLevel != next.directPowerLevel && next.directPowerLevel > 0) {
+            // Làm ngay thay vì chờ nhịp kiểm tra, để người dùng thấy công tắc có tác dụng.
+            runCatching { checkPowerAndHeat() }
+            if (!directPowerActive) notice = "Đã bật. Máy sẽ dùng điện thẳng khi đang cắm sạc và pin từ ${next.directPowerLevel}%."
+        }
+        val refreshNeedsReopen = before.highRefresh != next.highRefresh && applyRefreshChoice(next.highRefresh)
+        val needsReopen = before.aspect != next.aspect || before.lines != next.lines || refreshNeedsReopen
+        return if (needsReopen) REOPEN_NEEDED else notice
+    }
+
+    /** Đổi tần số quét ngay trên phiên đang chạy. Trả về `true` khi màn ảo phải được tạo lại mới theo kịp. */
+    private fun applyRefreshChoice(high: Boolean): Boolean {
+        val outputId = if (virtualDisplay != null) virtualOutputId else directOutputId
+        if (high) raiseOutputRefresh(outputId) else restoreOutputRefresh()
+        holdSteadyRefresh(outputId)
+        if (virtualDisplay == null) return false
+        // Cửa sổ của ứng dụng tự chọn tần số lúc mở; lớp hình thì chỉ màn ảo tạo ở 60 Hz mới không nhanh lên được.
+        return layerWindow == null || high && DexDisplayTuning.isHighRefresh(outputRefreshRate(outputId))
+    }
+
+    /** One UI có chịu ẩn thanh tác vụ thật không; chưa chắc thì cửa sổ vẫn phải chừa chỗ cho thanh. */
+    private var taskbarHidden = false
+    private var taskbarSetting: TemporarySetting? = null
+
+    private fun applyTaskbarHiding(wanted: Boolean, chosenNow: Boolean) {
+        val keys = listOf("system", "global", "secure").associateWith { group ->
+            runCatching { execute(arrayOf("/system/bin/settings", "list", group)).second }.getOrDefault("")
+        }
+        val native = keys.firstNotNullOfOrNull { (group, list) -> NativeTaskbarHide.find(group, list) }
+        val seen = keys.flatMap { (group, list) -> list.lines().filter { "taskbar" in it.substringBefore('=').lowercase() }.map { "$group/$it" } }
+        log.add("Tự ẩn thanh tác vụ: ${if (wanted) "bật" else "tắt"}; cài đặt của máy: ${seen.joinToString("; ").ifEmpty { "không có" }}")
+        // Lúc mở DeX mà không bật ở Pixdesk thì giữ nguyên lựa chọn của người dùng trong cài đặt máy.
+        if (native != null && (wanted || chosenNow)) {
+            val setting = taskbarSetting ?: TemporarySetting(native.group, native.name).also { taskbarSetting = it }
+            setting.apply(if (wanted) "1" else "0")
+        }
+        // Từ Android 12 hệ thống không còn nghe policy_control, nên chỉ cài đặt của chính One UI mới ẩn được.
+        taskbarHidden = when {
+            wanted -> native != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+            chosenNow -> false
+            else -> native?.value == "1"
+        }
     }
 
     override fun inputState(): String = if (inputRouter?.routesMouse() == true) INPUT_ROUTED else ""
@@ -1372,7 +1422,7 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         val (width, height) = virtualDesktopSize(displayId)
         val current = virtualSize?.takeIf { layerWindow != null && virtualOutputId == displayId }
         if (current != null && (current.first != width || current.second != height)) {
-            "Màn rời đã xoay. Hãy tắt rồi bật lại DeX để desktop đổi theo khổ mới."
+            "Màn rời đã xoay. $REOPEN_NEEDED"
         } else {
             ""
         }
@@ -1577,7 +1627,8 @@ class ShellDesktopService @Keep constructor(private val context: Context) : IDes
         private const val REST_TICK_S = 15L
         private const val REST_CHECK_MAX_MS = 60_000L
         private const val WAKE_TAG = "pixdesk:dex"
-        const val REOPEN_NEEDED = "Tắt rồi bật lại DeX để đổi theo cài đặt mới."
+        const val REOPEN_NEEDED = "Cần mở lại DeX để đổi theo cài đặt mới."
+        const val TASKBAR_NOTICE = "Hãy bật mục ẩn thanh tác vụ một lần trong Cài đặt của máy, Thiết bị đã kết nối, Samsung DeX; sau đó công tắc này mới điều khiển được."
         private const val ACTION_MAIN = "android.intent.action.MAIN"
         private const val CATEGORY_SECONDARY_HOME = "android.intent.category.SECONDARY_HOME"
         private const val PIXDESK_PACKAGE = "com.flipafk.hub"

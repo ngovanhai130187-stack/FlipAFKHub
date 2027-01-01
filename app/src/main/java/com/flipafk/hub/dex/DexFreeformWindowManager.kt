@@ -257,7 +257,7 @@ object DexFreeformWindowManager {
                 return@launch
             }
             if (!WirelessAdbEngine.isConnected()) {
-                postResult(onDone, false, "Cần kết nối Pixdesk để Alily AI tự động mở & chia cửa sổ DeX.")
+                postResult(onDone, false, "Cần kết nối Pixdesk để mở và chia cửa sổ DeX.")
                 return@launch
             }
 

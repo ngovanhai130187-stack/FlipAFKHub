@@ -60,7 +60,6 @@ import com.flipafk.hub.service.FlipControlAccessibilityService
 import com.flipafk.hub.service.PixdeskNotificationListenerService
 import com.flipafk.hub.ui.DexPad
 import com.flipafk.hub.ui.OneUi9DrivingModeScreen
-import com.flipafk.hub.ui.ai.LilyAiBoxScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -126,7 +125,6 @@ fun PixdeskApp(
     var showFullControlScreen by remember { mutableStateOf(false) }
     var showDrivingMode by remember { mutableStateOf(false) }
     var showConnection by remember { mutableStateOf(false) }
-    var showLilyAiBox by remember { mutableStateOf(false) }
     var showDexbOneUiScreen by remember { mutableStateOf(openDexbPanelNonce > 0) }
     LaunchedEffect(openDexbPanelNonce) {
         if (openDexbPanelNonce > 0) {
@@ -137,13 +135,11 @@ fun PixdeskApp(
     LaunchedEffect(featureRequest) {
         val request = featureRequest?.takeIf { !it.onCover } ?: return@LaunchedEffect
         showDrivingMode = request.feature == PixdeskFeature.DRIVING
-        showLilyAiBox = request.feature == PixdeskFeature.LILY
         showConnection = request.feature == PixdeskFeature.CONNECT
         FeatureRequests.consume(request)
     }
-    // DeX đang chạy thì Lái xe và Lily chỉ chạy trên màn rời, không dựng thêm một bản ở điện thoại.
-    val drivingMoves = rememberMovesToDex(showDrivingMode, driving = true, displayProfile.displayId) { showDrivingMode = false }
-    val lilyMoves = rememberMovesToDex(showLilyAiBox, driving = false, displayProfile.displayId) { showLilyAiBox = false }
+    // DeX đang chạy thì Lái xe chỉ chạy trên màn rời, không dựng thêm một bản ở điện thoại.
+    val drivingMoves = rememberMovesToDex(showDrivingMode, displayProfile.displayId) { showDrivingMode = false }
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var showCoverAppsDialog by remember { mutableStateOf(false) }
@@ -401,18 +397,17 @@ fun PixdeskApp(
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                 }
             ) {
-                // Chuyển cảnh mượt 120Hz (slide + fade đồng bộ GPU giữa Trang chính / Lily AI Box / Lái xe / Cài đặt đầy đủ / Chuột DeX!)
+                // Chuyển cảnh mượt 120Hz (slide + fade đồng bộ GPU giữa Trang chính / Lái xe / Cài đặt đầy đủ / Chuột DeX!)
                 AnimatedContent(
                     targetState = when {
                         isMouseModeActive -> "MOUSE"
                         showDexbOneUiScreen -> "DEXB_ONEUI"
-                        showLilyAiBox && !lilyMoves -> "LILY_AI"
                         showDrivingMode && !drivingMoves -> "DRIVING"
                         showFullControlScreen -> "FULL_SETTINGS"
                         else -> "MAIN_TABS"
                     },
                     transitionSpec = {
-                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE" || targetState == "DRIVING" || targetState == "LILY_AI" || targetState == "DEXB_ONEUI") {
+                        if (targetState == "FULL_SETTINGS" || targetState == "MOUSE" || targetState == "DRIVING" || targetState == "DEXB_ONEUI") {
                             (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } +
                                 fadeIn(tween(200, easing = FastOutSlowInEasing))) togetherWith
                                 (fadeOut(tween(150, easing = FastOutSlowInEasing)))
@@ -432,22 +427,12 @@ fun PixdeskApp(
                             onBack = { showDexbOneUiScreen = false }
                         )
 
-                        "LILY_AI" -> LilyAiBoxScreen(
-                            quickActions = quickActions,
-                            isCompactCover = displayProfile.isCompactCover,
-                            onClose = { showLilyAiBox = false }
-                        )
-
                         "DRIVING" -> OneUi9DrivingModeScreen(
                             settings = settings,
                             quickActions = quickActions,
                             targetDisplayId = displayProfile.displayId,
                             isCompactCover = displayProfile.isCompactCover,
                             onUpdateSettings = ::updateSettings,
-                            onOpenLilyAi = {
-                                showDrivingMode = false
-                                showLilyAiBox = true
-                            },
                             onClose = { showDrivingMode = false }
                         )
 
@@ -662,7 +647,6 @@ fun PixdeskApp(
                                             },
                                             onOpenDexbOneUi = { showDexbOneUiScreen = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
-                                            onOpenLilyAi = { showLilyAiBox = true },
                                             onCancelCountdown = dexbEngine::cancelControlCountdown,
                                             pinnedApps = if (settings.dockPinMode == DockPinMode.HIDDEN) emptyList() else pinnedApps,
                                             onLaunchApp = launchTargetApp
@@ -681,14 +665,7 @@ fun PixdeskApp(
                                         onHideApp = { pkg ->
                                             updateSettings(settings.copy(hiddenPackages = settings.hiddenPackages + pkg))
                                         },
-                                        onToggleHiddenApp = { pkg ->
-                                            val next = settings.hiddenPackages.toMutableSet()
-                                            if (!next.add(pkg)) next.remove(pkg)
-                                            updateSettings(settings.copy(hiddenPackages = next))
-                                        },
-                                        onUnhideAllApps = {
-                                            updateSettings(settings.copy(hiddenPackages = emptySet()))
-                                        },
+                                        onOpenHiddenApps = { showHiddenAppsDialog = true },
                                         onChangeIconScale = { nextScale ->
                                             updateSettings(settings.copy(iconScalePercent = nextScale.coerceIn(50, 160)))
                                         },
@@ -732,7 +709,6 @@ fun PixdeskApp(
                                             onOpenPermissionWizard = { showPermissionWizard = true },
                                             onOpenWirelessAdbDialog = { showConnection = true },
                                             onOpenDrivingMode = { showDrivingMode = true },
-                                            onOpenLilyAi = { showLilyAiBox = true },
                                             onOpenTvCast = { showDexbOneUiScreen = true }
                                         )
                                     }
@@ -772,14 +748,7 @@ fun PixdeskApp(
                     PixdeskHiddenAppsDialog(
                         allApps = allApps,
                         hiddenPackages = settings.hiddenPackages,
-                        onToggleHidden = { pkg ->
-                            val next = settings.hiddenPackages.toMutableSet()
-                            if (!next.add(pkg)) next.remove(pkg)
-                            updateSettings(settings.copy(hiddenPackages = next))
-                        },
-                        onUnhideAll = {
-                            updateSettings(settings.copy(hiddenPackages = emptySet()))
-                        },
+                        onSave = { updateSettings(settings.copy(hiddenPackages = it)) },
                         onDismiss = { showHiddenAppsDialog = false }
                     )
                 }
@@ -886,7 +855,7 @@ fun PixdeskApp(
                     )
                 }
 
-                if (mouseCountdownSeconds != null && (showDexbOneUiScreen || showFullControlScreen || showDrivingMode || showLilyAiBox)) {
+                if (mouseCountdownSeconds != null && (showDexbOneUiScreen || showFullControlScreen || showDrivingMode)) {
                     DexControlCountdownBar(
                         seconds = mouseCountdownSeconds,
                         onStay = dexbEngine::cancelControlCountdown,

@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class PixdeskFeature {
     DRIVING,
-    LILY,
     CONNECT;
 
     companion object {

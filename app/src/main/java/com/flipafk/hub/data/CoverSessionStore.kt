@@ -21,7 +21,6 @@ data class CoverSharedState(
     val lastSystemBlockMessage: String? = null,
     /** Đổi khi người dùng bấm Home: màn ngoài đóng mọi trang phụ và về danh sách ứng dụng. */
     val homeNonce: Long = 0L,
-    val emergencyAlilyVoiceNonce: Long = 0L,
     val lastCoverUserAppPkg: String? = null,
     val lastCoverUserAppLaunchMs: Long = 0L,
     val lastCoverUserAppSeenMs: Long = 0L,
@@ -66,10 +65,6 @@ object CoverSessionStore {
 
     fun returnToHomePage() {
         _state.update { it.copy(homeNonce = it.homeNonce + 1, activeCoverTab = CoverTab.APPS) }
-    }
-
-    fun triggerEmergencyAlilyVoice() {
-        _state.update { it.copy(emergencyAlilyVoiceNonce = System.currentTimeMillis()) }
     }
 
     fun recordCoverUserAppLaunch(packageName: String) {

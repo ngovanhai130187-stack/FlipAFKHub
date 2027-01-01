@@ -77,17 +77,6 @@ class AppRepository(private val context: Context) {
                 .putBoolean(KEY_V101_TOOLS_MIGRATED, true)
                 .apply()
         }
-        if (!prefs.getBoolean(KEY_V111_LILY_MIGRATED, false)) {
-            quickTools = QuickToolId.sanitizeList(quickTools + listOf(QuickToolId.LILY_AI.id), QuickToolId.defaultQuickSettingsIds)
-            coverTools = QuickToolId.sanitizeList(coverTools + listOf(QuickToolId.LILY_AI.id), QuickToolId.defaultCoverIds)
-            dexTools = QuickToolId.sanitizeList(dexTools + listOf(QuickToolId.LILY_AI.id), QuickToolId.defaultDexIds)
-            prefs.edit()
-                .putString(KEY_QUICK_TOOLS, quickTools.joinToString(","))
-                .putString(KEY_COVER_TOOLS, coverTools.joinToString(","))
-                .putString(KEY_DEX_TOOLS, dexTools.joinToString(","))
-                .putBoolean(KEY_V111_LILY_MIGRATED, true)
-                .apply()
-        }
         if (!prefs.getBoolean(KEY_V112_DEX_TV_MIGRATED, false)) {
             quickTools = QuickToolId.sanitizeList(quickTools + listOf(QuickToolId.DEX_TV_CAST.id), QuickToolId.defaultQuickSettingsIds)
             coverTools = QuickToolId.sanitizeList(coverTools + listOf(QuickToolId.DEX_TV_CAST.id), QuickToolId.defaultCoverIds)
@@ -156,7 +145,6 @@ class AppRepository(private val context: Context) {
             coverLayoutMode = prefs.getString(KEY_COVER_LAYOUT_MODE, "fit_full") ?: "fit_full",
             coverGridColumns = prefs.getInt(KEY_COVER_GRID_COLS, 4).coerceIn(3, 5),
             iconScalePercent = prefs.getInt(KEY_ICON_SCALE, 100).coerceIn(50, 160),
-            transparentIconsEnabled = prefs.getBoolean(KEY_TRANSPARENT_ICONS, true),
             keyboardHeightPercent = prefs.getInt(KEY_KB_HEIGHT, 34).coerceIn(18, 62),
             keyboardVietnameseTelex = prefs.getBoolean(KEY_KB_VI_TELEX, true),
             taskScalePercent = prefs.getInt(KEY_TASK_SCALE, 100).coerceIn(70, 140),
@@ -249,7 +237,6 @@ class AppRepository(private val context: Context) {
             .putString(KEY_COVER_LAYOUT_MODE, clamped.coverLayoutMode)
             .putInt(KEY_COVER_GRID_COLS, clamped.coverGridColumns)
             .putInt(KEY_ICON_SCALE, clamped.iconScalePercent)
-            .putBoolean(KEY_TRANSPARENT_ICONS, clamped.transparentIconsEnabled)
             .putInt(KEY_KB_HEIGHT, clamped.keyboardHeightPercent)
             .putBoolean(KEY_KB_VI_TELEX, clamped.keyboardVietnameseTelex)
             .putInt(KEY_TASK_SCALE, clamped.taskScalePercent)
@@ -655,7 +642,6 @@ class AppRepository(private val context: Context) {
         private const val KEY_COVER_LAYOUT_MODE = "pix_cover_layout_mode"
         private const val KEY_COVER_GRID_COLS = "pix_cover_grid_cols"
         private const val KEY_ICON_SCALE = "pix_icon_scale"
-        private const val KEY_TRANSPARENT_ICONS = "pix_transparent_icons"
         private const val KEY_KB_HEIGHT = "pix_kb_height"
         private const val KEY_KB_VI_TELEX = "pix_kb_vi_telex"
         private const val KEY_TASK_SCALE = "pix_task_scale"
@@ -703,7 +689,6 @@ class AppRepository(private val context: Context) {
         private const val KEY_DRIVING_SPEED_LIMIT = "pix_driving_speed_limit"
         private const val KEY_DRIVING_VEHICLE_TYPE = "pix_driving_vehicle_type"
         private const val KEY_V101_TOOLS_MIGRATED = "pix_v101_tools_migrated"
-        private const val KEY_V111_LILY_MIGRATED = "pix_v111_lily_migrated"
         private const val KEY_V112_DEX_TV_MIGRATED = "pix_v112_dex_tv_migrated"
         private const val KEY_V114_UNLOCK_INNER_MIGRATED = "pix_v114_unlock_inner_migrated"
         private const val KEY_V115_SAFE_RESET_MIGRATED = "pix_v115_safe_reset_migrated"

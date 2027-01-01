@@ -6,7 +6,7 @@
     <string name="ime_label">Bàn phím Pixdesk (EN / VI Telex)</string>
     <string name="accessibility_desc">Hỗ trợ bật/tắt trực tiếp tác vụ nhanh One UI 9, bàn phím ảo EN/VI Telex, Chuột DeX và thanh điều hướng trên Galaxy Z Flip 5.</string>
     <string name="shortcut_driving">Lái xe</string>
-    <string name="shortcut_lily">Lily AI</string>
+    <string name="shortcut_dex_settings">Cài đặt DeX</string>
     <string name="shortcut_remote">Điều khiển TV</string>
     <string name="shortcut_log">Nhật ký</string>
 </resources>

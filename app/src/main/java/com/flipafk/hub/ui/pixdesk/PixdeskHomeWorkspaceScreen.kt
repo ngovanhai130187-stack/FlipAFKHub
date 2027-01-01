@@ -33,6 +33,7 @@ import com.flipafk.hub.data.AppUpdateUiState
 import com.flipafk.hub.data.SystemToggleState
 import com.flipafk.hub.data.WirelessAdbUiState
 import com.flipafk.hub.dexb.DexbEngineManager
+import com.flipafk.hub.dexb.DexSettingsActivity
 import com.flipafk.hub.log.AppJournal
 import com.flipafk.hub.log.PixdeskLogActivity
 import com.flipafk.hub.model.AppItem
@@ -67,7 +68,6 @@ fun PixdeskHomeWorkspaceScreen(
     onInstallAutoUpdate: (AppUpdateInfo) -> Unit,
     onOpenDexbOneUi: () -> Unit,
     onOpenDrivingMode: () -> Unit,
-    onOpenLilyAi: () -> Unit,
     onCancelCountdown: () -> Unit,
     pinnedApps: List<AppItem>,
     onLaunchApp: (AppItem) -> Unit
@@ -122,7 +122,7 @@ fun PixdeskHomeWorkspaceScreen(
             PixHomeFeature(Icons.Outlined.DesktopWindows, "DeX và TV", if (displayName != null) "Đã cắm" else "Chưa cắm", onOpenDexbOneUi),
             PixHomeFeature(Icons.Outlined.Smartphone, "Màn ngoài", "$coverAppCount ứng dụng", onOpenCoverWorkspace),
             PixHomeFeature(Icons.Outlined.DirectionsCar, "Lái xe", "Bản đồ, biển báo", onOpenDrivingMode),
-            PixHomeFeature(Icons.Outlined.AutoAwesome, "Lily AI", "Hỏi và gọi thoại", onOpenLilyAi),
+            PixHomeFeature(Icons.Outlined.Tune, "Cài đặt DeX", "Cửa sổ, chuột, màn hình") { DexSettingsActivity.open(context) },
             PixHomeFeature(Icons.Outlined.SettingsRemote, "Điều khiển xa", "TV, máy lạnh") { RemoteControlActivity.open(context) },
             PixHomeFeature(Icons.AutoMirrored.Outlined.ReceiptLong, "Nhật ký", logStatus) { PixdeskLogActivity.open(context) }
         ),

@@ -153,7 +153,7 @@ fun PixdeskFullControlScreen(
                                     PixDivider(palette)
                                     PixNavRow(Icons.AutoMirrored.Outlined.ReceiptLong, "Nhật ký hoạt động", null, palette) { PixdeskLogActivity.open(context) }
                                 }
-                                DesktopSettingsSection(settings, displayProfile, palette, onUpdateSettings, onOpenAirMouse, onOpenTvCast)
+                                DesktopSettingsSection(settings, palette, onUpdateSettings, onOpenHiddenApps, onOpenAirMouse, onOpenTvCast)
                             }
                             SettingsPage.COVER -> CoverSettings(
                                 settings, totalInstalledApps, palette, onUpdateSettings, onSetAutoRotate,
@@ -229,7 +229,7 @@ private fun WidgetSettings(palette: AppllamaPalette) {
             manager.requestPinAppWidget(ComponentName(context, provider), null, null)
         if (!pinned) Toast.makeText(context, "Hãy giữ màn hình chính, chọn Widget rồi tìm Pixdesk", Toast.LENGTH_LONG).show()
     }
-    WidgetCard("Lối tắt Pixdesk", "Màn ngoài, DeX, Lái xe và Lily AI", R.drawable.widget_preview_panel, 92.dp, palette) {
+    WidgetCard("Lối tắt Pixdesk", "Màn ngoài, DeX, Lái xe và Cài đặt DeX", R.drawable.widget_preview_panel, 92.dp, palette) {
         pin(PanelWidgetProvider::class.java)
     }
     WidgetCard("Bật tắt DeX", "Một chạm, đổi màu khi DeX đang chạy", R.drawable.widget_preview_dex, 92.dp, palette) {
@@ -378,15 +378,11 @@ private fun LookSettings(
             onPlus = { onUpdateSettings(settings.copy(iconScalePercent = (settings.iconScalePercent + 10).coerceIn(50, 160))) }
         )
         PixDivider(palette)
-        PixSwitchRow("Bỏ nền trắng của biểu tượng", null, settings.transparentIconsEnabled, palette) {
-            onUpdateSettings(settings.copy(transparentIconsEnabled = it))
-        }
-        PixDivider(palette)
         PixSwitchRow("Số đếm thông báo", null, settings.showNotificationBadge, palette) {
             onUpdateSettings(settings.copy(showNotificationBadge = it))
         }
         PixDivider(palette)
-        PixNavRow(null, "Ứng dụng đã ẩn", "${settings.hiddenPackages.size}", palette, onClick = onOpenHiddenApps)
+        PixNavRow(null, "Ẩn ứng dụng", if (settings.hiddenPackages.isEmpty()) "Chọn nhiều cùng lúc" else "Đang ẩn ${settings.hiddenPackages.size}", palette, onClick = onOpenHiddenApps)
     }
     AdvancedSection(palette) {
         PixCard(palette) {

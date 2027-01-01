@@ -39,6 +39,7 @@ import vn.chrelay.dexbpersonal2.core.model.DisplayConnectionType
 import vn.chrelay.dexbpersonal2.core.ipc.IDesktop
 import vn.chrelay.dexbpersonal2.core.ipc.OutputBackdrop
 import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
+import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopService
 import vn.chrelay.dexbpersonal2.core.ipc.ShellOpenOutcome
 import vn.chrelay.dexbpersonal2.core.ipc.ShellPresentOutcome
 import vn.chrelay.dexbpersonal2.core.model.ControllerSessionInfo
@@ -97,14 +98,16 @@ interface DexControllerRepository {
     suspend fun refreshVerifiedState(): DexSessionDiagnostics
     /** Nhật ký từng bước mở DeX lấy từ bộ điều khiển, để người dùng sao chép hoặc chia sẻ. */
     suspend fun sessionLog(): String
-    /** Áp dụng lại DPI (tự động hoặc chỉnh tay) cho desktop đang chạy. */
-    suspend fun reapplyDesktopScale() = Unit
+    /** Áp dụng lại DPI (tự động hoặc chỉnh tay) cho desktop đang chạy; trả về kết quả để báo cho người dùng. */
+    suspend fun reapplyDesktopScale(): String = ""
     /** Gửi các mục cài đặt DeX hiện tại cho bộ điều khiển; trả về lời nhắc khi phải mở lại DeX mới đổi được. */
     suspend fun applySessionOptions(): Result<String> = Result.success("")
     /** Xoay màn rời của phiên đang chạy theo mục "Hướng màn rời". */
     suspend fun reapplyOutputRotation(): Result<Unit> = Result.success(Unit)
     /** Màn rời không hiện desktop dù phiên đang chạy: mở lại bằng cách đưa hình còn lại và nhớ cho màn đó. */
     suspend fun switchOutputRoute(): Result<String> = startDesktop()
+    /** Đóng rồi mở lại desktop trên đúng màn đang dùng, cho các cài đặt chỉ đổi được lúc mở. */
+    suspend fun reopenDesktop(): Result<String> = startDesktop()
     suspend fun endSession(exiting: Boolean)
 }
 
@@ -483,6 +486,16 @@ class DexControllerRepositoryImpl(
         }
     }.await()
 
+    override suspend fun reopenDesktop(): Result<String> = scope.async {
+        sessionMutex.withLock {
+            val targetId = _state.value.activeOutputDisplayId
+            if (targetId <= 0) return@withLock Result.failure(IllegalStateException("DeX chưa chạy."))
+            stopDesktopLocked(targetId)
+            delay(WIRELESS_SETTLE_MS)
+            startDesktopLocked(targetId, null)
+        }
+    }.await()
+
     /** Hỏi hệ thống xem màn rời còn phản chiếu điện thoại không; không đọc được thì coi như đã ổn. */
     private suspend fun stillMirroring(svc: IDesktop, displayId: Int): Boolean {
         repeat(4) {
@@ -817,21 +830,22 @@ class DexControllerRepositoryImpl(
         val error = svc.setOutputRotation(displayId, pixdeskSettings().desktopRotationDegrees)
         if (error.isNotEmpty()) throw IllegalStateException(error)
     }.onFailure {
+        if (ShellDesktopService.REOPEN_NEEDED in it.message.orEmpty()) return@onFailure
         monitorRepository.recordEvent("DexController", DiagnosticSeverity.WARN, "Chưa xoay được màn rời", it.message.orEmpty())
     }
 
-    override suspend fun reapplyDesktopScale() {
+    override suspend fun reapplyDesktopScale(): String {
         val snap = _state.value
-        if (!snap.isDesktopRunning) return
+        if (!snap.isDesktopRunning) return ""
         val window = activePresentation
         if (window != null) {
             mainHandler.post { window.reapplyDesktopScale() }
-            return
+            return ""
         }
-        withContext(Dispatchers.IO) {
-            val svc = activeService ?: return@withContext
+        return withContext(Dispatchers.IO) {
+            val svc = activeService ?: return@withContext ""
             val info = displayRepository.state.value.connectedDisplays
-                .firstOrNull { it.displayId == snap.activeOutputDisplayId } ?: return@withContext
+                .firstOrNull { it.displayId == snap.activeOutputDisplayId } ?: return@withContext ""
             val settings = pixdeskSettings()
             runCatching {
                 if (settings.autoFitDesktopScreen) {
@@ -839,7 +853,7 @@ class DexControllerRepositoryImpl(
                 } else {
                     svc.setDisplayScale(info.displayId, info.width, info.height, settings.desktopDpi)
                 }
-            }
+            }.getOrElse { "Chưa đổi được cỡ hiển thị: ${it.message}" }
         }
     }
 

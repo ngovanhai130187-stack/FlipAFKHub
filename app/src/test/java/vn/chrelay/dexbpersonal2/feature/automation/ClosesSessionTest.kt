@@ -10,7 +10,7 @@ class ClosesSessionTest {
 
     @Test
     fun closingFeatureWindowsKeepsDexRunning() {
-        assertFalse(closesSession("com.flipafk.hub.ui.ai.DexLilyActivity", 0))
+        assertFalse(closesSession("com.flipafk.hub.dexb.DexSettingsActivity", 0))
         assertFalse(closesSession("com.flipafk.hub.driving.DexDrivingActivity", 0))
         assertFalse(closesSession("com.flipafk.hub.cover.CoverActivity", 0))
         assertFalse(closesSession(null, 0))

@@ -122,7 +122,7 @@ object AppJournal {
         "CoverActivity" -> "Pixdesk màn ngoài"
         "DexDesktopActivity" -> "desktop dự phòng"
         "DexDrivingActivity" -> "Lái xe"
-        "DexLilyActivity" -> "Lily AI"
+        "DexSettingsActivity" -> "Cài đặt DeX"
         "RemoteControlActivity" -> "Điều khiển TV"
         "DexWallpaperActivity" -> "Đổi hình nền"
         "PixdeskLogActivity" -> "Nhật ký"

@@ -19,9 +19,8 @@ import com.flipafk.hub.driving.DexDrivingLauncher
 import com.flipafk.hub.driving.DrivingHudOverlayController
 import com.flipafk.hub.model.AppItem
 import com.flipafk.hub.data.DexWindowPlacement
-import com.flipafk.hub.ui.ai.DexLilyActivity
 
-/** Lúc DeX chạy: ứng dụng, Lái xe và Lily chỉ chạy trên màn rời, điện thoại chỉ làm điều khiển. */
+/** Lúc DeX chạy: ứng dụng và Lái xe chỉ chạy trên màn rời, điện thoại chỉ làm điều khiển. */
 object DexOnly {
 
     /** [hostDisplayId] là màn đang hiện Pixdesk; Pixdesk mở ngay trên desktop thì không có gì để chuyển. */
@@ -48,7 +47,7 @@ object DexOnly {
         return true
     }
 
-    /** Lái xe hoặc Lily: trên màn rời khi DeX chạy, ngược lại ngay tại màn đang dùng. */
+    /** Lái xe và các màn khác của Pixdesk: trên màn rời khi DeX chạy, ngược lại ngay tại màn đang dùng. */
     fun openFeature(context: Context, activity: Class<*>, onResult: (String?) -> Unit) {
         DexDrivingLauncher.open(context, activity, fullscreen = activity == DexDrivingActivity::class.java) { error ->
             // Lớp chỉ đường nổi của điện thoại thừa ra khi màn lái xe đã nằm trên màn rời.
@@ -59,11 +58,11 @@ object DexOnly {
 }
 
 /**
- * Chuyển trang Lái xe hoặc Lily đang mở ở điện thoại sang màn rời khi DeX chạy.
+ * Chuyển trang Lái xe đang mở ở điện thoại sang màn rời khi DeX chạy.
  * Trả về `true` trong lúc chuyển, để điện thoại không dựng trang đó song song. Không chuyển được thì trang vẫn ở điện thoại.
  */
 @Composable
-fun rememberMovesToDex(open: Boolean, driving: Boolean, hostDisplayId: Int, onMoved: () -> Unit): Boolean {
+fun rememberMovesToDex(open: Boolean, hostDisplayId: Int, onMoved: () -> Unit): Boolean {
     val context = LocalContext.current
     val engine = remember(context) { DexbEngineManager.get(context) }
     val dex by engine.uiState.collectAsState()
@@ -73,8 +72,7 @@ fun rememberMovesToDex(open: Boolean, driving: Boolean, hostDisplayId: Int, onMo
     val moving = open && !failed && DexOnly.applies(settings.dexOnlyMode, dex.desktopDisplayId, hostDisplayId)
     LaunchedEffect(moving) {
         if (!moving) return@LaunchedEffect
-        val activity = if (driving) DexDrivingActivity::class.java else DexLilyActivity::class.java
-        DexOnly.openFeature(context, activity) { error ->
+        DexOnly.openFeature(context, DexDrivingActivity::class.java) { error ->
             if (error == null) {
                 latestOnMoved()
                 engine.requestControl()

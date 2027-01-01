@@ -260,14 +260,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
     }
     private var lastVolUpTapMs: Long = 0L
     private var volUpTapCount: Int = 0
-    private var volUpDownAtMs: Long = 0L
-    private var volUpLongFired: Boolean = false
-    private val volUpLongRunnable = Runnable {
-        if (volUpDownAtMs > 0L && !volUpLongFired) {
-            volUpLongFired = true
-            triggerEmergencyAlilyVoiceFromHardwareKey()
-        }
-    }
 
     private val displayChanges = DisplayChangeFilter()
 
@@ -315,9 +307,7 @@ class FlipControlAccessibilityService : AccessibilityService() {
             mainHandler.removeCallbacks(debouncedConfigSyncRunnable)
             mainHandler.removeCallbacks(pendingHideNavBarRunnable)
             mainHandler.removeCallbacks(volDownLongRunnable)
-            mainHandler.removeCallbacks(volUpLongRunnable)
             volDownDownAtMs = 0L
-            volUpDownAtMs = 0L
             cachedFoldedCoverId = null
             wasCoverAwakeFolded = false
 
@@ -385,10 +375,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             appRepository = appRepository,
             quickActions = quickActions,
             onRequestCoverHome = { cId -> launchCoverWorkspaceOnDisplay(cId, resetToDefault = true) },
-            onRequestAlilyVoice = { cId ->
-                CoverSessionStore.triggerEmergencyAlilyVoice()
-                launchCoverWorkspaceOnDisplay(cId, resetToDefault = false)
-            },
             onRequestDexLaunch = {
                 // V1.5.0: Kích hoạt trực tiếp Samsung One UI Desktop qua DexB 1.6 Engine (mở hoặc mở giao diện DexB)
                 val dexb = com.flipafk.hub.dexb.DexbEngineManager.get(applicationContext)
@@ -777,11 +763,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    volUpDownAtMs = now
-                    volUpLongFired = false
-                    mainHandler.removeCallbacks(volUpLongRunnable)
-                    mainHandler.postDelayed(volUpLongRunnable, 750L)
-
                     if (now - lastVolUpTapMs < 420L) {
                         volUpTapCount += 1
                     } else {
@@ -790,17 +771,9 @@ class FlipControlAccessibilityService : AccessibilityService() {
                     lastVolUpTapMs = now
                     if (volUpTapCount >= 3) {
                         volUpTapCount = 0
-                        mainHandler.removeCallbacks(volUpLongRunnable)
-                        volUpDownAtMs = 0L
                         emergencyResetCoverDisplayAndHome()
                         return true
                     }
-                } else if (event.action == KeyEvent.ACTION_UP) {
-                    mainHandler.removeCallbacks(volUpLongRunnable)
-                    val firedLong = volUpLongFired
-                    volUpDownAtMs = 0L
-                    volUpLongFired = false
-                    if (firedLong) return true
                 }
             }
         }
@@ -816,17 +789,6 @@ class FlipControlAccessibilityService : AccessibilityService() {
         val coverId = findAnyBuiltInCoverDisplayId() ?: Display.DEFAULT_DISPLAY
         mainHandler.post {
             launchCoverWorkspaceOnDisplay(coverId, resetToDefault = true)
-        }
-    }
-
-    private fun triggerEmergencyAlilyVoiceFromHardwareKey() {
-        val coverId = findAnyBuiltInCoverDisplayId()
-        mainHandler.post {
-            CoverSessionStore.triggerEmergencyAlilyVoice()
-            if (coverId != null) {
-                launchCoverWorkspaceOnDisplay(coverId, resetToDefault = false)
-            }
-            Toast.makeText(this, "✦ Alily AI Live Voice đã sẵn sàng!", Toast.LENGTH_SHORT).show()
         }
     }
 

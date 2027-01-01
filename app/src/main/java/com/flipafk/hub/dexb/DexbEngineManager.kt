@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.chrelay.dexbpersonal2.core.ipc.DesktopTiling
+import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopService
 import vn.chrelay.dexbpersonal2.Dexb2Container
 import vn.chrelay.dexbpersonal2.core.model.AdbConnectionState
 import vn.chrelay.dexbpersonal2.core.model.DisplayConnectionType
@@ -209,6 +210,7 @@ class DexbEngineManager private constructor(val appContext: Context) {
             uiState.map { it.desktopDisplayId > 0 }.distinctUntilChanged().collect { running ->
                 cancelControlCountdown()
                 _controlRequested.value = false
+                if (!running) _needsReopen.value = false
                 PixdeskWidgets.onDexRunningChanged(appContext, running)
                 // Chỉ tự chiếm màn điện thoại khi người dùng đã chọn dùng nó làm bàn điều khiển.
                 val settings = AppRepository(appContext).loadPixdeskSettings()
@@ -404,22 +406,48 @@ class DexbEngineManager private constructor(val appContext: Context) {
         scope.launch { container.preferencesDataStore.setAutoOpenDexEnabled(enabled) }
     }
 
-    fun setPhoneScreenOff(off: Boolean) {
-        scope.launch { container.dexControllerRepository.setPhoneScreenOff(off) }
+    fun setPhoneScreenOff(off: Boolean, onDone: ((String) -> Unit)? = null) {
+        scope.launch {
+            val error = container.dexControllerRepository.setPhoneScreenOff(off).exceptionOrNull()?.message.orEmpty()
+            mainHandler.post { onDone?.invoke(error) }
+        }
     }
 
     /** Gọi sau khi đổi "DPI màn rời" hoặc "Tự động vừa màn hình" để desktop đang chạy cập nhật ngay. */
-    fun reapplyDesktopScale() {
+    fun reapplyDesktopScale(onDone: (String) -> Unit = {}) {
         scope.launch {
-            container.dexControllerRepository.applySessionOptions()
-            container.dexControllerRepository.reapplyDesktopScale()
+            noticeFor(container.dexControllerRepository.applySessionOptions().getOrDefault(""))
+            val message = container.dexControllerRepository.reapplyDesktopScale()
+            mainHandler.post { onDone(message) }
+        }
+    }
+
+    private val _needsReopen = MutableStateFlow(false)
+    /** Có cài đặt vừa đổi chỉ áp dụng được khi mở lại DeX. */
+    val needsReopen: StateFlow<Boolean> = _needsReopen.asStateFlow()
+
+    /** Lời nhắc của bộ điều khiển: việc phải mở lại DeX thì hiện thành nút, còn lại trả về cho nơi gọi. */
+    private fun noticeFor(text: String): String {
+        if (ShellDesktopService.REOPEN_NEEDED !in text) return text
+        _needsReopen.value = true
+        return ""
+    }
+
+    /** Đóng rồi mở lại desktop trên đúng màn đang dùng để áp dụng cài đặt mới. */
+    fun reopenDesktop(onDone: (String) -> Unit) {
+        scope.launch {
+            val message = container.dexControllerRepository.reopenDesktop().getOrElse { it.message ?: "Không mở lại được DeX." }
+            _needsReopen.value = false
+            mainHandler.post { onDone(message) }
         }
     }
 
     /** Gọi sau khi đổi một mục trong cài đặt DeX; [onNotice] nhận lời nhắc khi phải mở lại DeX. */
     fun applySessionOptions(onNotice: (String) -> Unit = {}) {
         scope.launch {
-            val notice = container.dexControllerRepository.applySessionOptions().getOrDefault("")
+            val notice = noticeFor(
+                container.dexControllerRepository.applySessionOptions().getOrElse { "Chưa gửi được cài đặt tới DeX: ${it.message}" }
+            )
             if (notice.isNotBlank()) mainHandler.post { onNotice(notice) }
         }
     }
@@ -439,8 +467,8 @@ class DexbEngineManager private constructor(val appContext: Context) {
     /** Gọi sau khi đổi "Hướng màn rời". Nếu chưa mở desktop thì lần mở sau sẽ dùng hướng mới. */
     fun reapplyOutputRotation(onDone: (String) -> Unit) {
         scope.launch {
-            val error = container.dexControllerRepository.reapplyOutputRotation().exceptionOrNull()?.message
-            mainHandler.post { onDone(error.orEmpty()) }
+            val error = noticeFor(container.dexControllerRepository.reapplyOutputRotation().exceptionOrNull()?.message.orEmpty())
+            mainHandler.post { onDone(error) }
         }
     }
 

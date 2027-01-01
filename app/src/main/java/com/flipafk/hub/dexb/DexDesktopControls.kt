@@ -33,7 +33,6 @@ import com.flipafk.hub.log.AppJournal
 import com.flipafk.hub.log.PixdeskLogActivity
 import com.flipafk.hub.remote.RemoteControlActivity
 import com.flipafk.hub.service.FlipControlAccessibilityService
-import com.flipafk.hub.ui.ai.DexLilyActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,7 +54,7 @@ import kotlin.math.roundToInt
 
 /**
  * Nút của Pixdesk ngay trên desktop: mỗi cửa sổ có thanh kéo với ba nút tròn xanh, vàng, đỏ, hiện ra khi chuột tới mép
- * trên; nút Lily AI, Lái xe ở góc phải trên; và làm cho nút Quay lại, Home, đa nhiệm có sẵn của One UI chạy trên desktop.
+ * trên; nút Cài đặt, Lái xe ở góc phải trên; và làm cho nút Quay lại, Home, đa nhiệm có sẵn của One UI chạy trên desktop.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class DexDesktopControls(private val context: Context, private val engine: DexbEngineManager) {
@@ -460,7 +459,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
 
             fun nameOf(task: DesktopTask): String = when (task.activity) {
                 DexDrivingActivity::class.java.name -> "Lái xe"
-                DexLilyActivity::class.java.name -> "Lily AI"
+                DexSettingsActivity::class.java.name -> "Cài đặt DeX"
                 RemoteControlActivity::class.java.name -> "Điều khiển TV"
                 PixdeskLogActivity::class.java.name -> "Nhật ký"
                 else -> names.getOrPut(task.packageName) {
@@ -796,7 +795,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
         }
 
         /**
-         * Nút Lily AI và Lái xe ở góc phải trên. Có cửa sổ nằm tới đó thì thu lại còn một nút ba chấm nhỏ để không che nút
+         * Nút Cài đặt và Lái xe ở góc phải trên. Có cửa sổ nằm tới đó thì thu lại còn một nút ba chấm nhỏ để không che nút
          * của ứng dụng; bấm vào thì mở ra đủ.
          */
         private inner class DockView {
@@ -860,7 +859,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             private fun fill(handle: Boolean) {
                 root.removeAllViews()
                 if (handle) {
-                    val more = glyph(Symbol.MORE, "Lily AI, Lái xe") { setOpen(true) }
+                    val more = glyph(Symbol.MORE, "Cài đặt, Lái xe") { setOpen(true) }
                     val back = LinearLayout(ui).apply { background = plate(8, ACCENT) }
                     back.addView(more, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
                     root.addView(back, LinearLayout.LayoutParams(px(HANDLE_W_DP), px(HANDLE_H_DP)))
@@ -899,7 +898,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
             private fun pill() = LinearLayout(ui).apply {
                 orientation = LinearLayout.HORIZONTAL
                 background = plate(DOCK_H_DP / 2, ACCENT)
-                addView(button(Symbol.LILY, "Lily AI") { launch(DexLilyActivity::class.java, fullscreen = false) }, cell())
+                addView(button(Symbol.TUNE, "Cài đặt") { launch(DexSettingsActivity::class.java, fullscreen = false) }, cell())
                 addView(button(Symbol.CAR, "Lái xe") { launch(DexDrivingActivity::class.java, fullscreen = true) }, cell())
                 addView(
                     glyph(Symbol.MORE, "Thêm") { setOpen(!open) },
@@ -953,7 +952,7 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
     }
 
 
-    private enum class Symbol { CLOSE, MAXIMIZE, RESTORE, MINIMIZE, LILY, CAR, MORE }
+    private enum class Symbol { CLOSE, MAXIMIZE, RESTORE, MINIMIZE, TUNE, CAR, MORE }
 
     /** Biểu tượng vẽ bằng nét, để không phải đổi tài nguyên theo mật độ của từng màn rời. */
     private class GlyphView(context: Context, private val symbol: Symbol, private val dot: Int? = null) : View(context) {
@@ -989,17 +988,10 @@ class DexDesktopControls(private val context: Context, private val engine: DexbE
                     canvas.drawLine(r, -r, r, r * 0.3f, paint)
                 }
                 Symbol.MINIMIZE -> canvas.drawLine(-r, r * 0.7f, r, r * 0.7f, paint)
-                Symbol.LILY -> {
-                    // Ngôi sao bốn cánh, giống biểu tượng Lily trên điện thoại.
-                    val star = Path()
-                    star.moveTo(0f, -r * 1.3f)
-                    star.quadTo(r * 0.2f, -r * 0.2f, r * 1.3f, 0f)
-                    star.quadTo(r * 0.2f, r * 0.2f, 0f, r * 1.3f)
-                    star.quadTo(-r * 0.2f, r * 0.2f, -r * 1.3f, 0f)
-                    star.quadTo(-r * 0.2f, -r * 0.2f, 0f, -r * 1.3f)
-                    star.close()
+                Symbol.TUNE -> for ((y, knob) in listOf(-r to r * 0.4f, 0f to -r * 0.5f, r to r * 0.6f)) {
+                    canvas.drawLine(-r * 1.2f, y, r * 1.2f, y, paint)
                     paint.style = Paint.Style.FILL_AND_STROKE
-                    canvas.drawPath(star, paint)
+                    canvas.drawCircle(knob, y, r * 0.22f, paint)
                     paint.style = Paint.Style.STROKE
                 }
                 Symbol.CAR -> {

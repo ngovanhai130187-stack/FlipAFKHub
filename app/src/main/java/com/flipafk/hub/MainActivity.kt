@@ -399,7 +399,6 @@ class MainActivity : ComponentActivity() {
             ACTION_OPEN_DEXB_PANEL -> openDexbPanelNonce.intValue++
             ACTION_OPEN_COVER -> window.decorView.post { displayProfileState.value?.let(::launchCoverWorkspacePreferred) }
             ACTION_OPEN_DRIVING -> FeatureRequests.open(PixdeskFeature.DRIVING, onCover = false)
-            ACTION_OPEN_LILY -> FeatureRequests.open(PixdeskFeature.LILY, onCover = false)
             ACTION_OPEN_CONNECTION -> FeatureRequests.open(PixdeskFeature.CONNECT, onCover = false)
         }
     }
@@ -802,6 +801,5 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_COVER = "com.flipafk.hub.action.OPEN_COVER"
         const val ACTION_OPEN_DRIVING = "com.flipafk.hub.action.OPEN_DRIVING"
         const val ACTION_OPEN_CONNECTION = "com.flipafk.hub.action.OPEN_CONNECTION"
-        const val ACTION_OPEN_LILY = "com.flipafk.hub.action.OPEN_LILY"
     }
 }
