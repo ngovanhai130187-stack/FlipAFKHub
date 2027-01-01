@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "id": "biolume_forest",
+ "name": "Rừng phát sáng",
+ "background": "bg.webp",
+ "light": {
+  "x": -0.72,
+  "y": 0.12,
+  "z": 0.28,
+  "u": 0.1,
+  "v": 0.5,
+  "color": [
+   0.22,
+   1.08,
+   1.55
+  ],
+  "ambient": [
+   0.2,
+   0.62,
+   0.9
+  ],
+  "shadow": [
+   0.001,
+   0.008,
+   0.014
+  ],
+  "key": 0.035,
+  "contrast": 1.04,
+  "haze": 0.05,
+  "kelvin": 14000
+ },
+ "fx": {
+  "dust": 0.8,
+  "mist": 0.3
+ },
+ "lut": "teal_glow",
+ "lutAmount": 0.5,
+ "blur": 0.25
+}

@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "id": "blossom_sunset",
+ "name": "Hoa đào hoàng hôn",
+ "background": "bg.webp",
+ "light": {
+  "x": -0.62,
+  "y": 0.32,
+  "z": -0.38,
+  "u": 0.22,
+  "v": 0.33,
+  "color": [
+   1.55,
+   0.9,
+   0.52
+  ],
+  "ambient": [
+   0.74,
+   0.6,
+   0.68
+  ],
+  "shadow": [
+   0.012,
+   0.006,
+   0.01
+  ],
+  "key": 0.2,
+  "contrast": 1.0,
+  "haze": 0.06,
+  "kelvin": 3200
+ },
+ "fx": {
+  "petal": 0.7,
+  "bokeh": 0.25
+ },
+ "lut": "rose_dusk",
+ "lutAmount": 0.55,
+ "blur": 0.28
+}

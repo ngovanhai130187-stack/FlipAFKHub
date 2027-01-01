@@ -1,0 +1,38 @@
+{
+ "format": 1,
+ "id": "starry_ruin",
+ "name": "Phế tích đầy sao",
+ "background": "bg.webp",
+ "light": {
+  "x": 0.6,
+  "y": 0.58,
+  "z": 0.1,
+  "u": 1.1,
+  "v": 0.05,
+  "color": [
+   0.84,
+   1.0,
+   1.36
+  ],
+  "ambient": [
+   0.52,
+   0.56,
+   0.82
+  ],
+  "shadow": [
+   0.003,
+   0.004,
+   0.012
+  ],
+  "key": 0.04,
+  "contrast": 1.04,
+  "haze": 0.02,
+  "kelvin": 8200
+ },
+ "fx": {
+  "dust": 0.3
+ },
+ "lut": "moon_silver",
+ "lutAmount": 0.35,
+ "blur": 0.18
+}

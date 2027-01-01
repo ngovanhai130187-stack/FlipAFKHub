@@ -1,0 +1,69 @@
+name: Build và phát hành
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Kiểm thử và build
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease
+      - name: Đặt tên APK
+        run: cp app/build/outputs/apk/release/app-release.apk AuraCamS24.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AuraCamS24
+          path: AuraCamS24.apk
+      - name: Đăng bản mới nếu số phiên bản chưa có
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(sed -nE 's/^val appVersion = "([^"]+)".*/\1/p' app/build.gradle.kts)
+          test -n "$VER"
+          if gh release view "v$VER" >/dev/null 2>&1; then
+            echo "v$VER đã có, không đăng lại."
+          else
+            gh release create "v$VER" AuraCamS24.apk --target "$GITHUB_SHA" --latest \
+              --title "AuraCam S24 $VER" --generate-notes
+          fi
+
+  # Chạy trọn đường ghép ảnh trên máy ảo Android. Lỗi ở đây không chặn việc phát hành,
+  # vì máy ảo dùng GPU mềm, khác Adreno.
+  may-ao:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Bật KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: ./gradlew :app:connectedDebugAndroidTest

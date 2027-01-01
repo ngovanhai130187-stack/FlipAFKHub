@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "id": "misty_forest",
+ "name": "Rừng sương mù",
+ "background": "bg.webp",
+ "light": {
+  "x": -0.4,
+  "y": 0.72,
+  "z": 0.1,
+  "u": 0.24,
+  "v": 0.14,
+  "color": [
+   1.1,
+   1.0,
+   0.88
+  ],
+  "ambient": [
+   0.66,
+   0.72,
+   0.74
+  ],
+  "shadow": [
+   0.01,
+   0.013,
+   0.014
+  ],
+  "key": 0.16,
+  "contrast": 0.93,
+  "haze": 0.1,
+  "kelvin": 6000
+ },
+ "fx": {
+  "mist": 0.6,
+  "beam": 0.2
+ },
+ "lut": "soft_film",
+ "lutAmount": 0.6,
+ "blur": 0.22
+}

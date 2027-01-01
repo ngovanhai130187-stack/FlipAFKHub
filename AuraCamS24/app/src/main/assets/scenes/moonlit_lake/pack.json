@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "id": "moonlit_lake",
+ "name": "Hồ ánh trăng",
+ "background": "bg.webp",
+ "light": {
+  "x": -0.5,
+  "y": 0.66,
+  "z": -0.3,
+  "u": 0.27,
+  "v": 0.17,
+  "color": [
+   0.78,
+   1.0,
+   1.42
+  ],
+  "ambient": [
+   0.34,
+   0.5,
+   0.86
+  ],
+  "shadow": [
+   0.001,
+   0.004,
+   0.014
+  ],
+  "key": 0.035,
+  "contrast": 1.05,
+  "haze": 0.03,
+  "kelvin": 9500
+ },
+ "fx": {
+  "mist": 0.35,
+  "dust": 0.15
+ },
+ "lut": "moon_silver",
+ "lutAmount": 0.55,
+ "blur": 0.22
+}
