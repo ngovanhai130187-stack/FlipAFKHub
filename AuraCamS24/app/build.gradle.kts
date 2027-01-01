@@ -82,7 +82,12 @@ dependencies {
     implementation("androidx.camera:camera-extensions:$camerax")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     // litertlm là bộ chạy mô hình ngôn ngữ, app này không dùng tới.
-    implementation("com.google.mediapipe:tasks-vision:1.5.0") { exclude(group = "com.google.ai.edge.litertlm") }
+    implementation("com.google.mediapipe:tasks-vision:1.5.0") {
+        exclude(group = "com.google.ai.edge.litertlm")
+        // Phần tải mô hình qua Google Play: mô hình đã nằm trong APK. Nó kéo theo WorkManager
+        // và bản phát hành sập ngay khi mở vì R8 cắt mất WorkDatabase_Impl.
+        exclude(group = "com.google.android.play")
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
     androidTestImplementation("androidx.test:runner:1.7.0")

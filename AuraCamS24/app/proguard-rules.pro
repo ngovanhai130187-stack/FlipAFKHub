@@ -5,3 +5,6 @@
 -dontwarn com.google.auto.value.**
 -dontwarn javax.lang.model.**
 -dontwarn com.google.ai.edge.litertlm.**
+# Flogger dò tên lớp trên ngăn xếp; đổi tên hay gộp hàm là MediaPipe sập khi khởi tạo.
+-keep class com.google.common.flogger.** { *; }
+-dontwarn com.google.common.flogger.**

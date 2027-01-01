@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Ghi ảnh qua MediaStore và chọn ảnh bằng trình chọn của hệ thống, nên từ Android 10
@@ -25,6 +26,11 @@
 
         <!-- MediaPipe chạy mô hình trên GPU Adreno qua OpenCL khi máy cho phép. -->
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
+        <!-- Tắt kênh MediaPipe gửi thống kê sử dụng về Google. -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove" />
 
         <activity
             android:name=".MainActivity"

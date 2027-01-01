@@ -52,7 +52,7 @@ class SegmentationProcessor(private val context: Context) {
                 if (lastFaces.isEmpty() || count++ % 2 == 0) lastFaces = faces(face)
                 val s = SubjectStats.measure(body, p).smoothed(lastStats); lastStats = s
                 done(Subject(SubjectMask.images(p), mapper.map(lastFaces, face.w / face.h.toFloat()), s, p.bounds()))
-            } catch (e: Exception) { Log.w(TAG, "Nhận diện lỗi", e); failed(e) } finally { busy.set(false) }
+            } catch (e: Throwable) { Log.w(TAG, "Nhận diện lỗi", e); failed(e) } finally { busy.set(false) }
         }
     }
 
