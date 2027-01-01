@@ -66,4 +66,12 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          script: ./gradlew :app:connectedDebugAndroidTest
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene -camera-front emulated
+          script: bash tools/emu_check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: may-ao
+          path: |
+            emu
+            app/build/reports/androidTests
