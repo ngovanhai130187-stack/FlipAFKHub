@@ -47,6 +47,10 @@ class PairingDialogTest {
         assertEquals(PairingFailure.DIALOG_CLOSED, PairingFailure.of(closed))
         assertEquals(PairingFailure.WRONG_CODE, PairingFailure.of(Exception("x", java.io.IOException("Could not exchange peer info."))))
         assertEquals(PairingFailure.NO_ANSWER, PairingFailure.of(java.net.SocketTimeoutException("connect timed out")))
+        assertEquals(
+            PairingFailure.SIGNING,
+            PairingFailure.of(Exception("Read error: Failure in SSL library, usually a protocol error error:04000044:RSA routines:OPENSSL_internal:internal error"))
+        )
         assertEquals(PairingFailure.OTHER, PairingFailure.of(IllegalStateException("khác")))
     }
 }

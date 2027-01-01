@@ -180,8 +180,8 @@ fun ConnectContent(
                 StepLine("2", "Vào Gỡ lỗi không dây, bật lên rồi chạm \"Ghép nối thiết bị bằng mã ghép nối\".", palette)
                 StepLine(
                     "3",
-                    if (checks.accessibility) "Để nguyên hộp mã. Pixdesk tự đọc 6 số và nối; nếu không đọc được, bấm mã vào bảng ở cuối màn hình."
-                    else "Để nguyên hộp mã và bấm 6 số vào bảng của Pixdesk ở cuối màn hình.",
+                    if (checks.accessibility) "Để nguyên hộp mã. Pixdesk tự đọc 6 số và nối; nếu không đọc được, chạm Bấm mã trên dải Pixdesk ở đầu màn hình."
+                    else "Để nguyên hộp mã, chạm Bấm mã trên dải Pixdesk ở đầu màn hình rồi bấm 6 số.",
                     palette
                 )
                 Text(

@@ -47,6 +47,7 @@ enum class PairingFailure(val message: String) {
     DIALOG_CLOSED("Hộp mã trong Cài đặt đã đóng. Mở lại \"Ghép nối thiết bị bằng mã ghép nối\" và để nguyên hộp đó."),
     WRONG_CODE("Mã không đúng hoặc đã hết hạn. Đóng hộp mã, mở lại để lấy mã mới."),
     NO_ANSWER("Điện thoại chưa trả lời. Tắt rồi bật lại Gỡ lỗi không dây, sau đó lấy mã mới."),
+    SIGNING("Mã đúng nhưng máy chưa ký được khóa ghép đôi. Hãy gửi tệp Nhật ký để được sửa."),
     OTHER("Chưa ghép đôi được. Lấy mã mới rồi thử lại.");
 
     companion object {
@@ -58,6 +59,7 @@ enum class PairingFailure(val message: String) {
                 "econnrefused" in text || "refused" in text || "unable to connect" in text -> DIALOG_CLOSED
                 "peer info" in text || "exchanging message" in text || "eofexception" in text -> WRONG_CODE
                 "timeout" in text || "timed out" in text -> NO_ANSWER
+                "rsa routines" in text -> SIGNING
                 else -> OTHER
             }
         }

@@ -20,7 +20,8 @@ import com.flipafk.hub.data.PairingUi
 
 /**
  * Bảng nhỏ nổi trên trang Cài đặt trong lúc ghép đôi. Cửa sổ không nhận tiêu điểm nên trang Cài đặt vẫn đang mở,
- * hộp mã không bị đóng. Có phím số riêng vì bàn phím của máy sẽ che mất mã.
+ * hộp mã không bị đóng. Lúc đầu chỉ là một dải mỏng ở đầu màn hình; phím số hiện ra khi người dùng cần bấm mã,
+ * để không che hộp mã trên màn ngoài.
  */
 class PairingPanel(private val app: Context, private val displayId: Int) {
 
@@ -31,6 +32,8 @@ class PairingPanel(private val app: Context, private val displayId: Int) {
     private val typed = StringBuilder()
     private var step: PairingStep? = null
     private var codeView: TextView? = null
+    private var keypadOpen = false
+    private var last = PairingUi()
 
     fun show(ui: PairingUi) {
         val service = FlipControlAccessibilityService.current
@@ -48,7 +51,7 @@ class PairingPanel(private val app: Context, private val displayId: Int) {
             val panel = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = rounded(Color.parseColor("#F7101828"), 26)
-                setPadding(dp(16), dp(12), dp(16), dp(14))
+                setPadding(dp(14), dp(8), dp(8), dp(8))
                 elevation = dp(8).toFloat()
             }
             val layout = WindowManager.LayoutParams(
@@ -58,9 +61,9 @@ class PairingPanel(private val app: Context, private val displayId: Int) {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = Gravity.BOTTOM
+                gravity = Gravity.TOP
                 horizontalMargin = 0.02f
-                verticalMargin = 0.02f
+                verticalMargin = 0.01f
                 title = "Pixdesk ghép đôi"
             }
             val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -74,58 +77,70 @@ class PairingPanel(private val app: Context, private val displayId: Int) {
 
     fun render(ui: PairingUi) {
         val panel = root ?: return
-        if (step != ui.step) typed.clear()
+        // Bước đổi là hộp mã có thể đã đổi mã: thu bảng lại để nhìn thấy mã mới trước khi bấm.
+        if (step != ui.step) {
+            typed.clear()
+            keypadOpen = false
+        }
         step = ui.step
+        last = ui
         panel.removeAllViews()
         codeView = null
 
-        panel.addView(row().apply {
-            addView(text("Ghép đôi Pixdesk", 15f, Color.WHITE, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(key("⇅", 15f, "Đổi chỗ bảng") { flip() }, LinearLayout.LayoutParams(dp(44), dp(36)))
-            addView(key("✕", 15f, "Dừng ghép đôi") { PairingAssistant.stop(app) }, LinearLayout.LayoutParams(dp(44), dp(36)).apply { marginStart = dp(8) })
-        })
+        val typing = keypadOpen && ui.acceptsCode
         val color = when (ui.step) {
             PairingStep.DONE -> "#7CE7B0"
             PairingStep.FAILED -> "#FFB4A8"
-            else -> "#D5DEED"
+            else -> "#FFFFFF"
         }
-        panel.addView(text(ui.message, 13f, Color.parseColor(color)), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-
-        if (ui.acceptsCode) addKeypad(panel)
-        if (ui.step == PairingStep.DONE) {
-            panel.addView(
-                key("Về Pixdesk", 15f, null, primary = true) { PairingAssistant.returnToPixdesk(app) },
-                LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(10) }
-            )
-        }
+        panel.addView(row().apply {
+            val label = if (typing) {
+                text(shownCode(), 22f, Color.WHITE, bold = true).apply {
+                    letterSpacing = 0.18f
+                    codeView = this
+                }
+            } else {
+                text(ui.message, 13f, Color.parseColor(color))
+            }
+            addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+            when {
+                typing -> addButton(key("⌫", 15f, "Xoá số vừa bấm") { erase() }, 40)
+                ui.acceptsCode -> addButton(key("Bấm mã", 13f, null, primary = true) { openKeypad() }, 76)
+                ui.step == PairingStep.DONE -> addButton(key("Về Pixdesk", 13f, null, primary = true) { PairingAssistant.returnToPixdesk(app) }, 96)
+            }
+            addButton(key("⇅", 15f, "Đổi chỗ bảng") { flip() }, 36)
+            addButton(key("✕", 15f, "Dừng ghép đôi") { PairingAssistant.stop(app) }, 36)
+        })
+        if (typing) addKeypad(panel)
     }
 
+    private fun LinearLayout.addButton(button: View, widthDp: Int) =
+        addView(button, LinearLayout.LayoutParams(dp(widthDp), dp(36)).apply { marginStart = dp(6) })
+
+    private fun openKeypad() {
+        keypadOpen = true
+        render(last)
+    }
+
+    private fun erase() {
+        if (typed.isNotEmpty()) typed.deleteCharAt(typed.length - 1)
+        codeView?.text = shownCode()
+    }
+
+    /** Màn ngoài thấp nên mười số nằm một hàng; màn trong có chỗ cho hai hàng phím to. */
     private fun addKeypad(panel: LinearLayout) {
-        panel.addView(
-            text(shownCode(), 26f, Color.WHITE, bold = true).apply {
-                gravity = Gravity.CENTER
-                letterSpacing = 0.18f
-                codeView = this
-            },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
-        )
-        for (digits in listOf("12345", "67890")) {
+        val metrics = context.resources.displayMetrics
+        val rows = if (metrics.heightPixels / metrics.density < 520f) listOf("1234567890") else listOf("12345", "67890")
+        for (digits in rows) {
             panel.addView(
                 row().apply {
                     digits.forEach { digit ->
-                        addView(key("$digit", 19f, null) { type(digit) }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+                        addView(key("$digit", 18f, null) { type(digit) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
                     }
                 },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
             )
         }
-        panel.addView(
-            key("Xoá số vừa bấm", 13f, null) {
-                if (typed.isNotEmpty()) typed.deleteCharAt(typed.length - 1)
-                codeView?.text = shownCode()
-            },
-            LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(6) }
-        )
     }
 
     /** Đủ sáu số là ghép luôn, không cần thêm nút xác nhận. */

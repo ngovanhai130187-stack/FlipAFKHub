@@ -95,6 +95,7 @@ class WirelessAdbRepositoryImpl(
     private var connectionGeneration: Int = 0
     private val connectMutex = Mutex()
     private val linkPrefs = context.getSharedPreferences("pixdesk_controller_link", Context.MODE_PRIVATE)
+    private val keyFile = AdbKeyFile(context)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private var reconnectJob: Job? = null
     /** Người dùng tự bấm ngắt: không tự nối lại cho tới khi họ bấm kết nối. */
@@ -258,9 +259,12 @@ class WirelessAdbRepositoryImpl(
         if (!active) return
         withContext(Dispatchers.IO) {
             // Khóa điện thoại đã từ chối thì không dùng lại. Tạo trước khi người dùng mở hộp mã vì việc này mất vài giây.
-            if (linkPrefs.getBoolean(KEY_RENEW_KEY, false) && runCatching { LocalAdbClient.renewKey() }.isSuccess) {
+            if (linkPrefs.getBoolean(KEY_RENEW_KEY, false)) {
+                keyFile.delete()
+                KeystoreAdbKey.forget()
                 linkPrefs.edit().remove(KEY_RENEW_KEY).apply()
             }
+            runCatching { keyFile.loadOrCreate() }
         }
     }
 
@@ -279,7 +283,9 @@ class WirelessAdbRepositoryImpl(
             )
         }
         try {
-            if (!LocalAdbClient().pair("127.0.0.1", port, code.trim())) throw PairingException(PairingFailure.WRONG_CODE)
+            if (!LocalAdbClient(keyFile.loadOrCreate()).pair("127.0.0.1", port, code.trim())) throw PairingException(PairingFailure.WRONG_CODE)
+            KeystoreAdbKey.forget()
+            LegacyAdbKey.forget(context)
             linkPrefs.edit().remove(KEY_RENEW_KEY).apply()
             preferencesDataStore.setWirelessPaired(true)
             // Giữ tương thích ngược cờ paired để bộ legacy đọc được
@@ -448,28 +454,33 @@ class WirelessAdbRepositoryImpl(
         }
 
         val authority = "${context.packageName}.dexb2.wireless"
-        val client = LocalAdbClient()
-        activeClient = client
+        val identities = listOfNotNull(keyFile.load(), KeystoreAdbKey.load(), LegacyAdbKey.load(context))
+        if (identities.isEmpty()) {
+            markKeyLost()
+            return@withContext Result.failure(IllegalStateException(KEY_LOST_MESSAGE))
+        }
 
         // Chạy app_process trên luồng nền riêng (không khóa coroutine caller & hủy sạch khi ngắt!)
         connectJob?.cancel()
         launchError = null
         connectJob = scope.launch {
-            var outcome = client.launchShellController(context, targetPort, token, authority, resumeSecret())
-            // Ngay sau khi ghép đôi, điện thoại có thể chưa kịp ghi khóa mới: hỏi lại vài lần rồi mới kết luận.
-            val retries = if (pairingActive) 4 else 1
-            for (attempt in 1..retries) {
-                if (!outcome.keyRejected) break
-                delay(1_500L)
-                val again = LocalAdbClient()
-                activeClient = again
-                outcome = again.launchShellController(context, targetPort, token, authority, resumeSecret())
+            fun launchWith(identity: AdbIdentity): ShellLaunchOutcome {
+                val client = LocalAdbClient(identity)
+                activeClient = client
+                return client.launchShellController(context, targetPort, token, authority, resumeSecret())
             }
-            val legacyKey = if (outcome.keyRejected) LegacyAdbKey.load(context) else null
-            if (legacyKey != null) {
-                val legacyClient = LocalAdbClient(legacyKey)
-                activeClient = legacyClient
-                outcome = legacyClient.launchShellController(context, targetPort, token, authority, resumeSecret())
+            var outcome = launchWith(identities.first())
+            // Ngay sau khi ghép đôi, điện thoại có thể chưa kịp ghi khóa mới: hỏi lại vài lần rồi mới kết luận.
+            repeat(if (pairingActive) 4 else 1) {
+                if (outcome.keyRejected) {
+                    delay(1_500L)
+                    outcome = launchWith(identities.first())
+                }
+            }
+            // Khóa của bản cũ có thể vẫn được điện thoại nhận.
+            for (older in identities.drop(1)) {
+                if (!outcome.keyRejected) break
+                outcome = launchWith(older)
             }
             if (!outcome.launched && synchronized(stateLock) { gen == connectionGeneration && activeBinder == null }) {
                 if (outcome.keyRejected) markKeyLost()

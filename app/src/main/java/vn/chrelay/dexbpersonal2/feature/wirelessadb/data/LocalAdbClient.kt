@@ -3,26 +3,19 @@ package vn.chrelay.dexbpersonal2.feature.wirelessadb.data
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import io.github.muntashirakon.adb.AdbStream
 import io.github.muntashirakon.adb.android.AdbMdns
 import vn.chrelay.dexbpersonal2.core.ipc.ControllerLaunch
 import vn.chrelay.dexbpersonal2.core.ipc.ShellDesktopProtocol
-import java.math.BigInteger
 import java.nio.charset.StandardCharsets
-import java.security.KeyPairGenerator
-import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.Certificate
-import java.util.Date
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import javax.security.auth.x500.X500Principal
 
 data class ShellLaunchOutcome(
     val launched: Boolean,
@@ -33,60 +26,24 @@ data class ShellLaunchOutcome(
 )
 
 /**
- * Ngăn xếp Local Wireless ADB thống nhất duy nhất của **DexB Personal 2.0**:
- * - Dùng chung khóa RSA-2048 duy nhất trong `AndroidKeyStore` (kế thừa khóa đã ghép đôi từ V1.5.0).
- * - Giữ `WifiManager.MulticastLock` trong suốt lúc quét `AdbMdns` (sửa triệt để lỗi không dò ra cổng trên Z Flip 5).
- * - Quản lý `AdbStream` hủy được (`closeActiveStream()`) và thu thập `stdout/stderr` của `app_process`
- *   để chẩn đoán chính xác thay vì treo luồng đơn vô hạn!
+ * Kết nối tới dịch vụ gỡ lỗi của chính điện thoại bằng [identity].
+ * - Giữ `WifiManager.MulticastLock` trong suốt lúc quét `AdbMdns`, nếu không Z Flip 5 không dò ra cổng.
+ * - Luồng `app_process` hủy được (`closeActiveStream()`), và chữ nó in ra được giữ lại để chẩn đoán.
  */
-class LocalAdbClient(legacyKey: Pair<PrivateKey, Certificate>? = null) : AbsAdbConnectionManager() {
+class LocalAdbClient(private val identity: AdbIdentity) : AbsAdbConnectionManager() {
 
-    private val privateKey: PrivateKey
-    private val cert: Certificate
     private val activeStream = AtomicReference<AdbStream?>(null)
 
     init {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore")
-        keyStore.load(null)
-        synchronized(LocalAdbClient::class.java) {
-            if (!keyStore.containsAlias(KEYSTORE_ALIAS)) {
-                val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
-                val spec = KeyGenParameterSpec.Builder(
-                    KEYSTORE_ALIAS,
-                    KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_DECRYPT
-                )
-                    .setKeySize(2048)
-                    .setDigests(
-                        KeyProperties.DIGEST_NONE,
-                        KeyProperties.DIGEST_SHA256,
-                        KeyProperties.DIGEST_SHA384,
-                        KeyProperties.DIGEST_SHA512
-                    )
-                    .setSignaturePaddings(
-                        KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,
-                        KeyProperties.SIGNATURE_PADDING_RSA_PSS
-                    )
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setCertificateSubject(X500Principal("CN=DexB Personal 2.0"))
-                    .setCertificateSerialNumber(BigInteger.ONE)
-                    .setCertificateNotBefore(Date(0L))
-                    .setCertificateNotAfter(Date(4102444800000L))
-                    .build()
-                generator.initialize(spec)
-                generator.generateKeyPair()
-            }
-            privateKey = legacyKey?.first ?: keyStore.getKey(KEYSTORE_ALIAS, null) as PrivateKey
-            cert = legacyKey?.second ?: keyStore.getCertificate(KEYSTORE_ALIAS)
-        }
         setApi(Build.VERSION.SDK_INT)
         setHostAddress("127.0.0.1")
         setTimeout(8L, TimeUnit.SECONDS)
         setThrowOnUnauthorised(true)
     }
 
-    override fun getPrivateKey(): PrivateKey = privateKey
+    override fun getPrivateKey(): PrivateKey = identity.privateKey
 
-    override fun getCertificate(): Certificate = cert
+    override fun getCertificate(): Certificate = identity.certificate
 
     override fun getDeviceName(): String = "DexB Personal 2.0"
 
@@ -156,20 +113,8 @@ class LocalAdbClient(legacyKey: Pair<PrivateKey, Certificate>? = null) : AbsAdbC
     }
 
     companion object {
-        // Giữ nguyên alias khóa từ V1.5.0 để không làm mất trạng thái đã ghép đôi của người dùng hiện tại!
-        private const val KEYSTORE_ALIAS = "pixdesk-dexb-local-adb"
         const val SERVICE_TLS_CONNECT = "adb-tls-connect"
         const val SERVICE_TLS_PAIRING = "adb-tls-pairing"
-
-        /** Bỏ khóa cũ và tạo khóa mới, dùng khi điện thoại đã quên khóa cũ. */
-        fun renewKey() {
-            synchronized(LocalAdbClient::class.java) {
-                runCatching {
-                    KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(KEYSTORE_ALIAS)
-                }
-            }
-            LocalAdbClient()
-        }
 
         /**
          * Dò cổng mDNS với `WifiManager.MulticastLock` để Samsung Galaxy Z Flip 5 luôn nhận gói tin mDNS nội bộ.
